@@ -51,9 +51,12 @@ jobs:
           STATUS=$?
           set -e
           if [ $STATUS -ne 0 ]; then
-            echo "::error::Gradle-Build fehlgeschlagen (Exit $STATUS). Fehler:"
-            grep -E "(FAILED|error:|e: |What went wrong|Could not|Failed to|Execution failed|Exception)" /tmp/gradle-out.txt \
-              | head -25 | sed 's/%/%25/g' | paste -sd '%0A' -
+            ERRORS=$(grep -E "(FAILED|error:|e: |What went wrong|Could not|Failed to|Execution failed|Exception|Caused by)" /tmp/gradle-out.txt \
+              | head -25 | sed 's/%/%25/g' | paste -sd '%0A' -)
+            if [ -z "$ERRORS" ]; then
+              ERRORS=$(tail -25 /tmp/gradle-out.txt | sed 's/%/%25/g' | paste -sd '%0A' -)
+            fi
+            echo "::error::Gradle-Build fehlgeschlagen (Exit $STATUS). Fehler: $ERRORS"
             exit $STATUS
           fi
           tail -5 /tmp/gradle-out.txt
