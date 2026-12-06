@@ -53,6 +53,12 @@ jobs:
           if [ $STATUS -ne 0 ]; then
             # Vollständigen Fehlerblock (What went wrong ... BUILD FAILED) als Annotation ausgeben
             sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/gradle-out.txt | head -40 || true
+            # Alle Kotlin-Compilerfehler sammeln (nicht nur den ersten)
+            KTERRS=$(grep -E "^e: |Unresolved reference|Kotlin compiler error|Location:" /tmp/gradle-out.txt | head -60 \
+              | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            if [ -n "$KTERRS" ]; then
+              echo "::error::Kotlin-Kompilierfehler: $KTERRS"
+            fi
             ERRORS=$(sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/gradle-out.txt | head -40 \
               | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             if [ -z "$ERRORS" ]; then
