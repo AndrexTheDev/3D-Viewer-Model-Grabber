@@ -1,0 +1,230 @@
+package com.threed.app.ui.browser
+
+import android.annotation.SuppressLint
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extract
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.viewinterop.AndroidView
+import com.threed.app.di.AppContainer
+import com.threed.app.extraction.DetectedModel
+import com.threed.app.extraction.ExtractorWebViewClient
+import com.threed.app.extraction.JsBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+/**
+ * Screen 1: Browser.
+ * - URL-Leiste oben, WebView darunter (füllt den Screen).
+ * - FAB "Extrahieren" löst den Szene-Re-Export aus (Strategie A).
+ * - Erkannt-Panel (Bottom Sheet) listet alle Funde mit Quelle/Format
+ *   und "Speichern"-Button (Strategien B/C/D).
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BrowserScreen(container: AppContainer) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+
+    val bridge = remember {
+        JsBridge(container.repository, CoroutineScope(Dispatchers.Main))
+    }
+    val detected by bridge.detected.collectAsState()
+    val savedCount by bridge.savedCount.collectAsState()
+    val errors by bridge.errors.collectAsState()
+
+    var urlText by remember { mutableStateOf("https://threejs.org/examples/webgl_loader_gltf.html") }
+    var showSheet by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    val webViewClient = remember {
+        ExtractorWebViewClient(context, bridge)
+    }
+
+    val webView = remember {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            // Sicherheit: kein Datei-Zugriff, kein Universal-Access
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.allowUniversalAccessFromFileURLs = false
+            settings.allowFileAccessFromFileURLs = false
+            addJavascriptInterface(bridge, "ThreeDBridge")
+            this.webViewClient = webViewClient
+            loadUrl(urlText)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("ThreeD — Browser") },
+                actions = {
+                    IconButton(onClick = { webView.reload() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Neu laden")
+                    }
+                }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { webViewClient.exportCurrentScene(webView) },
+                icon = { Icon(Icons.Filled.Extract, contentDescription = null) },
+                text = { Text("Extrahieren") }
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // URL-Leiste
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = { urlText = it },
+                    label = { Text("URL eines 3D-Viewers") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { webView.loadUrl(urlText) }) {
+                    Text("Los")
+                }
+            }
+
+            // WebView
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Badge: Anzahl erkannter Modelle
+                if (detected.isNotEmpty()) {
+                    AssistChip(
+                        onClick = { showSheet = true },
+                        label = { Text("${detected.size} Modell(e) erkannt") },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(8.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // Erkannt-Panel
+    if (showSheet) {
+        ModalBottomSheet(onDismissRequest = { showSheet = false }) {
+            Text(
+                "Erkannte Modelle",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                items(detected) { model ->
+                    DetectedModelRow(
+                        model = model,
+                        isSaving = isSaving,
+                        onSave = {
+                            isSaving = true
+                            scope.launch(Dispatchers.IO) {
+                                try {
+                                    container.repository.downloadFromUrl(
+                                        url = model.url,
+                                        sourcePage = bridge.currentPageUrl,
+                                        extractionSource = model.source
+                                    )
+                                    scope.launch(Dispatchers.Main) {
+                                        snackbar.showSnackbar("Modell gespeichert ✓")
+                                    }
+                                } catch (e: Exception) {
+                                    scope.launch(Dispatchers.Main) {
+                                        snackbar.showSnackbar("Fehler: ${e.message}")
+                                    }
+                                } finally {
+                                    isSaving = false
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    // Fehler-Snackbar
+    errors.lastOrNull()?.let { error ->
+        androidx.compose.runtime.LaunchedEffect(error) {
+            snackbar.showSnackbar(error)
+        }
+    }
+}
+
+@Composable
+private fun DetectedModelRow(model: DetectedModel, isSaving: Boolean, onSave: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(model.url.substringAfterLast('/').take(40))
+            Text(
+                "Format: ${model.format} · Quelle: ${model.source}",
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+            )
+        }
+        if (isSaving) {
+            androidx.compose.material3.CircularProgressIndicator()
+        } else {
+            IconButton(onClick = onSave) {
+                Icon(Icons.Filled.Download, contentDescription = "Speichern")
+            }
+        }
+    }
+}

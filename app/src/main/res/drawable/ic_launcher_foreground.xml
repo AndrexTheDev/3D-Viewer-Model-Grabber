@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ThreeD-Logo: stilisierter 3D-Würfel (Vektor, frei) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Würfel-Körper -->
+    <path
+        android:fillColor="#BB86FC"
+        android:pathData="M54,22 L82,38 L82,70 L54,86 L26,70 L26,38 Z" />
+    <!-- Obere Fläche (heller) -->
+    <path
+        android:fillColor="#D0BCFF"
+        android:pathData="M54,22 L82,38 L54,54 L26,38 Z" />
+    <!-- Rechte Fläche (dunkler) -->
+    <path
+        android:fillColor="#9C6FE8"
+        android:pathData="M54,54 L82,38 L82,70 L54,86 Z" />
+</vector>

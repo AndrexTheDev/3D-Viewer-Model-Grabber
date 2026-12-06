@@ -1,0 +1,16 @@
+# Android
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# JS-Vendor (GLTFExporter etc. werden lokal abgelegt, nicht eingecheckt)
+app/src/main/assets/js/vendor/

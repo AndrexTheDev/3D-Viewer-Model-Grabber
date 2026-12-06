@@ -1,0 +1,641 @@
+# ThreeD — Recherche: 3D-Modelle aus Online-Viewern extrahieren (Android)
+
+> **App-Name:** ThreeD
+> **Ziel:** Eine Android-App, die 3D-Modelle aus beliebigen Online-3D-Viewern
+> (Webseiten mit WebGL-Viewern) direkt als **GLB** extrahiert — mit so vielen
+> Informationen wie der Viewer hergibt: Geometrie, Materialien, Texturen,
+> Animationen, Skins, Metadaten. Nur freie/Open-Source-Komponenten.
+>
+> Diese Datei dokumentiert die systematische Recherche: Wie Online-Viewer
+> funktionieren, welche Extraktionsstrategien existieren, was im GLB-Format
+> steckt, welche Kompressionen zu beachten sind, wie die Android-Architektur
+> aussieht und wie die UI gestaltet ist.
+
+---
+
+## Inhaltsverzeichnis
+
+1. [Grundlagen: Wie Online-3D-Viewer funktionieren](#1-grundlagen-wie-online-3d-viewer-funktionieren)
+2. [Die fünf Extraktionsstrategien im Detail](#2-die-fünf-extraktionsstrategien-im-detail)
+3. [Das GLB-Format im Detail](#3-das-glb-format-im-detail)
+4. [Kompression: Draco, meshopt, KTX2](#4-kompression-draco-meshopt-ktx2)
+5. [Was alles extrahiert werden kann (Informationsgehalt)](#5-was-alles-extrahiert-werden-kann-informationsgehalt)
+6. [Android-Architektur](#6-android-architektur)
+7. [Freie Komponenten (nur Open Source)](#7-freie-komponenten-nur-open-source)
+8. [UI/GUI-Design](#8-uigui-design)
+9. [Datenfluss & Pipeline](#9-datenfluss--pipeline)
+10. [Limitationen, Risiken & Rechtliches](#10-limitationen-risiken--rechtliches)
+11. [Roadmap](#11-roadmap)
+12. [Quellen](#12-quellen)
+
+---
+
+## 1. Grundlagen: Wie Online-3D-Viewer funktionieren
+
+Fast alle Online-3D-Viewer im Web basieren auf **WebGL** und einer von drei
+JavaScript-Bibliotheken:
+
+| Engine | Lizenz | Verbreitung | Modell-Loader | Exporter |
+|---|---|---|---|---|
+| **Three.js** | MIT | Sehr hoch (Standard) | `GLTFLoader`, `OBJLoader`, `FBXLoader`, `STLLoader`, `PLYLoader`, `DRACOLoader`, `KTX2Loader` | `GLTFExporter` (→ GLB) |
+| **Babylon.js** | Apache 2.0 | Hoch (Microsoft, Konfiguratoren) | `SceneLoader` (glTF, GLB, OBJ, STL, …) | `GLTF2Export.GLBAsync` (→ GLB) |
+| **model-viewer** (Google) | Apache 2.0 | Hoch (Produktseiten, AR) | glTF/GLB, USDZ | — (nur Anzeige) |
+| **A-Frame** | MIT | Mittel (WebXR) | `<a-asset-item>` | — |
+| Eigenbau / WebGL pur | — | Selten | Eigene Parser | — |
+
+**Wichtig für die Extraktion:** In allen Fällen muss das Modell irgendwann als
+Datei über das Netzwerk geladen werden (`.glb`, `.gltf` + `.bin` + Texturen,
+`.obj` + `.mtl`, `.fbx`, `.usdz`, `.stl`, …) — oder es liegt bereits als
+Szene im Speicher der Engine (Three.js-`Scene`, Babylon-`Scene`). Genau an
+diesen beiden Punkten setzt die Extraktion an (siehe Strategien 1–3).
+
+### Wie ein Modell typischerweise geladen wird
+
+1. Die Seite lädt HTML/JS/CSS.
+2. Das JS ruft `GLTFLoader.load(url)` bzw. `SceneLoader.AppendAsync(url)` auf.
+3. Der Loader macht einen `fetch()`/`XMLHttpRequest` auf die Modell-URL
+   (oft von einer CDN, z. B. `cdn.example.com/models/shoe.glb`).
+4. Die Antwort (ArrayBuffer) wird geparst, Texturen werden als Bilder geladen
+   (`<img>` oder `fetch`), alles wird in GPU-Buffer hochgeladen und gerendert.
+
+> **Konsequenz:** Wer den Netzwerkverkehr der WebView mitschneidet *und*
+> zusätzlich die JS-Loader abfängt, sieht jedes Modell — unabhängig davon,
+> welche Engine die Seite nutzt.
+
+---
+
+## 2. Die fünf Extraktionsstrategien im Detail
+
+Die Strategien werden in ThreeD **kombiniert** und nach Priorität angewendet.
+Jede Strategie liefert eine andere Qualität/Fidelity. Die App wählt
+automatisch die beste verfügbare.
+
+### Strategie A — Szene-Re-Export (höchste Fidelity) ⭐
+
+**Idee:** Statt die Originaldatei zu kopieren, wird die *live Szene* im
+Viewer per offiziellem Exporter als GLB neu serialisiert. Das Ergebnis ist
+das Modell **exakt wie angezeigt** — inklusive aller Transformationen,
+die die Seite vorgenommen hat (Skalierung, Position, Material-Anpassungen).
+
+**Three.js:**
+- Die Szene finden: Viele Seiten legen sie global ab (`window.scene`,
+  `window.viewer`), Three.js DevTools registrieren `window.__THREE_DEVTOOLS__`,
+  oder man findet sie über den Renderer (`renderer.info` / Canvas-Hook).
+- `GLTFExporter` (Three.js Addon, MIT) injizieren und aufrufen:
+  ```js
+  const exporter = new GLTFExporter();
+  exporter.parse(scene, (result) => {
+    // result ist ArrayBuffer (binary: true) → Base64 → an Android senden
+  }, (err) => {}, { binary: true, onlyVisible: true, trs: false });
+  ```
+- Der Exporter unterstützt: Meshes, Materialien (PBR), Texturen, Animationen,
+  Skins, Morph Targets, KHR_lights_punctual, KHR_materials_unlit,
+  KHR_texture_transform. Option `maxTextureSize` begrenzt Texturauflösung.
+
+**Babylon.js:**
+- Szene finden: `BABYLON.Engine.LastCreatedScene` oder über die Engine.
+- `GLTF2Export.GLBAsync(scene, "model")` aus `@babylonjs/serializers`
+  (Apache 2.0) aufrufen → GLB-ArrayBuffer.
+- Unterstützt: PBRMaterial, StandardMaterial (→ MetallicRoughness),
+  SpecularGlossiness (→ MetallicRoughness), Node-Animationen, Skinning,
+  Morph Targets, Draco-Kompression optional (`meshCompressionMethod: "Draco"`).
+
+**Vorteile:** Vollständige, transformierte Szene; funktioniert auch, wenn das
+Originalformat proprietär/verschlüsselt ist, solange es gerendert wird.
+**Nachteile:** Exporter muss vorhanden sein (wird von ThreeD mitgeliefert und
+injiziert); manche Shader-/Custom-Materialien gehen verloren; KTX2-Texturen
+werden beim Export nach PNG/JPEG dekodiert (größer, aber kompatibler).
+
+### Strategie B — Netzwerk-Interception in der WebView
+
+**Idee:** `WebViewClient.shouldInterceptRequest()` (Android API 21+) wird für
+**jede** Subresource der WebView aufgerufen — HTML, CSS, JS, Bilder, Fonts
+**und** Modell-Dateien (fetch/XHR/`<img>`). Die App erkennt Modell-Requests
+an URL-Endung, Content-Type oder Magic Bytes und sichert sie.
+
+```kotlin
+override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+    val url = request.url.toString()
+    if (ModelDetector.isModelUrl(url)) {
+        // URL + Header merken, Datei wird per OkHttp nachgeladen
+        // (inkl. Cookies der WebView) oder hier direkt gecacht
+        captureQueue.offer(PendingCapture(url, request.requestHeaders))
+    }
+    return null // null = WebView lädt normal weiter
+}
+```
+
+**Vorteile:** Sieht *alle* Netzwerk-Requests (auch aus iframes), kein JS nötig,
+bit-exakte Originaldateien.
+**Nachteile:** Liefert nur die URL, nicht den Response-Body — der Body muss
+nachgeladen werden (OkHttp mit WebView-Cookies). Sieht keine `blob:`-URLs,
+keine WebSocket-Daten, keine Service-Worker-Antworten, keine
+`data:`-URLs (Base64-Modelle). Signierte URLs (z. B. CloudFront) können
+ablaufen — deshalb wird sofort nachgeladen.
+
+### Strategie C — JS-Hooking (fetch / XHR / Blob-URL)
+
+**Idee:** Ein Hook-Script wird **vor** den Seitenskripten injiziert und
+ersetzt `window.fetch` und `XMLHttpRequest`, um jede Antwort als ArrayBuffer
+zu klonen und — falls es ein Modell ist — Base64-kodiert an die native Seite
+zu schicken (via `@JavascriptInterface`). Zusätzlich wird
+`URL.createObjectURL` überwacht, um `blob:`-URLs aufzulösen (Blob per
+`FileReader`/`fetch(blobUrl)` lesen).
+
+```js
+// hooks.js (Auszug)
+const origFetch = window.fetch.bind(window);
+window.fetch = async function (input, init) {
+  const res = await origFetch(input, init);
+  const url = typeof input === 'string' ? input : input.url;
+  if (ThreeDDetector.isModelUrl(url)) {
+    const buf = await res.clone().arrayBuffer();
+    ThreeDBridge.onModelData(url, b64encode(buf)); // → Android
+  }
+  return res;
+};
+```
+
+**Injektionszeitpunkt ist kritisch:** Das Hook-Script muss laufen, *bevor*
+die Seite ihre Loader aufruft. Techniken:
+1. `onPageStarted` + `evaluateJavascript` — funktioniert in der Praxis für
+   die meisten Seiten, da Frameworks ihre Loader erst nach DOM-Ready starten.
+2. **Robuster:** HTML-Antwort in `shouldInterceptRequest` abfangen und
+   `<script>hooks.js</script>` direkt nach `<head>` einfügen (Main-Frame).
+   Das garantiert: Hook ist vor jedem Seitenskript aktiv.
+
+**Vorteile:** Liefert die echten Bytes (auch `blob:`/`data:`), sieht
+Request-Header, funktioniert für fetch- und XHR-basierte Loader.
+**Nachteile:** Mehr Speicher (ArrayBuffer-Kopie); große Modelle (100 MB+)
+sollten gestreamt/chunked übertragen werden; CSP kann Injektion blockieren
+(bei `evaluateJavascript` meist nicht, da es außerhalb der CSP läuft).
+
+### Strategie D — DOM-Scanning & direkter Download
+
+**Idee:** Die Seite wird nach Modell-Referenzen durchsucht:
+- `<model-viewer src="…">`, `<a-asset-item src="…">`
+- `data-src`, `data-url`, `data-model`, `data-glb`, `data-gltf`-Attribute
+- JSON-Konfigurationen in `<script>`-Tags (z. B. `"modelUrl": "…/x.glb"`)
+- CSS-`url()`-Referenzen
+
+Gefundene URLs werden per OkHttp (mit WebView-Cookies) heruntergeladen.
+Das ist die Strategie der bekannten Chrome-Extensions (z. B.
+„3D Model Extractor", „3D Downloader") — sie nutzen zusätzlich die
+`webRequest`-API, die es auf Android nicht gibt; dort übernimmt
+`shouldInterceptRequest` diese Rolle.
+
+**Vorteile:** Findet Modelle auch ohne dass sie geladen wurden (z. B. Varianten).
+**Nachteile:** Nur URLs, keine Garantie, dass die Datei noch gültig ist.
+
+### Strategie E — WebGL-Buffer-Hooking (Fallback, letzte Instanz)
+
+**Idee:** Für Eigenbau-Viewer ohne bekannte Engine werden
+`WebGLRenderingContext`-Methoden gehookt: `bufferData` (Geometrie),
+`texImage2D` (Texturen), `drawElements`/`drawArrays` (Draw-Reihenfolge).
+Daraus lässt sich eine Geometrie rekonstruieren.
+
+**Vorteile:** Funktioniert prinzipiell bei *jedem* WebGL-Viewer.
+**Nachteile:** Nur Meshes (keine Materialien, Animationen, Hierarchie),
+Texturen nur als rohe Pixel (Format-Erkennung nötig), sehr aufwändig,
+fragil bei WebGL2/Vertex-Array-Objects/Interleaved Buffers. Nur als
+Notfall-Fallback vorgesehen.
+
+### Strategie-Priorität in ThreeD
+
+```
+1. Szene-Re-Export (A)      → bestes Ergebnis, wenn Szene zugänglich
+2. JS-Hooking (C)           → Originalbytes, inkl. blob:/data:
+3. Netzwerk-Interception (B)→ Originalbytes via Nachladen
+4. DOM-Scanning (D)         → URLs für manuellen Download
+5. WebGL-Hooking (E)        → Notfall-Fallback
+```
+
+Alle Strategien laufen parallel; der Nutzer sieht im „Erkannt"-Panel alle
+Funde mit Quelle und Qualität und wählt, was er speichert.
+
+---
+
+## 3. Das GLB-Format im Detail
+
+GLB ist die Binär-Variante von **glTF 2.0** (Khronos Group, offener Standard,
+„JPEG of 3D"). Alles — Szene, Geometrie, Texturen, Animationen — in **einer**
+Datei. Aufbau:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ GLB Header (12 Bytes)                                       │
+│   magic   uint32 = 0x46546C67  ("glTF")                     │
+│   version uint32 = 2                                          │
+│   length  uint32 = Gesamtdateigröße                          │
+├─────────────────────────────────────────────────────────────┤
+│ JSON Chunk                                                  │
+│   chunkLength uint32                                          │
+│   chunkType   uint32 = 0x4E4F534A  ("JSON")                 │
+│   chunkData   UTF-8 JSON, mit Leerzeichen auf 4 Bytes       │
+│               aufgefüllt (Padding)                          │
+├─────────────────────────────────────────────────────────────┤
+│ BIN Chunk (optional)                                        │
+│   chunkLength uint32                                          │
+│   chunkType   uint32 = 0x004E4942  ("BIN\0")               │
+│   chunkData   Rohdaten (Geometrie, Animation, eingebettete  │
+│               Bilder), mit Nullbytes auf 4 Bytes aufgefüllt │
+└─────────────────────────────────────────────────────────────┘
+```
+
+Der JSON-Teil beschreibt die Szene als Graph:
+
+| JSON-Bereich | Inhalt |
+|---|---|
+| `asset` | `version` („2.0"), `generator` (Tool), `copyright`, `minVersion` |
+| `scene` / `scenes` | Einstiegspunkte (Root-Nodes) |
+| `nodes` | Hierarchie: Name, TRS-Transformation (Translation/Rotation/Scale) oder Matrix, Mesh-/Kamera-/Skin-Referenz |
+| `meshes` → `primitives` | Geometrie + Material pro Primitive; Attribute: `POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0…n`, `COLOR_0`, `JOINTS_0`, `WEIGHTS_0`; `indices`, `mode`, `targets` (Morph) |
+| `accessors` | Typisierte Sicht auf Daten: `componentType` (5120=BYTE … 5126=FLOAT), `type` (SCALAR/VEC2/VEC3/VEC4/MAT4), `count`, `min`/`max` |
+| `bufferViews` | Byte-Bereiche in einem Buffer (`byteOffset`, `byteLength`, `byteStride`, `target`) |
+| `buffers` | Rohdaten-Blöcke; Buffer 0 ohne `uri` = der BIN-Chunk |
+| `materials` | PBR: `baseColorFactor`/`baseColorTexture`, `metallicFactor`, `roughnessFactor`, `metallicRoughnessTexture`, `normalTexture`, `occlusionTexture`, `emissiveFactor`/`emissiveTexture`, `alphaMode`, `doubleSided` |
+| `textures` / `images` / `samplers` | Bildreferenzen (URI oder `bufferView`+`mimeType` = eingebettet), Filterung/Wrapping |
+| `animations` | Kanäle (Node-TRS, Morph-Weights), Sampler (Interpolation: LINEAR/STEP/CUBICSPLINE), Input-/Output-Accessors |
+| `skins` | Skelette: `joints`, `skeleton`, `inverseBindMatrices` |
+| `cameras`, `lights` | Kamera-Parameter; Licht via `KHR_lights_punctual` |
+| `extensionsUsed` / `extensionsRequired` | Verwendete/pflichtige Erweiterungen |
+| `extras` | Beliebige Zusatzdaten (an jedem Objekt möglich) |
+
+**Wichtig:** GLB komprimiert *nicht* von sich aus — es ist ein Container.
+Geometrie liegt roh vor, außer eine Kompressions-Extension ist verwendet
+(siehe Kapitel 4). PNG/JPEG-Texturen behalten ihre eigene Kompression.
+
+---
+
+## 4. Kompression: Draco, meshopt, KTX2
+
+Moderne Viewer liefern Modelle oft komprimiert aus. ThreeD muss diese
+Formate **dekodieren**, um ein universell lesbares GLB zu erzeugen.
+
+| Verfahren | Was | Extension | Decoder (frei) | Bemerkung |
+|---|---|---|---|---|
+| **Draco** (Google) | Geometrie (Positionen, Normalen, UVs, Indizes) | `KHR_draco_mesh_compression` | Draco WASM (Apache 2.0), ~286 KB | Bis ~95 % kleiner; `extensionsRequired`, d. h. ohne Decoder nicht lesbar |
+| **meshoptimizer** | Attribute, Indizes, Animation, Morph | `EXT_meshopt_compression` (ratifiziert), `KHR_meshopt_compression` (Release Candidate) | meshoptimizer WASM (MIT) | Schnelleres Dekodieren als Draco, GPU-freundlich |
+| **Basis Universal / KTX2** | Texturen (GPU-Blockformate BC/ASTC/ETC2) | `KHR_texture_basisu` | KTX2-Transcoder (Apache 2.0) | Textur bleibt im VRAM komprimiert; zum Export nach PNG/JPEG transkodieren |
+| **KHR_mesh_quantization** | Quantisierte Attribute | — | — | Tritt oft mit meshopt auf |
+
+**Strategie in ThreeD:**
+- **Originaldatei wurde per Netzwerk/JS-Hooking gefangen** → GLB wird
+  *unverändert* gespeichert (inkl. Kompression). Der Nutzer bekommt exakt
+  das, was der Viewer nutzt. Zum Anzeigen in der App dekodiert der
+  Vorschau-Viewer (Filament/SceneView bzw. Three.js) selbst.
+- **Szene-Re-Export** → Exporter erzeugt unkomprimiertes GLB (ggf. mit
+  Option „Draco-komprimiert exportieren" für kleinere Dateien).
+- Optionaler **Optimierungs-Schritt** (gltf-transform, MIT): Draco/meshopt
+  entpacken, Texturen nach PNG/JPEG, Duplikate entfernen → maximal
+  kompatibles GLB.
+
+---
+
+## 5. Was alles extrahiert werden kann (Informationsgehalt)
+
+„So viele Informationen wie der Viewer hergibt" — die vollständige Liste:
+
+### Geometrie
+- Positionen, Normalen, Tangenten, UV-Koordinaten (mehrere Sets),
+  Vertex-Farben, Indizes, Morph-Targets (Blend Shapes)
+- Node-Hierarchie mit Transformationen (TRS/Matrix), benannte Nodes
+- Mehrere Meshes/Primitive pro Node, mehrere Szenen
+
+### Materialien & Texturen
+- PBR Metallic-Roughness: BaseColor, Metallic, Roughness (+ Texturen)
+- Normal Maps, Occlusion, Emissive (+ Texturen), Alpha-Modi
+- Erweiterungen: Clearcoat, Transmission, Iridescence, Sheen, Anisotropie,
+  Specular, Volume, IOR, Unlit, Material-Varianten
+- Alle Texturen eingebettet (PNG/JPEG) oder als KTX2 (wird transkodiert)
+
+### Animationen
+- Skelett-Animationen (Skins, Joints, Inverse-Bind-Matrices)
+- Morph-Target-Animationen
+- Node-Animationen (Position/Rotation/Skala, LINEAR/STEP/CUBICSPLINE)
+
+### Metadaten
+- `asset.generator`, `asset.copyright`, `asset.version`
+- `extras` an jedem Objekt (oft: Autor, GUID, Originaldateiname, IDs)
+- `KHR_xmp_json_ld` (Dublin Core: Creator, Description, Rights)
+- Node-/Mesh-/Material-Namen
+- `extensionsUsed`/`extensionsRequired` (Kompressions-Info)
+- Statistiken, die ThreeD selbst berechnet: Vertex-/Triangle-Zahl,
+  Bounding Box, Dateigröße, Texturauflösungen, Quell-URL, Zeitpunkt
+
+### Was NICHT extrahiert werden kann
+- Server-seitige Originaldateien (z. B. CAD-Quelldateien, .blend)
+- Verschlüsselte/DRM-geschützte Inhalte (wird nicht umgangen)
+- Daten, die der Viewer nie lädt (z. B. versteckte Varianten)
+- Exakte Shader-Programme (nur das gerenderte Ergebnis ist sichtbar)
+
+---
+
+## 6. Android-Architektur
+
+### Technologie-Stack (alles frei/Open Source)
+
+| Bereich | Komponente | Lizenz |
+|---|---|---|
+| Sprache | Kotlin | Apache 2.0 |
+| UI | Jetpack Compose + Material 3 | Apache 2.0 |
+| Navigation | Navigation Compose | Apache 2.0 |
+| WebView | Android WebView (System) | — |
+| Netzwerk | OkHttp 4 | Apache 2.0 |
+| Datenbank | Room (SQLite) | Apache 2.0 |
+| Bilder (Thumbnails) | Coil 3 | Apache 2.0 |
+| 3D-Vorschau | SceneView (Filament) | Apache 2.0 |
+| Rendering-Engine | Filament (Google) | Apache 2.0 |
+| JS-Export (in WebView) | Three.js `GLTFExporter` | MIT |
+| JS-Export (Babylon) | `@babylonjs/serializers` | Apache 2.0 |
+| Draco-Decoder | Draco WASM | Apache 2.0 |
+| meshopt-Decoder | meshoptimizer WASM | MIT |
+| KTX2-Transcoder | KTX-Software (Basis Universal) | Apache 2.0 |
+| GLB-Postprocessing | gltf-transform | MIT |
+| Coroutines | kotlinx.coroutines | Apache 2.0 |
+| JSON | kotlinx.serialization / org.json | Apache 2.0 / BSD |
+
+### Modulstruktur
+
+```
+app/
+└── src/main/java/com/threed/app/
+    ├── MainActivity.kt            # Einstieg, Compose-Theme
+    ├── ThreeDApp.kt               # Application-Klasse
+    ├── di/AppContainer.kt         # Manuelle Dependency Injection
+    ├── data/
+    │   ├── db/AppDatabase.kt
+    │   ├── db/ExtractedModelEntity.kt
+    │   ├── db/ExtractedModelDao.kt
+    │   ├── ModelRepository.kt     # Single Source of Truth
+    │   └── ModelFileStore.kt      # Dateien im internen Speicher
+    ├── extraction/
+    │   ├── ExtractorWebViewClient.kt  # Interception + HTML-Injektion
+    │   ├── JsBridge.kt                # @JavascriptInterface (JS → Kotlin)
+    │   ├── ModelDetector.kt           # URL-/Format-Erkennung
+    │   └── GlbParser.kt               # GLB-Header/JSON/Metadaten-Parser
+    └── ui/
+        ├── ThreeDNavHost.kt
+        ├── browser/BrowserScreen.kt   # WebView + Erkannt-Panel
+        ├── library/LibraryScreen.kt   # Modell-Bibliothek
+        ├── detail/ModelDetailScreen.kt# Vorschau + Metadaten
+        └── settings/SettingsScreen.kt
+```
+
+### Kern-Komponenten im Detail
+
+**`ExtractorWebViewClient`** — das Herzstück:
+- `shouldInterceptRequest`: erkennt Modell-URLs (Strategie B), fängt die
+  Main-Frame-HTML ab und injiziert `hooks.js` in den `<head>` (Strategie C).
+- `onPageStarted`: injiziert zusätzlich `three_export.js`/`babylon_export.js`
+  (Exporter-Helfer) und startet das DOM-Scanning (Strategie D).
+- `onPageFinished`: löst Szene-Export aus, wenn der Nutzer „Extrahieren"
+  tippt (Strategie A).
+
+**`JsBridge`** (`@JavascriptInterface`):
+- `onModelData(url, base64, mimeType)` — empfängt gefangene Modell-Bytes
+  aus dem JS-Hook (Strategie C) und schreibt sie in den `ModelFileStore`.
+- `onSceneExported(base64, engine)` — empfängt den Szene-Re-Export (A).
+- `onDetectedModel(url, format, source)` — meldet DOM-/Netzwerk-Funde (B/D).
+- Alle Callbacks laufen auf einem Hintergrund-Thread (WebView-Thread),
+  UI-Updates über `StateFlow`.
+
+**`GlbParser`** — liest GLB-Header (Magic, Version, Länge), JSON-Chunk und
+extrahiert Metadaten/Statistiken für die Detailansicht (Vertex-/Triangle-Zahl
+aus Accessors, Texturgrößen, Extensions, `asset`-Info). Reines Kotlin,
+keine native Abhängigkeit.
+
+**`ModelFileStore`** — speichert GLBs im internen Speicher
+(`filesDir/models/<id>.glb`), Thumbnails als PNG, Metadaten in Room.
+Export über MediaStore (Android 10+) in den Download-Ordner.
+
+**Vorschau** — SceneView (Filament) rendert das GLB nativ mit
+PBR-Materialien, HDR-Licht und Orbit-Kamera. Alternative: Three.js-Viewer
+in einer zweiten WebView (für Draco/KTX2-Modelle, die Filament nicht
+dekodiert). ThreeD nutzt SceneView als Standard.
+
+### Berechtigungen & Plattform-Hinweise
+
+- `INTERNET` — für WebView + Downloads.
+- Keine Speicher-Berechtigung nötig (MediaStore + interner Speicher).
+- `WebView.setWebContentsDebuggingEnabled(true)` **nur im Debug-Build**
+  (Security: OWASP MASVS) — für die Entwicklung mit Chrome DevTools
+  (`chrome://inspect`) nützlich, um Hooks zu testen.
+- Android 9+ (API 28) als Minimum (WebView-Interception mit
+  `WebResourceRequest` ab API 21, Compose ab API 21).
+
+---
+
+## 7. Freie Komponenten (nur Open Source)
+
+Alle Komponenten sind frei nutzbar (keine Lizenzkosten, keine
+Closed-Source-Abhängigkeiten):
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| Kotlin / Jetpack Compose | App + UI | Apache 2.0 | Google |
+| Material 3 | Design-System | Apache 2.0 | Google |
+| OkHttp | HTTP-Downloads | Apache 2.0 | Square |
+| Room | Datenbank | Apache 2.0 | Google |
+| Coil | Thumbnail-Laden | Apache 2.0 | Coil |
+| SceneView | 3D-Vorschau (Compose) | Apache 2.0 | SceneView |
+| Filament | Rendering-Engine | Apache 2.0 | Google |
+| Three.js (+ GLTFExporter) | Szene-Export in WebView | MIT | Three.js |
+| Babylon.js Serializers | Babylon-Export | Apache 2.0 | Microsoft |
+| Draco (WASM) | Draco-Dekodierung | Apache 2.0 | Google |
+| meshoptimizer (WASM) | meshopt-Dekodierung | MIT | Zeux |
+| KTX-Software / Basis Universal | KTX2-Transkodierung | Apache 2.0 | Khronos |
+| gltf-transform | GLB-Optimierung | MIT | Don McCurdy |
+| glTF-Spec | Format-Standard | Khronos IP Framework (frei nutzbar) | Khronos Group |
+
+**Ergebnis:** 100 % freie Komponenten, keine Lizenzkosten, keine
+Tracking-/Analytics-SDKs, keine Werbung.
+
+---
+
+## 8. UI/GUI-Design
+
+### Design-Prinzipien
+- **Material 3** (Google Design-System), Dark Theme als Standard
+  (3D-Content wirkt darauf am besten), dynamische Farben (Android 12+).
+- **Einfach & professionell:** drei Tabs, eine Hauptaktion („Extrahieren"),
+  klare Zustände (Erkannt → Gespeichert → Exportiert).
+- **Deutschsprachige UI** (App-Sprache: Deutsch, weitere Sprachen später).
+
+### Navigation (Bottom Navigation, 3 Ziele)
+
+```
+┌──────────────────────────────────────────────┐
+│  ThreeD                              ⋮ Menü  │  ← Top App Bar
+├──────────────────────────────────────────────┤
+│                                              │
+│   [ aktiver Tab-Inhalt ]                     │
+│                                              │
+├──────────────────────────────────────────────┤
+│   ◉ Browser    ▦ Bibliothek    ⚙ Einstellungen│  ← Bottom Navigation
+└──────────────────────────────────────────────┘
+```
+
+### Screen 1: Browser („Entdecken")
+
+- **URL-Leiste** oben (Eingabe + „Los"-Button), darunter die WebView
+  (füllt den Screen).
+- **FAB „Extrahieren"** (unten rechts) — löst den Szene-Re-Export aus
+  (Strategie A) bzw. öffnet das Erkannt-Panel.
+- **Erkannt-Panel** (Bottom Sheet, erscheint automatisch bei Funden):
+  Liste aller erkannten Modelle mit Format-Badge (GLB/GLTF/OBJ/FBX/…),
+  Quelle (Netzwerk/JS-Hook/Szene/DOM), Größe, Status.
+  Pro Eintrag: **Speichern**-Button. Oben: „Alle speichern".
+- **Fortschrittsanzeige** beim Speichern (Dateigröße, %).
+- Pull-to-Refresh / Zurück-Button der WebView (Hardware-Back).
+
+### Screen 2: Bibliothek
+
+- **Raster-Grid** aller gespeicherten Modelle: Thumbnail (aus der
+  3D-Vorschau gerendert), Name, Format, Größe, Datum.
+- **Suche** (nach Name/Quelle) + **Filter** (Format, nur mit Animation,
+  nur mit Texturen).
+- **Sortierung** (Neueste, Name, Größe).
+- Langdruck → Mehrfachauswahl → Löschen/Exportieren.
+- Leere-Zustand mit Hinweis „Öffne den Browser und extrahiere dein
+  erstes Modell".
+
+### Screen 3: Modell-Detail
+
+- **3D-Vorschau** (SceneView/Filament): Orbit-Gesten, Auto-Rotation,
+  Animation abspielen/pausieren, Wireframe-Toggle.
+- **Metadaten-Liste** (aus `GlbParser`):
+  - Name, Format, Größe, Quelle (URL), Extrahiert am
+  - Vertices, Triangles, Meshes, Nodes, Materialien, Texturen
+  - Animationen (Anzahl, Namen), Skins
+  - Extensions (Draco/meshopt/KTX2 erkannt?)
+  - Generator/Copyright aus `asset`
+- **Aktionen:** Teilen, Als GLB exportieren (MediaStore → Downloads),
+  In anderer App öffnen, Löschen.
+
+### Screen 4: Einstellungen
+
+- Extraktions-Strategien ein/aus (Szene-Export, Netzwerk, JS-Hook, DOM).
+- „Modelle optimieren" (Draco/meshopt entpacken, Texturen → PNG/JPEG).
+- Speicherverwaltung (Gesamtgröße, „Alle löschen").
+- Über ThreeD (Version, Open-Source-Lizenzen).
+
+### Zustände & Feedback
+- Toasts/Snackbars bei Erfolg („Modell gespeichert ✓").
+- Fehler-Karten bei Problemen („Szene nicht gefunden — Netzwerk-Fund
+  gespeichert").
+- Skeleton-Loader beim Laden der Bibliothek.
+
+---
+
+## 9. Datenfluss & Pipeline
+
+```
+                    ┌─────────────────────────────┐
+                    │   Online-3D-Viewer (Web)    │
+                    │   Three.js / Babylon / …    │
+                    └──────────────┬──────────────┘
+                                   │ WebView lädt Seite
+                                   ▼
+┌──────────────────────────────────────────────────────────────────┐
+│  ThreeD WebView                                                   │
+│                                                                   │
+│  1. shouldInterceptRequest ──► Modell-URL erkannt? ──► Queue      │
+│  2. hooks.js injiziert ──────► fetch/XHR/blob abgefangen         │
+│  3. DOM-Scan ────────────────► Modell-URLs gefunden               │
+│  4. Szene-Export (auf Knopf) ─► GLTFExporter / GLBAsync            │
+└──────┬──────────────┬──────────────┬──────────────┬───────────────┘
+       │              │              │              │
+       ▼              ▼              ▼              ▼
+   JsBridge ◄── Base64-Bytes / URLs / Export-Ergebnisse
+       │
+       ▼
+┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
+│ ModelFileStore   │────►│ GlbParser        │────►│ Room-DB          │
+│ (filesDir/models)│     │ (Metadaten/Stats)│     │ (ExtractedModel) │
+└────────┬─────────┘     └──────────────────┘     └────────┬─────────┘
+         │                                                  │
+         ▼                                                  ▼
+   ┌──────────────┐    ┌──────────────┐    ┌──────────────────────┐
+   │ Bibliothek   │    │ 3D-Vorschau  │    │ Export (MediaStore)  │
+   │ (Compose)    │    │ (SceneView)  │    │ → Downloads/*.glb    │
+   └──────────────┘    └──────────────┘    └──────────────────────┘
+```
+
+**Ablauf im Detail:**
+1. Nutzer öffnet eine 3D-Viewer-Seite in der WebView.
+2. Hooks + Interception laufen automatisch; erkannte Modelle erscheinen
+   im Erkannt-Panel (mit Quelle + Qualität).
+3. Nutzer tippt „Speichern" (oder „Extrahieren" für Szene-Re-Export).
+4. Bytes → `ModelFileStore` (Datei), `GlbParser` extrahiert Metadaten,
+   Room speichert den Datensatz.
+5. Bibliothek zeigt das Modell mit Thumbnail; Detail-Screen rendert die
+   3D-Vorschau und alle Metadaten.
+6. Export kopiert die GLB über MediaStore in den Download-Ordner.
+
+---
+
+## 10. Limitationen, Risiken & Rechtliches
+
+### Technische Limitationen
+- **Verschlüsselte/DRM-geschützte Modelle** können nicht extrahiert werden
+  (und dürfen es auch nicht — kein DRM-Bypass).
+- **WebSocket-/WebRTC-Streaming** von Modellen wird nicht abgefangen
+  (selten bei 3D-Viewern).
+- **Service-Worker-Caches** umgehen `shouldInterceptRequest` teilweise —
+  JS-Hooking fängt diese Fälle ab.
+- **Sehr große Modelle** (100 MB+) brauchen Chunked-Base64-Übertragung
+  und Speicher-Streaming.
+- **Szene-Re-Export** verliert Custom-Shader und kann bei komplexen Szenen
+  langsam sein; KTX2-Texturen werden dekodiert (größere Datei).
+- **WebGL-Hooking** (Strategie E) liefert nur Geometrie ohne Materialien.
+
+### Rechtliches & Ethik
+- Nur Modelle extrahieren, an denen der Nutzer Nutzungsrechte hat
+  (eigene Inhalte, CC0/CC-BY, freie Lizenzen, Testzwecke).
+- Keine Umgehung von Paywalls, Logins oder DRM.
+- Die App enthält **keine** Tracking-, Analytics- oder Werbe-SDKs —
+  alle Daten bleiben lokal auf dem Gerät.
+- In der App wird ein Hinweis auf die Verantwortung des Nutzers angezeigt.
+
+### Sicherheit
+- `setWebContentsDebuggingEnabled` nur im Debug-Build (OWASP MASVS).
+- `@JavascriptInterface` nur für die eigene Bridge-Klasse, keine
+  generischen Interfaces.
+- WebView: `setJavaScriptEnabled(true)` ist nötig; `setAllowFileAccess`
+  bleibt deaktiviert, `setAllowUniversalAccessFromFileURLs(false)`.
+
+---
+
+## 11. Roadmap
+
+| Phase | Inhalt | Status |
+|---|---|---|
+| **1 — MVP** | WebView-Browser, Netzwerk-Interception, JS-Hooking, GLB-Speicherung, Bibliothek, Room-DB | ✅ Scaffold im Repo |
+| **2 — Szene-Export** | Three.js `GLTFExporter` + Babylon `GLBAsync` Injektion, Erkannt-Panel | ✅ JS-Assets im Repo |
+| **3 — Vorschau** | SceneView/Filament-Viewer, Thumbnail-Rendering, Metadaten-Ansicht | Scaffold vorhanden |
+| **4 — Optimierung** | Draco/meshopt-Decoder, KTX2-Transcoder, gltf-transform-Pipeline | Geplant |
+| **5 — Komfort** | Verlauf, Favoriten, Ordner, Teilen, Mehrsprachigkeit (EN), Dark/Light | Geplant |
+| **6 — AR** | AR-Ansicht (ARCore) für extrahierte Modelle | Optional |
+
+---
+
+## 12. Quellen
+
+- glTF 2.0 Specification (Khronos Group) — GLB-Layout, JSON-Schema, Accessors
+- Khronos glTF Extensions Registry — `KHR_draco_mesh_compression`,
+  `EXT_meshopt_compression`, `KHR_texture_basisu`, `KHR_materials_*`
+- Three.js Docs — `GLTFExporter` (Optionen: `binary`, `trs`, `onlyVisible`,
+  `maxTextureSize`, `animations`)
+- Babylon.js Docs — glTF Exporter (`GLTF2Export.GLBAsync`, `IExportOptions`)
+- Android Developers — `WebViewClient.shouldInterceptRequest`,
+  WebView-Debugging (`setWebContentsDebTools`), MediaStore
+- SceneView (GitHub) — Compose 3D/AR SDK auf Filament-Basis (Apache 2.0)
+- Bestehende Grabber-Extensions als Referenz für Erkennungs-Heuristiken:
+  „3D Model Extractor" (MIT), „3D Downloader", „chrome-3d-sniffer"
+  (Netzwerk + `__THREE_DEVTOOLS__` + WebGL-Hooks)
+- Draco / meshoptimizer / Basis Universal — Kompressions-Codecs
+
+---
+
+*ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
