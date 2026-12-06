@@ -30,15 +30,31 @@ jobs:
           cache: gradle
 
       # Das Android SDK ist auf den GitHub-Runnern bereits vorinstalliert
-      # ($ANDROID_HOME). Wir schreiben nur local.properties für Gradle.
-      - name: Write local.properties
-        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+      # ($ANDROID_HOME). Wir stellen nur sicher, dass Plattform 34 und
+      # Build-Tools vorhanden sind, und schreiben local.properties.
+      - name: Ensure Android SDK Platform 34
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" || true
+          fi
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
+        run: |
+          ./gradlew assembleDebug --stacktrace --no-daemon > /tmp/gradle-out.txt 2>&1
+          STATUS=$?
+          if [ $STATUS -ne 0 ]; then
+            echo "::error::Gradle-Build fehlgeschlagen (Exit $STATUS). Fehler:"
+            grep -E "(FAILED|error:|e: |What went wrong|Could not|Failed to|Execution failed)" /tmp/gradle-out.txt \
+              | head -25 | sed 's/%/%25/g' | paste -sd '%0A' -
+            exit $STATUS
+          fi
+          tail -5 /tmp/gradle-out.txt
 
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --stacktrace --no-daemon

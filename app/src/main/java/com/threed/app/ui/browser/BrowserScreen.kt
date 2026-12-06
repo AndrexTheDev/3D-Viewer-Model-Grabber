@@ -113,7 +113,7 @@ fun BrowserScreen(container: AppContainer) {
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { webViewClient.exportCurrentScene(webView) },
-                icon = { Icon(Icons.Filled.Extract, contentDescription = null) },
+                icon = { Icon(Icons.Filled.Download, contentDescription = null) },
                 text = { Text("Extrahieren") }
             )
         }
