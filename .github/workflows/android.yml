@@ -46,11 +46,13 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          set +e
           ./gradlew assembleDebug --stacktrace --no-daemon > /tmp/gradle-out.txt 2>&1
           STATUS=$?
+          set -e
           if [ $STATUS -ne 0 ]; then
             echo "::error::Gradle-Build fehlgeschlagen (Exit $STATUS). Fehler:"
-            grep -E "(FAILED|error:|e: |What went wrong|Could not|Failed to|Execution failed)" /tmp/gradle-out.txt \
+            grep -E "(FAILED|error:|e: |What went wrong|Could not|Failed to|Execution failed|Exception)" /tmp/gradle-out.txt \
               | head -25 | sed 's/%/%25/g' | paste -sd '%0A' -
             exit $STATUS
           fi
