@@ -1,8 +1,6 @@
 package com.threed.app.data
 
 import android.webkit.CookieManager
-import com.squareup.okhttp3.OkHttpClient
-import com.squareup.okhttp3.Request
 import com.threed.app.data.db.ExtractedModelDao
 import com.threed.app.data.db.ExtractedModelEntity
 import com.threed.app.extraction.GlbParser
@@ -11,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * Single Source of Truth für extrahierte Modelle.
@@ -19,8 +19,7 @@ import java.io.File
  */
 class ModelRepository(
     private val dao: ExtractedModelDao,
-    private val fileStore: ModelFileStore,
-    private val httpClient: OkHttpClient
+    private val fileStore: ModelFileStore
 ) {
 
     fun observeModels(): Flow<List<ExtractedModelEntity>> = dao.observeAll()
@@ -53,21 +52,30 @@ class ModelRepository(
         extractionSource: String
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
         val cookieHeader = CookieManager.getInstance().getCookie(url) ?: ""
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36")
-            .header("Referer", sourcePage)
-            .apply { if (cookieHeader.isNotEmpty()) header("Cookie", cookieHeader) }
-            .build()
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30_000
+            readTimeout = 120_000
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Referer", sourcePage)
+            if (cookieHeader.isNotEmpty()) setRequestProperty("Cookie", cookieHeader)
+        }
 
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Download fehlgeschlagen: HTTP ${response.code}")
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("Download fehlgeschlagen: HTTP $code")
             }
-            val body = response.body ?: throw IllegalStateException("Leere Antwort")
             val format = ModelDetector.formatFromUrl(url)
-            val file = fileStore.saveModelStream(body.byteStream(), format)
+            val file = connection.inputStream.use { stream ->
+                fileStore.saveModelStream(stream, format)
+            }
             insertRecord(file, url, sourcePage, format, extractionSource, null)
+        } finally {
+            connection.disconnect()
         }
     }
 

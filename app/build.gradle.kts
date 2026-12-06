@@ -69,9 +69,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.10.2")
 
-    // --- Netzwerk (Apache 2.0) ---
-    implementation("com.squareup.okhttp3:okhttp:5.5.1")
-
     // --- Datenbank (Apache 2.0) ---
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")

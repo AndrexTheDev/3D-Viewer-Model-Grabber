@@ -12,7 +12,7 @@ import java.io.ByteArrayInputStream
  * Das Herzstück der Extraktion. Kombiniert vier Strategien:
  *
  *  B) Netzwerk-Interception — shouldInterceptRequest erkennt Modell-URLs
- *     und meldet sie an die JsBridge (Nachladen per OkHttp).
+ *     und meldet sie an die JsBridge (Nachladen per HttpURLConnection).
  *  C) JS-Hooking — hooks.js wird in die Main-Frame-HTML injiziert,
  *     BEVOR die Seitenskripte laufen (fetch/XHR/blob-Abfang).
  *  D) DOM-Scanning — hooks.js scannt nach Modell-Referenzen.

@@ -114,7 +114,7 @@ class JsBridge(
 
     /**
      * Ein Modell wurde erkannt (Netzwerk / DOM-Scan), aber die Bytes
-     * liegen noch nicht vor — die App lädt sie per OkHttp nach.
+     * liegen noch nicht vor — die App lädt sie per HttpURLConnection nach.
      */
     @JavascriptInterface
     fun onDetectedModel(url: String, format: String, source: String) {

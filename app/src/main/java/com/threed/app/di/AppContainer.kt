@@ -2,11 +2,9 @@ package com.threed.app.di
 
 import android.content.Context
 import androidx.room.Room
-import com.squareup.okhttp3.OkHttpClient
 import com.threed.app.data.ModelFileStore
 import com.threed.app.data.ModelRepository
 import com.threed.app.data.db.AppDatabase
-import java.util.concurrent.TimeUnit
 
 /**
  * Manuelle Dependency Injection — bewusst ohne Dagger/Hilt
@@ -23,15 +21,6 @@ class AppContainer(context: Context) {
             .build()
     }
 
-    val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .build()
-    }
-
     val fileStore: ModelFileStore by lazy {
         ModelFileStore(appContext)
     }
@@ -39,8 +28,7 @@ class AppContainer(context: Context) {
     val repository: ModelRepository by lazy {
         ModelRepository(
             dao = database.extractedModelDao(),
-            fileStore = fileStore,
-            httpClient = httpClient
+            fileStore = fileStore
         )
     }
 }

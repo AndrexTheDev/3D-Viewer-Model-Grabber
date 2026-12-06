@@ -89,7 +89,7 @@ fun SettingsScreen(container: AppContainer) {
                 "ThreeD 1.0.0\n" +
                     "3D-Modelle aus Online-Viewern extrahieren.\n" +
                     "Nur freie/Open-Source-Komponenten:\n" +
-                    "Kotlin, Jetpack Compose, Material 3, OkHttp, Room, Coil,\n" +
+                    "Kotlin, Jetpack Compose, Material 3, Room, Coil, HttpURLConnection,\n" +
                     "SceneView/Filament, Three.js, Babylon.js, Draco,\n" +
                     "meshoptimizer, KTX-Software, gltf-transform.\n\n" +
                     "Bitte nur Modelle extrahieren, an denen du Nutzungsrechte hast. " +

@@ -89,7 +89,7 @@
       bridge.onModelData(url, base64, mimeType || '', source || 'js-hook');
     } catch (e) {
       // Base64-Übertragung fehlgeschlagen (z. B. zu groß) → URL melden,
-      // Android lädt dann per OkHttp nach.
+      // Android lädt dann nativ (HttpURLConnection) nach.
       try { bridge.onDetectedModel(url, 'unknown', source || 'js-hook'); } catch (ignored) {}
     }
   }
