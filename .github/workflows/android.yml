@@ -32,12 +32,12 @@ jobs:
       # Das Android SDK ist auf den GitHub-Runnern bereits vorinstalliert
       # ($ANDROID_HOME). Wir stellen nur sicher, dass Plattform 34 und
       # Build-Tools vorhanden sind, und schreiben local.properties.
-      - name: Ensure Android SDK Platform 35
+      - name: Ensure Android SDK Platform 36
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || true
+            "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" || true
           fi
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
@@ -53,9 +53,9 @@ jobs:
           if [ $STATUS -ne 0 ]; then
             grep -E "(Dependency|requires|compiled against|issue|Error:|\*\*\*)" /tmp/gradle-out.txt | head -30 || true
             ERRORS=$(grep -E "(FAILED|error:|e: |What went wrong|Could not|Failed to|Execution failed|Dependency|requires|compiled against|issue was found|Error:)" /tmp/gradle-out.txt \
-              | head -30 | sed 's/%/%25/g' | paste -sd '%0A' -)
+              | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             if [ -z "$ERRORS" ]; then
-              ERRORS=$(tail -25 /tmp/gradle-out.txt | sed 's/%/%25/g' | paste -sd '%0A' -)
+              ERRORS=$(tail -25 /tmp/gradle-out.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             fi
             echo "::error::Gradle-Build fehlgeschlagen (Exit $STATUS). Fehler: $ERRORS"
             exit $STATUS
