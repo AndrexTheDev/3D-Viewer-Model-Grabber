@@ -32,6 +32,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,16 @@ import kotlinx.coroutines.launch
  * - Erkannt-Panel (Bottom Sheet) listet alle Funde mit Quelle/Format
  *   und "Speichern"-Button (Strategien B/C/D).
  */
+/**
+ * Registriert die JS-Brücke. Alle exponierten Methoden in [JsBridge] tragen
+ * @JavascriptInterface; Lint kann die Annotation bei Kotlin-Klassen in dieser
+ * Konstellation nicht auflösen ("methods ... (T)"), daher die Unterdrückung.
+ */
+@SuppressLint("JavascriptInterface")
+private fun attachJsBridge(view: WebView, jsBridge: JsBridge) {
+    view.addJavascriptInterface(jsBridge, "ThreeDBridge")
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -91,10 +102,14 @@ fun BrowserScreen(container: AppContainer) {
             settings.allowContentAccess = false
             settings.allowUniversalAccessFromFileURLs = false
             settings.allowFileAccessFromFileURLs = false
-            addJavascriptInterface(bridge, "ThreeDBridge")
             this.webViewClient = webViewClient
             loadUrl(urlText)
         }
+    }
+
+    // Die Brücke erst nach der Konstruktion registrieren (explizite Typen).
+    LaunchedEffect(webView, bridge) {
+        attachJsBridge(webView, bridge)
     }
 
     Scaffold(
@@ -199,7 +214,7 @@ fun BrowserScreen(container: AppContainer) {
 
     // Fehler-Snackbar
     errors.lastOrNull()?.let { error ->
-        androidx.compose.runtime.LaunchedEffect(error) {
+        LaunchedEffect(error) {
             snackbar.showSnackbar(error)
         }
     }
