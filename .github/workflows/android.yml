@@ -32,12 +32,12 @@ jobs:
       # Das Android SDK ist auf den GitHub-Runnern bereits vorinstalliert
       # ($ANDROID_HOME). Wir stellen nur sicher, dass Plattform 34 und
       # Build-Tools vorhanden sind, und schreiben local.properties.
-      - name: Ensure Android SDK Platform 34
+      - name: Ensure Android SDK Platform 35
         run: |
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" || true
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" || true
           fi
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
