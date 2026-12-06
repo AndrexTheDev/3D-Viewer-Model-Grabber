@@ -42,6 +42,16 @@ android {
         buildConfig = true
     }
 
+    lint {
+        // Fehler sollen den Build stoppen, Warnungen nicht
+        warningsAsErrors = false
+        abortOnError = true
+        checkDependencies = true
+        // Lint-Reports auch im CI als Artefakt
+        htmlReport = true
+        xmlReport = true
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

@@ -121,6 +121,14 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           retention-days: 30
 
+      - name: Upload Lint Report
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-*.html
+          retention-days: 14
+
       - name: Upload Test Reports
         if: always()
         uses: actions/upload-artifact@v5

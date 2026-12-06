@@ -5,6 +5,11 @@
     <!-- Nur INTERNET: keine Speicher-Berechtigung nötig (MediaStore + interner Speicher) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Nur Android 8/9 (API 26-28): Export in den oeffentlichen Download-Ordner.
+         Ab Android 10 laeuft der Export ueber MediaStore (keine Berechtigung). -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <application
         android:name=".ThreeDApp"

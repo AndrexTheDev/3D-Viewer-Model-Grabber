@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
@@ -16,6 +17,10 @@ import java.io.FileOutputStream
  * Keine Speicher-Berechtigung nötig.
  */
 class ModelFileStore(context: Context) {
+
+    companion object {
+        const val GLB_MIME = "model/gltf-binary"
+    }
 
     private val appContext: Context = context.applicationContext
     private val modelsDir: File = File(appContext.filesDir, "models").apply { mkdirs() }
@@ -48,38 +53,56 @@ class ModelFileStore(context: Context) {
     }
 
     /**
-     * Exportiert die GLB in den öffentlichen Download-Ordner (MediaStore).
+     * Exportiert die GLB in den öffentlichen Download-Ordner.
+     *
+     * Ab Android 10 (API 29) über MediaStore — ohne Speicher-Berechtigung.
+     * Auf Android 8/9 (API 26–28) über den klassischen Weg in den
+     * öffentlichen Download-Ordner (dort ist noch WRITE_EXTERNAL_STORAGE nötig,
+     * das nur für diesen Fall im Manifest mit maxSdkVersion begrenzt ist).
+     *
      * Gibt die content-URI zurück oder null bei Fehler.
      */
+    @Suppress("DEPRECATION")
     fun exportToDownloads(source: File, displayName: String): Uri? {
         return try {
-            val resolver = appContext.contentResolver
-            val values = android.content.ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-                put(MediaStore.Downloads.MIME_TYPE, "model/gltf-binary")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ThreeD")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-            }
-            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Downloads.EXTERNAL_CONTENT_URI
-            }
-            val uri = resolver.insert(collection, values) ?: return null
-            resolver.openOutputStream(uri)?.use { out ->
-                source.inputStream().use { input -> input.copyTo(out) }
-            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
+                exportViaMediaStore(source, displayName)
+            } else {
+                exportLegacy(source, displayName)
             }
-            uri
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun exportViaMediaStore(source: File, displayName: String): Uri? {
+        val resolver = appContext.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+            put(MediaStore.Downloads.MIME_TYPE, GLB_MIME)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ThreeD")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
+        resolver.openOutputStream(uri)?.use { out ->
+            source.inputStream().use { input -> input.copyTo(out) }
+        }
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return uri
+    }
+
+    @Suppress("DEPRECATION")
+    private fun exportLegacy(source: File, displayName: String): Uri? {
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "ThreeD"
+        ).apply { mkdirs() }
+        val target = File(dir, displayName)
+        source.copyTo(target, overwrite = true)
+        return Uri.fromFile(target)
     }
 
     /** Intent zum Öffnen der Datei in einer anderen App. */
@@ -87,7 +110,7 @@ class ModelFileStore(context: Context) {
         return try {
             val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
             Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "model/gltf-binary")
+                setDataAndType(uri, GLB_MIME)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         } catch (e: Exception) {
