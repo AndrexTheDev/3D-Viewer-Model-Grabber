@@ -51,11 +51,12 @@ jobs:
           STATUS=$?
           set -e
           if [ $STATUS -ne 0 ]; then
-            grep -E "(Dependency|requires|compiled against|issue|Error:|\*\*\*)" /tmp/gradle-out.txt | head -30 || true
-            ERRORS=$(grep -E "(FAILED|error:|e: |What went wrong|Could not|Failed to|Execution failed|Dependency|requires|compiled against|issue was found|Error:)" /tmp/gradle-out.txt \
-              | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            # Vollständigen Fehlerblock (What went wrong ... BUILD FAILED) als Annotation ausgeben
+            sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/gradle-out.txt | head -40 || true
+            ERRORS=$(sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/gradle-out.txt | head -40 \
+              | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             if [ -z "$ERRORS" ]; then
-              ERRORS=$(tail -25 /tmp/gradle-out.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+              ERRORS=$(tail -40 /tmp/gradle-out.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             fi
             echo "::error::Gradle-Build fehlgeschlagen (Exit $STATUS). Fehler: $ERRORS"
             exit $STATUS
