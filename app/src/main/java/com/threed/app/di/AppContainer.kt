@@ -64,4 +64,15 @@ class AppContainer(context: Context) {
             }
         )
     }
+
+    /**
+     * Die Browser-Sitzung (WebView + Bridge + Client).
+     *
+     * Lebt hier und nicht im Screen: Sonst würde jeder Tab-Wechsel die
+     * WebView samt geöffneter Seite, Anmeldung und erkannten Modellen
+     * verwerfen.
+     */
+    val browserSession: com.threed.app.ui.browser.BrowserSession by lazy {
+        com.threed.app.ui.browser.BrowserSession()
+    }
 }

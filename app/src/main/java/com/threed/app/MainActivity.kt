@@ -32,6 +32,19 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /**
+     * Die Browser-Sitzung hält die WebView über Tab-Wechsel hinweg am Leben
+     * (siehe BrowserSession). Zerstört wird sie erst hier — beim echten Ende
+     * der Activity. Ohne diesen Aufruf bliebe eine WebView samt Renderer
+     * zurück, und der Prozess hielte Speicher fest.
+     */
+    override fun onDestroy() {
+        if (isFinishing) {
+            (application as ThreeDApp).container.browserSession.destroy()
+        }
+        super.onDestroy()
+    }
 }
 
 @Composable

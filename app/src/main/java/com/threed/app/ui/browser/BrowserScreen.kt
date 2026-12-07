@@ -69,7 +69,6 @@ import com.threed.app.extraction.ExtractorWebViewClient
 import com.threed.app.extraction.JsBridge
 import com.threed.app.extraction.LoginBrowser
 import com.threed.app.extraction.LoginDomains
-import com.threed.app.extraction.WebViewSetup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,21 +103,20 @@ fun BrowserScreen(container: AppContainer) {
 
     val t = com.threed.app.ui.i18n.strings
 
-    val bridge = remember {
-        JsBridge(container.repository, CoroutineScope(Dispatchers.Main), context.applicationContext)
-    }
-    val detected by bridge.detected.collectAsState()
-    val savedCount by bridge.savedCount.collectAsState()
-    val errors by bridge.errors.collectAsState()
-    val messages by bridge.messages.collectAsState()
-    val savedUrls by bridge.savedUrls.collectAsState()
+    // Sitzung aus dem Container: WebView, Brücke und Client überdauern den
+    // Tab-Wechsel. Vorher entstand bei jedem Besuch dieses Bildschirms eine
+    // neue WebView — die geöffnete Seite, eine laufende Anmeldung und alle
+    // erkannten Modelle waren danach weg.
+    val session = container.browserSession
 
     // Startseite aus den Einstellungen; ohne eigene Angabe ein Beispiel-
     // Viewer, damit die App beim ersten Start etwas Sinnvolles zeigt.
     val settingsValues = container.settings.current
     val startUrl = settingsValues.startUrl.ifBlank { DEFAULT_START_URL }
     val searchTemplate = settingsValues.searchTemplate
-    var urlText by remember { mutableStateOf(startUrl) }
+    // Adresse aus der Sitzung übernehmen, falls die WebView schon eine Seite
+    // geladen hat (Rückkehr aus einem anderen Tab).
+    var urlText by remember { mutableStateOf(session.webView?.url ?: startUrl) }
     var showSheet by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var isExtracting by remember { mutableStateOf(false) }
@@ -127,32 +125,41 @@ fun BrowserScreen(container: AppContainer) {
     var canGoForward by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
-    val webViewClient = remember {
-        ExtractorWebViewClient(context, bridge, container.settings)
+    // Die WebView wird einmal gebaut und danach wiederverwendet.
+    val webView = remember(session) {
+        session.obtain(
+            context = context,
+            repository = container.repository,
+            settings = container.settings,
+            startUrl = startUrl
+        )
     }
+    val bridge = session.bridge!!
+    val webViewClient = session.client!!
 
-    val webView = remember {
-        WebView(context).apply {
-            // Zentrale, login-taugliche Konfiguration (User-Agent ohne "wv",
-            // Drittanbieter-Cookies, Multi-Window, Mixed-Content, Storage).
-            WebViewSetup.configure(context, this)
-            this.webViewClient = webViewClient
-            loadUrl(startUrl)
-        }
+    val detected by bridge.detected.collectAsState()
+    val savedCount by bridge.savedCount.collectAsState()
+    val errors by bridge.errors.collectAsState()
+    val messages by bridge.messages.collectAsState()
+    val savedUrls by bridge.savedUrls.collectAsState()
+
+    // Adresse beim ersten Aufbau der Sitzung übernehmen (die WebView hat
+    // die Seite bereits geladen).
+    LaunchedEffect(webView) {
+        if (urlText.isBlank()) urlText = webView.url ?: startUrl
     }
-
-    // Cookies beim Verlassen der App dauerhaft sichern (Login bleibt erhalten).
-    androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose {
-            WebViewSetup.persistCookies()
-        }
-    }
-
     // Zurück-Taste: erst im Browser-Verlauf zurück, sonst normal beenden.
     // Ohne das schließt die Systemgeste die App, obwohl der Nutzer nur eine
     // Seite zurück wollte — bei mehrseitigen Login-Vorgängen sehr störend.
     androidx.activity.compose.BackHandler(enabled = canGoBack) {
         if (webView.canGoBack()) webView.goBack()
+    }
+
+    // Beim Verlassen dieses Bildschirms (Tab-Wechsel) wird die WebView nur
+    // aus der Ansicht genommen — nicht zerstört. Zerstört wird sie erst
+    // beim Ende der Activity (MainActivity ruft session.destroy()).
+    DisposableEffect(webView) {
+        onDispose { session.release() }
     }
 
     // Adressleiste mit der tatsächlich geladenen Seite synchron halten:
@@ -168,8 +175,11 @@ fun BrowserScreen(container: AppContainer) {
     }
 
     // Die Brücke erst nach der Konstruktion registrieren (explizite Typen).
-    LaunchedEffect(webView, bridge) {
-        attachJsBridge(webView, bridge)
+    // Nur einmal pro WebView: Ein zweiter addJavascriptInterface-Aufruf auf
+    // derselben Ansicht würde die Brücke doppelt registrieren (und jede
+    // Meldung doppelt auslösen). Die Sitzung merkt sich, ob es geschah.
+    LaunchedEffect(webView) {
+        session.attachBridgeOnce { attachJsBridge(webView, bridge) }
     }
 
     // Login-Popups (target=_blank): im WebView öffnen, statt zu verwerfen.
