@@ -3,6 +3,7 @@ package com.threed.app.extraction
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import com.threed.app.data.ModelRepository
+import com.threed.app.ui.i18n.BridgeMessages
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,7 +105,7 @@ class JsBridge(
                     mimeType = mimeType
                 )
                 if (!verdict.isAccepted) {
-                    pushError("Übersprungen (${verdict.reason.name.lowercase()}): kein 3D-Modell")
+                    pushError(BridgeMessages.Kind.NOT_A_MODEL)
                     return@launch
                 }
                 // Bytes erst auf die Platte, dann entscheiden: Eine .gltf mit
@@ -171,7 +172,7 @@ class JsBridge(
             try {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 if (!ModelDetector.isGlb(bytes)) {
-                    pushError("Export ist kein gültiges GLB")
+                    pushError(BridgeMessages.Kind.EXPORT_NOT_GLB)
                     if (jobId.isNotEmpty()) exportExpectations.take(jobId)
                     return@launch
                 }
@@ -489,7 +490,8 @@ class JsBridge(
         if (exportStore.isFailed(jobId)) {
             exportStore.abort(jobId)
             pushError(
-                "Export zu groß (Grenze ${JOB_EXPORT_LIMIT_BYTES / (1024 * 1024)} MB)"
+                BridgeMessages.Kind.EXPORT_TOO_LARGE,
+                value = "${JOB_EXPORT_LIMIT_BYTES / (1024 * 1024)}"
             )
             signalDecode(jobId, false)
         }
@@ -504,7 +506,7 @@ class JsBridge(
         // blieb liegen. Bei abgebrochenen Exporten sammelte sich so
         // Speicher im Cache-Ordner, den niemand mehr aufraeumt.
         val job = exportStore.finish(jobId) ?: run {
-            pushError("Szene-Export unvollständig")
+            pushError(BridgeMessages.Kind.EXPORT_INCOMPLETE)
             signalDecode(jobId, false)
             return
         }
@@ -512,7 +514,7 @@ class JsBridge(
             try {
                 val head = readHead(job.file, 12)
                 if (!ModelDetector.isGlb(head)) {
-                    pushError("Export ist kein gültiges GLB")
+                    pushError(BridgeMessages.Kind.EXPORT_NOT_GLB)
                     job.file.delete()
                     signalDecode(jobId, false)
                     return@launch
@@ -606,10 +608,43 @@ class JsBridge(
         _messageCount.value = _messageCount.value + 1
     }
 
+    /** Meldet einen bekannten Fall (siehe [localized]). */
+    fun pushMessage(kind: BridgeMessages.Kind, value: String = "") {
+        pushMessage(BridgeMessages.encode(kind, value))
+    }
+
     fun pushError(message: String) {
         _errors.value = (_errors.value + message).takeLast(5)
         _errorCount.value = _errorCount.value + 1
     }
+
+    /**
+     * Meldet einen bekannten Fall statt eines fertigen Satzes.
+     *
+     * Warum: Diese Schicht kennt keine Sprache — sie stand hier aber bisher
+     * nur auf Deutsch, und die Oberflaeche zeigte den Text unveraendert an.
+     * Wer die App auf Englisch gestellt hatte, bekam an dieser Stelle
+     * weiterhin Deutsch. Jetzt reist nur der Fall (plus Detail) nach oben,
+     * formuliert wird in `BridgeMessages`.
+     */
+    fun pushError(kind: BridgeMessages.Kind, value: String = "") {
+        if (kind == BridgeMessages.Kind.PAGE_LOAD_FAILED) {
+            // Detail roh merken: Die Formatierung braucht den Fall, nicht
+            // nur einen String.
+            pushError(BridgeMessages.encodePageLoadFailed(value))
+            return
+        }
+        pushError(BridgeMessages.encode(kind, value))
+    }
+
+    /**
+     * Wandelt eine gespeicherte Meldung in Text der aktuellen Sprache.
+     *
+     * Unbekannte Meldungen (freie Texte von der Seite) bleiben, wie sie
+     * sind — sie kommen vom Viewer, nicht von der App.
+     */
+    fun localized(message: String, t: com.threed.app.ui.i18n.Strings): String =
+        BridgeMessages.localize(message, t)
 
     /**
      * Erlaubt den Zugriff auf die Dekoder-Dateien nur für die aktuell

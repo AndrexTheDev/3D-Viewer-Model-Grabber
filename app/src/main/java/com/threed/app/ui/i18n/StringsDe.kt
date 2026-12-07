@@ -493,4 +493,48 @@ object StringsDe : Strings {
             "Fehlersuche und einem Glossar.\n\n" +
             "Eine gute erste Seite ist threejs.org/examples — sie ist im Browser-Tab schon " +
             "geladen."
+
+    // --- Meldungen aus der Extraktionsschicht ---
+    override fun bridgeTooLargeFmt(limitMb: String) =
+        "Modell ist größer als das Limit von $limitMb MB"
+    override val bridgeNotAModel = "Übersprungen: kein 3D-Modell"
+    override val bridgeExportNotGlb = "Export ist kein gültiges GLB"
+    override val bridgeExportIncomplete = "Szene-Export unvollständig"
+    override fun bridgeExportTooLargeFmt(limitMb: String) =
+        "Export zu groß (Grenze $limitMb MB)"
+    override val bridgeLoginInBrowser =
+        "Anmeldung wurde im Browser geöffnet. Kehre nach dem Login zu ThreeD " +
+            "zurück und lade die Seite neu."
+    override val bridgeNeedsRealBrowser =
+        "Diese Seite verlangt einen echten Browser. Öffne sie über \"Im Browser öffnen\" " +
+            "im Menü."
+    override val bridgeLoadFailed = "Seite konnte nicht geladen werden"
+    override fun bridgeLoadFailedFmt(detail: String) =
+        "Seite konnte nicht geladen werden: $detail"
+    override fun bridgeDecodedOkFmt(name: String) =
+        "$name entpackt und gespeichert — lädt jetzt in jedem 3D-Programm."
+    override val bridgeDecodeFailed =
+        "Modell gespeichert, Entpacken war aber nicht möglich. Das Original bleibt " +
+            "erhalten."
+    override val bridgeNeedsDecoder =
+        "Zum Anzeigen wird ein Programm mit Decoder-Unterstützung benötigt."
+    override fun bridgeEmptyAnimationChannelsFmt(count: String) =
+        if (count == "1") "Eine Animation enthält keine Kanäle"
+        else "$count Animationen enthalten keine Kanäle"
+    override fun bridgeInvalidGeometryFmt(count: String) =
+        "Ungültige Geometrie: $count Vertices"
+
+    // --- Auffaelligkeiten des Modells ---
+    override val warnFixedMatrix =
+        "Ein animierter Knoten hat eine feste Matrix statt Position/Rotation/Skalierung — " +
+            "die Animation wirkt dort nicht."
+    override val warnEmptyChannels = "Eine Animation enthält keine Kanäle"
+    override fun warnEmptyChannelsCount(count: Int) =
+        "$count Animationen enthalten keine Kanäle"
+    override val warnSkinNoJoints = "Ein Skin hat keine Gelenke"
+    override val warnSkinMissingJoint =
+        "Ein Skin verweist auf ein Gelenk, das es nicht gibt"
+    override val warnSkinNoBindPose =
+        "Ein Skin hat keine Bind-Pose-Matrizen — die Gelenke stehen in Ruhepose"
+    override val warningsTitle = "Auffälligkeiten"
 }

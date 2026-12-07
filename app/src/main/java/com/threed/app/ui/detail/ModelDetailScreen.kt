@@ -290,6 +290,30 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
             HorizontalDivider()
             Spacer(Modifier.height(8.dp))
 
+            // --- Auffaelligkeiten: Datenfehler der Quelle benennen ---
+            // Sie wurden bisher berechnet und verworfen. Wer ein Modell mit
+            // einem Skin ohne Gelenke vor sich hat, sieht hier jetzt warum —
+            // und sucht den Fehler nicht bei der App.
+            val warnings = AnimationSummary.warnings(m, animationLabels(t))
+            if (warnings.isNotEmpty()) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text(
+                        t.warningsTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    warnings.forEach { warning ->
+                        Text(
+                            "• $warning",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+
             // --- Metadaten ---
             MetadataSection(model = m)
 
@@ -587,6 +611,12 @@ private fun animationLabels(t: com.threed.app.ui.i18n.Strings): AnimationSummary
         override val pathRotation = t.animationPathRotation
         override val pathScale = t.animationPathScale
         override val pathWeights = t.animationPathWeights
+        override val warnFixedMatrix = t.warnFixedMatrix
+        override val warnEmptyChannels = t.warnEmptyChannels
+        override fun warnEmptyChannelsCount(count: Int) = t.warnEmptyChannelsCount(count)
+        override val warnSkinNoJoints = t.warnSkinNoJoints
+        override val warnSkinMissingJoint = t.warnSkinMissingJoint
+        override val warnSkinNoBindPose = t.warnSkinNoBindPose
     }
 
 /**

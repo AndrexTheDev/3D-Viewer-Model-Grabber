@@ -1,0 +1,133 @@
+package com.threed.app.ui.i18n
+
+/**
+ * Fehlertexte aus der Extraktionsschicht, uebersetzt.
+ *
+ * Warum das nicht direkt in [Strings] steht: Die Meldungen entstehen weit
+ * unterhalb der Oberflaeche (in `JsBridge`, `ExtractorWebViewClient`,
+ * `CompressedModelReader`, `GlbBuilder`), wo es kein `Strings`-Objekt gibt
+ * und auch keins hingehört — diese Schichten kennen keine Sprache. Sie
+ * kannten bisher aber *nur Deutsch*: Die Meldung stand als deutsches
+ * Literal im Code, wurde an die Oberflaeche gereicht und dort unveraendert
+ * angezeigt. Wer die App auf Englisch gestellt hatte, bekam an dieser
+ * Stelle weiter Deutsch.
+ *
+ * Der Weg ist deshalb: Die Schicht meldet, **was** passiert ist (ein
+ * [Kind]), die Oberflaeche entscheidet, **wie** sie es sagt. Details
+ * (Grenzwerte, Dateinamen, Zahlen) reisen als Argumente mit und werden
+ * erst in der Sprache zusammengesetzt.
+ *
+ * Geprüft wird die Vollstaendigkeit in `StringsParityTest`: Ein neuer Fall
+ * ohne Text in beiden Sprachen laesst den Test fallen.
+ */
+object BridgeMessages {
+
+    /** Was in der Extraktionsschicht passiert ist. */
+    enum class Kind {
+        /** Modell ist groesser als das eingestellte Limit. */
+        TOO_LARGE,
+
+        /** Antwort ohne verwertbares Modell (kein 3D-Inhalt). */
+        NOT_A_MODEL,
+
+        /** Der Szene-Export ist kein gueltiges GLB. */
+        EXPORT_NOT_GLB,
+
+        /** Der Szene-Export wurde nicht abgeschlossen. */
+        EXPORT_INCOMPLETE,
+
+        /** Exportgroesse ueberschritten. */
+        EXPORT_TOO_LARGE,
+
+        /** Seite eines Login-Anbieters wurde im echten Browser geoeffnet. */
+        LOGIN_IN_BROWSER,
+
+        /** Seite verlangt einen echten Browser (403 / disallowed_useragent). */
+        NEEDS_REAL_BROWSER,
+
+        /** Netzwerkfehler beim Laden der Seite. */
+        PAGE_LOAD_FAILED,
+
+        /** Modell entpackt und gespeichert. */
+        DECODED_OK,
+
+        /** Entpacken fehlgeschlagen, Original bleibt erhalten. */
+        DECODE_FAILED,
+
+        /** Modell braucht extern einen Decoder zum Anzeigen. */
+        NEEDS_DECODER,
+
+        /** Eine Animation enthaelt keine Kanaele (Datenfehler der Quelle). */
+        EMPTY_ANIMATION_CHANNELS,
+
+        /** Ungueltige Geometrie im Hook-Payload. */
+        INVALID_GEOMETRY
+    }
+
+    /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
+    const val PREFIX = "bridge:"
+
+    /**
+     * Kodiert einen Fall fuer die Uebergabe an die Oberflaeche.
+     *
+     * Die Extraktionsschicht hat kein `Strings`-Objekt (und soll keins
+     * haben — sie kennt keine Sprache). Sie reicht deshalb nur den Fall
+     * weiter.
+     */
+    fun encode(kind: Kind, value: String = ""): String = "$PREFIX${kind.name}:$value"
+
+    /**
+     * Loest eine Meldung in Text auf.
+     *
+     * Unbekannte Texte (z. B. von der Seite selbst) bleiben unveraendert:
+     * Sie stammen nicht von der App und werden nicht uebersetzt.
+     *
+     * @param message kodierter Fall oder beliebiger Text
+     */
+    fun localize(message: String, t: Strings): String {
+        if (message.startsWith(PAGE_LOAD_FAILED_PREFIX)) {
+            return text(
+                Kind.PAGE_LOAD_FAILED,
+                value = message.removePrefix(PAGE_LOAD_FAILED_PREFIX),
+                t = t
+            )
+        }
+        if (!message.startsWith(PREFIX)) return message
+        val rest = message.removePrefix(PREFIX)
+        val name = rest.substringBefore(':')
+        val value = rest.substringAfter(':', "")
+        val kind = runCatching { Kind.valueOf(name) }.getOrNull() ?: return message
+        return text(kind, value, t)
+    }
+
+    /** Eigener Praefix, weil hier nur ein Detail und kein Fall reist. */
+    private const val PAGE_LOAD_FAILED_PREFIX = "page-load-failed:"
+
+    /** Kodiert einen Seitenladefehler samt Detail. */
+    fun encodePageLoadFailed(detail: String): String = "$PAGE_LOAD_FAILED_PREFIX$detail"
+
+    /**
+     * Uebersetzte Meldung.
+     *
+     * @param kind was passiert ist
+     * @param value Detail: Grenzwert in MB, Dateiname, Anzahl — was der Fall braucht
+     * @param format Dateiendung (bei [Kind.NOT_A_MODEL] ungenutzt)
+     */
+    fun text(kind: Kind, value: String = "", t: Strings = StringsEn): String =
+        when (kind) {
+            Kind.TOO_LARGE -> t.bridgeTooLargeFmt(value)
+            Kind.NOT_A_MODEL -> t.bridgeNotAModel
+            Kind.EXPORT_NOT_GLB -> t.bridgeExportNotGlb
+            Kind.EXPORT_INCOMPLETE -> t.bridgeExportIncomplete
+            Kind.EXPORT_TOO_LARGE -> t.bridgeExportTooLargeFmt(value)
+            Kind.LOGIN_IN_BROWSER -> t.bridgeLoginInBrowser
+            Kind.NEEDS_REAL_BROWSER -> t.bridgeNeedsRealBrowser
+            Kind.PAGE_LOAD_FAILED ->
+                if (value.isBlank()) t.bridgeLoadFailed else t.bridgeLoadFailedFmt(value)
+            Kind.DECODED_OK -> t.bridgeDecodedOkFmt(value)
+            Kind.DECODE_FAILED -> t.bridgeDecodeFailed
+            Kind.NEEDS_DECODER -> t.bridgeNeedsDecoder
+            Kind.EMPTY_ANIMATION_CHANNELS -> t.bridgeEmptyAnimationChannelsFmt(value)
+            Kind.INVALID_GEOMETRY -> t.bridgeInvalidGeometryFmt(value)
+        }
+}

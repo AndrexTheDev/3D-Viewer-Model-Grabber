@@ -28,6 +28,38 @@ import kotlinx.serialization.json.longOrNull
  * Die Auswertung bleibt bewusst frei von Android-Abhängigkeiten: Sie nimmt
  * das geparste JSON und liefert ein beschreibendes Ergebnis.
  */
+/**
+ * Kennungen der Auffaelligkeiten.
+ *
+ * Warum Kennungen statt fertiger Saetze: Diese Auswertung lief bisher nur
+ * auf Deutsch, und die Saetze landeten unveraendert in der Oberflaeche. Wer
+ * die App auf Englisch gestellt hatte, bekam hier Deutsch. Ausserdem wurden
+ * sie berechnet und dann nie gezeigt — das ist jetzt behoben (siehe
+ * AnimationSummary.warnings).
+ *
+ * Aufbau: `warn:…` oder `<anzahl>warn:…`, damit die Anzahl mitreisen kann,
+ * ohne dass die Auswertung die Grammatik der Zielsprache kennen muss.
+ */
+private const val SEP = "|"
+
+/**
+ * Kennungen der Auffaelligkeiten — an einer Stelle, damit Auswertung,
+ * Oberflaeche und Tests dieselbe Quelle benutzen.
+ */
+object AnimationInfoKeys {
+    const val FIXED_MATRIX = "warn:fixed-matrix"
+    const val EMPTY_CHANNELS = "warn:empty-channels"
+    const val SKIN_NO_JOINTS = "warn:skin-no-joints"
+    const val SKIN_MISSING_JOINT = "warn:skin-missing-joint"
+    const val SKIN_NO_BIND_POSE = "warn:skin-no-bindpose"
+}
+
+private const val WARN_FIXED_MATRIX = AnimationInfoKeys.FIXED_MATRIX
+private const val WARN_EMPTY_CHANNELS = AnimationInfoKeys.EMPTY_CHANNELS
+private const val WARN_SKIN_NO_JOINTS = AnimationInfoKeys.SKIN_NO_JOINTS
+private const val WARN_SKIN_MISSING_JOINT = AnimationInfoKeys.SKIN_MISSING_JOINT
+private const val WARN_SKIN_NO_BIND_POSE = AnimationInfoKeys.SKIN_NO_BIND_POSE
+
 object AnimationInfo {
 
     /** Pfade, die ein Animationskanal nach glTF 2.0 haben darf. */
@@ -114,7 +146,7 @@ object AnimationInfo {
                 if (nodeIndex != null) {
                     val node = nodes?.getOrNull(nodeIndex) as? JsonObject
                     if (node?.get("matrix") != null) {
-                        warnings += "Animierter Knoten hat eine feste Matrix statt TRS"
+                        warnings += WARN_FIXED_MATRIX
                     }
                 }
 
@@ -132,11 +164,9 @@ object AnimationInfo {
         }
 
         if (emptyAnimations > 0) {
-            warnings += if (emptyAnimations == 1) {
-                "Eine Animation enthält keine Kanäle"
-            } else {
-                "$emptyAnimations Animationen enthalten keine Kanäle"
-            }
+            // Anzahl mitliefern: Der Text haengt von ihr ab, und die
+            // Oberflaeche soll ihn in ihrer Sprache bilden.
+            warnings += "$emptyAnimations$SEP$WARN_EMPTY_CHANNELS"
         }
 
         // Skins
@@ -145,13 +175,13 @@ object AnimationInfo {
             val skin = element as? JsonObject ?: return@forEach
             val joints = skin.arrayOrNull("joints")
             if (joints == null || joints.isEmpty()) {
-                warnings += "Ein Skin hat keine Gelenke"
+                warnings += WARN_SKIN_NO_JOINTS
                 return@forEach
             }
             joints.forEach { joint ->
                 val index = (joint as? JsonPrimitive)?.intOrNull
                 if (index == null || index < 0 || index >= nodeCount) {
-                    warnings += "Ein Skin verweist auf ein nicht vorhandenes Gelenk"
+                    warnings += WARN_SKIN_MISSING_JOINT
                 }
             }
             jointCount += joints.size
@@ -159,7 +189,7 @@ object AnimationInfo {
                 // Erlaubt (Identitätsmatrizen), aber eine Erwaehnung wert:
                 // deutet meist auf einen Export hin, der die Bind-Pose
                 // nicht geschrieben hat.
-                warnings += "Skin ohne Bind-Pose-Matrizen (Gelenke stehen in Ruhepose)"
+                warnings += WARN_SKIN_NO_BIND_POSE
             }
         }
 

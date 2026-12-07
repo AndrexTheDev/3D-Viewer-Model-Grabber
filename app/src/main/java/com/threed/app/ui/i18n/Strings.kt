@@ -342,4 +342,36 @@ interface Strings {
     val wizardLoginBody: String
     val wizardFinishTitle: String
     val wizardFinishBody: String
+
+    // --- Meldungen aus der Extraktionsschicht (siehe BridgeMessages) ---
+    // Diese Texte entstehen tief im Code, wo es keine Sprache gibt. Sie
+    // werden dort nur als Fall gemeldet und hier formuliert — vorher
+    // standen sie als deutsche Literale im Code und blieben auch dann
+    // deutsch, wenn die App auf Englisch stand.
+
+    fun bridgeTooLargeFmt(limitMb: String): String
+    val bridgeNotAModel: String
+    val bridgeExportNotGlb: String
+    val bridgeExportIncomplete: String
+    fun bridgeExportTooLargeFmt(limitMb: String): String
+    val bridgeLoginInBrowser: String
+    val bridgeNeedsRealBrowser: String
+    val bridgeLoadFailed: String
+    fun bridgeLoadFailedFmt(detail: String): String
+    fun bridgeDecodedOkFmt(name: String): String
+    val bridgeDecodeFailed: String
+    val bridgeNeedsDecoder: String
+    fun bridgeEmptyAnimationChannelsFmt(count: String): String
+    fun bridgeInvalidGeometryFmt(count: String): String
+
+    // --- Auffaelligkeiten des Modells (Datenfehler der Quelle) ---
+    val warnFixedMatrix: String
+    val warnEmptyChannels: String
+    fun warnEmptyChannelsCount(count: Int): String
+    val warnSkinNoJoints: String
+    val warnSkinMissingJoint: String
+    val warnSkinNoBindPose: String
+
+    /** Ueberschrift ueber der Liste der Auffaelligkeiten. */
+    val warningsTitle: String
 }

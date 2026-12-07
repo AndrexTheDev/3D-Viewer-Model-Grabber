@@ -497,6 +497,11 @@ class ModelRepository(
             materialCount = stats.materialCount,
             textureCount = stats.textureCount,
             animationCount = stats.animationCount,
+            // Die Auswertung kennt die Kennungen; die Texte entstehen erst in
+            // der Oberflaeche (Sprache).
+            animationWarnings = stats.animationStatus.warnings
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(";"),
             hasSkins = stats.hasSkins,
             hasMorphTargets = stats.hasMorphTargets,
             imageCount = stats.imageCount,

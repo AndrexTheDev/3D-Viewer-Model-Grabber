@@ -467,4 +467,44 @@ object StringsEn : Strings {
         "Everything you just read is also under **Help**, along with a troubleshooting section " +
             "and a glossary.\n\n" +
             "A good first page is threejs.org/examples — it's already loaded in the Browser tab."
+
+    // --- Messages from the extraction layer ---
+    override fun bridgeTooLargeFmt(limitMb: String) =
+        "Model is larger than the $limitMb MB limit"
+    override val bridgeNotAModel = "Skipped: not a 3D model"
+    override val bridgeExportNotGlb = "Export is not a valid GLB"
+    override val bridgeExportIncomplete = "Scene export incomplete"
+    override fun bridgeExportTooLargeFmt(limitMb: String) =
+        "Export too large (limit $limitMb MB)"
+    override val bridgeLoginInBrowser =
+        "Sign-in was opened in the browser. Come back to ThreeD after logging in " +
+            "and reload the page."
+    override val bridgeNeedsRealBrowser =
+        "This page needs a real browser. Use \"Open in browser\" from the menu."
+    override val bridgeLoadFailed = "Could not load the page"
+    override fun bridgeLoadFailedFmt(detail: String) = "Could not load the page: $detail"
+    override fun bridgeDecodedOkFmt(name: String) =
+        "$name unpacked and saved — it now loads in any 3D program."
+    override val bridgeDecodeFailed =
+        "Model saved, but unpacking was not possible. The original is kept."
+    override val bridgeNeedsDecoder =
+        "Showing it needs a program with decoder support."
+    override fun bridgeEmptyAnimationChannelsFmt(count: String) =
+        if (count == "1") "One animation contains no channels"
+        else "$count animations contain no channels"
+    override fun bridgeInvalidGeometryFmt(count: String) =
+        "Invalid geometry: $count vertices"
+
+    // --- Model oddities ---
+    override val warnFixedMatrix =
+        "An animated node has a fixed matrix instead of translation/rotation/scale — " +
+            "the animation does not apply there."
+    override val warnEmptyChannels = "One animation contains no channels"
+    override fun warnEmptyChannelsCount(count: Int) =
+        "$count animations contain no channels"
+    override val warnSkinNoJoints = "A skin has no joints"
+    override val warnSkinMissingJoint = "A skin points to a joint that does not exist"
+    override val warnSkinNoBindPose =
+        "A skin has no inverse bind matrices — joints stay in their rest pose"
+    override val warningsTitle = "Oddities"
 }

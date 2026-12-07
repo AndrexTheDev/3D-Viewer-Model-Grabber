@@ -62,6 +62,12 @@ class AnimationSummaryTest {
         override val pathRotation = "Rotation"
         override val pathScale = "Größe"
         override val pathWeights = "Gewichte"
+        override val warnFixedMatrix = "feste Matrix auf animiertem Knoten"
+        override val warnEmptyChannels = "Eine Animation ohne Kanäle"
+        override fun warnEmptyChannelsCount(count: Int) = "$count Animationen ohne Kanäle"
+        override val warnSkinNoJoints = "Skin ohne Gelenke"
+        override val warnSkinMissingJoint = "Skin verweist auf fehlendes Gelenk"
+        override val warnSkinNoBindPose = "Skin ohne Bind-Pose"
     }
 
     @Test

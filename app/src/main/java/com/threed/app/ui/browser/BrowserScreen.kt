@@ -567,13 +567,17 @@ fun BrowserScreen(container: AppContainer) {
     // hintereinander (etwa "Entpacken fehlgeschlagen" bei zwei Modellen)
     // blieb der Text gleich, der Effekt lief nicht — der zweite Fehler war
     // unsichtbar. Der Zaehler aendert sich bei jeder Meldung.
+    // Uebersetzt in die aktuelle Sprache: Die Extraktionsschicht meldet nur,
+    // was passiert ist (BridgeMessages.Kind), nicht wie man es sagt. Vorher
+    // standen dort deutsche Literale, die auch bei englischer Oberflaeche
+    // deutsch blieben.
     LaunchedEffect(messageCount) {
-        messages.lastOrNull()?.let { snackbar.showSnackbar(it) }
+        messages.lastOrNull()?.let { snackbar.showSnackbar(bridge.localized(it, t)) }
     }
 
     // Fehler-Snackbar
     LaunchedEffect(errorCount) {
-        errors.lastOrNull()?.let { snackbar.showSnackbar(it) }
+        errors.lastOrNull()?.let { snackbar.showSnackbar(bridge.localized(it, t)) }
     }
 }
 

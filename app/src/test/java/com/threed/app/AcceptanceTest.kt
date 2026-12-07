@@ -464,5 +464,11 @@ class AcceptanceTest {
         override val pathRotation = t.animationPathRotation
         override val pathScale = t.animationPathScale
         override val pathWeights = t.animationPathWeights
+        override val warnFixedMatrix = t.warnFixedMatrix
+        override val warnEmptyChannels = t.warnEmptyChannels
+        override fun warnEmptyChannelsCount(count: Int) = t.warnEmptyChannelsCount(count)
+        override val warnSkinNoJoints = t.warnSkinNoJoints
+        override val warnSkinMissingJoint = t.warnSkinMissingJoint
+        override val warnSkinNoBindPose = t.warnSkinNoBindPose
     }
 }
