@@ -121,7 +121,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-98 Unit-Tests laufen ohne Emulator in der CI:
+110 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -148,6 +148,8 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 - **Erkannt-Panel**: listet gefundene Modelle; ein Häkchen bedeutet
   „liegt schon in der Bibliothek".
 - **Bibliothek**: Suche, Favoriten-Filter, Sortierung, Speicherbelegung.
+- **Detailansicht**: 3D-Vorschau, Metadaten, Export, Öffnen, Teilen,
+  Umbenennen, Löschen mit Rückfrage.
 - **Einstellungen**: Strategien ein/aus, Entpacken, Zeitlimit und
   Größenlimit für Downloads, Speicher aufräumen.
 

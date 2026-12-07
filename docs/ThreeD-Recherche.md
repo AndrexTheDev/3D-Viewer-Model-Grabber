@@ -32,6 +32,7 @@
 11. [Roadmap](#11-roadmap)
 12. [Quellen](#12-quellen)
 13. [Fehleranalyse: was tatsächlich kaputt war](#13-fehleranalyse-was-beim-prüfen-der-app-tatsächlich-kaputt-war)
+14. [Zweite Prüfrunde: Fehler in der Extraktions-Engine](#14-zweite-prüfrunde-fehler-in-der-extraktions-engine)
 
 ---
 
@@ -814,6 +815,93 @@ Gefunden wurden 14 Fehler, davon mehrere mit Datenverlust.
 4. **Jede asynchrone Aktion braucht ein Zeitlimit** (Entpacken, Download).
 5. **Fehler müssen sichtbar sein** — stille `catch {}`-Blöcke sind der
    häufigste Grund für „die App tut nichts".
+
+
+---
+
+## 14. Zweite Prüfrunde: Fehler in der Extraktions-Engine
+
+Die erste Runde hatte Oberfläche und Datenschicht geprüft. Diese Runde
+widmete sich der eigentlichen Engine — und dort steckten die gravierendsten
+Fehler, weil sie nur mit echten Webseiten auftreten.
+
+### Anmeldung war grundsätzlich unmöglich
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| HTML-Injektion auch bei POST | Der Request wurde nachgeladen, um die Seite zu verändern — dabei ging der **Formular-Body verloren**. Jede Anmeldung, jede Suche, jede Formularübermittlung scheiterte | Injektion ausschließlich bei GET |
+| gzip-Antworten als Text ausgeliefert | `Accept-Encoding` der WebView geerbt → komprimierte Bytes als „HTML" → **weiße Seite** ohne erkennbare Ursache | `Accept-Encoding: identity`, nur `text/html`, Zeichensatz aus dem Content-Type |
+| Weiterleitungen wurden abgefangen | Die WebView blieb auf der alten Adresse, die Adressleiste zeigte eine URL, die gar nicht geladen war | 3xx werden durchgereicht, die WebView folgt selbst |
+| Fehlende Cookies beim Nachladen | Seiten, die für den Inhalt angemeldet sein müssen, lieferten die Login-Seite | `CookieManager.getCookie()` wird mitgeschickt |
+
+Dazu kam ein stiller Folgefehler: Griff die Injektion nicht (POST,
+Weiterleitung, Kompression), fehlten die Hook-Skripte **komplett** — die
+Seite ließ sich nicht mehr extrahieren, ohne dass irgendwo stand, warum.
+Jetzt werden sie in `onPageFinished` nachgereicht.
+
+### Extraktion lieferte falsche oder veraltete Daten
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| WebGL-Rekorder wurde nie zurückgesetzt | Ein zweiter Export auf derselben Seite lieferte **die Geometrie des ersten Modells**; nach wenigen Modellen war der Puffer voll und es kam gar nichts mehr | `resetRecording()` nach erfolgreichem Export |
+| Position wurde geraten | „größter Puffer = Position" traf oft den Normalen- oder UV-Puffer | `vertexAttribPointer` wird mitgeschrieben: Index 0 mit `size 3, type FLOAT` ist Position |
+| `onlyVisible: true` beim Export | Ausgeblendete Teile (LOD-Stufen, künftige Bauteile) fehlten im Ergebnis — Widerspruch zum Ziel „maximale Information" | `onlyVisible: false` |
+| Renderer-Hook mit falschem `this` | `new OriginalRenderer(arguments[0])` verlor alle weiteren Optionen | `Reflect.construct` mit `new.target` |
+
+### Absturzgefahr (ANR)
+
+Die Chunk-Übertragung an Android lief in einer **synchronen Schleife**.
+Jeder `appendSceneExportChunk`-Aufruf blockiert den Render-Thread; bei
+einem Modell mit 20 MB sind das über 300 Aufrufe am Stück. Der Browser
+meldet „Keine Rückmeldung", Android wertet es als hängende App. Jetzt läuft
+die Übertragung über eine `setTimeout`-Kette — zwischen den Chunks kann der
+Thread zeichnen.
+
+Auf der Android-Seite fehlte das Gegenstück: Brach die Seite mitten im
+Transfer ab, rief niemand mehr `finishSceneExport` — der Puffer (bis
+512 MB) blieb für immer im Speicher. Verwaiste Aufträge werden jetzt nach
+zehn Minuten entfernt, und es gibt eine Obergrenze gleichzeitiger Exporte.
+
+### Sicherheit: Herkunftsprüfung der JS-Brücke
+
+Die Brücke ist auf **jeder** fremden Seite erreichbar — das ist bei
+`addJavascriptInterface` unvermeidbar, weil die Methoden im globalen
+Kontext der Seite liegen. Bisher konnte damit jede eingebundene Anzeige
+(auch in einem iframe) die Dekoder-Dateien der App abrufen: rund 770 KB
+App-Inhalte pro Seite.
+
+Jetzt gibt es ein Kontingent pro Seitenaufruf (8 Abrufe), das bei jedem
+Seitenwechsel erneuert wird. Das reicht für das Entpacken mehrerer Modelle
+auf derselben Seite, verhindert aber das Auslesen durch Fremdinhalte.
+
+### Domain-Prüfung war umgehbar
+
+`host.endsWith("google.com")` trifft auch auf `not-google.com` zu. Eine
+fremde Seite mit diesem Namen hätte als Google-Login gegolten und wäre im
+echten Browser geöffnet worden — der Nutzer hätte seine Zugangsdaten auf
+einer Angreifer-Seite eingegeben. Die Prüfung vergleicht jetzt auf
+Domain-Grenzen (`host == domain || host.endsWith(".$domain")`).
+
+### Bedienung
+
+- **Zurück-Taste** beendet nicht mehr die App, sondern geht im
+  Browser-Verlauf zurück — bei mehrseitigen Logins wichtig.
+- **Umbenennen und Teilen** in der Detailansicht. Server liefern Modelle
+  oft unter `/api/asset/7f3a`; ohne Umbenennen heißt der Bibliothekseintrag
+  „7f3a".
+
+### Was daraus folgt
+
+1. **Ein nachgeladener Request verliert seinen Body.** Bei `shouldInterceptRequest`
+   darf man nur idempotente Methoden anfassen.
+2. **`Accept-Encoding` wird von der WebView geerbt** — wer HTML nachlädt,
+   muss es explizit abschalten.
+3. **Synchroner Brückenaufruf in einer Schleife = ANR.** Alles über ~10
+   Aufrufe gehört in eine Makrotask-Kette.
+4. **Zustand, der pro Seite gilt, muss pro Seite zurückgesetzt werden** —
+   das galt für die Fundliste und für den WebGL-Rekorder.
+5. **Domain-Prüfungen brauchen die Punkt-Grenze.** `endsWith` ohne Punkt
+   ist eine Sicherheitslücke, keine Abkürzung.
 
 
 ---
