@@ -22,6 +22,26 @@ class AppContainer(context: Context) {
             .build()
     }
 
+    /**
+     * Setzt die Datenbank zurück, wenn sie beschädigt ist.
+     *
+     * SQLite-Dateien können durch einen Absturz oder vollen Speicher
+     * unlesbar werden. Ohne diesen Schritt zeigt die Bibliothek dauerhaft
+     * „Modell wird geladen…" bzw. die App stürzt beim Start ab, und der
+     * Nutzer kann sich nur durch Deinstallieren helfen.
+     *
+     * @return true, wenn die Datenbank neu angelegt wurde (Einträge verloren)
+     */
+    fun resetDatabase(): Boolean {
+        return try {
+            if (database.isOpen) database.close()
+            appContext.deleteDatabase("threed.db")
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     val settings: ExtractionSettings by lazy {
         ExtractionSettings(appContext)
     }
