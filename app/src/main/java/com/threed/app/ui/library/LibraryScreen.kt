@@ -29,6 +29,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.Card
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,11 +68,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Sortierung der Bibliothek. Die Beschriftung liefert [com.threed.app.ui.i18n.Strings]. */
-enum class SortMode {
-    NEWEST, OLDEST, LARGEST, NAME
-}
-
 /**
  * Screen 2: Bibliothek.
  * Raster aller gespeicherten Modelle mit Thumbnail, Name, Format, Größe.
@@ -77,6 +82,12 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     var sortMode by remember { mutableStateOf(SortMode.NEWEST) }
     var showSortMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    // Mehrfachauswahl: Antippen wählt aus, solange der Auswahlmodus läuft.
+    // Ohne ihn öffnet ein Tipp wie bisher die Detailansicht.
+    val selection = rememberSelectionState()
+    var showDeleteSelection by remember { mutableStateOf(false) }
+    val snackbarHost = remember { SnackbarHostState() }
 
     // Datenbankfehler abfangen: Eine beschädigte SQLite-Datei würde sonst
     // die Coroutine der Bibliothek beenden und eine leere, «hängende»
@@ -96,25 +107,48 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
         }
     }
 
+    // Filtern und Sortieren liegt in LibraryQuery — dort getestet. Die
+    // Suche nach „komprimiert" war hier vorher verkehrt herum.
     val filtered = remember(models, search, favoritesOnly, sortMode) {
-        models.asSequence()
-            .filter { !favoritesOnly || it.isFavorite }
-            .filter {
-                search.isBlank() ||
-                    it.name.contains(search, ignoreCase = true) ||
-                    it.sourceUrl.contains(search, ignoreCase = true) ||
-                    it.format.contains(search, ignoreCase = true) ||
-                    (it.compression != "none" && "komprimiert".contains(search, ignoreCase = true))
+        LibraryQuery.apply(models, search, favoritesOnly, sortMode)
+    }
+
+    // Gelöschte oder herausgefilterte Modelle dürfen nicht ausgewählt
+    // bleiben — sonst löscht ein späterer Klick auf „Löschen" Modelle, die
+    // der Nutzer gar nicht mehr sieht.
+    LaunchedEffect(models) {
+        selection.retain(models.map { it.id })
+    }
+
+    // Auswahlmodus beenden, wenn nichts mehr ausgewählt ist oder der
+    // Nutzer die Bibliothek verlässt.
+    BackHandler(enabled = selection.active) { selection.clear() }
+
+    if (showDeleteSelection) {
+        val chosen = models.filter { selection.contains(it.id) }
+        AlertDialog(
+            onDismissRequest = { showDeleteSelection = false },
+            title = { Text(t.deleteSelectionQuestionFmt(chosen.size)) },
+            text = { Text(t.deleteSelectionBodyFmt(chosen.size)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteSelection = false
+                    val toDelete = chosen
+                    selection.clear()
+                    scope.launch {
+                        var removed = 0
+                        toDelete.forEach {
+                            runCatching { container.repository.delete(it) }
+                                .onSuccess { removed++ }
+                        }
+                        snackbarHost.showSnackbar(t.deletedCountFmt(removed))
+                    }
+                }) { Text(t.delete) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelection = false }) { Text(t.cancel) }
             }
-            .let { seq ->
-                when (sortMode) {
-                    SortMode.NEWEST -> seq.sortedByDescending { it.extractedAt }
-                    SortMode.OLDEST -> seq.sortedBy { it.extractedAt }
-                    SortMode.LARGEST -> seq.sortedByDescending { it.sizeBytes }
-                    SortMode.NAME -> seq.sortedBy { it.name.lowercase() }
-                }
-            }
-            .toList()
+        )
     }
 
     if (dbError) {
@@ -130,10 +164,36 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHost) },
         topBar = {
             TopAppBar(
-                title = { Text(t.libraryTitleFmt(models.size)) },
+                title = {
+                    // Im Auswahlmodus zeigt die Kopfzeile die Anzahl statt
+                    // der Gesamtzahl — sonst weiß man nicht, was markiert ist.
+                    Text(
+                        if (selection.active) {
+                            t.selectedCountFmt(selection.count)
+                        } else {
+                            t.libraryTitleFmt(models.size)
+                        }
+                    )
+                },
                 actions = {
+                    if (selection.active) {
+                        // Auswahlmodus: nur die sinnvollen Aktionen zeigen
+                        IconButton(onClick = { selection.toggleAll(filtered.map { it.id }) }) {
+                            Icon(
+                                Icons.Filled.SelectAll,
+                                contentDescription = t.selectAll
+                            )
+                        }
+                        IconButton(onClick = { showDeleteSelection = true }) {
+                            Icon(Icons.Filled.Delete, contentDescription = t.delete)
+                        }
+                        IconButton(onClick = { selection.clear() }) {
+                            Icon(Icons.Filled.Close, contentDescription = t.cancel)
+                        }
+                    } else {
                     IconButton(onClick = { favoritesOnly = !favoritesOnly }) {
                         Icon(
                             if (favoritesOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -184,7 +244,7 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
 
             // Belegter Speicher — Modelle können groß sein, das ist relevant
             if (models.isNotEmpty()) {
-                val total = remember(models) { models.sumOf { it.sizeBytes } }
+                val total = remember(models) { LibraryQuery.totalSize(models) }
                 Text(
                     t.storageLineFmt(models.size, formatSizeLocalized(total)),
                     style = MaterialTheme.typography.labelMedium,
@@ -215,10 +275,21 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filtered) { model ->
+                    items(filtered, key = { it.id }) { model ->
                         ModelCard(
                             model = model,
-                            onClick = { onModelClick(model.id) },
+                            selected = selection.contains(model.id),
+                            selectionMode = selection.active,
+                            onClick = {
+                                if (selection.active) {
+                                    selection.toggle(model.id)
+                                } else {
+                                    onModelClick(model.id)
+                                }
+                            },
+                            // Langes Drücken startet die Auswahl — so bleibt
+                            // das Antippen für „öffnen" frei.
+                            onLongClick = { selection.toggle(model.id) },
                             onFavorite = {
                                 scope.launch {
                                     container.repository.setFavorite(model.id, !model.isFavorite)
@@ -241,9 +312,28 @@ private fun sortLabel(mode: SortMode, t: com.threed.app.ui.i18n.Strings): String
 }
 
 @Composable
-private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavorite: () -> Unit) {
+private fun ModelCard(
+    model: ExtractedModelEntity,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onFavorite: () -> Unit
+) {
     val t = com.threed.app.ui.i18n.strings
-    Card(modifier = Modifier.clickable(onClick = onClick)) {
+    Card(
+        modifier = Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick
+        ),
+        colors = if (selected) {
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer
+            )
+        } else {
+            CardDefaults.cardColors()
+        }
+    ) {
         Column {
             Box(
                 modifier = Modifier.fillMaxWidth().aspectRatio(1f),
@@ -265,13 +355,32 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
                         )
                     }
                 }
-                IconButton(
-                    onClick = onFavorite,
-                    modifier = Modifier.align(Alignment.TopEnd)
-                ) {
+                // Im Auswahlmodus hat der Favoriten-Stern nichts zu suchen:
+                // zwei überlappende Tippziele sind unbedienbar, besonders
+                // mit TalkBack.
+                if (!selectionMode) {
+                    IconButton(
+                        onClick = onFavorite,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        Icon(
+                            if (model.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (model.isFavorite) {
+                                t.removeFavorite
+                            } else {
+                                t.addFavorite
+                            }
+                        )
+                    }
+                }
+                if (selected) {
                     Icon(
-                        if (model.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = t.favoritesOnly
+                        Icons.Filled.CheckCircle,
+                        contentDescription = t.selected,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
                     )
                 }
             }

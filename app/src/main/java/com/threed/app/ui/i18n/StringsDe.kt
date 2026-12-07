@@ -78,6 +78,22 @@ object StringsDe : Strings {
     override val emptyFavorites =
         "Keine Favoriten.\nTippe auf das Herz eines Modells, um es zu markieren."
     override val noSearchResults = "Dazu passt nichts."
+    override val selectAll = "Alle auswählen"
+    override val selected = "Ausgewählt"
+    override fun selectedCountFmt(n: Int) = if (n == 1) "1 ausgewählt" else "$n ausgewählt"
+    override fun deleteSelectionQuestionFmt(n: Int) =
+        if (n == 1) "1 Modell löschen?" else "$n Modelle löschen?"
+    override fun deleteSelectionBodyFmt(n: Int) =
+        if (n == 1) {
+            "Das Modell und seine Metadaten werden dauerhaft entfernt. " +
+                "Das lässt sich nicht rückgängig machen."
+        } else {
+            "Diese $n Modelle und ihre Metadaten werden dauerhaft entfernt. " +
+                "Das lässt sich nicht rückgängig machen."
+        }
+    override fun deletedCountFmt(n: Int) = if (n == 1) "1 Modell gelöscht" else "$n Modelle gelöscht"
+    override val addFavorite = "Zu Favoriten hinzufügen"
+    override val removeFavorite = "Aus Favoriten entfernen"
     override val badgeUnpacked = "entpackt"
     override fun badgeCompressedFmt(name: String) = "komprimiert ($name)"
     override val libraryUnreadable = "Bibliothek nicht lesbar"

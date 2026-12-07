@@ -67,6 +67,20 @@ object StringsEn : Strings {
     override val emptyLibrary = "No models yet.\nOpen the browser and extract your first one."
     override val emptyFavorites = "No favorites yet.\nTap the heart on a model to mark it."
     override val noSearchResults = "Nothing matches that search."
+    override val selectAll = "Select all"
+    override val selected = "Selected"
+    override fun selectedCountFmt(n: Int) = if (n == 1) "1 selected" else "$n selected"
+    override fun deleteSelectionQuestionFmt(n: Int) =
+        if (n == 1) "Delete 1 model?" else "Delete $n models?"
+    override fun deleteSelectionBodyFmt(n: Int) =
+        if (n == 1) {
+            "The model and its metadata are removed for good. This cannot be undone."
+        } else {
+            "These $n models and their metadata are removed for good. This cannot be undone."
+        }
+    override fun deletedCountFmt(n: Int) = if (n == 1) "1 model deleted" else "$n models deleted"
+    override val addFavorite = "Add to favorites"
+    override val removeFavorite = "Remove from favorites"
     override val badgeUnpacked = "unpacked"
     override fun badgeCompressedFmt(name: String) = "compressed ($name)"
     override val libraryUnreadable = "Library can't be read"

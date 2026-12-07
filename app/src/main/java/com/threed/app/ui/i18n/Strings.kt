@@ -77,6 +77,14 @@ interface Strings {
     val emptyLibrary: String
     val emptyFavorites: String
     val noSearchResults: String
+    val selectAll: String
+    val selected: String
+    fun selectedCountFmt(n: Int): String
+    fun deleteSelectionQuestionFmt(n: Int): String
+    fun deleteSelectionBodyFmt(n: Int): String
+    fun deletedCountFmt(n: Int): String
+    val addFavorite: String
+    val removeFavorite: String
     val badgeUnpacked: String
     fun badgeCompressedFmt(name: String): String
     val libraryUnreadable: String
