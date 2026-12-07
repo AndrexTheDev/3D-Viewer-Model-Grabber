@@ -119,7 +119,6 @@ class JsBridge(
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 if (!ModelDetector.isGlb(bytes)) {
                     pushError("Export ist kein gültiges GLB")
-                    signalDecode(job.jobId, false)
                     return@launch
                 }
                 repository.saveFromBytes(
@@ -416,8 +415,6 @@ class JsBridge(
         _errors.value = (_errors.value + message).takeLast(5)
     }
 
-    /** Aktuelle Seiten-URL (wird vom WebViewClient gesetzt). */
-    @Volatile
     /**
      * Erlaubt den Zugriff auf die Dekoder-Dateien nur für die aktuell
      * geladene Seite und nur einmal pro Seitenaufruf. Das ist ausreichend,
@@ -446,6 +443,8 @@ class JsBridge(
         return decoderAssetsGranted.incrementAndGet() <= decoderGrantLimit
     }
 
+    /** Aktuelle Seiten-URL (wird vom WebViewClient gesetzt). */
+    @Volatile
     var currentPageUrl: String = ""
 
     fun clearDetected() {

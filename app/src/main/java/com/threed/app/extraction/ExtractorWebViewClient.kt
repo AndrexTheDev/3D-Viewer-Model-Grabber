@@ -477,7 +477,7 @@ class ExtractorWebViewClient(
         jobId: String,
         name: String
     ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+        kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
             decodeCompressedGlb(view, base64Glb, jobId, name) { ok ->
                 if (cont.isActive) cont.resume(ok)
             }

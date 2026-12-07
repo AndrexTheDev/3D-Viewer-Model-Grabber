@@ -423,6 +423,7 @@ fun BrowserScreen(container: AppContainer) {
                                         container = container,
                                         webView = webView,
                                         webViewClient = webViewClient,
+                                        bridge = bridge,
                                         onMessage = { msg -> withContext(Dispatchers.Main) { snackbar.showSnackbar(msg) } }
                                     )
                                 } catch (e: Exception) {
@@ -565,6 +566,7 @@ private suspend fun saveDetectedModel(
     container: AppContainer,
     webView: WebView,
     webViewClient: ExtractorWebViewClient,
+    bridge: com.threed.app.extraction.JsBridge,
     onMessage: suspend (String) -> Unit
 ) {
     if (container.repository.existsForUrl(model.url)) {
