@@ -56,6 +56,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
@@ -323,11 +325,28 @@ private fun ModelCard(
     onFavorite: () -> Unit
 ) {
     val t = com.threed.app.ui.i18n.strings
+
+    // Ansage für TalkBack: eine zusammenhängende Beschreibung statt
+    // vier Einzelstücke. Die Texterzeugung liegt in ModelAnnouncement —
+    // dort getestet, weil der Auswahlzustand sonst unhörbar bliebe (er
+    // wird nur über eine Farbe gezeigt).
+    val spokenState = ModelAnnouncement.describe(
+        model = model,
+        t = t,
+        sizeText = formatSizeLocalized(model.sizeBytes),
+        selectionMode = selectionMode,
+        selected = selected
+    )
+
     Card(
-        modifier = Modifier.combinedClickable(
-            onClick = onClick,
-            onLongClick = onLongClick
-        ),
+        modifier = Modifier
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onClickLabel = if (selectionMode) t.toggleSelection else t.openModel,
+                onLongClickLabel = t.startSelection
+            )
+            .semantics { contentDescription = spokenState },
         colors = if (selected) {
             CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.primaryContainer

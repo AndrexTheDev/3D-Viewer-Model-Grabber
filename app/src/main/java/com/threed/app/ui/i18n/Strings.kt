@@ -85,6 +85,11 @@ interface Strings {
     fun deletedCountFmt(n: Int): String
     val addFavorite: String
     val removeFavorite: String
+    val favorite: String
+    val notSelected: String
+    val toggleSelection: String
+    val startSelection: String
+    val openModel: String
     val badgeUnpacked: String
     fun badgeCompressedFmt(name: String): String
     val libraryUnreadable: String
