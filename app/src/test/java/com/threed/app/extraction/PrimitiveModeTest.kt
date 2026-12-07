@@ -2,6 +2,7 @@ package com.threed.app.extraction
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -23,6 +24,18 @@ import org.junit.Test
  * Betrachter zeichnet dieselbe Datei als Punkte.
  */
 class PrimitiveModeTest {
+
+    /**
+     * Vergleicht einen optionalen Zaehler.
+     *
+     * Warum ein eigener Helfer: `assertEquals(Long, Long?)` gibt es in
+     * JUnit nicht — die drei Kandidaten (long, long, long) / (Object,
+     * Object) / (long, long) passen alle nicht auf einen nullbaren Wert.
+     * Ohne Helfer bricht schon die Testkompilierung ab.
+     */
+    private fun assertCount(expected: Long?, actual: Long?, what: String) {
+        assertEquals(what, expected, actual)
+    }
 
     /** Baut ein GLB mit einem einzigen Primitiv im angegebenen Modus. */
     private fun glb(mode: Int?, count: Int, indices: Boolean): ByteArray {
@@ -55,29 +68,29 @@ class PrimitiveModeTest {
     @Test
     fun `Punktwolke wird nicht als Dreiecksnetz gezaehlt`() {
         val stats = GlbParser.parse(glb(mode = 0, count = 3000, indices = false))
-        assertNull("eine Punktwolke hat keine Dreiecke", stats.triangleCount)
-        assertEquals(3000L, stats.pointCount)
-        assertEquals(3000L, stats.vertexCount)
+        assertTrue("eine Punktwolke hat keine Dreiecke", stats.triangleCount == null)
+        assertCount(3000L, stats.pointCount, "")
+        assertCount(3000L, stats.vertexCount, "")
     }
 
     @Test
     fun `Linien werden als Linien gezaehlt`() {
         val stats = GlbParser.parse(glb(mode = 1, count = 100, indices = false))
         assertNull(stats.triangleCount)
-        assertEquals(50L, stats.lineCount, "100 Punkte = 50 Linien")
+        assertCount(50L, stats.lineCount, "100 Punkte = 50 Linien")
     }
 
     @Test
     fun `Line-Strip hat eine Linie weniger als Punkte`() {
         val stats = GlbParser.parse(glb(mode = 3, count = 100, indices = false))
-        assertEquals(99L, stats.lineCount)
+        assertCount(99L, stats.lineCount, "")
         assertNull(stats.triangleCount)
     }
 
     @Test
     fun `Dreiecke werden weiterhin gezaehlt`() {
         val stats = GlbParser.parse(glb(mode = 4, count = 30, indices = false))
-        assertEquals(10L, stats.triangleCount)
+        assertCount(10L, stats.triangleCount, "")
         assertNull(stats.pointCount)
         assertNull(stats.lineCount)
     }
@@ -86,19 +99,19 @@ class PrimitiveModeTest {
     fun `ohne Modus gilt die Vorgabe TRIANGLES`() {
         // mode ist optional; fehlt er, sind es Dreiecke (Spec).
         val stats = GlbParser.parse(glb(mode = null, count = 30, indices = false))
-        assertEquals(10L, stats.triangleCount)
+        assertCount(10L, stats.triangleCount, "")
     }
 
     @Test
     fun `Triangle-Strip ergibt count minus zwei Dreiecke`() {
         val stats = GlbParser.parse(glb(mode = 5, count = 12, indices = false))
-        assertEquals(10L, stats.triangleCount, "12 Punkte im Strip = 10 Dreiecke")
+        assertCount(10L, stats.triangleCount, "12 Punkte im Strip = 10 Dreiecke")
     }
 
     @Test
     fun `Triangle-Fan ergibt count minus zwei Dreiecke`() {
         val stats = GlbParser.parse(glb(mode = 6, count = 12, indices = false))
-        assertEquals(10L, stats.triangleCount)
+        assertCount(10L, stats.triangleCount, "")
     }
 
     @Test
@@ -106,12 +119,12 @@ class PrimitiveModeTest {
         // Ein Mesh kann mehrere Primitive haben (ein Primitiv je Material).
         // Die Zahl fehlte bisher ganz.
         val stats = GlbParser.parse(glb(mode = 4, count = 30, indices = false))
-        assertEquals(1, stats.primitiveCount)
+        assertEquals("ein Primitiv", 1, stats.primitiveCount ?: -1)
     }
 
     @Test
     fun `Indizes bestimmen die Zahl, nicht die Vertices`() {
         val stats = GlbParser.parse(glb(mode = 4, count = 30, indices = true))
-        assertEquals(10L, stats.triangleCount)
+        assertCount(10L, stats.triangleCount, "")
     }
 }
