@@ -507,4 +507,6 @@ object StringsEn : Strings {
     override val warnSkinNoBindPose =
         "A skin has no inverse bind matrices — joints stay in their rest pose"
     override val warningsTitle = "Oddities"
+    override val resetFailedBody =
+        "Reset did not work — the database is still open. Close the app and start it again."
 }

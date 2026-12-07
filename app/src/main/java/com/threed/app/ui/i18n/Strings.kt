@@ -374,4 +374,8 @@ interface Strings {
 
     /** Ueberschrift ueber der Liste der Auffaelligkeiten. */
     val warningsTitle: String
+
+
+    /** Zuruecksetzen der Bibliothek ist fehlgeschlagen. */
+    val resetFailedBody: String
 }

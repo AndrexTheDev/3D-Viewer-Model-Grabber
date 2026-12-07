@@ -96,6 +96,10 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     // die Coroutine der Bibliothek beenden und eine leere, «hängende»
     // Ansicht hinterlassen — ohne Hinweis, was zu tun ist.
     var dbError by remember { mutableStateOf(false) }
+    // Eigener Zustand fuer "Zuruecksetzen hat nicht geklappt": Sonst saehe
+    // der Nutzer denselben Fehlerbildschirm wie vorher und wuesste nicht,
+    // ob der Knopf ueberhaupt etwas getan hat.
+    var resetFailed by remember { mutableStateOf(false) }
     var retryDb by remember { mutableIntStateOf(0) }
 
     val modelsFlow = remember(retryDb) { container.repository.observeModels() }
@@ -156,11 +160,19 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
 
     if (dbError) {
         DatabaseErrorView(
+            resetFailed = resetFailed,
             onRetry = { retryDb++ },
             onReset = {
-                container.resetDatabase()
-                dbError = false
-                retryDb++
+                // Rueckgabe auswerten: Schlaegt das Loeschen fehl (z. B. weil
+                // eine andere Verbindung die Datei noch haelt), waere
+                // "dbError = false" eine Luege — der Fehlerbildschirm
+                // verschwaende, und der naechste Zugriff scheiterte wieder.
+                if (container.resetDatabase()) {
+                    dbError = false
+                    retryDb++
+                } else {
+                    resetFailed = true
+                }
             }
         )
         return
@@ -467,7 +479,11 @@ fun formatSizeLocalized(bytes: Long): String =
  * SQLite-Datei stumm leer.
  */
 @Composable
-private fun DatabaseErrorView(onRetry: () -> Unit, onReset: () -> Unit) {
+private fun DatabaseErrorView(
+    onRetry: () -> Unit,
+    onReset: () -> Unit,
+    resetFailed: Boolean = false
+) {
     val t = com.threed.app.ui.i18n.strings
     var confirmReset by remember { mutableStateOf(false) }
 
@@ -506,6 +522,15 @@ private fun DatabaseErrorView(onRetry: () -> Unit, onReset: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
+        if (resetFailed) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                t.resetFailedBody,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
+            )
+        }
         Spacer(Modifier.height(16.dp))
         androidx.compose.material3.Button(onClick = onRetry) { Text(t.retry) }
         Spacer(Modifier.height(4.dp))

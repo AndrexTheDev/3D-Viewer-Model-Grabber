@@ -175,4 +175,37 @@ class StringsParityTest {
             assertTrue("$name zeigt den Wert '$expected' nicht: $text", text.contains(expected))
         }
     }
+
+    @Test
+    fun `reset failure has its own explanation`() {
+        // "Hat nicht geklappt" ohne Grund ist die Meldung, die den Nutzer
+        // allein laesst. Der Text nennt die Ursache und was hilft.
+        assertTrue(
+            StringsDe.resetFailedBody.contains("Datenbank")
+        )
+        assertTrue(
+            StringsEn.resetFailedBody.contains("database")
+        )
+        assertTrue(
+            "Kein Hinweis, was zu tun ist",
+            StringsDe.resetFailedBody.contains("neu") || StringsDe.resetFailedBody.contains("starte")
+        )
+    }
+
+    @Test
+    fun `model oddities are translated, not hard-coded`() {
+        // Die Auswertung liefert Kennungen (AnimationInfoKeys); die Texte
+        // entstehen hier. Vorher standen deutsche Saetze im Code und wurden
+        // berechnet, aber nie gezeigt.
+        val de = setOf(
+            StringsDe.warnFixedMatrix, StringsDe.warnEmptyChannels,
+            StringsDe.warnEmptyChannelsCount(3), StringsDe.warnSkinNoJoints,
+            StringsDe.warnSkinMissingJoint, StringsDe.warnSkinNoBindPose
+        )
+        assertEquals("Zwei Auffaelligkeiten teilen sich denselben Text", 6, de.size)
+        assertTrue(StringsDe.warnEmptyChannelsCount(3).contains("3"))
+        assertTrue(StringsEn.warnEmptyChannelsCount(3).contains("3"))
+        assertTrue(StringsDe.warningsTitle.isNotBlank())
+        assertTrue(StringsEn.warningsTitle.isNotBlank())
+    }
 }
