@@ -41,6 +41,30 @@ object StringsEn : Strings {
     override fun gltfPackedFmt(count: Int) =
         "Saved as GLB ✓ — $count companion file(s) embedded, now self-contained"
 
+    override fun saveFailedSummaryFmt(failed: Int, reason: String) =
+        if (failed == 1) "1 failed: $reason" else "$failed failed: $reason"
+
+    override val saveFailedTooLarge =
+        "the file is larger than your size limit"
+
+    override val saveFailedHttp =
+        "the server refused to hand the file out (status 403/404)"
+
+    override val saveFailedNotAModel =
+        "the answer wasn't a 3D model"
+
+    override val saveFailedNetwork =
+        "the connection dropped or took too long"
+
+    override val saveFailedMissingSiblings =
+        "the glTF needs buffer and texture files next to it"
+
+    override val saveFailedRepack =
+        "the glTF couldn't be packed into a GLB"
+
+    override val saveFailedUnknown =
+        "the cause is unclear"
+
     override fun gltfMissingFmt(files: String) =
         "Not saved: this .gltf needs $files. Without them the file would be unusable."
 

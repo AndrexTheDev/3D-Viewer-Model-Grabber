@@ -27,12 +27,6 @@ data class DetectedModel(
         get() = url.substringBefore('#').substringBefore('?').lowercase()
 }
 
-/** Ergebnis eines Szene-Exports. */
-data class SceneExportResult(
-    val base64: String,
-    val engine: String // threejs, babylonjs
-)
-
 /**
  * Native Seite der JS-Injektion (hooks.js / three_export.js / babylon_export.js).
  * Wird als "ThreeDBridge" in der WebView registriert.
@@ -63,9 +57,6 @@ class JsBridge(
 
     private val _detected = MutableStateFlow<List<DetectedModel>>(emptyList())
     val detected: StateFlow<List<DetectedModel>> = _detected.asStateFlow()
-
-    private val _sceneExports = MutableStateFlow<List<SceneExportResult>>(emptyList())
-    val sceneExports: StateFlow<List<SceneExportResult>> = _sceneExports.asStateFlow()
 
     private val _errors = MutableStateFlow<List<String>>(emptyList())
     val errors: StateFlow<List<String>> = _errors.asStateFlow()
@@ -171,7 +162,11 @@ class JsBridge(
     }
 
     private fun onSceneExported(base64: String, engine: String, jobId: String) {
-        _sceneExports.value = _sceneExports.value + SceneExportResult(base64, engine)
+        // Bewusst KEINE Liste der Exporte im Speicher: Hier kam vorher jede
+        // Szene als Base64-Zeichenkette in eine StateFlow-Liste, die niemand
+        // las. Ein Export mit 40 MB belegt als Base64 ~53 MB String — und er
+        // blieb bis zum Prozessende liegen. Die Bytes gehen direkt in die
+        // Datei, mehr braucht die Oberfläche nicht.
         scope.launch(Dispatchers.IO) {
             try {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)

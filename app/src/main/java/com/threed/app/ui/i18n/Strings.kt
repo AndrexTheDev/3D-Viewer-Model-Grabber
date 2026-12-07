@@ -68,6 +68,33 @@ interface Strings {
      * [files] nennt sie.
      */
     fun gltfMissingFmt(files: String): String
+
+    /**
+     * Zusammenfassung nach „Alle speichern": nennt bei Fehlschlaegen die
+     * haeufigste Ursache statt nur deren Anzahl.
+     */
+    fun saveFailedSummaryFmt(failed: Int, reason: String): String
+
+    /** Grund-Text: Datei zu gross. */
+    val saveFailedTooLarge: String
+
+    /** Grund-Text: Server-Fehlerstatus. */
+    val saveFailedHttp: String
+
+    /** Grund-Text: Antwort war kein Modell. */
+    val saveFailedNotAModel: String
+
+    /** Grund-Text: Netzwerk/Timeout. */
+    val saveFailedNetwork: String
+
+    /** Grund-Text: glTF braucht Begleitdateien. */
+    val saveFailedMissingSiblings: String
+
+    /** Grund-Text: glTF liess sich nicht umpacken. */
+    val saveFailedRepack: String
+
+    /** Grund-Text: unbekannt. */
+    val saveFailedUnknown: String
     fun compressedNeedsDecoderFmt(summary: String): String
     fun unpackingFmt(summary: String): String
     val unpackedOk: String
