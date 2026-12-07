@@ -396,3 +396,26 @@ test('Selbstauskunft: Unity meldet keinen Szenen-Export', () => {
   assert.strictEqual(info.engine, 'unity');
   assert.strictEqual(info.sceneExport, false);
 });
+
+test('PlayCanvas: Material und Texturen werden gemeldet', () => {
+  // Der Kotlin-Vertragstest hat es gefunden: Der Adapter rief
+  // setExportExpectation, aber nicht setExportContent. Folge: Ein
+  // Materialverlust beim PlayCanvas-Export bliebe unbemerkt.
+  const { state, calls } = start({ engine: 'playcanvas' });
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(calls.contents.length, 1, 'Inhalt muss gemeldet werden');
+  const content = calls.contents[0];
+  assert.strictEqual(content.materials, true, 'die Szene hat ein Material');
+  assert.strictEqual(content.textures, false, 'ohne Textur in der Attrappe');
+  assert.strictEqual(content.morphs, false);
+});
+
+test('PlayCanvas: Texturen werden erkannt', () => {
+  const { state, calls } = start({ engine: 'playcanvas' });
+  // Textur an einem Material nachrüsten
+  const app = state.sandbox.pc.Application.getApplication();
+  const instance = app.root.children[0].children[0].meshInstances[0];
+  instance.material.diffuseMap = { getSource: () => ({}) };
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(calls.contents[0].textures, true, 'Textur muss erkannt werden');
+});

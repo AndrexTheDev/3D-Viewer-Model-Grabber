@@ -299,6 +299,46 @@
     return { root: root, meshes: stats.meshes, triangles: stats.triangles };
   }
 
+  /**
+   * Hatten die PlayCanvas-Meshes Materialien und Texturen?
+   *
+   * Dieselbe Begruendung wie bei den anderen Export-Pfaden: Ohne diese
+   * Angaben kann die Treuepruefung einen Material- oder Texturverlust
+   * nicht bemerken. Der Adapter uebernimmt die Materialfarbe, aber keine
+   * Texturen — das ist ein bekannter, benennbarer Verlust.
+   */
+  function playCanvasContent(app) {
+    var hasMaterials = false;
+    var hasTextures = false;
+    try {
+      var queue = [app.root];
+      var guard = 0;
+      while (queue.length > 0 && guard++ < 20000) {
+        var node = queue.shift();
+        if (!node) continue;
+        var instances = node.meshInstances || [];
+        for (var i = 0; i < instances.length; i++) {
+          var material = instances[i] && instances[i].material;
+          if (!material) continue;
+          hasMaterials = true;
+          // PlayCanvas haelt Texturen als Eigenschaft am Material
+          // (diffuseMap, normalMap, …). Ein `texture`-Objekt mit
+          // `getSource` ist eine echte Textur.
+          for (var key in material) {
+            if (!material.hasOwnProperty(key)) continue;
+            var value = material[key];
+            if (value && typeof value.getSource === 'function') {
+              hasTextures = true;
+            }
+          }
+        }
+        var children = node.children || [];
+        for (var c = 0; c < children.length; c++) queue.push(children[c]);
+      }
+    } catch (e) { /* ignore */ }
+    return { hasMaterials: hasMaterials, hasTextures: hasTextures };
+  }
+
   /** Wie viele Animationen hat die PlayCanvas-Szene? */
   function playCanvasAnimationNames(app) {
     var names = [];
@@ -339,6 +379,14 @@
           !!(expectation && expectation.hadAnimations),
           !!(expectation && expectation.hadSkins)
         );
+        if (typeof b.setExportContent === 'function') {
+          b.setExportContent(
+            jobId,
+            !!expectation.hadMaterials,
+            !!expectation.hadTextures,
+            !!expectation.hadMorphTargets
+          );
+        }
       }
     } catch (e) { /* ignore */ }
 
@@ -426,6 +474,7 @@
     if (!converted) return 'no-geometry';
 
     var animationNames = playCanvasAnimationNames(app);
+    var content = playCanvasContent(app);
     return sendScene(
       THREE,
       Exporter,
@@ -433,7 +482,17 @@
       'playcanvas',
       null, // PlayCanvas-Animationen sind keine AnimationClips; die
             // Übernahme wäre Raten — der Verlust wird stattdessen gemeldet.
-      { hadAnimations: animationNames.length > 0, hadSkins: false }
+      {
+        hadAnimations: animationNames.length > 0,
+        hadSkins: false,
+        // Der Adapter uebernimmt die Materialfarbe, aber keine Texturen.
+        // Beides wird gemeldet: Hatte die Szene Materialien, muss im
+        // Export eines stehen (sonst ist etwas schiefgegangen); hatte sie
+        // Texturen, ist deren Fehlen ein bekannter Verlust.
+        hadMaterials: content.hasMaterials,
+        hadTextures: content.hasTextures,
+        hadMorphTargets: false
+      }
     );
   };
 
