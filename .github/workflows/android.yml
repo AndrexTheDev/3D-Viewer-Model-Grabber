@@ -80,6 +80,22 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
 
+      - name: Test-Zusammenfassung
+        run: |
+          TOTAL=0; FAILS=0; ERRORS=0
+          for f in $(find app/build/test-results -name "*.xml" 2>/dev/null); do
+            T=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+            F=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+            E=$(grep -o 'errors="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
+            TOTAL=$((TOTAL + ${T:-0})); FAILS=$((FAILS + ${F:-0})); ERRORS=$((ERRORS + ${E:-0}))
+          done
+          echo "::notice::Unit-Tests: $TOTAL ausgefuehrt, $FAILS Fehlschläge, $ERRORS Fehler"
+          echo "Unit-Tests: $TOTAL ausgefuehrt, $FAILS Fehlschläge, $ERRORS Fehler"
+          if [ "$TOTAL" -lt 20 ]; then
+            echo "::error::Es wurden nur $TOTAL Tests ausgefuehrt — erwartet mindestens 20."
+            exit 1
+          fi
+
       - name: Lint
         run: |
           set +e
