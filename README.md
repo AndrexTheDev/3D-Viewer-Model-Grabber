@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-301 Unit-Tests laufen ohne Emulator in der CI:
+311 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -181,6 +181,8 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
   länger", was abbrechbar sein soll, Zeitangabe
 - `MessageDeliveryTest` — dass ein zweiter gleicher Fehler ebenfalls
   gezeigt wird (vorher blieb er unsichtbar)
+- `SearchTemplateTest` — Suchvorlage normalisieren: jedes Schema bleibt
+  stehen (auch `file://`), kein doppelter `q`-Parameter
 
 ## Bedienung in Kurzform
 
