@@ -50,7 +50,18 @@ object GlbParser {
         val generatorVersion: String? = null,
         val copyright: String? = null,
         val extensionsUsed: List<String>? = null,
-        val extensionsRequired: List<String>? = null
+        val extensionsRequired: List<String>? = null,
+        /**
+         * Auswertung von Animationen, Skins und Morph-Targets.
+         *
+         * Ein reiner Zaehler (`animationCount`) sagt nicht, ob die Daten
+         * etwas tun — siehe [AnimationInfo]. Hier steht beides: die Zahl
+         * fuer die Anzeige und die Bewertung fuer die Aussage.
+         */
+        val animation: AnimationInfo.Result = AnimationInfo.Result(),
+        /** Abgeleiteter Zustand (laeuft / nur Pose / nur Blendshapes / …). */
+        val animationStatus: AnimationStatus.Status =
+            AnimationStatus.of(AnimationInfo.Result())
     ) {
         val isEmpty: Boolean get() = meshCount == null && nodeCount == null
     }
@@ -207,6 +218,11 @@ object GlbParser {
 
         val hasLights = usedList.any { it.contains("lights", ignoreCase = true) }
 
+        // Animationen/Skins/Morphs im Detail auswerten. Der reine Zaehler
+        // unten bleibt fuer die Anzeige, die Bewertung entscheidet, ob die
+        // App "laeuft" behaupten darf.
+        val animationInfo = AnimationInfo.analyze(root)
+
         return Stats(
             vertexCount = vertices.takeIf { it > 0 },
             triangleCount = triangles.takeIf { it > 0 },
@@ -226,7 +242,9 @@ object GlbParser {
             generatorVersion = asset?.stringOrNull("version"),
             copyright = asset?.stringOrNull("copyright"),
             extensionsUsed = usedList.takeIf { it.isNotEmpty() },
-            extensionsRequired = requiredList.takeIf { it.isNotEmpty() }
+            extensionsRequired = requiredList.takeIf { it.isNotEmpty() },
+            animation = animationInfo,
+            animationStatus = AnimationStatus.of(animationInfo)
         )
     }
 
