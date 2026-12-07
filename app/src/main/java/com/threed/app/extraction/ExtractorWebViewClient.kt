@@ -477,11 +477,15 @@ class ExtractorWebViewClient(
         jobId: String,
         name: String
     ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-        kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
-            decodeCompressedGlb(view, base64Glb, jobId, name) { ok ->
-                if (cont.isActive) cont.resume(ok)
-            }
+        // CompletableDeferred statt suspendCancellableCoroutine: In dieser
+        // Kotlin-Version hat suspendCancellableCoroutine eine zweite
+        // Überladung mit onCancellation, wodurch der Lambda-Parameter
+        // mehrdeutig wird. Ein Deferred ist hier ohnehin klarer.
+        val result = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        decodeCompressedGlb(view, base64Glb, jobId, name) { ok ->
+            result.complete(ok)
         }
+        result.await()
     }
 
     private fun runStage(
