@@ -45,6 +45,7 @@
 24. [Animationen und Rigging](#24-animationen-und-rigging)
 25. [Dateien, die allein nicht funktionieren](#25-dateien-die-allein-nicht-funktionieren)
 26. [Prüfungen, die nur auf einem Weg liefen](#26-prüfungen-die-nur-auf-einem-weg-liefen)
+27. [Abschluss: was Tests nicht sehen](#27-abschluss-was-tests-nicht-sehen)
 
 ---
 
@@ -1962,6 +1963,112 @@ jetzt wird die Auswertung durchgereicht (`saveFromBytes(knownStats = …)`).
    Vertrag** — und einen Test, der beide liest.
 4. **Zähler, die falsch zählen, sind schlimmer als keine.** Nicht jede
    formal vorhandene Animationsgruppe ist eine Animation.
+
+---
+
+## 27. Abschluss: was Tests nicht sehen
+
+Zum Abschluss der Anwendung wurde die Kette als Ganzes geprüft, nicht mehr
+einzelne Funktionen. Dabei kam ein Muster zum Vorschein, das erklärt, warum
+die Fehler der letzten Runden so lange unentdeckt blieben, und es kamen drei
+Fehler ans Licht, die in keinem Unit-Test standsicher waren.
+
+### Drei Fehler, die erst im Betrieb auffallen
+
+**1. Speicherleck im Szene-Export.** Jeder Export landete als
+Base64-Zeichenkette in einer `StateFlow`-Liste. Die Liste las niemand — sie
+war der Rest einer früheren Oberfläche. Ein 40-MB-Export belegt als Base64
+rund 53 MB als String, und der Eintrag blieb bis zum Prozessende liegen. Bei
+mehreren Exporten hintereinander ist das der Weg in einen
+`OutOfMemoryError` — nach dem erfolgreichen Speichern, an einer Stelle, die
+mit dem Speichern nichts zu tun hat. Ein Unit-Test hätte das nie gezeigt: Es
+gibt keinen Test für „eine Liste, die niemand liest".
+
+**2. „Bibliothek zurücksetzen" machte die Bibliothek kaputt.** `database` und
+`repository` waren `by lazy`. `resetDatabase()` schloss die Verbindung und
+löschte die Datei — der Container hielt danach dieselbe, bereits geschlossene
+Instanz. Jeder weitere Zugriff warf „attempt to re-open an already-closed
+object". Der Knopf tat damit das Gegenteil seiner Aufgabe, und danach half
+nur ein Neustart. Auch hier: Die Funktion selbst war korrekt; falsch war,
+wer sie festhielt.
+
+**3. „Alle speichern" warf die Ursache weg.** `catch (_: Exception) {
+failed++ }`. Der Nutzer sah „5 fehlgeschlagen" und erfuhr nie, ob das Modell
+zu groß war, eine Anmeldung fehlte, der Server 403 lieferte oder einer glTF
+die Begleitdateien fehlten. Die App kannte die Ursache — sie hatte sie nur
+nicht behalten.
+
+### Was zusätzlich ans Licht kam
+
+Beim Schreiben der Artefaktprüfung: **`allowBackup` war an, ohne
+Backup-Regeln.** Die Bibliothek liegt unter `files/models` und kann hunderte
+Megabyte fremder Inhalte enthalten. Mit `allowBackup="true"` und ohne Regeln
+lädt Android sie ungefragt in die Cloud und auf das nächste Gerät. Jetzt
+ausgenommen — die Modelle sind neu extrahierbar, das Mitschleppen wäre teuer
+und rechtlich heikel.
+
+### Vier Ebenen Prüfung
+
+| Ebene | Was sie beantwortet | Wo |
+|---|---|---|
+| Unit-Tests | Tut diese Funktion, was sie soll? | `app/src/test/**` (514) |
+| Abnahmetests | Ergibt die Kette das richtige Ergebnis? | `AcceptanceTest` |
+| Artefaktprüfung | Passt das Ausgelieferte zusammen? | `ReleaseArtifactsTest` |
+| Betatest von Hand | Wirkt es auf einem echten Gerät? | `docs/Betatest.md` |
+
+Die dritte Ebene ist die, die bisher fehlte. Sie prüft die Dateien, aus denen
+die APK gebaut wird: ProGuard-Regeln gegen die tatsächlich annotierten
+Methoden, Manifest gegen den Code (FileProvider-Authority), Backup-Regeln
+gegen die erlaubten Domains, angeforderte Berechtigungen, vorhandene Assets,
+`minSdk` gegen die benutzten APIs. Fehler dort sind im Debug-Build
+**unsichtbar** und im Release-Build **tödlich** — genau die Klasse Fehler,
+die ein Entwickler nie sieht und ein Nutzer sofort.
+
+### Das Muster
+
+Jeder Fehler dieser Runde hatte dieselbe Form: **Die einzelne Stelle war
+richtig, der Zusammenhang war falsch.**
+
+- Die WebView-Brücke war richtig — die ProGuard-Regel fehlte.
+- `resetDatabase()` war richtig — der `by lazy`-Container hielt die alte Instanz.
+- `SaveFailure` hätte richtig klassifiziert — der Aufrufer rief es nie.
+- Die Backup-Regel war gut gemeint — `domain="cache"` existiert nicht.
+
+Deshalb reicht es nicht, mehr Funktionen zu testen. Es braucht Tests, die
+den **Übergang** prüfen: Abläufe statt Funktionen, ausgelieferte Dateien
+statt Quellcode, und einen Menschen mit einem Gerät für das, was dazwischen
+bleibt.
+
+### Und die Prüfungen selbst
+
+Drei der neuen Prüfungen waren beim ersten Lauf falsch:
+
+- Die Klammerbilanz der JS-Dateien meldete Fehlalarm bei einem
+  Regex-Literal `/(model|mesh)/i`.
+- Der Berechtigungstest suchte `maxSdkVersion` in derselben Zeile wie den
+  Berechtigungsnamen — das Attribut steht im selben *Element*, eine Zeile
+  tiefer.
+- Der XML-Strukturtest zählte selbstschließende Tags als offen.
+
+Jede dieser Prüfungen prüfte das **Format** statt der **Sache**. Und jede
+hätte beim nächsten Lauf einen Fehler gemeldet, den es nicht gibt — was
+dazu führt, dass man Prüfungen ignoriert. Jetzt haben die beiden
+nicht-trivialen Werkzeuge eigene Tests.
+
+### Was daraus für die Architektur folgt
+
+1. **Eine Prüfung ohne Anschluss ist keine Prüfung.** Wer eine Prüfung
+   einbaut, muss zeigen, dass sie im Betrieb auch aufgerufen wird.
+2. **Zustand, den niemand liest, ist ein Leck.** Jede Sammlung im Speicher
+   braucht einen Leser und eine Obergrenze.
+3. **`by lazy` verträgt sich nicht mit „zurücksetzen".** Was verworfen
+   werden kann, muss einen Weg haben, verworfen zu werden.
+4. **Fehlerursachen gehören bis zur Oberfläche.** Ein Zähler ohne Grund ist
+   eine Frage, keine Antwort.
+5. **Ausgelieferte Artefakte sind prüfbar.** ProGuard, Manifest und Assets
+   sind Text — man kann sie testen, und man sollte es.
+6. **Prüfwerkzeuge brauchen eigene Tests.** Ein Werkzeug, das falsch warnt,
+   wird ignoriert; eines, das falsch schweigt, ist schlimmer.
 
 ---
 

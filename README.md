@@ -119,6 +119,39 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew installDebug         # auf verbundenes Gerät
 ```
 
+**CI-Gates:** Die Pipeline bricht ab bei einem roten Test, bei einem
+Lint-Fehler und bei weniger als 500 Tests. Die Testzahl ist bewusst ein
+Gate — sie soll verhindern, dass Testklassen stillschweigend verschwinden
+oder gar nicht erst kompilieren. Aktuell: 514.
+
+**Release bauen (zum Verteilen):**
+
+```bash
+# Mit Keystore: signiert und installationsfaehig
+export THREED_KEYSTORE=/pfad/mein-release.jks
+export THREED_KEYSTORE_PASSWORD=…
+export THREED_KEY_ALIAS=threed
+export THREED_KEY_PASSWORD=…
+./gradlew assembleRelease
+# app/build/outputs/apk/release/app-release.apk
+
+# Ohne Keystore: baut trotzdem, aber unsigniert
+./gradlew assembleRelease
+# app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+Keystore und Passwörter liegen nie im Repository. Fehlt er, baut die
+Pipeline weiter eine unsignierte APK — das ist Absicht und kein Fehler.
+
+Der Release-Build läuft durch R8. Zwei Dinge sind dort anders als im
+Debug-Build und deshalb in `ReleaseArtifactsTest` abgesichert:
+
+- **ProGuard-Keeps.** Die JS-Brücke ruft Java-Methoden über ihren Namen auf
+  (`@JavascriptInterface`). Ohne Keep-Regeln entfernt R8 sie oder benennt sie
+  um — die Brücke wäre im Release stillschweigend tot, ohne Absturz.
+- **Die applicationId.** Der FileProvider ist daran gebunden; ein falscher
+  Name bricht das Exportieren.
+
 **Technik-Stack:** AGP 9.5.2, Kotlin 2.4.21 (built-in Kotlin von AGP),
 Gradle 9.9.2, compileSdk 37 / targetSdk 36 / minSdk 26, Compose BOM 2026.09.00,
 Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
@@ -131,7 +164,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-451 Unit-Tests laufen ohne Emulator in der CI.
+514 Unit-Tests laufen ohne Emulator in der CI.
 
 Dazu kommen zwei Ebenen, die nicht in der Testzahl stecken:
 
@@ -221,6 +254,11 @@ Die Unit-Tests im Einzelnen:
 - `ExportExpectationsTest` — was die Seite vor dem Export hatte: anmelden,
   einmal abholen, nach Frist aufräumen; plus Vertragstest über die
   Export-Skripte beider Engines
+- `SaveFailureTest` — warum ein Speichervorgang scheiterte, und welche
+  Ursache bei mehreren Fehlern genannt wird
+- `ReleaseArtifactsTest` — ProGuard, Manifest, Backup-Regeln, Berechtigungen,
+  Assets, JS-Klammerbilanz, minSdk; inklusive Selbsttests der Prüfwerkzeuge
+- `AcceptanceTest` — ganze Abläufe vom Erkennen bis zum Export
 
 ## Bedienung in Kurzform
 

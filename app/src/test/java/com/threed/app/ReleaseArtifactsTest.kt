@@ -68,6 +68,36 @@ class ReleaseArtifactsTest {
     }
 
     @Test
+    fun `every class reached only by name is kept`() {
+        // Dieselbe Fehlerklasse wie oben, nur breiter: Alles, was R8 nicht
+        // ueber einen direkten Aufruf sieht, muss ausgenommen sein. Diese
+        // Liste ist die Absicherung gegen "hat im Debug funktioniert".
+        val rules = read("app/proguard-rules.pro")
+        val keepFor = mapOf(
+            "Kotlin-Serialisierung" to "kotlinx.serialization.KSerializer",
+            "Filament (JNI)" to "com.google.android.filament",
+            "SceneView" to "io.github.sceneview",
+            "native Methoden" to "native <methods>"
+        )
+        keepFor.forEach { (label, needle) ->
+            assertTrue("$label nicht ausgenommen", rules.contains(needle))
+        }
+    }
+
+    @Test
+    fun `bridge keep covers the whole class`() {
+        // Die alte Regel schuetzte nur die Methoden. Der Klassenname selbst
+        // steht im injizierten JS ("ThreeDBridge"), und R8 benennt ihn um,
+        // wenn er nicht ausgenommen ist.
+        val rules = read("app/proguard-rules.pro")
+        assertTrue(
+            "JsBridge-Klasse nicht vollstaendig ausgenommen",
+            Regex("""-keep\s+class\s+com\.threed\.app\.extraction\.JsBridge""")
+                .containsMatchIn(rules)
+        )
+    }
+
+    @Test
     fun `room classes are kept`() {
         val rules = read("app/proguard-rules.pro")
         assertTrue("RoomDatabase nicht geschuetzt", rules.contains("androidx.room.RoomDatabase"))
@@ -80,6 +110,38 @@ class ReleaseArtifactsTest {
         val gradle = read("app/build.gradle.kts")
         assertTrue("Minify im Release aus", gradle.contains("isMinifyEnabled = true"))
         assertTrue("Resource-Shrinking aus", gradle.contains("isShrinkResources = true"))
+    }
+
+    @Test
+    fun `release signing reads the keystore from the environment`() {
+        // Ein eingecheckter Keystore mit Passwort waere ein
+        // Sicherheitsproblem, ein hart kodierter Pfad ein Fehlschlag fuer
+        // jeden anderen. Deshalb: Umgebungsvariable, und ohne sie eine
+        // unsignierte APK statt eines Build-Abbruchs.
+        val gradle = read("app/build.gradle.kts")
+        assertTrue("Keystore nicht aus der Umgebung", gradle.contains("THREED_KEYSTORE"))
+        assertTrue(
+            "Passwort nicht aus der Umgebung",
+            gradle.contains("THREED_KEYSTORE_PASSWORD")
+        )
+        listOf(".jks", ".keystore").forEach { suffix ->
+            assertFalse(
+                "Keystore-Datei im Repository ($suffix)",
+                projectFile("app").walkTopDown().any { it.name.endsWith(suffix) }
+            )
+        }
+        // Und: die Zuweisung steht unter einer Bedingung — ohne Keystore
+        // darf sie nicht ausgefuehrt werden, sonst bricht jeder Build.
+        val assignment = gradle.indexOf("signingConfig = signingConfigs.getByName")
+        assertTrue("Signing-Zuweisung fehlt", assignment >= 0)
+        val guard = gradle.lastIndexOf("if (releaseKeystore != null)", assignment)
+        assertTrue("Signing ohne Keystore-Bedingung", guard >= 0)
+        // Die Bedingung muss zur Zuweisung gehoeren, nicht zu einem
+        // frueheren Block: dazwischen darf kein weiteres "buildTypes {" liegen.
+        assertFalse(
+            "Signing-Zuweisung ausserhalb der Bedingung",
+            gradle.substring(guard, assignment).contains("buildTypes {")
+        )
     }
 
     // --- Manifest und FileProvider -------------------------------------

@@ -24,7 +24,7 @@ data class DetectedModel(
      * wechselndem `?v=…` anfragt.
      */
     val normalizedKey: String
-        get() = url.substringBefore('#').substringBefore('?').lowercase()
+        get() = com.threed.app.data.UrlKey.of(url)
 }
 
 /**
@@ -223,8 +223,7 @@ class JsBridge(
     }
 
     /** Schlüssel, der dieselbe Datei trotz Cache-Buster erkennt. */
-    private fun normalizedKey(url: String): String =
-        url.substringBefore('#').substringBefore('?').lowercase()
+    private fun normalizedKey(url: String): String = com.threed.app.data.UrlKey.of(url)
 
     /** Schlüssel zum Wiedererkennen bereits gespeicherter URLs. */
     internal fun urlKey(url: String): String = normalizedKey(url)
