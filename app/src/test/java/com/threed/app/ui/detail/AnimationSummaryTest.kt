@@ -181,6 +181,48 @@ class AnimationSummaryTest {
     }
 
     @Test
+    fun `running rig can play`() {
+        assertTrue(
+            AnimationSummary.canPlay(
+                model(animations = 3, kind = AnimationStatus.Kind.ANIMATED_RIG, skins = true)
+            )
+        )
+    }
+
+    @Test
+    fun `rigged pose cannot play`() {
+        // Ein Abspielknopf ohne Bewegung waere eine Luege.
+        assertFalse(
+            AnimationSummary.canPlay(
+                model(animations = 0, kind = AnimationStatus.Kind.RIGGED_POSE_ONLY, skins = true)
+            )
+        )
+    }
+
+    @Test
+    fun `blendshapes without animation cannot play`() {
+        assertFalse(
+            AnimationSummary.canPlay(
+                model(animations = 0, kind = AnimationStatus.Kind.BLENDSHAPES_ONLY, morph = true)
+            )
+        )
+    }
+
+    @Test
+    fun `object animation can play`() {
+        assertTrue(
+            AnimationSummary.canPlay(
+                model(animations = 1, kind = AnimationStatus.Kind.ANIMATED_OBJECT)
+            )
+        )
+    }
+
+    @Test
+    fun `static model cannot play`() {
+        assertFalse(AnimationSummary.canPlay(model()))
+    }
+
+    @Test
     fun `no paths gives no text`() {
         assertNull(AnimationSummary.pathText(model(paths = null), labels))
         assertNull(AnimationSummary.pathText(model(paths = ""), labels))

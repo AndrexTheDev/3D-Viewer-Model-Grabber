@@ -203,7 +203,16 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
         ) {
             // --- 3D-Vorschau (Filament via SceneView) ---
-            ModelPreview(filePath = m.filePath)
+            ModelPreview(
+                filePath = m.filePath,
+                // Nur abspielen, wenn es etwas abzuspielen gibt. Bei einem
+                // geriggten Modell ohne Animation war "autoAnimate" eine
+                // stumme Zusage — jetzt steht dort ein Hinweis.
+                canPlay = AnimationSummary.canPlay(m),
+                hasRiggingWithoutAnimation =
+                    AnimationSummary.kindOf(m) ==
+                        com.threed.app.extraction.AnimationStatus.Kind.RIGGED_POSE_ONLY
+            )
 
             Spacer(Modifier.height(8.dp))
 
@@ -275,8 +284,16 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
  * einen neuen Versuch ohne Zurücknavigieren.
  */
 @Composable
-private fun ModelPreview(filePath: String) {
+private fun ModelPreview(
+    filePath: String,
+    canPlay: Boolean = true,
+    hasRiggingWithoutAnimation: Boolean = false
+) {
     val t = com.threed.app.ui.i18n.strings
+    // Wiedergabe umschaltbar: Bei mehreren Animationen laufen sonst alle
+    // gleichzeitig (oder nur die erste), und wer die Ruhepose sehen will,
+    // kann sie nicht anhalten.
+    var playing by remember(filePath) { mutableStateOf(canPlay) }
     val file = remember(filePath) { File(filePath) }
     val exists = remember(filePath, file) { file.exists() && file.length() > 0 }
     var retryKey by remember(filePath) { mutableIntStateOf(0) }
@@ -303,8 +320,8 @@ private fun ModelPreview(filePath: String) {
                     ModelNode(
                         modelInstance = loadState.instance,
                         scaleToUnits = 1.0f,
-                        autoAnimate = true,
-                        animationLoop = true
+                        autoAnimate = playing,
+                        animationLoop = playing
                     )
                 }
             }
@@ -336,6 +353,37 @@ private fun ModelPreview(filePath: String) {
                     OutlinedButton(onClick = { retryKey++ }) { Text(t.tryAgain) }
                 }
                 is ModelLoadState.Ready -> Unit
+            }
+
+            // Steuerung unten in der Vorschau: Wer die Ruhepose sehen will,
+            // muss sie anhalten koennen. Vorher lief alles automatisch und
+            // in Schleife — bei 12 Animationen unbrauchbar.
+            if (loadState is ModelLoadState.Ready && (canPlay || hasRiggingWithoutAnimation)) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                ) {
+                    if (canPlay) {
+                        androidx.compose.material3.FilledTonalButton(
+                            onClick = { playing = !playing }
+                        ) {
+                            Text(if (playing) t.animationStop else t.animationPlay)
+                        }
+                    } else {
+                        // Kein Schalter ohne Wirkung: stattdessen der Grund.
+                        androidx.compose.material3.Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                t.animationPoseOnlyShort,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }

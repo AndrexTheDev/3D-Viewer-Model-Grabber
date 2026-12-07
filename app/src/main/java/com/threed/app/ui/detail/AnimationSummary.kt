@@ -29,6 +29,20 @@ object AnimationSummary {
         runCatching { AnimationStatus.Kind.valueOf(model.animationKind) }
             .getOrDefault(AnimationStatus.Kind.STATIC)
 
+    /**
+     * Gibt es etwas abzuspielen?
+     *
+     * „Geriggt ohne Animation" ist der Fall, in dem ein automatisches
+     * Abspielen nichts bewegt — der Nutzer sieht eine starre Pose und
+     * sucht den Fehler bei der App.
+     */
+    fun canPlay(model: ExtractedModelEntity): Boolean {
+        val kind = kindOf(model)
+        return kind == AnimationStatus.Kind.ANIMATED_RIG ||
+            kind == AnimationStatus.Kind.ANIMATED_OBJECT ||
+            (model.animationCount ?: 0) > 0
+    }
+
     /** Ist ueberhaupt etwas animiert oder geriggt? */
     fun isInteresting(model: ExtractedModelEntity): Boolean =
         kindOf(model) != AnimationStatus.Kind.STATIC ||

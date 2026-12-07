@@ -165,6 +165,10 @@ interface Strings {
     val animationDuration: String
     val animationPaths: String
     val animationChannels: String
+    val animationPlay: String
+    val animationStop: String
+    /** Kurzhinweis in der Vorschau, wenn nichts abzuspielen ist. */
+    val animationPoseOnlyShort: String
     val skins: String
     val morphTargets: String
     val compression: String
