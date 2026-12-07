@@ -92,7 +92,11 @@ class SceneExportStore(
             if (job.failed) return true // bereits abgebrochen, nichts mehr tun
             val next = job.written + bytes.size
             val jobLimitHit = jobLimitBytes > 0 && next > jobLimitBytes
-            val totalLimitHit = totalLimitBytes > 0 && totalWrittenBytes() > totalLimitBytes
+            // Gesamtgrenze: der neue Chunk zählt mit. Die alte Prüfung sah
+            // nur den Stand VOR dem Schreiben — die Grenze konnte dadurch
+            // um die Größe eines Chunks überschritten werden.
+            val others = totalWrittenBytes() - job.written
+            val totalLimitHit = totalLimitBytes > 0 && (others + next) > totalLimitBytes
             if (jobLimitHit || totalLimitHit) {
                 job.failed = true
                 job.failureReason = Failure.TOO_LARGE
