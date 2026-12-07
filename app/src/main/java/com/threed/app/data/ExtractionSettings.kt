@@ -102,17 +102,17 @@ class ExtractionSettings(context: Context) {
         }
     }
 
-    private companion object {
-        const val KEY_SCENE = "strat_scene_export"
-        const val KEY_NETWORK = "strat_network"
-        const val KEY_JS = "strat_js_hook"
-        const val KEY_DOM = "strat_dom_scan"
-        const val KEY_WEBGL = "strat_webgl"
-        const val KEY_DECODE = "decode_compressed"
-        const val KEY_TIMEOUT = "download_timeout"
-        const val KEY_MAXSIZE = "max_model_size_mb"
-        const val KEY_START_URL = "start_url"
-        const val KEY_SEARCH = "search_template"
+    companion object {
+        private const val KEY_SCENE = "strat_scene_export"
+        private const val KEY_NETWORK = "strat_network"
+        private const val KEY_JS = "strat_js_hook"
+        private const val KEY_DOM = "strat_dom_scan"
+        private const val KEY_WEBGL = "strat_webgl"
+        private const val KEY_DECODE = "decode_compressed"
+        private const val KEY_TIMEOUT = "download_timeout"
+        private const val KEY_MAXSIZE = "max_model_size_mb"
+        private const val KEY_START_URL = "start_url"
+        private const val KEY_SEARCH = "search_template"
 
         /** DuckDuckGo: keine Suchhistorie-Verknüpfung mit einem Konto. */
         const val DEFAULT_SEARCH = "https://duckduckgo.com/?q={q}"
