@@ -65,13 +65,13 @@ object ExportFidelity {
 
         return when {
             animationsLost && skinsLost ->
-                Outcome.Lost(Lost.What.ANIMATIONS_AND_RIGGING)
+                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_AND_RIGGING)
 
             animationsLost ->
-                Outcome.Lost(Lost.What.ANIMATIONS_ONLY)
+                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_ONLY)
 
             skinsLost ->
-                Outcome.Lost(Lost.What.RIGGING_ONLY)
+                Outcome.Lost(Outcome.Lost.What.RIGGING_ONLY)
 
             else -> Outcome.Kept
         }
