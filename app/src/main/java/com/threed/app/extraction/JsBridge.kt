@@ -436,7 +436,10 @@ class JsBridge(
                 skinCount = stats.skinCount ?: 0,
                 materialCount = stats.materialCount ?: 0,
                 textureCount = stats.textureCount ?: 0,
-                hasMorphTargets = stats.hasMorphTargets
+                hasMorphTargets = stats.hasMorphTargets,
+                hasLights = stats.hasLights,
+                hasCameras = stats.hasCameras,
+                hasExtras = stats.hasExtras
             )
         )
         if (outcome is ExportFidelity.Outcome.Lost) {
@@ -474,6 +477,33 @@ class JsBridge(
             hadMaterials = hadMaterials,
             hadTextures = hadTextures,
             hadMorphTargets = hadMorphTargets
+        )
+    }
+
+    /**
+     * Lichter, Kameras und Metadaten der Szene.
+     *
+     * Dritte Erweiterung der Selbstauskunft. Der Grund: Der three.js-Export
+     * schreibt `KHR_lights_punctual`, `cameras` und `userData` als `extras`
+     * — die Pruefung kannte aber nur Animationen, Skins, Materialien,
+     * Texturen und Morphs. Ein Licht, das im Export fehlte, waere
+     * unbemerkt geblieben.
+     *
+     * Eigene Methode statt vier weiterer Argumente an [setExportContent]:
+     * Eine aeltere Bruecke kennt sie nicht und exportiert trotzdem.
+     */
+    @JavascriptInterface
+    fun setExportSceneContent(
+        jobId: String,
+        hadLights: Boolean,
+        hadCameras: Boolean,
+        hadMetadata: Boolean
+    ) {
+        exportExpectations.augmentScene(
+            jobId = jobId,
+            hadLights = hadLights,
+            hadCameras = hadCameras,
+            hadMetadata = hadMetadata
         )
     }
 

@@ -167,10 +167,19 @@
 
     try {
       exporter.GLBAsync(scene, 'threed-model', {
-        // Skybox / Hintergrund ausschließen, falls vorhanden
-        shouldExportNode: function (node) {
-          return !(node && node.name && /skybox|background/i.test(node.name));
-        },
+        // Kein Namensfilter.
+        //
+        // Hier stand `!/skybox|background/i.test(node.name)`. Das war ein
+        // stiller Datenverlust: Ein Knoten, der „Background" heißt, kann
+        // ein echtes Bauteil sein — ein Hintergrundmodell, eine Kulisse,
+        // ein „Skybox"-Objekt des eigentlichen Assets. Der Nutzer sieht es
+        // in der App und bekommt es nicht in der Datei.
+        //
+        // Eine Himmelssphäre ist erkennbar an ihrer Geometrie, nicht an
+        // ihrem Namen: winzige Kamera-Distanz, `infiniteDistance` gesetzt,
+        // kein Material mit Textur, das zum Modell gehört. Diese
+        // Unterscheidung ist zu unsicher fuer einen Filter — deshalb wird
+        // nichts gefiltert. Was die Seite zeigt, kommt in die Datei.
         removeNoopRootNodes: true,
         meshCompressionMethod: 'None' // unkomprimiert = maximal kompatibel
       }).then(function (result) {

@@ -570,6 +570,12 @@ object StringsDe : Strings {
         "Texturen fehlen im Export — das Modell kommt farblos an"
     override val bridgeLostMorphsOnly =
         "Blendshapes (Morph-Targets) fehlen im Export"
+    override val bridgeLostLightsOnly =
+        "Lichter fehlen im Export — die Szene kommt ohne Beleuchtung an"
+    override val bridgeLostCamerasOnly =
+        "Kameras fehlen im Export — feste Ansichten gehen verloren"
+    override val bridgeLostMetadataOnly =
+        "Metadaten (extras) fehlen im Export — Quellenangaben und Zusatzangaben gehen verloren"
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }

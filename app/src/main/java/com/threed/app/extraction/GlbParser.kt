@@ -57,6 +57,16 @@ object GlbParser {
         val hasMorphTargets: Boolean = false,
         val hasCameras: Boolean = false,
         val hasLights: Boolean = false,
+        /**
+         * Steht in Knoten, Meshes oder im Asset ein `extras`-Block?
+         *
+         * `extras` ist das Feld, in das glTF beliebige Metadaten legt —
+         * Quellenangaben, Hersteller, eigene Kennungen. Im GLB-Export
+         * entsteht es aus `userData` (three.js) bzw. `metadata` (Babylon).
+         * Fehlt es, ist ein Metadatenverlust von einem Modell ohne
+         * Metadaten nicht zu unterscheiden — deshalb wird es gezaehlt.
+         */
+        val hasExtras: Boolean = false,
         val compression: String = "none",
         val generator: String? = null,
         val generatorVersion: String? = null,
@@ -248,6 +258,17 @@ object GlbParser {
 
         val hasLights = usedList.any { it.contains("lights", ignoreCase = true) }
 
+        // `extras` kann an drei Stellen stehen; alle drei zaehlen.
+        // Ein leerer Block ist kein Metadatum — `{"extras":{}}` entsteht
+        // schnell und sagt nichts aus.
+        val nonEmptyExtras: (kotlinx.serialization.json.JsonElement?) -> Boolean = { el ->
+            el is JsonObject && el.keys.isNotEmpty()
+        }
+
+        val hasExtras = nonEmptyExtras(asset?.get("extras")) ||
+            (nodes?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true) ||
+            (meshes?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true)
+
         // Animationen/Skins/Morphs im Detail auswerten. Der reine Zaehler
         // unten bleibt fuer die Anzeige, die Bewertung entscheidet, ob die
         // App "laeuft" behaupten darf.
@@ -270,6 +291,7 @@ object GlbParser {
             hasMorphTargets = hasMorph,
             hasCameras = (cameras?.size ?: 0) > 0,
             hasLights = hasLights,
+            hasExtras = hasExtras,
             compression = compression,
             generator = asset?.stringOrNull("generator"),
             generatorVersion = asset?.stringOrNull("version"),

@@ -48,6 +48,7 @@
 27. [Abschluss: was Tests nicht sehen](#27-abschluss-was-tests-nicht-sehen)
 28. [Systematische Schlussprüfung: die Schichten unter der Oberfläche](#28-systematische-schlussprüfung-die-schichten-unter-der-oberfläche)
 29. [Abdeckung: alle Viewer, alle Informationen](#29-abdeckung-alle-viewer-alle-informationen)
+30. [Was der Exporteur still wegwirft](#30-was-der-exporteur-still-wegwirft)
 
 ---
 
@@ -2377,7 +2378,7 @@ verlässliche Mittel dagegen.
 
 | Schicht | vorher | jetzt |
 |---|---|---|
-| JS-Skripte | `node --check` | 41 Tests in nachgebauter Seite, in der CI |
+| JS-Skripte | `node --check` | 46 Tests in nachgebauter Seite, in der CI |
 | Engines mit Szenen-Export | 2 | 3 (+ PlayCanvas), Fähigkeiten werden gemeldet |
 | Puffer-Rekonstruktion | Position + Indizes | + Normalen, UVs, Farben, interleaved |
 | Szene-Suche (Three.js) | Globals + nie gefülltes Array | Ereignis, verschachtelt, `model-viewer` |
@@ -2385,6 +2386,158 @@ verlässliche Mittel dagegen.
 | ZIP-Erkennung | `zip` | `usdz` / `3mf` / gepacktes `obj` |
 | Dreieckszählung | `count / 3` | nach `mode` |
 | Treueprüfung | 2 Merkmale | 5 Merkmale (mit `null` = unbekannt) |
+
+
+## 30. Was der Exporteur still wegwirft
+
+Kapitel 29 hat die Abdeckung hergestellt: alle Engines, die exportieren
+können, exportieren. Die nächste Frage ist unangenehmer, weil sie den
+Erfolgsfall betrifft: **Wenn exportiert wird, kommt dann alles an?**
+
+Die Antwort war nein — fünfmal, und jedes Mal, weil eine Option des
+Exporteurs oder eine Zeile in unserem Skript etwas wegnahm. Kein Fehler,
+keine Meldung, nur eine Datei, die etwas weniger enthielt als die Seite.
+
+### 30.1 Texturen wurden halbiert
+
+Der auffälligste Befund, weil er ausdrücklich als Funktion gedacht war:
+
+```js
+maxTextureSize: 4096, // Texturen auf 4K begrenzen
+```
+
+Der Kommentar klingt nach Vorsicht (Speicher, Dateigröße). Was der
+`GLTFExporter` damit macht, steht in seinem Quelltext:
+
+```js
+f.width = Math.min(e.width, c.maxTextureSize);
+f.height = Math.min(e.height, c.maxTextureSize);
+```
+
+Jede Textur wird auf eine Leinwand dieser Maße **gezeichnet**. Eine
+8192er-Textur wird also halbiert, eine 16384er geviertelt — nicht
+abgeschnitten, sondern herunterskaliert, mit Bildverlust und ohne Meldung.
+
+Ein Test hat das festgeschrieben:
+
+```js
+assert.strictEqual(options.maxTextureSize, 4096);
+```
+
+Der Test war grün. Das ist die unangenehmste Sorte Test: Er beschreibt
+nicht das gewünschte Verhalten, sondern das vorhandene — und macht damit
+jede Korrektur zu einem „Regression".
+
+Jetzt gilt `maxTextureSize: Infinity` (der Vorgabewert des Exporteurs).
+Die Datei wird größer; das ist der Preis für Vollständigkeit, und er ist
+benannt.
+
+### 30.2 Eigene glTF-Erweiterungen wurden zu `extras`
+
+`includeCustomExtensions` stand nicht in den Optionen, also galt `false`.
+Der Exporteur schreibt `userData.gltfExtensions` dann als `extras`:
+
+```js
+if (n.includeCustomExtensions && s.gltfExtensions) { … }  // sonst:
+Object.keys(s).length > 0 && (t.extras = s);
+```
+
+Eine Erweiterung, die als `extras` in der Datei steht, ist **keine
+Erweiterung mehr**. Sie steht nicht in `extensionsUsed`, kein Loader
+wertet sie aus. Ein Modell, das eine Seite über eine eigene Erweiterung
+richtig darstellt, kommt damit falsch an — sichtbar, aber unerklärlich.
+
+### 30.3 Lichter fehlten ganz — und wurden nicht geprüft
+
+Der `GLTFExporter` kann Punkt-, gerichtete und Spot-Lichter als
+`KHR_lights_punctual` schreiben. Aber: Die zuständige Klasse ist ein
+**Plugin**, und der Exporteur registriert von sich aus keines:
+
+```js
+constructor(){ … this.plugins=[] … }        // leer
+setPlugins(e){this.plugins=e}               // niemand ruft es auf
+```
+
+Die Prüfung dessen war zusätzlich blind: Die Bestandsaufnahme der Seite
+erfasste Animationen, Skins, Materialien, Texturen und Morphs — Lichter
+und Kameras nicht. Ein Licht, das im Export fehlte, war damit nicht
+feststellbar, weil niemand es erwartet hatte.
+
+Dasselbe bei Kameras (`cameras` im glTF) und Metadaten (`userData` →
+`extras`, `asset.copyright`). Alle drei sind Informationen, die eine GLB
+tragen kann, und alle drei wurden weder geschrieben noch geprüft.
+
+**Lösung:** `setExportSceneContent(jobId, lights, cameras, metadata)` als
+dritte Selbstauskunft der Seite, `ExportExpectations.augmentScene`, drei
+neue Verlustarten (`LIGHTS_ONLY`, `CAMERAS_ONLY`, `METADATA_ONLY`) und
+`GlbParser.hasExtras` als Ist-Seite. Der Parser zählt dabei nur
+**nicht-leere** `extras`-Blöcke: `{"extras":{}}` entsteht bei manchen
+Exporteuren immer und sagt nichts aus.
+
+### 30.4 Ein Namensfilter, der echte Bauteile entfernt
+
+Im Babylon-Pfad stand:
+
+```js
+shouldExportNode: (node) => !/skybox|background/i.test(node.name)
+```
+
+Gedacht als „Himmelssphäre weglassen". Tatsächlich: Jeder Knoten, dessen
+Name „Background" oder „Skybox" enthält, verschwindet. Ein Hintergrund-
+modell, eine Kulisse, ein Bauteil mit diesem Wort im Namen — weg, ohne
+Meldung, während die App es anzeigt.
+
+Eine Himmelssphäre ist an ihrer Geometrie erkennbar (Kamera-Distanz,
+`infiniteDistance`, kein eigenes Material), nicht an ihrem Namen. Diese
+Unterscheidung ist zu unsicher für einen Filter. **Der Filter ist
+entfernt**; was die Seite zeigt, kommt in die Datei.
+
+### 30.5 Der Test, der den Verlust verteidigte
+
+Die Lehre aus 30.1 ist keine technische: Ein Test, der eine vorhandene
+Zahl bestätigt, ohne zu prüfen, **warum** diese Zahl dort steht, ist eine
+Festschreibung. Bei jeder Option, die eine Größe begrenzt, gehört die
+Frage dazu: *Wer hat diese Grenze gesetzt, und was kostet sie?*
+
+Deshalb prüfen die Tests jetzt die Richtung:
+
+```js
+assert.strictEqual(options.maxTextureSize, Infinity);
+assert.strictEqual(options.includeCustomExtensions, true);
+```
+
+und ein Kotlin-Vertragstest verbietet die Rückkehr einer Zahlen-Grenze:
+
+```kotlin
+assertFalse(Regex("""maxTextureSize\s*:\s*\d+""").containsMatchIn(js))
+```
+
+### 30.6 Was weiterhin verloren gehen kann
+
+Ehrlich benannt, nicht behoben, weil nicht behebbar:
+
+| Fall | Warum |
+|---|---|
+| `ShaderMaterial` | Der Exporter kennt nur Standard- und Basis-Materialien und schreibt für eigene Shader **nichts**. Erkennbar ist es (Warnung im Exporter), gemeldet wird es über `MATERIALS_ONLY`. |
+| PlayCanvas-Animationen | Keine `AnimationClip`s. Eine Umrechnung wäre Raten — der Verlust wird gemeldet. |
+| Morph-Targets außer Position/Normal | glTF 2.0 kennt nur diese beiden als Morph-Attribute; Tangent-Morphs haben kein Ziel. |
+| Rect/Spot-Lichter ohne Zielknoten | `Light direction may be lost` — der Exporter warnt selbst. |
+
+Die Regel bleibt: **Was nicht mitgenommen werden kann, wird gemeldet, nicht
+verschwiegen.** Ein benannter Verlust ist eine Information; ein stiller
+ist ein Datenfehler.
+
+### 30.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Texturgröße | auf 4096 begrenzt | unbegrenzt |
+| Eigene Erweiterungen | als `extras` entwertet | `includeCustomExtensions: true` |
+| Quellenangabe | nicht übernommen | `asset.copyright` aus der Seite |
+| Lichter / Kameras / Metadaten | weder geschrieben noch geprüft | geschrieben, angemeldet, geprüft |
+| Babylon-Knotenfilter | nach Namen | keiner |
+| Verlustarten der Treueprüfung | 7 | 10 |
+| JS-Tests | 41 | 46 |
 
 ---
 

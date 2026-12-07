@@ -408,6 +408,21 @@ interface Strings {
     /** Morph-Targets/Blendshapes fehlen im Export. */
     val bridgeLostMorphsOnly: String
 
+    /**
+     * Lichter fehlen im Export.
+     *
+     * Der Befund: Der three.js-Export kann `KHR_lights_punctual` schreiben,
+     * braucht dafuer aber ein Plugin — und die Pruefung erfasste Lichter
+     * gar nicht erst.
+     */
+    val bridgeLostLightsOnly: String
+
+    /** Kameras fehlen im Export (feste Ansichten gehen verloren). */
+    val bridgeLostCamerasOnly: String
+
+    /** Metadaten (`extras`) fehlen im Export. */
+    val bridgeLostMetadataOnly: String
+
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
 }

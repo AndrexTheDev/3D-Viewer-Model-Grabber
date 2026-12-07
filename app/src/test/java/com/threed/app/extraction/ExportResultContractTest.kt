@@ -18,6 +18,22 @@ class ExportResultContractTest {
      * zurueckgeben. Fehlt eines von beidem, laeuft die Treuepruefung ins
      * Leere — ein Verlust an Animation oder Rigging bliebe unbemerkt.
      */
+    /**
+     * Liest eine Kotlin-Quelldatei. Der Arbeitsordner der Unit-Tests ist
+     * das Modulverzeichnis (`app/`) — derselbe Grund, aus dem [asset] zwei
+     * Pfade probiert. Hier bewusst mit beiden Wurzeln, damit der Test
+     * nicht an einem anderen Aufrufort scheitert.
+     */
+    private fun kotlinSource(rel: String): String {
+        val candidates = listOf(
+            java.io.File("src/main/java/com/threed/app/$rel"),
+            java.io.File("app/src/main/java/com/threed/app/$rel")
+        )
+        val file = candidates.firstOrNull { it.exists() }
+            ?: error("Quelldatei nicht gefunden: $rel")
+        return file.readText()
+    }
+
     private fun asset(name: String): String {
         val candidates = listOf(
             java.io.File("src/main/assets/js/$name"),
@@ -67,6 +83,64 @@ class ExportResultContractTest {
             val js = asset(name)
             assertTrue("$name: kein setExportContent", js.contains("setExportContent"))
         }
+    }
+
+    @Test
+    fun `three export keeps textures at full size`() {
+        // Der Befund: `maxTextureSize: 4096` mit dem Kommentar "Texturen
+        // auf 4K begrenzen". Der GLTFExporter zeichnet jede Textur auf
+        // Math.min(breite, maxTextureSize) — eine 8K-Textur wurde damit
+        // halbiert, ohne jede Meldung. Ein Test, der 4096 erwartete, war
+        // gruen und schrieb den Verlust fest.
+        val js = asset("three_export.js")
+        assertFalse(
+            "three: Texturgrenze setzt still die Groesse herab",
+            Regex("""maxTextureSize\s*:\s*\d+""").containsMatchIn(js)
+        )
+        assertTrue(
+            "three: Texturgrenze muss ausdruecklich unbegrenzt sein",
+            Regex("""maxTextureSize\s*:\s*Infinity""").containsMatchIn(js)
+        )
+    }
+
+    @Test
+    fun `three export passes custom extensions and copyright`() {
+        val js = asset("three_export.js")
+        assertTrue("three: includeCustomExtensions fehlt", js.contains("includeCustomExtensions: true"))
+        assertTrue("three: copyright fehlt", js.contains("copyright: sceneCopyright"))
+    }
+
+    @Test
+    fun `three export reports lights cameras and metadata`() {
+        // Ohne diese Meldung kann die Treuepruefung Lichter, Kameras und
+        // Metadaten nicht vergleichen — ein Verlust bliebe unbemerkt.
+        val js = asset("three_export.js")
+        assertTrue("three: setExportSceneContent fehlt", js.contains("setExportSceneContent"))
+        assertTrue("three: Lichter werden nicht erfasst", js.contains("isDirectionalLight"))
+        assertTrue("three: Kameras werden nicht erfasst", js.contains("isCamera"))
+    }
+
+    @Test
+    fun `scene content bridge method exists`() {
+        // Die JS-Seite ruft sie; fehlt sie in Kotlin, ist die Meldung
+        // wirkungslos und die Erwartung bleibt ohne die drei Angaben.
+        val src = kotlinSource("extraction/JsBridge.kt")
+        assertTrue(src.contains("fun setExportSceneContent("))
+        val expectations = kotlinSource("extraction/ExportExpectations.kt")
+        assertTrue(expectations.contains("fun augmentScene("))
+    }
+
+    @Test
+    fun `babylon does not filter nodes by name`() {
+        // Der Befund: `!/skybox|background/i.test(node.name)` entfernte
+        // jeden Knoten, dessen Name "Background" enthielt — ein echtes
+        // Bauteil kann so heissen. Ein Namensfilter ist kein
+        // Hintergrundfilter.
+        val js = asset("babylon_export.js")
+        assertFalse(
+            "babylon: Namensfilter entfernt echte Bauteile",
+            js.contains("skybox|background")
+        )
     }
 
     @Test
