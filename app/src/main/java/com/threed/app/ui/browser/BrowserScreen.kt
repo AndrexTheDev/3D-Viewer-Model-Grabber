@@ -294,7 +294,7 @@ fun BrowserScreen(container: AppContainer) {
                                         container = container,
                                         webView = webView,
                                         webViewClient = webViewClient,
-                                        onMessage = { msg -> snackbar.showSnackbar(msg) }
+                                        onMessage = { msg -> withContext(Dispatchers.Main) { snackbar.showSnackbar(msg) } }
                                     )
                                 } catch (e: Exception) {
                                     snackbar.showSnackbar("Fehler: ${e.message}")
