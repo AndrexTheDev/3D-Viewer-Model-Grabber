@@ -38,6 +38,7 @@
 17. [Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe](#17-fünfte-prüfrunde-suche-mehrfachauswahl-und-bedienhilfe)
 18. [Sechste Prüfrunde: Export, Öffnen und Dateizugriffe](#18-sechste-prüfrunde-export-öffnen-und-dateizugriffe)
 19. [Siebte Prüfrunde: Speicher bei großen Dateien](#19-siebte-prüfrunde-speicher-bei-großen-dateien)
+20. [Achte Prüfrunde: Stille Wartezeit](#20-achte-prüfrunde-stille-wartezeit)
 
 ---
 
@@ -1377,6 +1378,75 @@ der Nutzer kann die Seite weiter benutzen.
    entstehen aus Nullen erfundene Messwerte.
 5. **Der Speicherfehler kommt nach dem Erfolg.** Deshalb ist er so teuer:
    Der Nutzer hat schon bezahlt (Wartezeit, Datenvolumen) und verliert alles.
+
+---
+
+## 20. Achte Prüfrunde: Stille Wartezeit
+
+### 20.1 Drei Minuten ohne Rückmeldung
+
+Das Entpacken eines komprimierten Modells läuft im WebView und darf bis zu
+drei Minuten dauern — `DECODE_TIMEOUT_MS` steht aus gutem Grund so hoch,
+weil Draco und KTX2 auf einem Gerät lange brauchen. Die Rückmeldung bestand
+aus einer Snackbar:
+
+```kotlin
+onMessage = { msg -> snackbar.showSnackbar(msg) }
+```
+
+Eine Snackbar verschwindet nach `SnackbarDuration.Short`, also rund vier
+Sekunden. Der Ablauf war damit:
+
+| Zeit | Was der Nutzer sieht |
+|---|---|
+| 0 s | „Modell wird entpackt …" |
+| 4 s | nichts |
+| 4 s – 180 s | nichts |
+
+In dieser Stille tippt man erneut auf Speichern, verlässt die Seite oder
+schließt die App. Der Vorgang läuft dann entweder doppelt oder gar nicht
+mehr — und der Nutzer hat in beiden Fällen Grund zu glauben, es habe nicht
+funktioniert.
+
+Zwei Fehler stecken darin, und sie sind verschieden:
+
+1. **Die Rückmeldung hat die falsche Lebensdauer.** Eine Snackbar ist für
+   Ereignisse gedacht („gespeichert"), nicht für Zustände („läuft").
+2. **Nach einer Weile fehlt die Einordnung.** Auch eine Fortschrittsanzeige,
+   die sich nicht ändert, sagt nach zwei Minuten nichts mehr. Der Unterschied
+   zwischen „arbeitet" und „hängt" ist von außen nicht sichtbar.
+
+### 20.2 Was jetzt passiert
+
+Ein `BusyStatus` hält den Zustand, ein `BusyBanner` zeigt ihn an — oberhalb
+der Snackbar, damit beides gleichzeitig funktioniert (das Banner für den
+Zustand, die Snackbar für das Ereignis danach):
+
+- Sekundenzähler neben dem Text, damit sichtbar bleibt, dass etwas läuft.
+- Ab 20 Sekunden ein zweiter Satz: „Das dauert länger als üblich — bitte
+  warten". Das ist die Information, die fehlt, wenn eine Anzeige minutenlang
+  unverändert steht.
+- Der Status endet im `finally`, also auch wenn der Vorgang mit einer
+  Ausnahme abbricht. Ein hängendes „wird gespeichert" wäre schlimmer als
+  keine Anzeige.
+
+Die Schwellen und die Abbrechbarkeit liegen in `BusyStatus` — ohne
+Compose-Abhängigkeit und damit testbar. Die Regel dahinter: **Abbrechen
+lohnt sich nur, wo Warten lange dauert.** Beim Entpacken und beim
+Szene-Export (bis zu drei Minuten, Ergebnis vielleicht unerwünscht) ja; beim
+normalen Speichern (Sekunden) nein — ein Abbruch dort hinterlässt nur eine
+halbe Datei.
+
+### Was daraus für die Architektur folgt
+
+1. **Snackbar ist für Ereignisse, nicht für Zustände.** Was länger als ein
+   paar Sekunden dauert, braucht eine Anzeige, die bleibt.
+2. **Ein Fortschritt ohne Zeitgefühl beruhigt nicht.** Ein Zähler oder eine
+   Einordnung ab X Sekunden ist der Unterschied zwischen „läuft" und „hängt".
+3. **Status muss im `finally` enden.** Ein vergessener Status blockiert die
+   Oberfläche dauerhaft — schlimmer als gar keine Anzeige.
+4. **Abbrechen gehört zum langen Vorgang.** Wer drei Minuten wartet, soll
+   aufhören dürfen.
 
 ---
 
