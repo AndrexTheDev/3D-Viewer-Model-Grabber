@@ -141,6 +141,13 @@ fun BrowserScreen(container: AppContainer) {
         }
     }
 
+    // Zurück-Taste: erst im Browser-Verlauf zurück, sonst normal beenden.
+    // Ohne das schließt die Systemgeste die App, obwohl der Nutzer nur eine
+    // Seite zurück wollte — bei mehrseitigen Login-Vorgängen sehr störend.
+    androidx.activity.compose.BackHandler(enabled = canGoBack) {
+        if (webView.canGoBack()) webView.goBack()
+    }
+
     // Adressleiste mit der tatsächlich geladenen Seite synchron halten:
     // Navigation über Links, Weiterleitungen oder Login-Redirects soll
     // sichtbar werden (sonst zeigt das Feld dauerhaft die alte Adresse).

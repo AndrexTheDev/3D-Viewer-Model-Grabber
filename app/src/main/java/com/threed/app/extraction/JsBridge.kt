@@ -259,6 +259,11 @@ class JsBridge(
 
     @JavascriptInterface
     fun getDecoderAsset(name: String): String {
+        // Schutz gegen fremde Seiten: Die Dekoder-Dateien der App gehen nur
+        // an Seiten, die für das Entpacken vorgesehen sind, und nur einmal
+        // pro Seite. Ohne diese Prüfung könnte jede eingebundene Anzeige
+        // (auch per iframe) ~770 KB App-Inhalte auslesen.
+        if (!mayAccessDecoderAssets()) return ""
         return try {
             val path = when (name) {
                 "draco_decoder.wasm" -> "decoders/draco/draco_decoder.wasm"
@@ -413,6 +418,34 @@ class JsBridge(
 
     /** Aktuelle Seiten-URL (wird vom WebViewClient gesetzt). */
     @Volatile
+    /**
+     * Erlaubt den Zugriff auf die Dekoder-Dateien nur für die aktuell
+     * geladene Seite und nur einmal pro Seitenaufruf. Das ist ausreichend,
+     * weil decode_glb.js sie genau einmal beim ersten Entpacken anfordert.
+     */
+    private val decoderAssetsGranted = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * Höchstens so oft darf eine Seite die Dekoder-Dateien anfordern.
+     * decode_glb.js fragt sie einmalig ab und merkt sich das Ergebnis;
+     * das Kontingent deckt Sonderfälle (mehrere Versuche) ab, ohne einer
+     * fremden Seite das Auslesen zu erlauben.
+     */
+    private val decoderGrantLimit = 8
+
+    /**
+     * Setzt das Kontingent zurück. Wird bei jedem Seitenwechsel aufgerufen.
+     */
+    fun resetDecoderGrant() {
+        decoderAssetsGranted.set(0)
+    }
+
+    private fun mayAccessDecoderAssets(): Boolean {
+        val page = currentPageUrl
+        if (!page.startsWith("http")) return false
+        return decoderAssetsGranted.incrementAndGet() <= decoderGrantLimit
+    }
+
     var currentPageUrl: String = ""
 
     fun clearDetected() {

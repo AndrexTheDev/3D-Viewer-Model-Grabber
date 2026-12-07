@@ -39,7 +39,25 @@ object LoginDomains {
     )
 
     /**
+     * Domains, auf denen ein OAuth-Endpunkt-Pfad ebenfalls blockiert ist.
+     * Auf fremden Seiten würde derselbe Pfad dagegen normal funktionieren —
+     * deshalb wird der Pfad nur zusammen mit diesen Domains ausgewertet.
+     */
+    private val OAUTH_HOST_DOMAINS = listOf(
+        "google.com", "googleusercontent.com", "youtube.com",
+        "microsoftonline.com", "live.com", "microsoft.com",
+        "apple.com", "github.com", "gitlab.com", "discord.com",
+        "facebook.com", "meta.com", "twitter.com", "x.com",
+        "steampowered.com", "sketchfab.com", "adobe.com"
+    )
+
+    /**
      * True, wenn die URL in einem echten Browser geöffnet werden muss.
+     *
+     * Zwei Wege:
+     *  1. Die Domain blockiert eingebettete Browser grundsätzlich
+     *     (Google, Apple, Microsoft …).
+     *  2. Es ist ein bekannter OAuth-Endpunkt auf einer Login-Domain.
      */
     fun requiresRealBrowser(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
@@ -52,6 +70,11 @@ object LoginDomains {
         }
         // Google-Login erscheint auch unter anderen Subdomains
         if (host.endsWith("google.com") && (clean.contains("oauth") || clean.contains("/signin"))) {
+            return true
+        }
+        // OAuth-Pfad NUR auf Login-Domains — nicht auf beliebigen Seiten
+        val onOAuthHost = OAUTH_HOST_DOMAINS.any { host == it || host.endsWith(".$it") }
+        if (onOAuthHost && FORCED_BROWSER_PATHS.any { clean.contains(it) }) {
             return true
         }
         return false

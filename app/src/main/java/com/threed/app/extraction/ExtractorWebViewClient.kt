@@ -322,6 +322,8 @@ class ExtractorWebViewClient(
         if (!url.startsWith("about:")) {
             bridge.currentPageUrl = url
             bridge.resetDetected()
+            // Dekoder-Kontingent für die neue Seite erneuern
+            bridge.resetDecoderGrant()
         }
 
         // Export-Helfer laden (Szene-Re-Export, Strategie A).
