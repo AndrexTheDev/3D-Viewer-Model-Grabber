@@ -59,6 +59,7 @@ import com.threed.app.extraction.WebViewSetup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
 
 /**
@@ -286,20 +287,17 @@ fun BrowserScreen(container: AppContainer) {
                         isSaving = isSaving,
                         onSave = {
                             isSaving = true
-                            scope.launch(Dispatchers.IO) {
+                            scope.launch {
                                 try {
-                                    container.repository.downloadFromUrl(
-                                        url = model.url,
-                                        sourcePage = bridge.currentPageUrl,
-                                        extractionSource = model.source
+                                    saveDetectedModel(
+                                        model = model,
+                                        container = container,
+                                        webView = webView,
+                                        webViewClient = webViewClient,
+                                        onMessage = { msg -> snackbar.showSnackbar(msg) }
                                     )
-                                    scope.launch(Dispatchers.Main) {
-                                        snackbar.showSnackbar("Modell gespeichert ✓")
-                                    }
                                 } catch (e: Exception) {
-                                    scope.launch(Dispatchers.Main) {
-                                        snackbar.showSnackbar("Fehler: ${e.message}")
-                                    }
+                                    snackbar.showSnackbar("Fehler: ${e.message}")
                                 } finally {
                                     isSaving = false
                                 }
@@ -401,5 +399,88 @@ private fun DetectedModelRow(model: DetectedModel, isSaving: Boolean, onSave: ()
                 Icon(Icons.Filled.Download, contentDescription = "Speichern")
             }
         }
+    }
+}
+
+/**
+ * Lädt ein erkanntes Modell, prüft auf Kompression und entpackt es bei
+ * Bedarf im WebView (Three.js + Draco/meshopt/KTX2).
+ *
+ * Ablauf:
+ *   1. Download über die WebView-Cookies (Strategie B/C).
+ *   2. GLB-Metadaten lesen (GlbParser) → Kompression erkannt?
+ *   3. Wenn komprimiert und Entpacken aktiviert: Originaldatei in die
+ *      Bibliothek übernehmen (bleibt erhalten), dann im WebView
+ *      entpacken und als zusätzliche, unkomprimierte Datei speichern.
+ *   4. Rückmeldung an den Nutzer.
+ *
+ * Scheitert das Entpacken, bleibt das Original nutzbar — es wird nur
+ * ein Hinweis angezeigt. Verantwortung für die Nutzung liegt beim Nutzer.
+ */
+private suspend fun saveDetectedModel(
+    model: DetectedModel,
+    container: AppContainer,
+    webView: WebView,
+    webViewClient: ExtractorWebViewClient,
+    onMessage: (String) -> Unit
+) {
+    val saved = container.repository.downloadFromUrl(
+        url = model.url,
+        sourcePage = "",
+        extractionSource = model.source
+    )
+
+    // Analyse: ist das gespeicherte Modell komprimiert?
+    val analysis = try {
+        val file = java.io.File(saved.filePath)
+        val bytes = file.readBytes()
+        val stats = com.threed.app.extraction.GlbParser.parse(bytes)
+        com.threed.app.extraction.CompressedModelReader.analyze(
+            stats.extensionsUsed ?: emptyList(),
+            stats.extensionsRequired ?: emptyList()
+        )
+    } catch (_: Exception) {
+        null
+    }
+
+    if (analysis == null || !analysis.needsDecoding) {
+        onMessage("Modell gespeichert ✓")
+        return
+    }
+
+    if (!container.settings.current.decodeCompressed) {
+        onMessage(
+            "Gespeichert (${analysis.summary}). Entpacken ist deaktiviert — " +
+                "die Datei braucht einen Decoder zum Anzeigen."
+        )
+        return
+    }
+
+    onMessage("Gespeichert ✓ — ${analysis.summary}, wird entpackt …")
+
+    // Entpacken im WebView: Datei als Base64 übergeben, Ergebnis kommt
+    // gechunkt über die Brücke zurück und wird als zweites Modell abgelegt.
+    try {
+        val bytes = java.io.File(saved.filePath).readBytes()
+        val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        val jobId = "decode-${System.currentTimeMillis()}"
+        val started = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+            webView.post {
+                webViewClient.decodeCompressedGlb(
+                    view = webView,
+                    base64Glb = base64,
+                    jobId = jobId,
+                    name = saved.name
+                ) { ok -> cont.resume(ok) }
+            }
+        }
+        if (!started) {
+            onMessage(
+                "Original gespeichert, Entpacken nicht möglich " +
+                    "(Three.js-Helfer auf dieser Seite nicht verfügbar)."
+            )
+        }
+    } catch (e: Exception) {
+        onMessage("Original gespeichert, Entpacken fehlgeschlagen: ${e.message}")
     }
 }
