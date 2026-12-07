@@ -58,6 +58,15 @@ class SceneExportStore(
 
     val activeCount: Int get() = jobs.size
 
+    /**
+     * Wurzelverzeichnis der Zwischendateien.
+     *
+     * Sichtbar fuer die Tests: Sie muessen eine verwaiste Datei anlegen
+     * koennen, ohne den Auftrag zu kennen — genau dieser Zustand ist der
+     * Fehler, den [deleteOrphans] behebt.
+     */
+    internal fun dirForTest(): File = dir
+
     /** Summe der bereits geschriebenen Bytes aller Aufträge. */
     fun totalWrittenBytes(): Long = jobs.values.sumOf { it.written }
 
@@ -119,7 +128,16 @@ class SceneExportStore(
      * @return Datei oder null, wenn der Auftrag fehlte/abgebrochen wurde
      */
     fun finish(jobId: String): Job? {
-        val job = jobs.remove(jobId) ?: return null
+        // Auch eine unbekannte jobId hinterlaesst eine Datei, wenn die Seite
+        // sie angelegt hat: Der Aufrufer (finishSceneExport) hat dann keine
+        // Moeglichkeit mehr, sie zu loeschen. Deshalb wird hier aufgeraeumt
+        // und null zurueckgegeben — der Aufrufer meldet den Fehler.
+        val job = jobs.remove(jobId) ?: run {
+            dir.listFiles()
+                ?.filter { it.name.endsWith("_$jobId.part") }
+                ?.forEach { it.delete() }
+            return null
+        }
         synchronized(job) {
             try {
                 job.out.close()
@@ -137,6 +155,29 @@ class SceneExportStore(
 
     /** Prüft ohne zu beenden, ob ein Auftrag abgebrochen wurde. */
     fun isFailed(jobId: String): Boolean = jobs[jobId]?.failed ?: false
+
+    /**
+     * Loescht liegengebliebene .part-Dateien, die keinem Auftrag mehr
+     * zugehoeren.
+     *
+     * Der Bedarf entstand real: Ein Export, dessen jobId dem Store nicht
+     * (mehr) bekannt war, hinterliess eine Datei, die niemand mehr
+     * aufraeumte — bei abgebrochenen Seiten sammelte sich so Speicher im
+     * Cache. Diese Funktion ist das Sicherheitsnetz; sie wird beim Oeffnen
+     * des Browsers und beim Aufraeumen aufgerufen.
+     *
+     * @return Anzahl geloeschter Dateien
+     */
+    fun deleteOrphans(): Int {
+        if (!dir.exists()) return 0
+        val known = jobs.keys
+        return dir.listFiles()
+            ?.filter { file ->
+                file.name.endsWith(".part") && known.none { file.name.endsWith("_$it.part") }
+            }
+            ?.count { it.delete() }
+            ?: 0
+    }
 
     /** Bricht einen Auftrag ab und löscht seine Datei. */
     fun abort(jobId: String) {

@@ -456,6 +456,10 @@ class JsBridge(
     @JavascriptInterface
     fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
         exportStore.pruneStale(STALE_JOB_MS)
+        // Sicherheitsnetz fuer Dateien, deren Auftrag nie wieder auftaucht
+        // (Seite verlassen, Prozess neu). Ohne das sammelt sich Speicher im
+        // Cache-Ordner, den niemand aufraeumt.
+        exportStore.deleteOrphans()
         // Ein abgebrochener Export laesst seine Erwartung liegen; ohne diese
         // Aufraeumung waechst die Map ueber eine Sitzung hinweg.
         exportExpectations.prune(System.currentTimeMillis())
@@ -493,6 +497,12 @@ class JsBridge(
 
     @JavascriptInterface
     fun finishSceneExport(jobId: String) {
+        // Vorher wurde hier `exportStore.finish(jobId) ?: return` verwendet.
+        // finish() loescht die Datei nur, wenn der Auftrag als fehlerhaft
+        // markiert war — bei "unbekannte jobId" und "WRITE_ERROR" kam also
+        // ein null zurueck, und die bis dahin geschriebene .part-Datei
+        // blieb liegen. Bei abgebrochenen Exporten sammelte sich so
+        // Speicher im Cache-Ordner, den niemand mehr aufraeumt.
         val job = exportStore.finish(jobId) ?: run {
             pushError("Szene-Export unvollständig")
             signalDecode(jobId, false)

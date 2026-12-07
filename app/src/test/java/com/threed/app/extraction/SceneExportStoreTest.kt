@@ -137,4 +137,42 @@ class SceneExportStoreTest {
         store.append("b", "123".toByteArray())
         assertEquals(8, store.totalWrittenBytes())
     }
+
+    @Test
+    fun `an unknown job id leaves no file behind`() {
+        // Der reale Fall: Die Seite meldet finish fuer eine jobId, die der
+        // Store nicht (mehr) kennt — etwa weil der Prozess neu gestartet
+        // oder der Auftrag gepruned wurde. finish() gab dann nur null
+        // zurueck, und die .part-Datei blieb im Cache liegen.
+        val store = store()
+        val orphan = File(store.dirForTest(), "export_1_unbekannt.part")
+        orphan.parentFile?.mkdirs()
+        orphan.writeText("daten")
+        assertTrue(orphan.exists())
+
+        assertNull(store.finish("unbekannt"))
+        assertFalse("Verwaiste .part-Datei muss weg sein", orphan.exists())
+    }
+
+    @Test
+    fun `deleteOrphans removes only untracked files`() {
+        val store = store()
+        val running = store.begin("laeuft", "threejs", 0, maxParallel = 4)!!
+        store.append("laeuft", "x".toByteArray())
+
+        val orphan = File(running.file.parentFile, "export_0_gibtsnicht.part")
+        orphan.writeText("rest")
+
+        val removed = store.deleteOrphans()
+
+        assertFalse(orphan.exists())
+        assertTrue("Laufender Auftrag darf nicht geloescht werden", running.file.exists())
+        assertEquals(1, removed)
+    }
+
+    @Test
+    fun `deleteOrphans is harmless on a missing directory`() {
+        val store = SceneExportStore(tmp.newFolder("weg"), 0, 0)
+        assertEquals(0, store.deleteOrphans())
+    }
 }
