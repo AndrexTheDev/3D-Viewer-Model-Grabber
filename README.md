@@ -121,7 +121,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-62 Unit-Tests laufen ohne Emulator in der CI:
+98 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -133,6 +133,23 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 - `WebViewSetupTest` — User-Agent-Bereinigung (`wv`/`Version/4.0` raus,
   echte Chrome-Version bleibt)
 - `LoginDomainsTest` — welche Login-Seiten einen echten Browser brauchen
+- `FormatDetectionTest` — Formatbestimmung über Magic Bytes statt Endung raten
+- `UserAgentSanitizingTest` — WebView-Marker raus, echte Chrome-Version bleibt
+- `ExportResultContractTest` — der Vertrag zwischen JS-Helfern und App
+
+## Bedienung in Kurzform
+
+- **Adressleiste** zeigt die aktuelle Seite, `←` geht zurück, ohne Schema
+  wird `https://` ergänzt, reine Suchbegriffe gehen an eine Suchmaschine.
+- **Menü (⋮)**: Seite im echten Browser öffnen (für Google-Login),
+  Cookies löschen (abmelden), Startseite.
+- **Extrahieren** (Knopf unten rechts) versucht nacheinander: Three.js-Szene,
+  Babylon-Szene, Rekonstruktion aus WebGL-Puffern.
+- **Erkannt-Panel**: listet gefundene Modelle; ein Häkchen bedeutet
+  „liegt schon in der Bibliothek".
+- **Bibliothek**: Suche, Favoriten-Filter, Sortierung, Speicherbelegung.
+- **Einstellungen**: Strategien ein/aus, Entpacken, Zeitlimit und
+  Größenlimit für Downloads, Speicher aufräumen.
 
 ## Rechtlicher Hinweis — Verantwortung liegt beim Nutzer
 

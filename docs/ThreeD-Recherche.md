@@ -31,6 +31,7 @@
 10. [Limitationen, Risiken & Rechtliches](#10-limitationen-risiken--rechtliches)
 11. [Roadmap](#11-roadmap)
 12. [Quellen](#12-quellen)
+13. [Fehleranalyse: was tatsächlich kaputt war](#13-fehleranalyse-was-beim-prüfen-der-app-tatsächlich-kaputt-war)
 
 ---
 
@@ -727,9 +728,9 @@ Tracking-/Analytics-SDKs, keine Werbung.
 |---|---|---|
 | **1 — MVP** | WebView-Browser, Netzwerk-Interception, JS-Hooking, GLB-Speicherung, Bibliothek, Room-DB | ✅ Scaffold im Repo |
 | **2 — Szene-Export** | Three.js `GLTFExporter` + Babylon `GLBAsync` Injektion, Erkannt-Panel | ✅ JS-Assets im Repo |
-| **3 — Vorschau** | SceneView/Filament-Viewer, Thumbnail-Rendering, Metadaten-Ansicht | Scaffold vorhanden |
+| **3 — Vorschau** | SceneView/Filament-Viewer mit Lade-/Fehlerzustand, Thumbnails, Metadaten | ✅ umgesetzt |
 | **4 — Entpacken** | Three.js-Bundle + Draco/meshopt/KTX2-Decoder, Entpacken komprimierter GLBs, User-Agent-Bereinigung, Custom-Tabs-Login | ✅ umgesetzt (62 Unit-Tests) |
-| **5 — Komfort** | Verlauf, Favoriten, Ordner, Teilen, Mehrsprachigkeit (EN), Dark/Light | Geplant |
+| **5 — Komfort** | Favoriten-Filter, Sortierung, Speicherverwaltung, Adressleiste mit Verlauf, Abmelden | ✅ umgesetzt |
 | **6 — AR** | AR-Ansicht (ARCore) für extrahierte Modelle | Optional |
 
 ---
@@ -762,6 +763,58 @@ Tracking-/Analytics-SDKs, keine Werbung.
 - Chrome for Developers — Custom Tabs, Ephemeral Custom Tabs (`androidx.browser`)
 - Three.js Docs — `GLTFLoader.setDRACOLoader/setKTX2Loader/setMeshoptDecoder`,
   `KTX2Loader.detectSupport`, Decoder-Dateien unter `examples/jsm/libs/`
+
+---
+
+## 13. Fehleranalyse: was beim Prüfen der App tatsächlich kaputt war
+
+Nach dem ersten grünen CI-Lauf wurde die Anwendung systematisch auf
+Laufzeitfehler geprüft — also auf Dinge, die ein Compiler nicht sieht.
+Gefunden wurden 14 Fehler, davon mehrere mit Datenverlust.
+
+### Datenverlust
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| Dateiname nur aus `currentTimeMillis()` | „Alle speichern" schrieb mehrere Modelle in derselben Millisekunde → Dateien überschrieben sich gegenseitig | Zähler + freie Namenssuche |
+| Kein Duplikat-Schutz beim Speichern | jedes erneute Speichern legte einen zweiten Eintrag an, der alten Datei blieb als Waise liegen | Wiederkennung über die URL, `pruneMissingFiles()` |
+| Löschen ohne Rückfrage | ein Fehlgriff entfernte das Modell endgültig | Bestätigungsdialog |
+| Export immer als `.glb` | ein OBJ hieß danach `.glb` und ließ sich in keinem Programm öffnen | Endung und MIME-Typ bleiben erhalten, Dateiname bereinigt |
+
+### Fehlverhalten in der Oberfläche
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| Adressleiste zeigte die Start-URL | man sah nie, auf welcher Seite man ist; Zurück war unmöglich | Leiste folgt der geladenen Seite, Zurück-Knopf, Schema-Ergänzung, Suchfallback |
+| Fundliste blieb beim Seitenwechsel stehen | Modelle der Vorgängerseite wurden angeboten, obwohl sie dort nicht existieren | Zurücksetzen bei `onPageStarted` |
+| Vorschau lud nie | `rememberModelInstance` liest nackte Pfade als APK-Asset → FileNotFoundException, schwarze Fläche | `file://`-URI, Lade-/Fehlerzustand, „Erneut versuchen" |
+| „WebGL-Export erfolgreich" wurde als Fehler gemeldet | nach geglückter Rekonstruktion erschien „Keine exportierbare Szene gefunden" | `payload-sent` als Erfolg gewertet |
+| Einstellungen nicht scrollbar | Inhalt unterhalb des Bildschirms war unerreichbar | scrollbar, Regler für Timeout/Größe |
+| Entpacken konnte endlos warten | Oberfläche hing ohne Rückmeldung | 8-Sekunden-Zeitlimit mit Klartextmeldung |
+| Keine Fehlerseite | bei fehlender Verbindung blieb eine weiße Fläche | `onReceivedError`/`onReceivedHttpError` melden den Grund |
+
+### Wirkungslose oder falsche Logik
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| Timeout und Größenlimit gespeichert, aber nie gelesen | Einstellungen ohne Funktion | beide Werte wirken jetzt beim Download |
+| Format wurde geraten (immer `glb`) | OBJ/FBX aus dem Netzwerk-Hook wurde als GLB abgelegt | Magic Bytes entscheiden, dann Endung, dann MIME |
+| WebView-Marker-Entfernung erzeugte kaputte Agents | `(Linux; Android 14; wv)` wurde zu `(Linux; Android 14; wv` | Regex ohne verschluckte Klammer, idempotent, mit Tests |
+| Fremde URL-Schemata wurden verworfen | `mailto:`, `tel:`, `intent:` und Login-Rückkehr-URLs taten nichts | an Android weitergegeben |
+| JS-Assets pro Seitenaufruf neu gelesen | 1,4 MB I/O bei jedem Laden | Zwischenspeicher pro Klasse |
+| Beschädigte Datenbank | Bibliothek blieb leer oder die App starb | Hinweisbildschirm mit „Erneut versuchen"/„Zurücksetzen" |
+
+### Was daraus für die Architektur folgt
+
+1. **Dateinamen dürfen nie nur auf Zeitstempeln beruhen.**
+2. **Ein Erfolgswert der JS-Brücke ist ein Vertrag** — beide Seiten müssen
+   dieselben Zeichenketten kennen (`payload-sent`, `exporting`). Diese
+   Verträge sind jetzt mit Tests festgeschrieben.
+3. **Zustand gehört zur Seite, nicht zur Sitzung** (Fundliste).
+4. **Jede asynchrone Aktion braucht ein Zeitlimit** (Entpacken, Download).
+5. **Fehler müssen sichtbar sein** — stille `catch {}`-Blöcke sind der
+   häufigste Grund für „die App tut nichts".
+
 
 ---
 
