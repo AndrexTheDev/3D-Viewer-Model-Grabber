@@ -34,7 +34,14 @@ class ExtractionSettings(context: Context) {
         /** Download-Timeout in Sekunden */
         val downloadTimeoutSeconds: Int = 120,
         /** Maximale Modellgröße in MB (0 = unbegrenzt) */
-        val maxModelSizeMb: Int = 0
+        val maxModelSizeMb: Int = 0,
+        /**
+         * Adresse, die beim Start und über „Startseite" geladen wird.
+         * Leer = die eingebaute Beispielseite.
+         */
+        val startUrl: String = "",
+        /** Suchmaschine für Eingaben ohne Domain; {q} wird ersetzt. */
+        val searchTemplate: String = DEFAULT_SEARCH
     )
 
     private val _values = MutableStateFlow(load())
@@ -51,7 +58,10 @@ class ExtractionSettings(context: Context) {
         webGlBuffers = prefs.getBoolean(KEY_WEBGL, true),
         decodeCompressed = prefs.getBoolean(KEY_DECODE, true),
         downloadTimeoutSeconds = prefs.getInt(KEY_TIMEOUT, 120),
-        maxModelSizeMb = prefs.getInt(KEY_MAXSIZE, 0)
+        maxModelSizeMb = prefs.getInt(KEY_MAXSIZE, 0),
+        startUrl = prefs.getString(KEY_START_URL, "").orEmpty(),
+        searchTemplate = prefs.getString(KEY_SEARCH, DEFAULT_SEARCH).orEmpty()
+            .ifBlank { DEFAULT_SEARCH }
     )
 
     fun setSceneExport(enabled: Boolean) = update { it.copy(sceneExport = enabled) }
@@ -62,6 +72,18 @@ class ExtractionSettings(context: Context) {
     fun setDecodeCompressed(enabled: Boolean) = update { it.copy(decodeCompressed = enabled) }
     fun setTimeoutSeconds(seconds: Int) = update { it.copy(downloadTimeoutSeconds = seconds) }
     fun setMaxModelSizeMb(mb: Int) = update { it.copy(maxModelSizeMb = mb) }
+
+    /**
+     * Startseite setzen. Leer bedeutet „eingebaute Beispielseite".
+     *
+     * Eine Adresse ohne Schema wird ergänzt, damit „sketchfab.com" nicht als
+     * relativer Pfad geladen wird (die Seite bliebe leer).
+     */
+    fun setStartUrl(url: String) = update { it.copy(startUrl = normalizeStartUrl(url)) }
+
+    /** Suchmaschine setzen; ohne Platzhalter wird „{q}" ergänzt. */
+    fun setSearchTemplate(template: String) =
+        update { it.copy(searchTemplate = normalizeSearchTemplate(template)) }
 
     private fun update(transform: (Values) -> Values) {
         val newValues = transform(_values.value)
@@ -75,6 +97,8 @@ class ExtractionSettings(context: Context) {
             putBoolean(KEY_DECODE, newValues.decodeCompressed)
             putInt(KEY_TIMEOUT, newValues.downloadTimeoutSeconds)
             putInt(KEY_MAXSIZE, newValues.maxModelSizeMb)
+            putString(KEY_START_URL, newValues.startUrl)
+            putString(KEY_SEARCH, newValues.searchTemplate)
         }
     }
 
@@ -87,5 +111,33 @@ class ExtractionSettings(context: Context) {
         const val KEY_DECODE = "decode_compressed"
         const val KEY_TIMEOUT = "download_timeout"
         const val KEY_MAXSIZE = "max_model_size_mb"
+        const val KEY_START_URL = "start_url"
+        const val KEY_SEARCH = "search_template"
+
+        /** DuckDuckGo: keine Suchhistorie-Verknüpfung mit einem Konto. */
+        const val DEFAULT_SEARCH = "https://duckduckgo.com/?q={q}"
+
+        /** Ergänzt fehlendes Schema und prüft grob, ob es eine URL ist. */
+        fun normalizeStartUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+            // Kein Leerzeichen und mindestens ein Punkt → Domain
+            if (!trimmed.contains(' ') && trimmed.contains('.')) return "https://$trimmed"
+            return trimmed
+        }
+
+        /** Stellt sicher, dass der Platzhalter vorhanden ist. */
+        fun normalizeSearchTemplate(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return DEFAULT_SEARCH
+            val withScheme = if (trimmed.startsWith("http")) trimmed else "https://$trimmed"
+            return if (withScheme.contains("{q}")) {
+                withScheme
+            } else {
+                // Ohne Platzhalter anhängen statt zu verwerfen
+                withScheme + (if (withScheme.contains('?')) "&q=" else "?q=") + "{q}"
+            }
+        }
     }
 }

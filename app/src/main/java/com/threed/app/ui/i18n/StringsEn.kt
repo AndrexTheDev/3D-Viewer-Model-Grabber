@@ -12,6 +12,7 @@ object StringsEn : Strings {
     override val addressHint = "Paste a 3D viewer link"
     override val back = "Back"
     override val forward = "Go"
+    override val go = "Open"
     override val reload = "Reload"
     override val moreActions = "More"
     override val openInBrowser = "Open in browser"
@@ -168,6 +169,14 @@ object StringsEn : Strings {
     override val cleanup = "Clean up"
     override fun cleanupResultFmt(n: Int) = "$n missing file(s) removed"
     override val cleanupNothing = "All good — nothing missing"
+    override val browserStart = "Start page and search"
+    override val browserStartDesc =
+        "The page the browser opens on start and via \"Home\". Any viewer works — " +
+            "log in there, extract, done."
+    override val startUrlLabel = "Start page (empty = built-in example)"
+    override val searchEngineLabel = "Search engine"
+    override val searchEngineHint = "{q} is replaced by the search term"
+    override val resetToDefault = "Reset"
     override val language = "Language"
     override val languageDesc = "Applies immediately. English is the main language."
     override val browserAndLogin = "Browser & sign-in"

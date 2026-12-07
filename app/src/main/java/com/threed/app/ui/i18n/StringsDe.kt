@@ -12,6 +12,7 @@ object StringsDe : Strings {
     override val addressHint = "Link zu einem 3D-Viewer einfügen"
     override val back = "Zurück"
     override val forward = "Los"
+    override val go = "Öffnen"
     override val reload = "Neu laden"
     override val moreActions = "Mehr"
     override val openInBrowser = "Im Browser öffnen"
@@ -186,6 +187,14 @@ object StringsDe : Strings {
     override val cleanup = "Aufräumen"
     override fun cleanupResultFmt(n: Int) = "$n fehlende Datei(en) entfernt"
     override val cleanupNothing = "Alles in Ordnung — nichts fehlt"
+    override val browserStart = "Startseite und Suche"
+    override val browserStartDesc =
+        "Die Seite, die beim Start und über \"Startseite\" geladen wird. Jeder " +
+            "Viewer eignet sich — dort anmelden, extrahieren, fertig."
+    override val startUrlLabel = "Startseite (leer = eingebautes Beispiel)"
+    override val searchEngineLabel = "Suchmaschine"
+    override val searchEngineHint = "{q} wird durch den Suchbegriff ersetzt"
+    override val resetToDefault = "Zurücksetzen"
     override val language = "Sprache"
     override val languageDesc = "Wirkt sofort. Englisch ist die Hauptsprache."
     override val browserAndLogin = "Browser & Anmeldung"

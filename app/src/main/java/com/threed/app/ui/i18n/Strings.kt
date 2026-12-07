@@ -28,6 +28,7 @@ interface Strings {
     val back: String
     val forward: String
     val reload: String
+    val go: String
     val moreActions: String
     val openInBrowser: String
     val clearCookiesSignOut: String
@@ -170,6 +171,12 @@ interface Strings {
     val cleanup: String
     fun cleanupResultFmt(n: Int): String
     val cleanupNothing: String
+    val browserStart: String
+    val browserStartDesc: String
+    val startUrlLabel: String
+    val searchEngineLabel: String
+    val searchEngineHint: String
+    val resetToDefault: String
     val language: String
     val languageDesc: String
     val browserAndLogin: String

@@ -42,7 +42,7 @@ class ExtractorWebViewClient(
      * Wird bei jedem Seitenwechsel aufgerufen (geladene URL + ob ein
      * Zurück möglich ist). Die Oberfläche spiegelt damit die Adressleiste.
      */
-    var onPageChanged: ((url: String, canGoBack: Boolean) -> Unit)? = null
+    var onPageChanged: ((url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit)? = null
 
     // Assets werden pro Klasse nur EINMAL von der Platte gelesen.
     // Vorher las jede Instanz (pro Seitenaufruf) u. a. das 900-KB-Bundle
@@ -317,7 +317,7 @@ class ExtractorWebViewClient(
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         if (!url.startsWith("about:")) {
-            onPageChanged?.invoke(url, view.canGoBack())
+            onPageChanged?.invoke(url, view.canGoBack(), view.canGoForward())
         }
         // Neue Seite = neue Fundliste. Sonst zeigt das Panel Modelle der
         // vorherigen Seite, die auf der aktuellen gar nicht existieren.
@@ -345,7 +345,7 @@ class ExtractorWebViewClient(
     override fun onPageFinished(view: WebView, url: String) {
         super.onPageFinished(view, url)
         bridge.currentPageUrl = url
-        onPageChanged?.invoke(url, view.canGoBack())
+        onPageChanged?.invoke(url, view.canGoBack(), view.canGoForward())
 
         // Die Injektion greift nur bei GET-Antworten ohne Kompression und
         // ohne Weiterleitung. In allen anderen Fällen (z. B. nach einem
@@ -397,7 +397,7 @@ class ExtractorWebViewClient(
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         super.doUpdateVisitedHistory(view, url, isReload)
-        onPageChanged?.invoke(url, view.canGoBack())
+        onPageChanged?.invoke(url, view.canGoBack(), view.canGoForward())
     }
 
     /**

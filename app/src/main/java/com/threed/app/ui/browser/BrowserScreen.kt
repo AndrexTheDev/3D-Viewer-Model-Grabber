@@ -113,14 +113,18 @@ fun BrowserScreen(container: AppContainer) {
     val messages by bridge.messages.collectAsState()
     val savedUrls by bridge.savedUrls.collectAsState()
 
-    // Startseite als Beispiel-Viewer; die Leiste folgt danach der echten Seite.
-    val startUrl = "https://threejs.org/examples/webgl_loader_gltf.html"
+    // Startseite aus den Einstellungen; ohne eigene Angabe ein Beispiel-
+    // Viewer, damit die App beim ersten Start etwas Sinnvolles zeigt.
+    val settingsValues = container.settings.current
+    val startUrl = settingsValues.startUrl.ifBlank { DEFAULT_START_URL }
+    val searchTemplate = settingsValues.searchTemplate
     var urlText by remember { mutableStateOf(startUrl) }
     var showSheet by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var isExtracting by remember { mutableStateOf(false) }
     var savedBefore by remember { mutableStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
     val webViewClient = remember {
@@ -155,9 +159,10 @@ fun BrowserScreen(container: AppContainer) {
     // Navigation über Links, Weiterleitungen oder Login-Redirects soll
     // sichtbar werden (sonst zeigt das Feld dauerhaft die alte Adresse).
     DisposableEffect(webView, webViewClient) {
-        webViewClient.onPageChanged = { loadedUrl, back ->
+        webViewClient.onPageChanged = { loadedUrl, back, forward ->
             urlText = loadedUrl
             canGoBack = back
+            canGoForward = forward
         }
         onDispose { webViewClient.onPageChanged = null }
     }
@@ -339,13 +344,21 @@ fun BrowserScreen(container: AppContainer) {
                         imeAction = ImeAction.Go
                     ),
                     keyboardActions = KeyboardActions(
-                        onGo = { navigateTo(webView, urlText) }
+                        onGo = { navigateTo(webView, urlText, searchTemplate) }
                     ),
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(4.dp))
-                IconButton(onClick = { navigateTo(webView, urlText) }) {
+                // Vorwärts: war bisher mit „Adresse laden" belegt — der
+                // eigentliche Verlauf war nicht erreichbar.
+                IconButton(
+                    onClick = { if (webView.canGoForward()) webView.goForward() },
+                    enabled = canGoForward
+                ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = t.forward)
+                }
+                IconButton(onClick = { navigateTo(webView, urlText, searchTemplate) }) {
+                    Icon(Icons.Filled.ArrowCircleRight, contentDescription = t.go)
                 }
             }
 
@@ -700,17 +713,19 @@ private const val MAX_INLINE_DECODE_BYTES = 96L * 1024 * 1024
 private const val DECODE_TIMEOUT_MS = 180_000L
 
 /**
- * Lädt eine Adresse. Ergänzt fehlendes Schema (Nutzer tippen oft
- * "sketchfab.com/…") und sucht sonst bei offensichtlichen Suchbegriffen.
+ * Lädt eine Adresse aus der Adressleiste.
+ *
+ * Die Entscheidung „Adresse oder Suche" steckt in [AddressInput] — dort
+ * getestet, hier nur angewendet.
  */
-private fun navigateTo(webView: WebView, input: String) {
-    val trimmed = input.trim()
-    if (trimmed.isEmpty()) return
-    val withScheme = when {
-        trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
-        trimmed.contains(" ") || !trimmed.contains(".") ->
-            "https://duckduckgo.com/?q=" + java.net.URLEncoder.encode(trimmed, "UTF-8")
-        else -> "https://$trimmed"
-    }
-    webView.loadUrl(withScheme)
+private fun navigateTo(webView: WebView, input: String, searchTemplate: String) {
+    val target = AddressInput.resolve(input, searchTemplate) ?: return
+    webView.loadUrl(target)
 }
+
+/**
+ * Eingebaute Startseite: ein Beispiel-Viewer mit einem glTF-Modell.
+ * Zeigt beim ersten Start sofort, wozu die App gedacht ist, und dient als
+ * Testseite für die eigene Verbindung.
+ */
+const val DEFAULT_START_URL = "https://threejs.org/examples/webgl_loader_gltf.html"

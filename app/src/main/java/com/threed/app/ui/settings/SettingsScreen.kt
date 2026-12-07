@@ -7,15 +7,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -27,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.threed.app.di.AppContainer
 import kotlinx.coroutines.launch
@@ -149,6 +153,57 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            // Startseite und Suche
+            Text(
+                t.browserStart,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            Text(
+                t.browserStartDesc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            var startUrlInput by remember(values.startUrl) {
+                mutableStateOf(values.startUrl)
+            }
+            OutlinedTextField(
+                value = startUrlInput,
+                onValueChange = { startUrlInput = it },
+                label = { Text(t.startUrlLabel) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+            )
+            Row(modifier = Modifier.padding(top = 4.dp)) {
+                OutlinedButton(
+                    onClick = { settings.setStartUrl(startUrlInput) }
+                ) { Text(t.save_) }
+                Spacer(Modifier.padding(horizontal = 4.dp))
+                TextButton(
+                    onClick = {
+                        startUrlInput = ""
+                        settings.setStartUrl("")
+                    }
+                ) { Text(t.resetToDefault) }
+            }
+            var searchInput by remember(values.searchTemplate) {
+                mutableStateOf(values.searchTemplate)
+            }
+            OutlinedTextField(
+                value = searchInput,
+                onValueChange = { searchInput = it },
+                label = { Text(t.searchEngineLabel) },
+                supportingText = { Text(t.searchEngineHint) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+            )
+            OutlinedButton(
+                onClick = { settings.setSearchTemplate(searchInput) },
+                modifier = Modifier.padding(top = 4.dp)
+            ) { Text(t.save_) }
 
             // Sprache: Englisch ist die Hauptsprache, Deutsch umschaltbar
             Text(
