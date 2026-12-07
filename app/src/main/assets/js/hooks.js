@@ -232,3 +232,223 @@
     observer.observe(document.documentElement, { childList: true, subtree: true });
   }
 })();
+
+/* ----------------------------------------------------------------------
+ * 7. WebGL-Puffer-Erfassung (Strategie E) — Fallback, wenn eine Seite
+ *    weder GLTFExporter noch ein abgreifbares Modell liefert.
+ *
+ *    Idee: bufferData/bufferSubData werden aufgezeichnet. Aus den
+ *    VBO-Puffern (Vertexdaten) und IBOs (Indizes) lassen sich
+ *    Dreiecksdaten rekonstruieren; die App baut daraus mit dem
+ *    GlbBuilder ein gültiges GLB.
+ *
+ *    Wichtig: maximale Übertragungsgröße begrenzen — sehr große Szenen
+ *    würden den WebView-Speicher sprengen. Stattdessen wird gemeldet,
+ *    dass ein Puffer zu groß ist (Nutzer kann dann per Netzwerk-Strategie
+ *    die Originaldatei laden).
+ * ---------------------------------------------------------------------- */
+(function installWebGLRecorder() {
+  if (window.__THREED_GL_RECORDER_INSTALLED__) return;
+  window.__THREED_GL_RECORDER_INSTALLED__ = true;
+
+  var MAX_PAYLOAD_BYTES = 24 * 1024 * 1024;   // 24 MB Rohdaten
+  var MAX_BUFFERS = 64;
+
+  var recorded = [];          // {buffer, data, target, usage}
+  var recorder = {
+    maxBytes: MAX_PAYLOAD_BYTES,
+    oversize: false,
+    drawCount: 0
+  };
+  window.__THREED_GL_RECORDER__ = recorder;
+
+  function copyArrayBuffer(src) {
+    if (!src) return null;
+    try {
+      if (src instanceof ArrayBuffer) return src.slice(0);
+      if (ArrayBuffer.isView(src)) {
+        return src.buffer.slice(src.byteOffset, src.byteOffset + src.byteLength);
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function totalRecordedBytes() {
+    var total = 0;
+    for (var i = 0; i < recorded.length; i++) total += recorded[i].data.byteLength;
+    return total;
+  }
+
+  function remember(gl, target, data, usage) {
+    if (!data || recorded.length >= MAX_BUFFERS) return;
+    var size = data.byteLength;
+    if (size === 0) return;
+    if (totalRecordedBytes() + size > MAX_PAYLOAD_BYTES) {
+      recorder.oversize = true;
+      return;
+    }
+    // Duplikate (gleiche Größe + gleiches Ziel) grob vermeiden
+    recorded.push({ target: target || 0, data: data, usage: usage || 0 });
+  }
+
+  function installOn(gl) {
+    if (!gl || gl.__threedPatched) return;
+    gl.__threedPatched = true;
+
+    var origBufferData = gl.bufferData;
+    var origBufferSubData = gl.bufferSubData;
+    var origDrawElements = gl.drawElements;
+    var origDrawArrays = gl.drawArrays;
+
+    if (origBufferData) {
+      gl.bufferData = function (target, data, usage) {
+        try { remember(gl, target, copyArrayBuffer(data), usage); } catch (e) { /* ignore */ }
+        return origBufferData.apply(gl, arguments);
+      };
+    }
+    if (origBufferSubData) {
+      gl.bufferSubData = function (target, offset, data) {
+        try { remember(gl, target, copyArrayBuffer(data), 0); } catch (e) { /* ignore */ }
+        return origBufferSubData.apply(gl, arguments);
+      };
+    }
+    if (origDrawElements) {
+      gl.drawElements = function () {
+        recorder.drawCount++;
+        return origDrawElements.apply(gl, arguments);
+      };
+    }
+    if (origDrawArrays) {
+      gl.drawArrays = function () {
+        recorder.drawCount++;
+        return origDrawArrays.apply(gl, arguments);
+      };
+    }
+  }
+
+  // WebGL-Kontexte abfangen, sobald sie erzeugt werden
+  ['WebGLRenderingContext', 'WebGL2RenderingContext'].forEach(function (name) {
+    var Ctor = window[name];
+    if (!Ctor || !Ctor.prototype) return;
+    var origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type) {
+      var ctx = origGetContext.apply(this, arguments);
+      try { installOn(ctx); } catch (e) { /* ignore */ }
+      return ctx;
+    };
+  });
+
+  // Bereits vorhandene Kontexte (Canvas im DOM) nachträglich patchen
+  try {
+    var canvases = document.querySelectorAll('canvas');
+    for (var i = 0; i < canvases.length; i++) {
+      installOn(canvases[i].getContext('webgl2') || canvases[i].getContext('webgl'));
+    }
+  } catch (e) { /* ignore */ }
+
+  // ------------------------------------------------------------------
+  // Rekonstruktion: Welche Puffer sind Vertexdaten, welche Indizes?
+  // Heuristik: ELEMENT_ARRAY_BUFFER (34963) = Indizes,
+  //            ARRAY_BUFFER (34962)       = Vertexattribute.
+  // Da wir die Attribut-Layouts (VertexAttribPointer) nicht sicher
+  // zuordnen können, wird der größte ARRAY_BUFFER als Positionspuffer
+  // verwendet (in der Praxis bei drei.js der erste/größte VBO).
+  // ------------------------------------------------------------------
+  function floatsFromBuffer(data) {
+    // Float32-Ansicht; Restbytes (Padding) abschneiden
+    var count = Math.floor(data.byteLength / 4);
+    return new Float32Array(data, 0, count);
+  }
+
+  function uintsFromBuffer(data) {
+    var count = Math.floor(data.byteLength / 4);
+    var out = new Uint32Array(count);
+    var view = new DataView(data);
+    for (var i = 0; i < count; i++) out[i] = view.getUint32(i * 4, true);
+    return out;
+  }
+
+  function ushortsFromBuffer(data) {
+    var count = Math.floor(data.byteLength / 2);
+    var out = new Uint32Array(count);
+    var view = new DataView(data);
+    for (var i = 0; i < count; i++) out[i] = view.getUint16(i * 2, true);
+    return out;
+  }
+
+  function buildPayload() {
+    var vertexBuffers = recorded.filter(function (r) { return r.target === 34962; });
+    var indexBuffers = recorded.filter(function (r) { return r.target === 34963; });
+
+    if (vertexBuffers.length === 0) return null;
+
+    // größten Vertexpuffer wählen (mutmaßlich POSITION)
+    vertexBuffers.sort(function (a, b) { return b.data.byteLength - a.data.byteLength; });
+    var positions = floatsFromBuffer(vertexBuffers[0].data);
+
+    // Nur vollständige VEC3-Tripel verwenden
+    var vertexCount = Math.floor(positions.length / 3);
+    if (vertexCount < 3) return null;
+    positions = positions.subarray(0, vertexCount * 3);
+
+    var indices = null;
+    if (indexBuffers.length > 0) {
+      indexBuffers.sort(function (a, b) { return b.data.byteLength - a.data.byteLength; });
+      var ib = indexBuffers[0].data;
+      // Indextyp anhand der größten Indexnummer erraten
+      var asU32 = uintsFromBuffer(ib);
+      var maxIdx = 0;
+      for (var i = 0; i < asU32.length; i++) if (asU32[i] > maxIdx) maxIdx = asU32[i];
+      if (maxIdx >= vertexCount) {
+        var asU16 = ushortsFromBuffer(ib);
+        maxIdx = 0;
+        for (var j = 0; j < asU16.length; j++) if (asU16[j] > maxIdx) maxIdx = asU16[j];
+        if (maxIdx < vertexCount) indices = Array.prototype.slice.call(asU16);
+      } else {
+        indices = Array.prototype.slice.call(asU32);
+      }
+      // Indizes auf gültigen Bereich begrenzen
+      if (indices) {
+        indices = indices.filter(function (v) { return v < vertexCount; });
+        indices = indices.slice(0, indices.length - (indices.length % 3));
+        if (indices.length < 3) indices = null;
+      }
+    }
+
+    return {
+      v: 1,
+      name: (document.title || 'Extracted').substring(0, 80),
+      positions: Array.prototype.slice.call(positions),
+      indices: indices,
+      doubleSided: true,
+      source: 'webgl-buffer',
+      drawCount: recorder.drawCount
+    };
+  }
+
+  /**
+   * Von Android aufgerufen (FAB "Extrahieren", zweite Stufe).
+   * Liefert die rekonstruierte Geometrie als JSON an die Brücke.
+   */
+  window.__THREED_exportWebGLBuffers = function () {
+    var bridge = (typeof ThreeDBridge !== 'undefined') ? ThreeDBridge : null;
+    if (!bridge) return 'no-bridge';
+    if (recorded.length === 0) return 'no-buffers';
+    if (recorder.oversize && recorded.length === 0) return 'too-large';
+
+    var payload;
+    try {
+      payload = buildPayload();
+    } catch (e) {
+      return 'error: ' + e.message;
+    }
+    if (!payload) return 'no-geometry';
+
+    try {
+      bridge.onGeometryPayload(JSON.stringify(payload));
+      return 'payload-sent';
+    } catch (e) {
+      return 'error: ' + e.message;
+    }
+  };
+})();

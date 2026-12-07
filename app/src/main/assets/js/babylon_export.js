@@ -81,6 +81,25 @@
         }
         blob.arrayBuffer().then(function (buf) {
           var bytes = new Uint8Array(buf);
+
+          // Chunked-Übertragung (64 KB) — schont den WebView-Speicher
+          if (typeof bridge.beginSceneExport === 'function') {
+            var CHUNK = 64 * 1024;
+            var total = Math.ceil(bytes.length / CHUNK);
+            var jobId = 'job' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+            bridge.beginSceneExport(jobId, 'babylonjs', bytes.length);
+            for (var c = 0; c < total; c++) {
+              var slice = bytes.subarray(c * CHUNK, Math.min((c + 1) * CHUNK, bytes.length));
+              var bin = '';
+              for (var j = 0; j < slice.length; j += 0x8000) {
+                bin += String.fromCharCode.apply(null, slice.subarray(j, j + 0x8000));
+              }
+              bridge.appendSceneExportChunk(jobId, btoa(bin));
+            }
+            bridge.finishSceneExport(jobId);
+            return;
+          }
+
           var chunkSize = 0x8000;
           var binary = '';
           for (var i = 0; i < bytes.length; i += chunkSize) {

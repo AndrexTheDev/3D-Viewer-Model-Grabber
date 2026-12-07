@@ -128,7 +128,24 @@ class ExtractorWebViewClient(
      * JsBridge.onSceneExported() zurück.
      */
     fun exportCurrentScene(view: WebView) {
-        view.evaluateJavascript("window.__THREED_exportThreeScene && __THREED_exportThreeScene()", null)
-        view.evaluateJavascript("window.__THREED_exportBabylonScene && __THREED_exportBabylonScene()", null)
+        // 1) Three.js-Szene (höchste Fidelity)
+        view.evaluateJavascript(
+            "(function(){try{return (window.__THREED_exportThreeScene && __THREED_exportThreeScene()) || 'unavailable';}catch(e){return 'error: '+e.message;}})()"
+        ) { threeResult ->
+            // 2) Nur wenn Three.js nichts liefern konnte: Babylon.js versuchen
+            if (threeResult == null || !threeResult.contains("exporting")) {
+                view.evaluateJavascript(
+                    "(function(){try{return (window.__THREED_exportBabylonScene && __THREED_exportBabylonScene()) || 'unavailable';}catch(e){return 'error: '+e.message;}})()"
+                ) { babylonResult ->
+                    // 3) Fallback: aus aufgezeichneten WebGL-Puffern rekonstruieren
+                    if (babylonResult == null || !babylonResult.contains("exporting")) {
+                        view.evaluateJavascript(
+                            "(function(){try{return (window.__THREED_exportWebGLBuffers && __THREED_exportWebGLBuffers()) || 'unavailable';}catch(e){return 'error: '+e.message;}})()",
+                            null
+                        )
+                    }
+                }
+            }
+        }
     }
 }

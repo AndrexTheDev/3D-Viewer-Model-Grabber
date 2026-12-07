@@ -91,14 +91,37 @@
       exporter.parse(
         scene,
         function (result) {
-          // result ist ArrayBuffer (binary: true)
+          // result ist ArrayBuffer (binary: true).
+          // Übertragung an Android in Chunks (64 KB) — vermeidet es,
+          // eine riesige Base64-Zeichenkette gleichzeitig im Speicher zu
+          // halten (WebView-Speicherlimit, OOM bei großen Szenen).
           var bytes = new Uint8Array(result);
-          var chunkSize = 0x8000;
-          var binary = '';
-          for (var i = 0; i < bytes.length; i += chunkSize) {
-            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+          var CHUNK = 64 * 1024; // 64 KB Rohdaten pro Chunk
+          var total = Math.ceil(bytes.length / CHUNK);
+          var jobId = 'job' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+
+          if (typeof bridge.beginSceneExport !== 'function') {
+            // Ältere Brücke ohne Chunk-API: einzelne Übertragung
+            var binary = '';
+            for (var i = 0; i < bytes.length; i += 0x8000) {
+              binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            }
+            bridge.onSceneExported(btoa(binary), 'threejs');
+            return;
           }
-          bridge.onSceneExported(btoa(binary), 'threejs');
+
+          if (typeof bridge.beginSceneExport === 'function') {
+            bridge.beginSceneExport(jobId, 'threejs', bytes.length);
+          }
+          for (var c = 0; c < total; c++) {
+            var slice = bytes.subarray(c * CHUNK, Math.min((c + 1) * CHUNK, bytes.length));
+            var bin = '';
+            for (var j = 0; j < slice.length; j += 0x8000) {
+              bin += String.fromCharCode.apply(null, slice.subarray(j, j + 0x8000));
+            }
+            bridge.appendSceneExportChunk(jobId, btoa(bin));
+          }
+          bridge.finishSceneExport(jobId);
         },
         function (error) {
           try { bridge.onExportError('threejs: ' + (error && error.message ? error.message : error)); } catch (e) {}

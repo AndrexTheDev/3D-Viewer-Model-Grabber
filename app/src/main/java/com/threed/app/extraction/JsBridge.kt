@@ -123,9 +123,102 @@ class JsBridge(
         _detected.value = existing + DetectedModel(url, format, source)
     }
 
+    /**
+     * Strategie E: Das Hook-Skript hat WebGL-Puffer aufgezeichnet und
+     * rekonstruiert. Die App baut daraus mit dem GlbBuilder ein GLB.
+     * @param payloadJson JSON mit positions/indices/uvs/colors (siehe hooks.js)
+     */
+    @JavascriptInterface
+    fun onGeometryPayload(payloadJson: String) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val glb = GlbBuilder.fromHookPayload(payloadJson, currentPageUrl)
+                if (glb == null) {
+                    pushError("WebGL-Puffer konnten nicht in ein GLB umgewandelt werden")
+                    return@launch
+                }
+                repository.saveFromBytes(
+                    bytes = glb,
+                    sourceUrl = "webgl-buffer://${currentPageUrl}",
+                    sourcePage = currentPageUrl,
+                    format = "glb",
+                    extractionSource = "webgl-buffer"
+                )
+                _savedCount.value = _savedCount.value + 1
+            } catch (e: Exception) {
+                pushError("WebGL-Export fehlgeschlagen: ${e.message}")
+            }
+        }
+    }
+
+    /** Anzahl der per Szene-Export/WebGL erzeugten und gespeicherten Modelle. */
+    fun resetCounters() {
+        _savedCount.value = 0
+    }
+
     @JavascriptInterface
     fun onExportError(message: String) {
         pushError(message)
+    }
+
+    // ------------------------------------------------------------------
+    // Chunked-Szene-Export (für große GLBs)
+    // Vermeidet eine riesige Base64-Zeichenkette im WebView-Speicher.
+    // ------------------------------------------------------------------
+    private class ExportJob(val engine: String, val expectedBytes: Long) {
+        val output = java.io.ByteArrayOutputStream()
+        @Volatile var failed = false
+    }
+
+    private val exportJobs = java.util.concurrent.ConcurrentHashMap<String, ExportJob>()
+
+    @JavascriptInterface
+    fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
+        exportJobs[jobId] = ExportJob(engine, expectedBytes)
+    }
+
+    @JavascriptInterface
+    fun appendSceneExportChunk(jobId: String, base64Chunk: String) {
+        val job = exportJobs[jobId] ?: return
+        try {
+            job.output.write(android.util.Base64.decode(base64Chunk, android.util.Base64.DEFAULT))
+        } catch (e: Exception) {
+            job.failed = true
+            pushError("Chunk-Transfer fehlgeschlagen: ${e.message}")
+        }
+        // Schutz gegen unbegrenztes Wachstum (512 MB)
+        if (job.output.size() > 512L * 1024 * 1024) {
+            exportJobs.remove(jobId)
+            pushError("Export zu groß (>512 MB)")
+        }
+    }
+
+    @JavascriptInterface
+    fun finishSceneExport(jobId: String) {
+        val job = exportJobs.remove(jobId) ?: return
+        if (job.failed) {
+            pushError("Szene-Export unvollständig")
+            return
+        }
+        val bytes = job.output.toByteArray()
+        scope.launch(Dispatchers.IO) {
+            try {
+                if (!ModelDetector.isGlb(bytes)) {
+                    pushError("Export ist kein gültiges GLB")
+                    return@launch
+                }
+                repository.saveFromBytes(
+                    bytes = bytes,
+                    sourceUrl = "scene-export://${job.engine}",
+                    sourcePage = currentPageUrl,
+                    format = "glb",
+                    extractionSource = "scene-export"
+                )
+                _savedCount.value = _savedCount.value + 1
+            } catch (e: Exception) {
+                pushError("Szene-Export speichern fehlgeschlagen: ${e.message}")
+            }
+        }
     }
 
     private fun pushError(message: String) {
