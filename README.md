@@ -122,7 +122,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 **CI-Gates:** Die Pipeline bricht ab bei einem roten Test, bei einem
 Lint-Fehler und bei weniger als 500 Tests. Die Testzahl ist bewusst ein
 Gate — sie soll verhindern, dass Testklassen stillschweigend verschwinden
-oder gar nicht erst kompilieren. Aktuell: 514.
+oder gar nicht erst kompilieren. Aktuell: 525.
 
 **Release bauen (zum Verteilen):**
 
@@ -164,7 +164,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-514 Unit-Tests laufen ohne Emulator in der CI.
+525 Unit-Tests laufen ohne Emulator in der CI.
 
 Dazu kommen zwei Ebenen, die nicht in der Testzahl stecken:
 
