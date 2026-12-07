@@ -118,9 +118,22 @@ jobs:
           STATUS=$?
           set -e
           if [ $STATUS -ne 0 ]; then
-            ERRORS=$(sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/lint.txt | head -30 \
-              | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-            echo "::error::Lint fehlgeschlagen: $ERRORS"
+            # Lint nennt im Fehlerblock nur den ERSTEN Fehler ("First
+            # failure"). Die uebrigen stehen im Bericht — ohne sie sucht man
+            # mehrere Laeufe lang. Deshalb hier alle sammeln und einzeln
+            # annotieren.
+            REPORT=$(find app/build -name "lint-results-debug.txt" 2>/dev/null | head -1)
+            if [ -n "$REPORT" ]; then
+              ALL=$(grep -E "^/.*: (Error|Warning):" "$REPORT" | grep "Error:" | head -40 \
+                | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            fi
+            if [ -z "$ALL" ]; then
+              ALL=$(sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/lint.txt | head -40 \
+                | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            fi
+            echo "::error::Lint fehlgeschlagen: $ALL"
+            # Den Bericht als Artefakt mitgeben, damit man nachsehen kann.
+            [ -n "$REPORT" ] && cp "$REPORT" /tmp/lint-report.txt
             exit $STATUS
           fi
 
@@ -157,7 +170,9 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: lint-report
-          path: app/build/reports/lint-results-*.html
+          path: |
+            app/build/reports/lint-results-*.html
+            /tmp/lint-report.txt
           retention-days: 14
 
       - name: Upload Test Reports

@@ -12,8 +12,11 @@
 
   Die Modelle sind jederzeit neu extrahierbar — sie mitzuschleppen waere
   teuer und rechtlich heikel (es sind fremde Inhalte).
+
+  Die Vorschaubilder liegen im Cache; den sichert Android von sich aus
+  nicht. Sie hier zu nennen war ein Fehler (Lint: "Unexpected domain
+  cache") — und einer, der beim Bauen auffiel, nicht auf dem Geraet.
 -->
 <full-backup-content>
     <exclude domain="file" path="models/" />
-    <exclude domain="cache" path="thumbs/" />
 </full-backup-content>

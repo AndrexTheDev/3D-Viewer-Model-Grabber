@@ -144,6 +144,97 @@ class ReleaseArtifactsTest {
     }
 
     @Test
+    fun `backup rules only use valid domains`() {
+        // Lint hat genau das gefunden: <exclude domain="cache"> ist ungueltig
+        // (erlaubt sind file, database, sharedpref, external und die
+        // device_-Varianten). Cache sichert Android ohnehin nicht.
+        // Der Fehler kostete zwei CI-Laeufe, weil Lint nur den ersten von
+        // drei meldet — deshalb steht die Pruefung jetzt hier, wo sie im
+        // Klartext mit dem Dateinamen erscheint.
+        val valid = setOf(
+            "file", "database", "sharedpref", "external", "root",
+            "device_file", "device_database", "device_sharedpref", "device_root"
+        )
+        listOf("backup_rules.xml", "data_extraction_rules.xml").forEach { name ->
+            val xml = read("app/src/main/res/xml/$name")
+            Regex("""domain="([a-z_]+)"""")
+                .findAll(xml)
+                .map { it.groupValues[1] }
+                .forEach { domain ->
+                    assertTrue(
+                        "$name: ungueltige Domain '$domain' (erlaubt: $valid)",
+                        domain in valid
+                    )
+                }
+        }
+    }
+
+    @Test
+    fun `res xml files are well formed`() {
+        // Ein zerbrochenes XML faellt sonst erst im Resource-Merge auf —
+        // mit einer Meldung, die die eigentliche Datei nicht nennt.
+        val dir = projectFile("app/src/main/res/xml")
+        dir.listFiles()?.filter { it.extension == "xml" }?.forEach { file ->
+            val text = file.readText()
+            assertTrue("${file.name}: kein XML-Kopf", text.contains("<?xml"))
+            val (opened, closed) = tagStructure(text)
+            assertEquals(
+                "${file.name}: Tags unausgeglichen " +
+                    "(geoeffnet=$opened, geschlossen=$closed)",
+                opened.sorted(),
+                closed.sorted()
+            )
+        }
+    }
+
+    @Test
+    fun `tag structure check ignores comments and self-closing tags`() {
+        // Der Selbsttest: Genau daran ist die erste Fassung gescheitert.
+        // `<exclude ... />` ist ein vollstaendiges Element und darf nicht
+        // als offen zaehlen; Beispiele in Kommentaren erst recht nicht.
+        val (opened, closed) = tagStructure(
+            """
+            <?xml version="1.0"?>
+            <!-- Beispiel: <exclude domain="file" path="x/" /> -->
+            <root>
+                <child domain="a" />
+                <child2 />
+            </root>
+            """.trimIndent()
+        )
+        assertEquals(listOf("root"), opened)
+        assertEquals(listOf("root"), closed)
+    }
+
+    /**
+     * Oeffnende und schliessende Tags eines XML-Dokuments.
+     *
+     * Kommentare fliegen zuerst raus (dort stehen in diesen Dateien
+     * Beispiele), dann die selbstschliessenden Tags — die sind vollstaendig
+     * und duerfen nicht als offen zaehlen.
+     */
+    private fun tagStructure(text: String): Pair<List<String>, List<String>> {
+        val withoutComments = text.replace(
+            Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL),
+            ""
+        )
+        val withoutSelfClosing = withoutComments.replace(
+            Regex("""<[a-zA-Z-][^>]*/>"""),
+            ""
+        )
+        val opened = Regex("""<([a-zA-Z-]+)[^>]*>""")
+            .findAll(withoutSelfClosing)
+            .map { it.groupValues[1] }
+            .filter { it != "?xml" && !it.startsWith("?") }
+            .toList()
+        val closed = Regex("""</([a-zA-Z-]+)>""")
+            .findAll(withoutSelfClosing)
+            .map { it.groupValues[1] }
+            .toList()
+        return opened to closed
+    }
+
+    @Test
     fun `cleartext traffic stays disabled`() {
         val manifest = read("app/src/main/AndroidManifest.xml")
         assertTrue(manifest.contains("android:usesCleartextTraffic=\"false\""))
