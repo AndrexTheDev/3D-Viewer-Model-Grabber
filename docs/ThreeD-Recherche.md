@@ -43,6 +43,7 @@
 22. [Zehnte Prüfrunde: Adressen, die falsch zusammengesetzt wurden](#22-zehnte-prüfrunde-adressen-die-falsch-zusammengesetzt-wurden)
 23. [Elfte Prüfrunde: Exporte, die sich gegenseitig löschten](#23-elfte-prüfrunde-exporte-die-sich-gegenseitig-löschten)
 24. [Animationen und Rigging](#24-animationen-und-rigging)
+25. [Dateien, die allein nicht funktionieren](#25-dateien-die-allein-nicht-funktionieren)
 
 ---
 
@@ -1774,6 +1775,113 @@ abzuspielen gibt, den Hinweis „Nur Ruhepose — keine Animation".
 5. **Spezifikationsregeln sind Fehlerquellen.** `matrix` auf animierten
    Knoten, `weights` statt einer eigenen Erweiterung, fehlende
    `inverseBindMatrices` — alles legal aussehende Dateien, die nicht laufen.
+
+---
+
+## 25. Dateien, die allein nicht funktionieren
+
+### Der Fall
+
+Eine Model-Viewer-Seite liefert drei Dateien:
+
+```
+/models/chair/scene.gltf     ← die Beschreibung
+/models/chair/scene.bin      ← die Geometrie (Buffer 0)
+/models/chair/tex/base.png   ← die Textur
+```
+
+Die `.gltf` selbst ist dabei oft nur wenige Kilobyte. Sie enthält einen
+Verweis: `"buffers": [{"uri": "scene.bin", "byteLength": 812344}]`.
+
+Die App hat bisher **nur die `.gltf`** gespeichert. Der Eintrag stand danach in
+der Bibliothek, mit Format `gltf`, mit ordentlicher Dateigröße und ohne
+Fehlermeldung. Zu öffnen war er nicht: Filament lädt die JSON, findet den
+Buffer nicht, und die Vorschau bleibt schwarz. Der Export ergab eine Datei, die
+in Blender genauso unbrauchbar ist, weil die `.bin` fehlt.
+
+Das ist kein seltener Randfall. Es ist das **Standardformat** von Sketchfab,
+Model-Viewer-Beispielen und allem, was mit `gltf-pipeline` oder Blender „glTF
+Separate" exportiert wurde.
+
+### Was die Spezifikation verlangt
+
+glTF 2.0 verpflichtet Implementierungen auf zwei Quellen:
+
+- **eingebettet** — `data:`-URI, oder ein Buffer ohne `uri` (dann ist er der
+  BIN-Chunk eines GLB), oder ein Bild über `bufferView`
+- **relativ** — ein Pfad wie `scene.bin`, aufgelöst gegen die URL der JSON
+  (RFC 3986)
+
+Alles andere — `http://`, absolute Pfade — ist **optional**. Ein Client, der
+nur die JSON speichert, hat damit keine der beiden Pflichtformen erfüllt: Er
+hat Bruchstücke.
+
+### Was daraus folgte (fünf Fehler, nicht einer)
+
+**1. `.bin` und `.mtl` galten als eigene Modelle.** Sie standen in der
+Endungsliste, also im Netzwerkfilter, im DOM-Scan und in `hooks.js`. Eine
+glTF-Seite zeigte damit drei „erkannte Modelle", von denen zwei nie zu öffnen
+waren. Wer „Alle speichern" drückte, bekam Leichen in die Bibliothek.
+→ eigene Regel `ModelDetector.isSiblingFile`, angewendet in
+`NetworkModelFilter`, `JsBridge` und `hooks.js`; `ExportFileName` zählt sie
+nicht mehr als Modell-Endung.
+
+**2. Die JSON wurde ohne ihre Geschwister gespeichert.** Der eigentliche
+Fehler. → `ModelRepository.finalizeDownload` erkennt `gltf`, liest die
+Verweise (`GltfReferences`), lädt Buffer und Texturen nach
+(`GltfSiblingLoader`) und packt alles zu einem GLB (`GltfRepacker`).
+
+**3. Relative Pfade wurden nicht aufgelöst.** `scene.bin` ist relativ zur URL
+der **JSON**, nicht zur Startseite. Wer gegen die falsche Basis auflöst, lädt
+eine 404-Seite als Buffer herunter — und baut daraus ein GLB, das wie ein
+Modell aussieht, aber keines ist. → `GltfSiblings.resolve` nach RFC 3986,
+mit Tests für `../`, `/pfad`, protokollrelativ, Ports und den Ausbruch über
+den Wurzelpunkt.
+
+**4. Auch der WebView-Pfad war betroffen.** `hooks.js` fängt die Bytes der
+`.gltf` ab und übergab sie `saveFromBytes` — also direkt in die Bibliothek,
+ohne jede Chance auf die Geschwister. Der Weg war nicht der Fehler, die
+Abkürzung war es. → `stageIncoming` + `finalizeDownload`: gleiche Behandlung
+für Bytes aus dem Netz und aus dem WebView.
+
+**5. Die Vorschau nannte keinen Grund.** „Vorschau nicht möglich" stand für
+„Format kann die Vorschau nicht" (dann hilft Exportieren) und für „Datei ist
+kaputt" (dann hilft nichts) gleichermaßen. → `PreviewDiagnosis` unterscheidet
+vier Ursachen und die Detailansicht zeigt die passende.
+
+### Warum das Umpacken so einfach ist — und warum es trotzdem einen Test braucht
+
+Ein Buffer ist nach glTF nur ein Blob. BufferViews zeigen mit `byteOffset`
+hinein; Accessors, Skins und Animations-Sampler zeigen auf BufferViews. Legt
+man mehrere Buffer hintereinander und verschiebt die Offsets, ändert sich an
+der Bedeutung nichts — man muss die Bytes nicht verstehen.
+
+Einfach heißt aber nicht risikofrei: Ein Repacker, der ein GLB erzeugt, das
+**aussieht** wie ein Modell, wäre schlimmer als keiner. Deshalb prüft
+`GltfRepackerTest` einen Rundlauf — nach dem Umpacken liest der eigene Parser
+das Ergebnis, und Geometrie, Indices und Bilddaten müssen byteweise gleich
+sein. Zusätzlich läuft `AnimationInfo` über das repackte Ergebnis: Skins und
+Animationskanäle überstehen das Umpacken.
+
+### Und wenn eine Datei fehlt?
+
+Dann wird **nichts** gespeichert. Die Meldung nennt die fehlenden Dateien
+(`gltfMissingFmt`). Ein Eintrag, der sich nicht öffnen lässt, ist für den
+Nutzer schlechter als kein Eintrag: Er belegt Platz, sieht aus wie ein
+Ergebnis und führt beim Export in die Irre.
+
+### Was daraus für die Architektur folgt
+
+1. **Eine Datei ist erst dann ein Modell, wenn sie für sich funktioniert.**
+   Alles andere ist ein Bruchstück und gehört nicht in eine Bibliothek.
+2. **Begleitdateien sind keine Modelle.** Die Endungsliste ist eine Aussage
+   über Formate, nicht über Dateinamen.
+3. **Pfade werden gegen die Datei aufgelöst, nicht gegen die Seite.** Die
+   Basis ist die URL der JSON — alles andere ist Raten.
+4. **Umgepackte Daten brauchen einen Rundlauf-Test.** „Valides GLB" ist eine
+   Behauptung über den Container, nicht über den Inhalt.
+5. **Ein Fehlschlag braucht einen Grund.** „Geht nicht" ist keine Auskunft,
+   auf die man reagieren kann.
 
 ---
 

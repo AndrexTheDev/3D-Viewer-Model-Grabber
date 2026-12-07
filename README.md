@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-382 Unit-Tests laufen ohne Emulator in der CI:
+436 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -193,6 +193,14 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 - `ExportFidelityTest` — nach dem Szene-Export nachzählen, ob Animationen und
   Rigging erhalten sind
 - `AnimationSummaryTest` — was in der Detailansicht steht und was nicht
+- `GltfReferencesTest` — welche Verweise eine glTF nach außen hat
+  (eingebettet, relativ, fern, unsicher) und wann sie vollständig ist
+- `GltfSiblingsTest` — relative Pfade gegen die URL der JSON auflösen
+  (`../`, `/pfad`, protokollrelativ, Ports, Ausbruch über den Wurzelpunkt)
+- `GltfRepackerTest` — `.gltf` + Geschwisterdateien zu GLB umpacken, mit
+  Rundlauf: Geometrie, Indices und Bilddaten müssen byteweise gleich sein
+- `PreviewDiagnosisTest` — warum die Vorschau scheitert (Format, externe
+  Verweise, leere Datei) statt eines Sammelsatzes für alles
 
 ## Bedienung in Kurzform
 
