@@ -29,6 +29,8 @@ class ExtractionSettings(context: Context) {
         val domScan: Boolean = true,
         /** Strategie E: WebGL-Puffer aufzeichnen */
         val webGlBuffers: Boolean = true,
+        /** Komprimierte Modelle (Draco/meshopt/KTX2) beim Speichern entpacken */
+        val decodeCompressed: Boolean = true,
         /** Download-Timeout in Sekunden */
         val downloadTimeoutSeconds: Int = 120,
         /** Maximale Modellgröße in MB (0 = unbegrenzt) */
@@ -47,6 +49,7 @@ class ExtractionSettings(context: Context) {
         jsHook = prefs.getBoolean(KEY_JS, true),
         domScan = prefs.getBoolean(KEY_DOM, true),
         webGlBuffers = prefs.getBoolean(KEY_WEBGL, true),
+        decodeCompressed = prefs.getBoolean(KEY_DECODE, true),
         downloadTimeoutSeconds = prefs.getInt(KEY_TIMEOUT, 120),
         maxModelSizeMb = prefs.getInt(KEY_MAXSIZE, 0)
     )
@@ -56,6 +59,7 @@ class ExtractionSettings(context: Context) {
     fun setJsHook(enabled: Boolean) = update { it.copy(jsHook = enabled) }
     fun setDomScan(enabled: Boolean) = update { it.copy(domScan = enabled) }
     fun setWebGlBuffers(enabled: Boolean) = update { it.copy(webGlBuffers = enabled) }
+    fun setDecodeCompressed(enabled: Boolean) = update { it.copy(decodeCompressed = enabled) }
     fun setTimeoutSeconds(seconds: Int) = update { it.copy(downloadTimeoutSeconds = seconds) }
     fun setMaxModelSizeMb(mb: Int) = update { it.copy(maxModelSizeMb = mb) }
 
@@ -68,6 +72,7 @@ class ExtractionSettings(context: Context) {
             putBoolean(KEY_JS, newValues.jsHook)
             putBoolean(KEY_DOM, newValues.domScan)
             putBoolean(KEY_WEBGL, newValues.webGlBuffers)
+            putBoolean(KEY_DECODE, newValues.decodeCompressed)
             putInt(KEY_TIMEOUT, newValues.downloadTimeoutSeconds)
             putInt(KEY_MAXSIZE, newValues.maxModelSizeMb)
         }
@@ -79,6 +84,7 @@ class ExtractionSettings(context: Context) {
         const val KEY_JS = "strat_js_hook"
         const val KEY_DOM = "strat_dom_scan"
         const val KEY_WEBGL = "strat_webgl"
+        const val KEY_DECODE = "decode_compressed"
         const val KEY_TIMEOUT = "download_timeout"
         const val KEY_MAXSIZE = "max_model_size_mb"
     }

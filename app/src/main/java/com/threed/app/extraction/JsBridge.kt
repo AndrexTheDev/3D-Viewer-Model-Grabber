@@ -38,7 +38,8 @@ data class SceneExportResult(
  */
 class JsBridge(
     private val repository: ModelRepository,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val context: android.content.Context
 ) {
 
     private val _detected = MutableStateFlow<List<DetectedModel>>(emptyList())
@@ -156,9 +157,74 @@ class JsBridge(
         _savedCount.value = 0
     }
 
+    // ------------------------------------------------------------------
+    // Entpack-Ergebnis (komprimierte Modelle)
+    // ------------------------------------------------------------------
+    private val _decodeResults = MutableStateFlow<List<DecodeResult>>(emptyList())
+    val decodeResults: StateFlow<List<DecodeResult>> = _decodeResults.asStateFlow()
+
+    data class DecodeResult(
+        val name: String,
+        val success: Boolean,
+        val message: String,
+        val modelId: Long? = null
+    )
+
+    @JavascriptInterface
+    fun onDecodeFinished(jobId: String, success: Boolean, message: String) {
+        _decodeResults.value = _decodeResults.value + DecodeResult(jobId, success, message)
+        if (!success && message.isNotBlank()) pushError(message)
+    }
+
     @JavascriptInterface
     fun onExportError(message: String) {
         pushError(message)
+    }
+
+    // ------------------------------------------------------------------
+    // Dekoder-Bereitstellung für das Three.js-Bundle
+    // Die App liefert ihre eigenen Asset-Dateien als Base64 in die Seite,
+    // damit das Entpacken ohne Netzwerkzugriff funktioniert.
+    // ------------------------------------------------------------------
+
+    /** Wird von decode_glb.js gesetzt, sobald das Bundle bereit ist. */
+    @Volatile
+    var decoderAssetsAvailable: Boolean = false
+
+    @JavascriptInterface
+    fun getDecoderAsset(name: String): String {
+        return try {
+            val path = when (name) {
+                "draco_decoder.wasm" -> "decoders/draco/draco_decoder.wasm"
+                "draco_wasm_wrapper.js" -> "decoders/draco/draco_wasm_wrapper.js"
+                "draco_decoder.js" -> "decoders/draco/draco_decoder.js"
+                "basis_transcoder.js" -> "decoders/basis/basis_transcoder.js"
+                "basis_transcoder.wasm" -> "decoders/basis/basis_transcoder.wasm"
+                else -> return ""
+            }
+            val bytes = context.assets.open(path).readBytes()
+            android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * Liefert einen Dateipfad-Stil-Pfad für die Decoder. Die Loader von
+     * three.js hängen Dateinamen an den Pfad an; da die App die Dateien
+     * unter einer App-URL ausliefert, genügt ein stabiler Pfad.
+     */
+    @JavascriptInterface
+    fun getDecoderPath(kind: String): String {
+        return if (kind == "basis") DECODER_BASE_URL + "/decoders/basis/" else DECODER_BASE_URL + "/decoders/draco/gltf/"
+    }
+
+    companion object {
+        /**
+         * Basis-URL, unter der der WebViewClient die Decoder-Dateien aus
+         * den App-Assets ausliefert (siehe ExtractorWebViewClient).
+         */
+        const val DECODER_BASE_URL = "https://threed.local"
     }
 
     // ------------------------------------------------------------------

@@ -53,6 +53,9 @@ import com.threed.app.di.AppContainer
 import com.threed.app.extraction.DetectedModel
 import com.threed.app.extraction.ExtractorWebViewClient
 import com.threed.app.extraction.JsBridge
+import com.threed.app.extraction.LoginBrowser
+import com.threed.app.extraction.LoginDomains
+import com.threed.app.extraction.WebViewSetup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,7 +87,7 @@ fun BrowserScreen(container: AppContainer) {
     val snackbar = remember { SnackbarHostState() }
 
     val bridge = remember {
-        JsBridge(container.repository, CoroutineScope(Dispatchers.Main))
+        JsBridge(container.repository, CoroutineScope(Dispatchers.Main), context.applicationContext)
     }
     val detected by bridge.detected.collectAsState()
     val savedCount by bridge.savedCount.collectAsState()
@@ -103,22 +106,60 @@ fun BrowserScreen(container: AppContainer) {
 
     val webView = remember {
         WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            // Sicherheit: kein Datei-Zugriff, kein Universal-Access
-            settings.allowFileAccess = false
-            settings.allowContentAccess = false
-            settings.allowUniversalAccessFromFileURLs = false
-            settings.allowFileAccessFromFileURLs = false
+            // Zentrale, login-taugliche Konfiguration (User-Agent ohne "wv",
+            // Drittanbieter-Cookies, Multi-Window, Mixed-Content, Storage).
+            WebViewSetup.configure(context, this)
             this.webViewClient = webViewClient
             loadUrl(urlText)
+        }
+    }
+
+    // Cookies beim Verlassen der App dauerhaft sichern (Login bleibt erhalten).
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            WebViewSetup.persistCookies()
         }
     }
 
     // Die Brücke erst nach der Konstruktion registrieren (explizite Typen).
     LaunchedEffect(webView, bridge) {
         attachJsBridge(webView, bridge)
+    }
+
+    // Login-Popups (target=_blank): im WebView öffnen, statt zu verwerfen.
+    // Ohne diese Fensterverwaltung bleiben "Mit Google anmelden"-Popups leer.
+    webView.webChromeClient = remember {
+        object : android.webkit.WebChromeClient() {
+            override fun onCreateWindow(
+                view: android.webkit.WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message
+            ): Boolean {
+                // Ein temporäres Fenster fängt das Popup-Ziel ab und lädt es
+                // im Hauptfenster — das erhält Sitzung und Cookies.
+                val popup = android.webkit.WebView(view.context)
+                popup.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        v: android.webkit.WebView,
+                        request: android.webkit.WebResourceRequest
+                    ): Boolean {
+                        val target = request.url.toString()
+                        if (LoginDomains.requiresRealBrowser(target)) {
+                            LoginBrowser.open(view.context, target)
+                        } else {
+                            view.loadUrl(target)
+                        }
+                        popup.destroy()
+                        return true
+                    }
+                }
+                val transport = resultMsg.obj as android.webkit.WebView.WebViewTransport
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
     }
 
     Scaffold(

@@ -39,6 +39,12 @@ class ExtractorWebViewClient(
     private val babylonExportJs: String by lazy {
         readAsset("js/babylon_export.js")
     }
+    private val decodeGlbJs: String by lazy {
+        readAsset("js/decode_glb.js")
+    }
+    private val threeBundleJs: String by lazy {
+        readAsset("js/vendor/three_bundle.js")
+    }
 
     private fun readAsset(path: String): String {
         return try {
@@ -53,6 +59,13 @@ class ExtractorWebViewClient(
         request: WebResourceRequest
     ): WebResourceResponse? {
         val url = request.url.toString()
+
+        // --- Decoder-Dateien für das Three.js-Bundle ausliefern ---
+        // Die Seite fordert sie unter https://threed.local/decoders/... an.
+        // So funktioniert das Entpacken ohne Netzwerk und ohne CORS-Probleme.
+        if (url.startsWith(JsBridge.DECODER_BASE_URL)) {
+            serveDecoderAsset(url)?.let { return it }
+        }
 
         val config = settings.current
 
@@ -125,6 +138,69 @@ class ExtractorWebViewClient(
         }
     }
 
+    /**
+     * Liefert eine Decoder-Datei aus den App-Assets als HTTP-Antwort.
+     * Pfade: /decoders/draco/gltf/* und /decoders/basis/*
+     */
+    private fun serveDecoderAsset(url: String): WebResourceResponse? {
+        val path = url.removePrefix(JsBridge.DECODER_BASE_URL).trimStart('/')
+        val assetPath = when {
+            path.contains("draco") -> {
+                val file = path.substringAfterLast('/')
+                "decoders/draco/$file"
+            }
+            path.contains("basis") -> {
+                val file = path.substringAfterLast('/')
+                "decoders/basis/$file"
+            }
+            else -> return null
+        }
+        return try {
+            val stream = appContext.assets.open(assetPath)
+            val mime = when {
+                assetPath.endsWith(".js") -> "application/javascript"
+                assetPath.endsWith(".wasm") -> "application/wasm"
+                else -> "application/octet-stream"
+            }
+            val headers = mapOf(
+                "Access-Control-Allow-Origin" to "*",
+                "Cache-Control" to "public, max-age=86400"
+            )
+            WebResourceResponse(mime, null, 200, "OK", headers, stream)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Fängt Navigationen ab.
+     *
+     * Wichtig für Anmeldungen: Seiten wie Google blockieren Login in
+     * eingebetteten WebViews grundsätzlich (403 disallowed_useragent).
+     * Solche Ziele werden in einem echten Browser (Custom Tab) geöffnet.
+     * Nach dem Login kehrt der Nutzer zurück; die Cookies liegen im
+     * gemeinsamen Cookie-Store.
+     *
+     * @return true, wenn ThreeD die Navigation selbst übernommen hat
+     */
+    override fun shouldOverrideUrlLoading(
+        view: WebView,
+        request: WebResourceRequest
+    ): Boolean {
+        val url = request.url.toString()
+        if (LoginDomains.requiresRealBrowser(url)) {
+            val opened = LoginBrowser.open(appContext, url)
+            if (opened) {
+                bridge.pushMessage(
+                    "Anmeldung wurde im Browser geöffnet. Kehre nach dem Login " +
+                        "zu ThreeD zurück und lade die Seite neu."
+                )
+                return true
+            }
+        }
+        return false
+    }
+
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
         bridge.currentPageUrl = url
@@ -135,6 +211,11 @@ class ExtractorWebViewClient(
         if (config.sceneExport) {
             view.evaluateJavascript(threeExportJs, null)
             view.evaluateJavascript(babylonExportJs, null)
+        }
+        // Entpack-Helfer (Three.js-Bundle + Decoder) bereitstellen
+        if (config.decodeCompressed) {
+            if (threeBundleJs.isNotBlank()) view.evaluateJavascript(threeBundleJs, null)
+            view.evaluateJavascript(decodeGlbJs, null)
         }
     }
 
@@ -176,6 +257,35 @@ class ExtractorWebViewClient(
         }
 
         runStage(view, stages, 0, onFinished)
+    }
+
+    /**
+     * Startet das Entpacken eines komprimierten GLB im WebView.
+     *
+     * @param base64Glb Quelldaten (Base64)
+     * @param jobId Kennung für den Chunk-Rückkanal
+     * @param name Anzeigename des Modells
+     * @param onResult Rückmeldung (true = Entpacken gestartet)
+     */
+    fun decodeCompressedGlb(
+        view: WebView,
+        base64Glb: String,
+        jobId: String,
+        name: String,
+        onResult: ((Boolean) -> Unit)? = null
+    ) {
+        val script = "(function(){try{" +
+            "if (!window.__THREED_decodeGlb) return 'no-helper';" +
+            "return String(window.__THREED_decodeGlb(" +
+            org.json.JSONObject.quote(base64Glb) + "," +
+            org.json.JSONObject.quote(jobId) + "," +
+            org.json.JSONObject.quote(name) +
+            "));}catch(e){return 'error: ' + e.message;}})()"
+
+        view.evaluateJavascript(script) { raw ->
+            val result = raw?.trim()?.trim('"') ?: ""
+            onResult?.invoke(result == "decoding")
+        }
     }
 
     private fun runStage(

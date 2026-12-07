@@ -84,6 +84,12 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
 
+    // --- Custom Tabs fuer Logins in echtem Browser (Apache 2.0) ---
+    implementation("androidx.browser:browser:1.10.0")
+
+    // --- WebViewCompat: Feature-Erkennung, WebAuthn (Apache 2.0) ---
+    implementation("androidx.webkit:webkit:1.19.0")
+
     // --- Bilder / Thumbnails (Apache 2.0) ---
     implementation("io.coil-kt:coil-compose:2.7.0")
 
