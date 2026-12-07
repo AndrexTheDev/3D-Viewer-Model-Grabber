@@ -357,8 +357,10 @@ fun BrowserScreen(container: AppContainer) {
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = t.forward)
                 }
-                IconButton(onClick = { navigateTo(webView, urlText, searchTemplate) }) {
-                    Icon(Icons.Filled.ArrowCircleRight, contentDescription = t.go)
+                // Eigener Knopf für „diese Adresse laden" — vorher war das
+                // der Vorwärts-Pfeil, der dadurch den Verlauf nicht nutzte.
+                TextButton(onClick = { navigateTo(webView, urlText, searchTemplate) }) {
+                    Text(t.go)
                 }
             }
 
