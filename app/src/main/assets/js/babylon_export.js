@@ -1,0 +1,135 @@
+/*
+ * ThreeD — babylon_export.js
+ * Szene-Re-Export für Babylon.js-Seiten (Strategie A, höchste Fidelity).
+ *
+ * Nutzt den offiziellen glTF-Exporter von Babylon.js:
+ *   BABYLON.GLTF2Export.GLBAsync(scene, "model")
+ * aus @babylonjs/serializers (Apache 2.0). Der Exporter muss von der
+ * Seite geladen sein oder wird von ThreeD mitgeliefert (siehe README).
+ *
+ * Unterstützt: PBRMaterial, StandardMaterial (→ MetallicRoughness),
+ * SpecularGlossiness (→ MetallicRoughness), Node-Animationen,
+ * Skinning, Morph Targets, optional Draco-Kompression.
+ */
+(function () {
+  'use strict';
+
+  if (window.__THREED_BABYLON_EXPORT_INSTALLED__) return;
+  window.__THREED_BABYLON_EXPORT_INSTALLED__ = true;
+
+  // ------------------------------------------------------------------
+  // Szene finden
+  // ------------------------------------------------------------------
+  function findScene() {
+    try {
+      var BABYLON = window.BABYLON;
+      if (!BABYLON) return null;
+
+      // 1. Zuletzt erstellte Szene der Engine
+      if (BABYLON.Engine && BABYLON.Engine.LastCreatedScene) {
+        return BABYLON.Engine.LastCreatedScene;
+      }
+
+      // 2. Über die Engine-Instanz
+      if (BABYLON.Engine && BABYLON.Engine.Instances && BABYLON.Engine.Instances.length > 0) {
+        var engine = BABYLON.Engine.Instances[0];
+        if (engine.scenes && engine.scenes.length > 0) {
+          return engine.scenes[engine.scenes.length - 1];
+        }
+      }
+
+      // 3. Häufige Globals
+      var candidates = ['scene', 'viewer', 'app'];
+      for (var i = 0; i < candidates.length; i++) {
+        var obj = window[candidates[i]];
+        if (obj && obj.getEngine && obj.meshes) return obj;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  // ------------------------------------------------------------------
+  // Export auslösen (wird von Android per evaluateJavascript aufgerufen)
+  // ------------------------------------------------------------------
+  window.__THREED_exportBabylonScene = function () {
+    var bridge = (typeof ThreeDBridge !== 'undefined') ? ThreeDBridge : null;
+    if (!bridge) return 'no-bridge';
+
+    var BABYLON = window.BABYLON;
+    if (!BABYLON) return 'no-babylon';
+
+    var scene = findScene();
+    if (!scene) return 'no-scene';
+
+    var exporter = BABYLON.GLTF2Export;
+    if (!exporter || !exporter.GLBAsync) return 'no-exporter';
+
+    try {
+      exporter.GLBAsync(scene, 'threed-model', {
+        // Skybox / Hintergrund ausschließen, falls vorhanden
+        shouldExportNode: function (node) {
+          return !(node && node.name && /skybox|background/i.test(node.name));
+        },
+        removeNoopRootNodes: true,
+        meshCompressionMethod: 'None' // unkomprimiert = maximal kompatibel
+      }).then(function (result) {
+        // result.files["threed-model.glb"] ist ein Blob
+        var blob = result.files['threed-model.glb'];
+        if (!blob) {
+          try { bridge.onExportError('babylon: keine GLB-Datei im Export'); } catch (e) {}
+          return;
+        }
+        blob.arrayBuffer().then(function (buf) {
+          var bytes = new Uint8Array(buf);
+
+          // Chunked-Übertragung (64 KB) — schont den WebView-Speicher
+          if (typeof bridge.beginSceneExport === 'function') {
+            var CHUNK = 64 * 1024;
+            var total = Math.ceil(bytes.length / CHUNK);
+            var jobId = 'job' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+            bridge.beginSceneExport(jobId, 'babylonjs', bytes.length);
+
+            // Zeitversetzt senden: synchrone Brückenaufrufe in einer
+            // Schleife blockieren den Render-Thread (ANR bei großen Szenen).
+            var c = 0;
+            function pushNextChunk() {
+              if (c >= total) {
+                bridge.finishSceneExport(jobId);
+                return;
+              }
+              try {
+                var slice = bytes.subarray(c * CHUNK, Math.min((c + 1) * CHUNK, bytes.length));
+                var bin = '';
+                for (var j = 0; j < slice.length; j += 0x8000) {
+                  bin += String.fromCharCode.apply(null, slice.subarray(j, j + 0x8000));
+                }
+                bridge.appendSceneExportChunk(jobId, btoa(bin));
+              } catch (e) {
+                try { bridge.onExportError('babylon: Übertragung abgebrochen: ' + e.message); } catch (ignored) {}
+                return;
+              }
+              c++;
+              setTimeout(pushNextChunk, 0);
+            }
+            pushNextChunk();
+            return;
+          }
+
+          var chunkSize = 0x8000;
+          var binary = '';
+          for (var i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+          }
+          bridge.onSceneExported(btoa(binary), 'babylonjs');
+        }).catch(function (e) {
+          try { bridge.onExportError('babylon: ' + e.message); } catch (ignored) {}
+        });
+      }).catch(function (e) {
+        try { bridge.onExportError('babylon: ' + (e && e.message ? e.message : e)); } catch (ignored) {}
+      });
+      return 'exporting';
+    } catch (e) {
+      return 'error: ' + e.message;
+    }
+  };
+})();

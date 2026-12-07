@@ -1,0 +1,259 @@
+package com.threed.app.ui.i18n
+
+/**
+ * Alle sichtbaren Texte der Oberfläche in beiden Sprachen.
+ *
+ * Aufbau: Eine Schnittstelle pro Bereich, jede mit `en` und `de`. Ein
+ * fehlender Text fällt beim Kompilieren auf, nicht erst auf dem Gerät —
+ * das ist der Grund für Interfaces statt einer Map mit Zeichenketten-
+ * Schlüsseln (dort wäre ein Tippfehler ein leerer Bildschirm).
+ *
+ * Regeln für die Texte:
+ *  - Englisch ist die Hauptsprache: kurze, direkte Sätze.
+ *  - Deutsch ist keine wörtliche Übersetzung, sondern gleichwertig
+ *    formuliert (kein „Übersetzungsdeutsch").
+ *  - Fehlermeldungen nennen immer, was zu tun ist.
+ */
+interface Strings {
+
+    // --- Navigation ---------------------------------------------------
+    val tabBrowser: String
+    val tabLibrary: String
+    val tabSettings: String
+    val tabHelp: String
+
+    // --- Browser ------------------------------------------------------
+    val addressLabel: String
+    val addressHint: String
+    val back: String
+    val forward: String
+    val reload: String
+    val go: String
+    val moreActions: String
+    val openInBrowser: String
+    val clearCookiesSignOut: String
+    val goHome: String
+    val extract: String
+    val extracting: String
+    fun modelsDetectedFmt(n: Int): String
+    val detectedModelsTitle: String
+    fun detectedOnPageFmt(n: Int): String
+    val saveAll: String
+    val save: String
+    val alreadySaved: String
+    fun savingFmt(index: Int, total: Int): String
+    fun savedCountFmt(n: Int): String
+    fun alreadyPresentCountFmt(n: Int): String
+    fun failedCountFmt(n: Int): String
+    val nothingToSave: String
+    val modelSaved: String
+    val alreadyInLibrary: String
+    fun compressedNeedsDecoderFmt(summary: String): String
+    fun unpackingFmt(summary: String): String
+    val unpackedOk: String
+    val unpackFailed: String
+    val unpackTimeout: String
+    fun savedOriginalFailedFmt(error: String): String
+    fun tooLargeToUnpackFmt(mb: Long): String
+    val sceneSaved: String
+    val openedInBrowser: String
+    val signedOut: String
+    val noBrowserFound: String
+    fun loadFailedFmt(error: String): String
+    val loginNeedsRealBrowser: String
+    fun formatAndSourceFmt(format: String, source: String): String
+
+    // --- Library ------------------------------------------------------
+    fun libraryTitleFmt(n: Int): String
+    val search: String
+    val favoritesOnly: String
+    val allModels: String
+    val sort: String
+    val sortNewest: String
+    val sortOldest: String
+    val sortLargest: String
+    val sortName: String
+    fun storageLineFmt(count: Int, size: String): String
+    val emptyLibrary: String
+    val emptyFavorites: String
+    val noSearchResults: String
+    val selectAll: String
+    val selected: String
+    fun selectedCountFmt(n: Int): String
+    fun deleteSelectionQuestionFmt(n: Int): String
+    fun deleteSelectionBodyFmt(n: Int): String
+    fun deletedCountFmt(n: Int): String
+    val addFavorite: String
+    val removeFavorite: String
+    val favorite: String
+    val notSelected: String
+    /** Kleingeschrieben, weil mitten in einer Satz-Ansage gebraucht. */
+    val selectedSpoken: String
+    val toggleSelection: String
+    val startSelection: String
+    val openModel: String
+    val badgeUnpacked: String
+    fun badgeCompressedFmt(name: String): String
+    val libraryUnreadable: String
+    val libraryUnreadableBody: String
+    val retry: String
+    val resetLibrary: String
+    val resetLibraryQuestion: String
+    val resetLibraryBody: String
+    val reset: String
+    val cancel: String
+
+    // --- Detail -------------------------------------------------------
+    val model: String
+    val loadingModel: String
+    val previewUnavailable: String
+    val previewUnavailableBody: String
+    val tryAgain: String
+    val loadingModelText: String
+    val fileMissing: String
+    val fileMissingBody: String
+    val export: String
+    val open: String
+    val openWith: String
+    val share: String
+    val rename: String
+    val delete: String
+    val deleteQuestion: String
+    val deleteBody: String
+    val renameTitle: String
+    val name: String
+    val save_ : String
+    fun renamedFmt(name: String): String
+    val exportedOk: String
+    val exportFailed: String
+    val fileGone: String
+    val noAppToOpen: String
+    val metadata: String
+    val format: String
+    val size: String
+    val source: String
+    val page: String
+    val extraction: String
+    val vertices: String
+    val triangles: String
+    val meshes: String
+    val nodes: String
+    val materials: String
+    val textures: String
+    val embeddedImages: String
+    val animations: String
+    val skins: String
+    val morphTargets: String
+    val compression: String
+    val compressionNone: String
+    val compressionUnpacked: String
+    fun compressionOriginalFmt(name: String): String
+    val lights: String
+    val cameras: String
+    val gltfVersion: String
+    val generator: String
+    val copyright: String
+    val extensions: String
+    val yes: String
+    val no: String
+
+    // --- Settings -----------------------------------------------------
+    val settingsTitle: String
+    val strategies: String
+    val sceneExportLabel: String
+    val sceneExportDesc: String
+    val webGlLabel: String
+    val webGlDesc: String
+    val networkLabel: String
+    val networkDesc: String
+    val jsHookLabel: String
+    val jsHookDesc: String
+    val decodeLabel: String
+    val decodeDesc: String
+    val domScanLabel: String
+    val domScanDesc: String
+    val downloads: String
+    val timeoutLabel: String
+    val timeoutUnlimited: String
+    fun timeoutFmt(seconds: Int): String
+    val maxSizeLabel: String
+    val maxSizeUnlimited: String
+    fun maxSizeFmt(mb: Int): String
+    val maxSizeHint: String
+    val storage: String
+    fun storedFmt(info: String): String
+    val refresh: String
+    val cleanup: String
+    fun cleanupResultFmt(n: Int): String
+    val cleanupNothing: String
+    val browserStart: String
+    val browserStartDesc: String
+    val startUrlLabel: String
+    val searchEngineLabel: String
+    val searchEngineHint: String
+    val resetToDefault: String
+    val language: String
+    val languageDesc: String
+    val browserAndLogin: String
+    val browserAndLoginBody: String
+    val about: String
+    val aboutBody: String
+    val showIntroAgain: String
+    val introReset: String
+
+    // --- Legal notice -------------------------------------------------
+    val legalTitle: String
+    val legalAccept: String
+    val legalBody: String
+
+    // --- Help ---------------------------------------------------------
+    val helpTitle: String
+    val helpIntro: String
+    val helpStartWizard: String
+    val helpSearch: String
+    val helpNoResults: String
+    val helpSectionQuickStart: String
+    val helpSectionExtraction: String
+    val helpSectionCompressed: String
+    val helpSectionLogin: String
+    val helpSectionLibrary: String
+    val helpSectionSettings: String
+    val helpSectionProblems: String
+    val helpSectionLegal: String
+    val helpSectionGlossary: String
+    /** Überschrift, wenn nach einem Bindestrich-Wort gesucht wird */
+    val helpSectionShortcuts: String
+    val helpBodyShortcuts: String
+    val helpBodyQuickStart: String
+    val helpBodyExtraction: String
+    val helpBodyCompressed: String
+    val helpBodyLogin: String
+    val helpBodyLibrary: String
+    val helpBodySettings: String
+    val helpBodyProblems: String
+    val helpBodyLegal: String
+    val helpBodyGlossary: String
+
+    // --- Wizard -------------------------------------------------------
+    val wizardSkip: String
+    val wizardBack: String
+    val wizardNext: String
+    val wizardDone: String
+    fun wizardStepFmt(step: Int, total: Int): String
+    val wizardWelcomeTitle: String
+    val wizardWelcomeBody: String
+    val wizardLegalTitle: String
+    val wizardLegalBody: String
+    val wizardLanguageTitle: String
+    val wizardLanguageBody: String
+    val wizardBrowserTitle: String
+    val wizardBrowserBody: String
+    val wizardExtractTitle: String
+    val wizardExtractBody: String
+    val wizardCompressedTitle: String
+    val wizardCompressedBody: String
+    val wizardLoginTitle: String
+    val wizardLoginBody: String
+    val wizardFinishTitle: String
+    val wizardFinishBody: String
+}

@@ -1,0 +1,416 @@
+package com.threed.app.extraction
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.max
+
+/**
+ * Baut aus rohen Geometriedaten ein gültiges GLB (glTF 2.0, binär).
+ *
+ * Zweck: Wenn eine Seite ihre Szene nicht über Three.js/Babylon exportieren
+ * kann (kein GLTFExporter vorhanden), schickt das Hook-Skript die
+ * Vertex-/Index-/UV-/Normalen-Daten aus den gepufferten WebGL-Attributen.
+ * Dieses Objekt setzt daraus einen GLB-Container zusammen — ohne native
+ * Abhängigkeit, daher vollständig unit-testbar.
+ *
+ * Erzeugte Struktur:
+ *  Primitive 0 = Position (FLOAT VEC3, min/max gesetzt — von der Spec gefordert)
+ *  + optional Indizes (UINT32 SCALAR), Normalen, UVs, Vertex-Farben
+ *  + Material (PBR, optional Basisfarbe und Doppelseitigkeit)
+ *
+ * Enthaltene Texturen: nur, wenn das Hook-Skript sie als PNG/JPEG liefert
+ * (imageBase64 + imageMime) — dann als eigene BIN-View mit mimeType.
+ */
+object GlbBuilder {
+
+    const val GLB_MAGIC = 0x46546C67
+    const val CHUNK_TYPE_JSON = 0x4E4F534A
+    const val CHUNK_TYPE_BIN = 0x004E4942
+
+    /** Vertragsversion zwischen hooks.js und App. */
+    const val PAYLOAD_VERSION = 1
+
+    enum class ComponentType(val gltfValue: Int, val size: Int) {
+        FLOAT(5126, 4),
+        UNSIGNED_INT(5125, 4),
+        UNSIGNED_SHORT(5123, 2)
+    }
+
+    data class Geometry(
+        /** XYZ-Gleitkommazahlen, Länge = 3 * Vertexanzahl */
+        val positions: FloatArray,
+        /** XYZ-Normalen, optional (gleiche Länge wie positions) */
+        val normals: FloatArray? = null,
+        /** UV-Koordinaten, optional (Länge = 2 * Vertexanzahl) */
+        val uvs: FloatArray? = null,
+        /** Vertex-Farben RGBA, optional (Länge = 4 * Vertexanzahl) */
+        val colors: FloatArray? = null,
+        /** Dreiecksindizes, optional; ohne Indizes wird 0..n-1 verwendet */
+        val indices: IntArray? = null,
+        val name: String = "Extracted",
+        val baseColorFactor: FloatArray? = null,
+        val doubleSided: Boolean = true,
+        /** Eingebettete Textur (PNG/JPEG), optional */
+        val imageBytes: ByteArray? = null,
+        val imageMimeType: String? = null
+    ) {
+        val vertexCount: Int get() = positions.size / 3
+
+        fun isValid(): Boolean =
+            positions.isNotEmpty() &&
+                positions.size % 3 == 0 &&
+                vertexCount >= 3 &&
+                (normals == null || normals.size == positions.size) &&
+                (uvs == null || uvs.size == vertexCount * 2) &&
+                (colors == null || colors.size == vertexCount * 4)
+    }
+
+    /**
+     * Erzeugt den GLB-Container.
+     * @throws IllegalArgumentException wenn die Geometrie unbrauchbar ist.
+     */
+    fun build(geometry: Geometry): ByteArray {
+        require(geometry.isValid()) {
+            "Ungültige Geometrie: ${geometry.vertexCount} Vertices, " +
+                "positions=${geometry.positions.size}, normals=${geometry.normals?.size}"
+        }
+
+        val vertexCount = geometry.vertexCount
+        val indices = geometry.indices
+            ?: IntArray(vertexCount) { it }
+
+        // --- BIN-Chunk aufbauen (alle Views 4-Byte-ausgerichtet) ---
+        val bin = ByteArrayOutputStream()
+        var offset = 0
+
+        fun append(bytes: ByteArray): Pair<Int, Int> {
+            val start = offset
+            bin.write(bytes)
+            offset += bytes.size
+            val pad = (4 - (offset % 4)) % 4
+            repeat(pad) { bin.write(0) }
+            offset += pad
+            return start to bytes.size
+        }
+
+        fun floatsToBytes(values: FloatArray): ByteArray {
+            val buffer = ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            values.forEach { buffer.putFloat(it) }
+            return buffer.array()
+        }
+
+        fun intsToBytes(values: IntArray): ByteArray {
+            val buffer = ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
+            values.forEach { buffer.putInt(it) }
+            return buffer.array()
+        }
+
+        val (positionOffset, positionLength) = append(floatsToBytes(geometry.positions))
+        val normalView = geometry.normals?.let { append(floatsToBytes(it)) }
+        val uvView = geometry.uvs?.let { append(floatsToBytes(it)) }
+        val colorView = geometry.colors?.let { append(floatsToBytes(it)) }
+        val (indexOffset, indexLength) = append(intsToBytes(indices))
+        val imageView = geometry.imageBytes?.let { append(it) }
+
+        val binBytes = bin.toByteArray()
+
+        // --- Bounding Box (von der Spec für POSITION gefordert) ---
+        val min = FloatArray(3) { Float.MAX_VALUE }
+        val maxBounds = FloatArray(3) { -Float.MAX_VALUE }
+        for (i in 0 until vertexCount) {
+            for (axis in 0..2) {
+                val v = geometry.positions[i * 3 + axis]
+                if (v < min[axis]) min[axis] = v
+                if (v > maxBounds[axis]) maxBounds[axis] = v
+            }
+        }
+
+        // --- BufferViews & Accessors ---
+        val bufferViews = mutableListOf<kotlinx.serialization.json.JsonElement>()
+        val accessors = mutableListOf<kotlinx.serialization.json.JsonElement>()
+
+        fun addView(byteOffset: Int, byteLength: Int, target: Int?): Int {
+            bufferViews.add(
+                buildJsonObject {
+                    put("buffer", 0)
+                    put("byteOffset", byteOffset)
+                    put("byteLength", byteLength)
+                    if (target != null) put("target", target)
+                }
+            )
+            return bufferViews.size - 1
+        }
+
+        fun addFloatAccessor(
+            view: Int,
+            count: Int,
+            type: String,
+            withBounds: Boolean = false,
+            componentCount: Int = 3
+        ): Int {
+            accessors.add(
+                buildJsonObject {
+                    put("bufferView", view)
+                    put("componentType", ComponentType.FLOAT.gltfValue)
+                    put("count", count)
+                    put("type", type)
+                    if (withBounds) {
+                        putJsonArray("min") {
+                            for (axis in 0 until componentCount) add(JsonPrimitive(min[axis]))
+                        }
+                        putJsonArray("max") {
+                            for (axis in 0 until componentCount) add(JsonPrimitive(maxBounds[axis]))
+                        }
+                    }
+                }
+            )
+            return accessors.size - 1
+        }
+
+        val positionView = addView(positionOffset, positionLength, ARRAY_BUFFER)
+        val positionAccessor = addFloatAccessor(positionView, vertexCount, "VEC3", withBounds = true)
+
+        val normalAccessor = normalView?.let {
+            addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC3")
+        }
+        val uvAccessor = uvView?.let {
+            addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC2", componentCount = 2)
+        }
+        val colorAccessor = colorView?.let {
+            addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC4", componentCount = 4)
+        }
+
+        val indexView = addView(indexOffset, indexLength, ELEMENT_ARRAY_BUFFER)
+        accessors.add(
+            buildJsonObject {
+                put("bufferView", indexView)
+                put("componentType", ComponentType.UNSIGNED_INT.gltfValue)
+                put("count", indices.size)
+                put("type", "SCALAR")
+            }
+        )
+        val indexAccessor = accessors.size - 1
+
+        // --- Material (+ optionale Textur) ---
+        val hasTexture = imageView != null && geometry.imageMimeType != null
+        val imageViewIndex = imageView?.let { addView(it.first, it.second, null) }
+
+        val material = buildJsonObject {
+            put("name", "ThreeD Material")
+            if (geometry.doubleSided) put("doubleSided", true)
+            putJsonObject("pbrMetallicRoughness") {
+                val color = geometry.baseColorFactor
+                putJsonArray("baseColorFactor") {
+                    if (color != null && color.size >= 3) {
+                        add(JsonPrimitive(color[0]))
+                        add(JsonPrimitive(color[1]))
+                        add(JsonPrimitive(color[2]))
+                        add(JsonPrimitive(if (color.size > 3) color[3] else 1f))
+                    } else {
+                        add(JsonPrimitive(1f)); add(JsonPrimitive(1f))
+                        add(JsonPrimitive(1f)); add(JsonPrimitive(1f))
+                    }
+                }
+                put("metallicFactor", 0f)
+                put("roughnessFactor", 0.8f)
+                if (hasTexture) putJsonObject("baseColorTexture") { put("index", 0) }
+            }
+        }
+
+        val attributes = buildJsonObject {
+            put("POSITION", positionAccessor)
+            normalAccessor?.let { put("NORMAL", it) }
+            uvAccessor?.let { put("TEXCOORD_0", it) }
+            colorAccessor?.let { put("COLOR_0", it) }
+        }
+
+        val root = buildJsonObject {
+            putJsonObject("asset") {
+                put("version", "2.0")
+                put("generator", "ThreeD (Android) — GLB-Builder")
+            }
+            put("scene", 0)
+            putJsonArray("scenes") {
+                add(
+                    buildJsonObject {
+                        putJsonArray("nodes") { add(JsonPrimitive(0)) }
+                    }
+                )
+            }
+            putJsonArray("nodes") {
+                add(
+                    buildJsonObject {
+                        put("mesh", 0)
+                        put("name", geometry.name)
+                    }
+                )
+            }
+            putJsonArray("meshes") {
+                add(
+                    buildJsonObject {
+                        put("name", geometry.name)
+                        putJsonArray("primitives") {
+                            add(
+                                buildJsonObject {
+                                    put("attributes", attributes)
+                                    put("indices", indexAccessor)
+                                    put("material", 0)
+                                    put("mode", 4) // TRIANGLES
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+            putJsonArray("accessors") { accessors.forEach { add(it) } }
+            putJsonArray("bufferViews") { bufferViews.forEach { add(it) } }
+            putJsonArray("buffers") {
+                add(
+                    buildJsonObject {
+                        put("byteLength", binBytes.size)
+                    }
+                )
+            }
+            putJsonArray("materials") { add(material) }
+
+            if (hasTexture) {
+                putJsonArray("images") {
+                    add(
+                        buildJsonObject {
+                            put("bufferView", imageViewIndex!!)
+                            put("mimeType", geometry.imageMimeType!!)
+                        }
+                    )
+                }
+                putJsonArray("samplers") {
+                    add(
+                        buildJsonObject {
+                            put("magFilter", 9729) // LINEAR
+                            put("minFilter", 9987) // LINEAR_MIPMAP_LINEAR
+                            put("wrapS", 10497)    // REPEAT
+                            put("wrapT", 10497)
+                        }
+                    )
+                }
+                putJsonArray("textures") {
+                    add(
+                        buildJsonObject {
+                            put("sampler", 0)
+                            put("source", 0)
+                        }
+                    )
+                }
+            }
+        }
+
+        return packGlb(root, binBytes)
+    }
+
+    /** Packt JSON + BIN in den GLB-Container (12-Byte-Header, 2 Chunks). */
+    fun packGlb(json: JsonObject, bin: ByteArray): ByteArray {
+        val jsonBytes = json.toString().toByteArray(Charsets.UTF_8)
+        val jsonPadded = padJson(jsonBytes)
+        val binPadded = if (bin.isEmpty()) ByteArray(0) else padTo4Array(bin)
+        val hasBin = bin.isNotEmpty()
+
+        val total = 12 + 8 + jsonPadded.size + if (hasBin) 8 + binPadded.size else 0
+        val buffer = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
+
+        buffer.putInt(GLB_MAGIC)
+        buffer.putInt(2)          // glTF-Version
+        buffer.putInt(total)
+        buffer.putInt(jsonPadded.size)
+        buffer.putInt(CHUNK_TYPE_JSON)
+        buffer.put(jsonPadded)
+        if (hasBin) {
+            buffer.putInt(binPadded.size)
+            buffer.putInt(CHUNK_TYPE_BIN)
+            buffer.put(binPadded)
+        }
+        return buffer.array()
+    }
+
+    /** JSON-Chunk mit Leerzeichen (0x20) auf 4-Byte-Grenze auffüllen (Spec). */
+    private fun padJson(bytes: ByteArray): ByteArray {
+        val paddedSize = ((bytes.size + 3) / 4) * 4
+        if (paddedSize == bytes.size) return bytes
+        return bytes.copyOf(paddedSize).also { arr ->
+            for (i in bytes.size until paddedSize) arr[i] = ' '.code.toByte()
+        }
+    }
+
+    private fun padTo4Array(bytes: ByteArray): ByteArray {
+        val paddedSize = max(0, ((bytes.size + 3) / 4) * 4)
+        if (paddedSize == bytes.size) return bytes
+        return bytes.copyOf(paddedSize)
+    }
+
+    private const val ARRAY_BUFFER = 34962
+    private const val ELEMENT_ARRAY_BUFFER = 34963
+
+    /**
+     * Parst die Payload von hooks.js (JSON, siehe bridge-Export im Skript)
+     * und baut daraus ein GLB. Gibt null zurück, wenn die Payload
+     * unvollständig oder ungültig ist.
+     */
+    fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? {
+        return try {
+            val root = kotlinx.serialization.json.Json
+                .parseToJsonElement(payloadJson) as? JsonObject ?: return null
+
+            val version = (root["v"] as? JsonPrimitive)?.content?.toIntOrNull() ?: PAYLOAD_VERSION
+            if (version > PAYLOAD_VERSION) return null
+
+            val positions = parseFloatArray(root["positions"]) ?: return null
+            if (positions.size < 9) return null
+
+            val name = (root["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+                ?: "Extracted"
+
+            val geometry = Geometry(
+                positions = positions,
+                normals = parseFloatArray(root["normals"]),
+                uvs = parseFloatArray(root["uvs"]),
+                colors = parseFloatArray(root["colors"]),
+                indices = parseIntArray(root["indices"]),
+                name = name,
+                baseColorFactor = parseFloatArray(root["baseColorFactor"]),
+                doubleSided = (root["doubleSided"] as? JsonPrimitive)?.content?.toBoolean() ?: true,
+                imageBytes = (root["imageBase64"] as? JsonPrimitive)?.content?.let {
+                    java.util.Base64.getDecoder().decode(it)
+                },
+                imageMimeType = (root["imageMime"] as? JsonPrimitive)?.content
+            )
+            build(geometry)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseFloatArray(element: kotlinx.serialization.json.JsonElement?): FloatArray? {
+        val array = element as? JsonArray ?: return null
+        val out = FloatArray(array.size)
+        array.forEachIndexed { i, el ->
+            out[i] = (el as? JsonPrimitive)?.content?.toFloatOrNull() ?: 0f
+        }
+        return out
+    }
+
+    private fun parseIntArray(element: kotlinx.serialization.json.JsonElement?): IntArray? {
+        val array = element as? JsonArray ?: return null
+        val out = IntArray(array.size)
+        array.forEachIndexed { i, el ->
+            out[i] = (el as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+        }
+        return out
+    }
+}

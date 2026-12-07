@@ -1,0 +1,1201 @@
+# ThreeD — Recherche: 3D-Modelle aus Online-Viewern extrahieren (Android)
+
+> **App-Name:** ThreeD
+> **Ziel:** Eine Android-App, die 3D-Modelle aus beliebigen Online-3D-Viewern
+> (Webseiten mit WebGL-Viewern) direkt als **GLB** extrahiert — mit so vielen
+> Informationen wie der Viewer hergibt: Geometrie, Materialien, Texturen,
+> Animationen, Skins, Metadaten. Nur freie/Open-Source-Komponenten.
+>
+> Diese Datei dokumentiert die systematische Recherche: Wie Online-Viewer
+> funktionieren, welche Extraktionsstrategien existieren, was im GLB-Format
+> steckt, welche Kompressionen zu beachten sind, wie die Android-Architektur
+> aussieht und wie die UI gestaltet ist.
+
+---
+
+## Inhaltsverzeichnis
+
+1. [Grundlagen: Wie Online-3D-Viewer funktionieren](#1-grundlagen-wie-online-3d-viewer-funktionieren)
+2. [Die fünf Extraktionsstrategien im Detail](#2-die-fünf-extraktionsstrategien-im-detail)
+3. [Das GLB-Format im Detail](#3-das-glb-format-im-detail)
+4. [Kompression: Draco, meshopt, KTX2](#4-kompression-draco-meshopt-ktx2)
+   - [4a. „Verschlüsselte" Modelle — was wirklich dahintersteckt](#4a-verschlüsselte-modelle-was-in-der-praxis-wirklich-dahintersteckt)
+   - [4b. Kompression auflösen](#4b-kompression-auflösen--der-weg-zu-sauberen-modellen)
+   - [4c. Anmeldung im App-Browser (Google & Co.)](#4c-anmeldung-im-app-browser-google--co)
+   - [4d. Verantwortung des Nutzers](#4d-verantwortung-des-nutzers)
+5. [Was alles extrahiert werden kann (Informationsgehalt)](#5-was-alles-extrahiert-werden-kann-informationsgehalt)
+6. [Android-Architektur](#6-android-architektur)
+7. [Freie Komponenten (nur Open Source)](#7-freie-komponenten-nur-open-source)
+8. [UI/GUI-Design](#8-uigui-design)
+9. [Datenfluss & Pipeline](#9-datenfluss--pipeline)
+10. [Limitationen, Risiken & Rechtliches](#10-limitationen-risiken--rechtliches)
+11. [Roadmap](#11-roadmap)
+12. [Quellen](#12-quellen)
+13. [Fehleranalyse: was tatsächlich kaputt war](#13-fehleranalyse-was-beim-prüfen-der-app-tatsächlich-kaputt-war)
+14. [Zweite Prüfrunde: Fehler in der Extraktions-Engine](#14-zweite-prüfrunde-fehler-in-der-extraktions-engine)
+15. [Dritte Prüfrunde: Sprache, Hilfe und Einführung](#15-dritte-prüfrunde-sprache-hilfe-und-einführung)
+16. [Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust](#16-vierte-prüfrunde-datenmüll-speicher-und-sitzungsverlust)
+17. [Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe](#17-fünfte-prüfrunde-suche-mehrfachauswahl-und-bedienhilfe)
+
+---
+
+## 1. Grundlagen: Wie Online-3D-Viewer funktionieren
+
+Fast alle Online-3D-Viewer im Web basieren auf **WebGL** und einer von drei
+JavaScript-Bibliotheken:
+
+| Engine | Lizenz | Verbreitung | Modell-Loader | Exporter |
+|---|---|---|---|---|
+| **Three.js** | MIT | Sehr hoch (Standard) | `GLTFLoader`, `OBJLoader`, `FBXLoader`, `STLLoader`, `PLYLoader`, `DRACOLoader`, `KTX2Loader` | `GLTFExporter` (→ GLB) |
+| **Babylon.js** | Apache 2.0 | Hoch (Microsoft, Konfiguratoren) | `SceneLoader` (glTF, GLB, OBJ, STL, …) | `GLTF2Export.GLBAsync` (→ GLB) |
+| **model-viewer** (Google) | Apache 2.0 | Hoch (Produktseiten, AR) | glTF/GLB, USDZ | — (nur Anzeige) |
+| **A-Frame** | MIT | Mittel (WebXR) | `<a-asset-item>` | — |
+| Eigenbau / WebGL pur | — | Selten | Eigene Parser | — |
+
+**Wichtig für die Extraktion:** In allen Fällen muss das Modell irgendwann als
+Datei über das Netzwerk geladen werden (`.glb`, `.gltf` + `.bin` + Texturen,
+`.obj` + `.mtl`, `.fbx`, `.usdz`, `.stl`, …) — oder es liegt bereits als
+Szene im Speicher der Engine (Three.js-`Scene`, Babylon-`Scene`). Genau an
+diesen beiden Punkten setzt die Extraktion an (siehe Strategien 1–3).
+
+### Wie ein Modell typischerweise geladen wird
+
+1. Die Seite lädt HTML/JS/CSS.
+2. Das JS ruft `GLTFLoader.load(url)` bzw. `SceneLoader.AppendAsync(url)` auf.
+3. Der Loader macht einen `fetch()`/`XMLHttpRequest` auf die Modell-URL
+   (oft von einer CDN, z. B. `cdn.example.com/models/shoe.glb`).
+4. Die Antwort (ArrayBuffer) wird geparst, Texturen werden als Bilder geladen
+   (`<img>` oder `fetch`), alles wird in GPU-Buffer hochgeladen und gerendert.
+
+> **Konsequenz:** Wer den Netzwerkverkehr der WebView mitschneidet *und*
+> zusätzlich die JS-Loader abfängt, sieht jedes Modell — unabhängig davon,
+> welche Engine die Seite nutzt.
+
+---
+
+## 2. Die fünf Extraktionsstrategien im Detail
+
+Die Strategien werden in ThreeD **kombiniert** und nach Priorität angewendet.
+Jede Strategie liefert eine andere Qualität/Fidelity. Die App wählt
+automatisch die beste verfügbare.
+
+### Strategie A — Szene-Re-Export (höchste Fidelity) ⭐
+
+**Idee:** Statt die Originaldatei zu kopieren, wird die *live Szene* im
+Viewer per offiziellem Exporter als GLB neu serialisiert. Das Ergebnis ist
+das Modell **exakt wie angezeigt** — inklusive aller Transformationen,
+die die Seite vorgenommen hat (Skalierung, Position, Material-Anpassungen).
+
+**Three.js:**
+- Die Szene finden: Viele Seiten legen sie global ab (`window.scene`,
+  `window.viewer`), Three.js DevTools registrieren `window.__THREE_DEVTOOLS__`,
+  oder man findet sie über den Renderer (`renderer.info` / Canvas-Hook).
+- `GLTFExporter` (Three.js Addon, MIT) injizieren und aufrufen:
+  ```js
+  const exporter = new GLTFExporter();
+  exporter.parse(scene, (result) => {
+    // result ist ArrayBuffer (binary: true) → Base64 → an Android senden
+  }, (err) => {}, { binary: true, onlyVisible: true, trs: false });
+  ```
+- Der Exporter unterstützt: Meshes, Materialien (PBR), Texturen, Animationen,
+  Skins, Morph Targets, KHR_lights_punctual, KHR_materials_unlit,
+  KHR_texture_transform. Option `maxTextureSize` begrenzt Texturauflösung.
+
+**Babylon.js:**
+- Szene finden: `BABYLON.Engine.LastCreatedScene` oder über die Engine.
+- `GLTF2Export.GLBAsync(scene, "model")` aus `@babylonjs/serializers`
+  (Apache 2.0) aufrufen → GLB-ArrayBuffer.
+- Unterstützt: PBRMaterial, StandardMaterial (→ MetallicRoughness),
+  SpecularGlossiness (→ MetallicRoughness), Node-Animationen, Skinning,
+  Morph Targets, Draco-Kompression optional (`meshCompressionMethod: "Draco"`).
+
+**Vorteile:** Vollständige, transformierte Szene; funktioniert auch, wenn das
+Originalformat proprietär/verschlüsselt ist, solange es gerendert wird.
+**Nachteile:** Exporter muss vorhanden sein (wird von ThreeD mitgeliefert und
+injiziert); manche Shader-/Custom-Materialien gehen verloren; KTX2-Texturen
+werden beim Export nach PNG/JPEG dekodiert (größer, aber kompatibler).
+
+### Strategie B — Netzwerk-Interception in der WebView
+
+**Idee:** `WebViewClient.shouldInterceptRequest()` (Android API 21+) wird für
+**jede** Subresource der WebView aufgerufen — HTML, CSS, JS, Bilder, Fonts
+**und** Modell-Dateien (fetch/XHR/`<img>`). Die App erkennt Modell-Requests
+an URL-Endung, Content-Type oder Magic Bytes und sichert sie.
+
+```kotlin
+override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+    val url = request.url.toString()
+    if (ModelDetector.isModelUrl(url)) {
+        // URL + Header merken, Datei wird per OkHttp nachgeladen
+        // (inkl. Cookies der WebView) oder hier direkt gecacht
+        captureQueue.offer(PendingCapture(url, request.requestHeaders))
+    }
+    return null // null = WebView lädt normal weiter
+}
+```
+
+**Vorteile:** Sieht *alle* Netzwerk-Requests (auch aus iframes), kein JS nötig,
+bit-exakte Originaldateien.
+**Nachteile:** Liefert nur die URL, nicht den Response-Body — der Body muss
+nachgeladen werden (OkHttp mit WebView-Cookies). Sieht keine `blob:`-URLs,
+keine WebSocket-Daten, keine Service-Worker-Antworten, keine
+`data:`-URLs (Base64-Modelle). Signierte URLs (z. B. CloudFront) können
+ablaufen — deshalb wird sofort nachgeladen.
+
+### Strategie C — JS-Hooking (fetch / XHR / Blob-URL)
+
+**Idee:** Ein Hook-Script wird **vor** den Seitenskripten injiziert und
+ersetzt `window.fetch` und `XMLHttpRequest`, um jede Antwort als ArrayBuffer
+zu klonen und — falls es ein Modell ist — Base64-kodiert an die native Seite
+zu schicken (via `@JavascriptInterface`). Zusätzlich wird
+`URL.createObjectURL` überwacht, um `blob:`-URLs aufzulösen (Blob per
+`FileReader`/`fetch(blobUrl)` lesen).
+
+```js
+// hooks.js (Auszug)
+const origFetch = window.fetch.bind(window);
+window.fetch = async function (input, init) {
+  const res = await origFetch(input, init);
+  const url = typeof input === 'string' ? input : input.url;
+  if (ThreeDDetector.isModelUrl(url)) {
+    const buf = await res.clone().arrayBuffer();
+    ThreeDBridge.onModelData(url, b64encode(buf)); // → Android
+  }
+  return res;
+};
+```
+
+**Injektionszeitpunkt ist kritisch:** Das Hook-Script muss laufen, *bevor*
+die Seite ihre Loader aufruft. Techniken:
+1. `onPageStarted` + `evaluateJavascript` — funktioniert in der Praxis für
+   die meisten Seiten, da Frameworks ihre Loader erst nach DOM-Ready starten.
+2. **Robuster:** HTML-Antwort in `shouldInterceptRequest` abfangen und
+   `<script>hooks.js</script>` direkt nach `<head>` einfügen (Main-Frame).
+   Das garantiert: Hook ist vor jedem Seitenskript aktiv.
+
+**Vorteile:** Liefert die echten Bytes (auch `blob:`/`data:`), sieht
+Request-Header, funktioniert für fetch- und XHR-basierte Loader.
+**Nachteile:** Mehr Speicher (ArrayBuffer-Kopie); große Modelle (100 MB+)
+sollten gestreamt/chunked übertragen werden; CSP kann Injektion blockieren
+(bei `evaluateJavascript` meist nicht, da es außerhalb der CSP läuft).
+
+### Strategie D — DOM-Scanning & direkter Download
+
+**Idee:** Die Seite wird nach Modell-Referenzen durchsucht:
+- `<model-viewer src="…">`, `<a-asset-item src="…">`
+- `data-src`, `data-url`, `data-model`, `data-glb`, `data-gltf`-Attribute
+- JSON-Konfigurationen in `<script>`-Tags (z. B. `"modelUrl": "…/x.glb"`)
+- CSS-`url()`-Referenzen
+
+Gefundene URLs werden per OkHttp (mit WebView-Cookies) heruntergeladen.
+Das ist die Strategie der bekannten Chrome-Extensions (z. B.
+„3D Model Extractor", „3D Downloader") — sie nutzen zusätzlich die
+`webRequest`-API, die es auf Android nicht gibt; dort übernimmt
+`shouldInterceptRequest` diese Rolle.
+
+**Vorteile:** Findet Modelle auch ohne dass sie geladen wurden (z. B. Varianten).
+**Nachteile:** Nur URLs, keine Garantie, dass die Datei noch gültig ist.
+
+### Strategie E — WebGL-Buffer-Hooking (Fallback, letzte Instanz)
+
+**Idee:** Für Eigenbau-Viewer ohne bekannte Engine werden
+`WebGLRenderingContext`-Methoden gehookt: `bufferData` (Geometrie),
+`texImage2D` (Texturen), `drawElements`/`drawArrays` (Draw-Reihenfolge).
+Daraus lässt sich eine Geometrie rekonstruieren.
+
+**Vorteile:** Funktioniert prinzipiell bei *jedem* WebGL-Viewer.
+**Nachteile:** Nur Meshes (keine Materialien, Animationen, Hierarchie),
+Texturen nur als rohe Pixel (Format-Erkennung nötig), sehr aufwändig,
+fragil bei WebGL2/Vertex-Array-Objects/Interleaved Buffers. Nur als
+Notfall-Fallback vorgesehen.
+
+### Strategie-Priorität in ThreeD
+
+```
+1. Szene-Re-Export (A)      → bestes Ergebnis, wenn Szene zugänglich
+2. JS-Hooking (C)           → Originalbytes, inkl. blob:/data:
+3. Netzwerk-Interception (B)→ Originalbytes via Nachladen
+4. DOM-Scanning (D)         → URLs für manuellen Download
+5. WebGL-Hooking (E)        → Notfall-Fallback
+```
+
+Alle Strategien laufen parallel; der Nutzer sieht im „Erkannt"-Panel alle
+Funde mit Quelle und Qualität und wählt, was er speichert.
+
+---
+
+## 3. Das GLB-Format im Detail
+
+GLB ist die Binär-Variante von **glTF 2.0** (Khronos Group, offener Standard,
+„JPEG of 3D"). Alles — Szene, Geometrie, Texturen, Animationen — in **einer**
+Datei. Aufbau:
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│ GLB Header (12 Bytes)                                       │
+│   magic   uint32 = 0x46546C67  ("glTF")                     │
+│   version uint32 = 2                                          │
+│   length  uint32 = Gesamtdateigröße                          │
+├─────────────────────────────────────────────────────────────┤
+│ JSON Chunk                                                  │
+│   chunkLength uint32                                          │
+│   chunkType   uint32 = 0x4E4F534A  ("JSON")                 │
+│   chunkData   UTF-8 JSON, mit Leerzeichen auf 4 Bytes       │
+│               aufgefüllt (Padding)                          │
+├─────────────────────────────────────────────────────────────┤
+│ BIN Chunk (optional)                                        │
+│   chunkLength uint32                                          │
+│   chunkType   uint32 = 0x004E4942  ("BIN\0")               │
+│   chunkData   Rohdaten (Geometrie, Animation, eingebettete  │
+│               Bilder), mit Nullbytes auf 4 Bytes aufgefüllt │
+└─────────────────────────────────────────────────────────────┘
+```
+
+Der JSON-Teil beschreibt die Szene als Graph:
+
+| JSON-Bereich | Inhalt |
+|---|---|
+| `asset` | `version` („2.0"), `generator` (Tool), `copyright`, `minVersion` |
+| `scene` / `scenes` | Einstiegspunkte (Root-Nodes) |
+| `nodes` | Hierarchie: Name, TRS-Transformation (Translation/Rotation/Scale) oder Matrix, Mesh-/Kamera-/Skin-Referenz |
+| `meshes` → `primitives` | Geometrie + Material pro Primitive; Attribute: `POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0…n`, `COLOR_0`, `JOINTS_0`, `WEIGHTS_0`; `indices`, `mode`, `targets` (Morph) |
+| `accessors` | Typisierte Sicht auf Daten: `componentType` (5120=BYTE … 5126=FLOAT), `type` (SCALAR/VEC2/VEC3/VEC4/MAT4), `count`, `min`/`max` |
+| `bufferViews` | Byte-Bereiche in einem Buffer (`byteOffset`, `byteLength`, `byteStride`, `target`) |
+| `buffers` | Rohdaten-Blöcke; Buffer 0 ohne `uri` = der BIN-Chunk |
+| `materials` | PBR: `baseColorFactor`/`baseColorTexture`, `metallicFactor`, `roughnessFactor`, `metallicRoughnessTexture`, `normalTexture`, `occlusionTexture`, `emissiveFactor`/`emissiveTexture`, `alphaMode`, `doubleSided` |
+| `textures` / `images` / `samplers` | Bildreferenzen (URI oder `bufferView`+`mimeType` = eingebettet), Filterung/Wrapping |
+| `animations` | Kanäle (Node-TRS, Morph-Weights), Sampler (Interpolation: LINEAR/STEP/CUBICSPLINE), Input-/Output-Accessors |
+| `skins` | Skelette: `joints`, `skeleton`, `inverseBindMatrices` |
+| `cameras`, `lights` | Kamera-Parameter; Licht via `KHR_lights_punctual` |
+| `extensionsUsed` / `extensionsRequired` | Verwendete/pflichtige Erweiterungen |
+| `extras` | Beliebige Zusatzdaten (an jedem Objekt möglich) |
+
+**Wichtig:** GLB komprimiert *nicht* von sich aus — es ist ein Container.
+Geometrie liegt roh vor, außer eine Kompressions-Extension ist verwendet
+(siehe Kapitel 4). PNG/JPEG-Texturen behalten ihre eigene Kompression.
+
+---
+
+## 4. Kompression: Draco, meshopt, KTX2
+
+Moderne Viewer liefern Modelle oft komprimiert aus. ThreeD muss diese
+Formate **dekodieren**, um ein universell lesbares GLB zu erzeugen.
+
+| Verfahren | Was | Extension | Decoder (frei) | Bemerkung |
+|---|---|---|---|---|
+| **Draco** (Google) | Geometrie (Positionen, Normalen, UVs, Indizes) | `KHR_draco_mesh_compression` | Draco WASM (Apache 2.0), ~286 KB | Bis ~95 % kleiner; `extensionsRequired`, d. h. ohne Decoder nicht lesbar |
+| **meshoptimizer** | Attribute, Indizes, Animation, Morph | `EXT_meshopt_compression` (ratifiziert), `KHR_meshopt_compression` (Release Candidate) | meshoptimizer WASM (MIT) | Schnelleres Dekodieren als Draco, GPU-freundlich |
+| **Basis Universal / KTX2** | Texturen (GPU-Blockformate BC/ASTC/ETC2) | `KHR_texture_basisu` | KTX2-Transcoder (Apache 2.0) | Textur bleibt im VRAM komprimiert; zum Export nach PNG/JPEG transkodieren |
+| **KHR_mesh_quantization** | Quantisierte Attribute | — | — | Tritt oft mit meshopt auf |
+
+**Strategie in ThreeD:**
+- **Originaldatei wurde per Netzwerk/JS-Hooking gefangen** → GLB wird
+  *unverändert* gespeichert (inkl. Kompression). Der Nutzer bekommt exakt
+  das, was der Viewer nutzt. Zum Anzeigen in der App dekodiert der
+  Vorschau-Viewer (Filament/SceneView bzw. Three.js) selbst.
+- **Szene-Re-Export** → Exporter erzeugt unkomprimiertes GLB (ggf. mit
+  Option „Draco-komprimiert exportieren" für kleinere Dateien).
+- Optionaler **Optimierungs-Schritt** (gltf-transform, MIT): Draco/meshopt
+  entpacken, Texturen nach PNG/JPEG, Duplikate entfernen → maximal
+  kompatibles GLB.
+
+---
+
+## 4a. „Verschlüsselte" Modelle: Was in der Praxis wirklich dahintersteckt
+
+Nutzer sprechen oft von „verschlüsselten" Modellen. Systematisch geprüft
+gibt es dafür vier völlig unterschiedliche Ursachen — und nur die ersten
+beiden sind technisch lösbar:
+
+| Erscheinung | Tatsächliche Ursache | Lösung in ThreeD |
+|---|---|---|
+| Modell lädt nicht / bleibt grau | **Kompression** (Draco, meshopt, KTX2) — ohne Decoder zeigt der Viewer nichts | Decoder mitliefern und beim Speichern entpacken (Abschnitt 4b) |
+| Modell nur in der Seite sichtbar, keine Datei | Geometrie existiert nur im GPU-Speicher, kein GLB wird geladen | WebGL-Puffer rekonstruieren (Strategie E) |
+| „Encrypted" / „protected" im Dateinamen | oft nur ein **signierter Link** (CloudFront/SAS-Token) | Cookies und Referer mitschicken (Strategie B) |
+| Wirklich verschlüsselt (z. B. DRM, AES) | Inhalt ist ohne Schlüssel nicht lesbar | **nicht unterstützt** — die App umgeht keinen Kopierschutz |
+
+Rechtlich und technisch wichtig: ThreeD entschlüsselt nichts. Es speichert
+und entpackt nur, was die geöffnete Seite ohnehin an das Gerät überträgt.
+Ein echtes Verschlüsselungsverfahren (DRM) wird ausdrücklich nicht
+umgangen; die Verantwortung liegt beim Nutzer.
+
+## 4b. Kompression auflösen — der Weg zu „sauberen" Modellen
+
+Ein komprimiertes GLB ist gültig, aber ohne passenden Decoder in vielen
+Programmen unbrauchbar. Für ein sauberes Ergebnis muss die Datei
+**entpackt und neu geschrieben** werden. ThreeD macht das mit einem
+selbst enthaltenen Three.js-Bundle (MIT) und den offiziellen Decodern:
+
+```
+GLB (Draco/meshopt/KTX2)
+   │  GLTFLoader.parseAsync()  +  DRACOLoader / KTX2Loader / MeshoptDecoder
+   ▼
+Three.js-Szene (normale BufferGeometry + DataTexture)
+   │  GLTFExporter.parse({ binary: true, maxTextureSize })
+   ▼
+GLB ohne extensionsRequired  →  lädt in Blender, Godot, Windows-3D-Viewer …
+```
+
+Wichtige technische Entscheidungen:
+
+- **Decoder lokal, nicht vom CDN.** DRACOLoader und KTX2Loader laden ihre
+  WASM-Dateien normalerweise per HTTP nach. In einer fremden Seite würde
+  das an CSP oder CORS scheitern. ThreeD liefert die Dateien deshalb
+  über eine eigene virtuelle Herkunft (`https://threed.local/decoders/…`)
+  aus den App-Assets aus — `shouldInterceptRequest` beantwortet sie direkt.
+- **WASM statt JS-Decoder.** `draco_decoder.wasm` (188 KB) ist deutlich
+  schneller als der 504-KB-JS-Fallback.
+- **`detectSupport(renderer)`** wählt das richtige KTX2-Zielformat
+  (ASTC/ETC2 auf Android). Ohne diese Erkennung schlägt das Transcoding fehl.
+- **Original bleibt erhalten.** Das entpackte Modell wird zusätzlich
+  gespeichert; die Originaldatei wird nicht überschrieben (Rückverfolgbarkeit).
+- **Größenlimit.** Texturen werden beim Re-Export auf 4096 px begrenzt
+  (`maxTextureSize`), um Speicherprobleme auf Mobilgeräten zu vermeiden.
+
+Getestet wird das mit 62 Unit-Tests; die Kompressions-Erkennung
+(`CompressedModelReader`) ist vollständig ohne Android-Abhängigkeiten
+testbar.
+
+## 4c. Anmeldung im App-Browser (Google & Co.)
+
+Ein eingebauter Browser ist für 3D-Viewer unverzichtbar — und genau dort
+scheitern Anmeldungen. Systematisch recherchierter Stand:
+
+**Warum es scheitert**
+
+1. Android-WebViews senden `…; wv) AppleWebKit/… Version/4.0 Chrome/…`
+   im User-Agent. Das `wv`-Token und `Version/4.0` markieren die App als
+   eingebetteten Browser.
+2. Google **blockiert** seine OAuth- und Login-Endpunkte in eingebetteten
+   WebViews per Richtlinie seit 30.09.2021 (HTTP 403
+   `disallowed_useragent`). Das ist kein Bug, sondern eine bewusste
+   Sicherheitsentscheidung: In einem WebView kann die Host-App Skripte
+   einschleusen und Cookies lesen — der Nutzer kann die Adressleiste
+   nicht zur Prüfung nutzen.
+3. Viele Seiten liefern WebViews zusätzlich eine abgespeckte Oberfläche
+   oder Fehlermeldungen wie „Browser nicht unterstützt".
+
+**Was ThreeD tut (drei Stufen)**
+
+| Stufe | Maßnahme | Wirkung |
+|---|---|---|
+| 1 | User-Agent bereinigen: `; wv` und `Version/4.0` entfernen, **echte** Chrome-Version behalten | Keine falsche Versionsangabe; Seiten behandeln die App wie Chrome Mobile |
+| 2 | Login-Domains (Google, Apple, Microsoft) in **Chrome Custom Tabs** öffnen | Erfüllt Googles Richtlinie (echter Browser mit Adressleiste), Nutzer kann die Domain prüfen |
+| 3 | Cookies: Drittanbieter-Cookies an, `CookieManager.flush()`, Multi-Window für Popups | Sitzung bleibt nach Rückkehr und App-Neustart erhalten |
+
+Bewusst **nicht** gemacht: eine erfundene Chrome-Version eintragen. Das
+wäre eine Täuschung der Gegenseite und würde bei korrekter Erkennung
+sogar neue Fehler erzeugen. Die Bereinigung entfernt nur die
+WebView-Marker — die gemeldete Version ist die tatsächlich installierte.
+
+**Grenzen (ehrlich benannt):** Google verlangt für echte OAuth-Flows in
+eigenen Apps RFC 8252 (externer User-Agent) — genau das leisten Custom
+Tabs. Ein vollständig nahtloser Login *innerhalb* der App ist damit nicht
+möglich und von Google auch nicht gewollt. Der Nutzer kehrt nach dem
+Login zurück; die Sitzung liegt im gemeinsamen Cookie-Store.
+
+## 4d. Verantwortung des Nutzers
+
+ThreeD ist ein Werkzeug zum Speichern von Daten, die eine von dir
+geöffnete Seite ohnehin ausliefert. Die Verantwortung für die Nutzung
+liegt ausdrücklich beim Nutzer:
+
+- Nutzungsrechte am Modell prüfen (Urheberrecht, Lizenz, AGB der Seite)
+- Lizenzhinweise (z. B. CC-BY) bei Weitergabe einhalten
+- Keine Umgehung von Bezahlschranken, Zugangskontrollen oder Kopierschutz
+- Zugangsdaten nur auf den Seiten eingeben, denen man vertraut
+
+Die App macht das beim ersten Start in einem Dialog transparent und
+speichert Modelle ausschließlich lokal auf dem Gerät.
+
+---
+
+## 5. Was alles extrahiert werden kann (Informationsgehalt)
+
+„So viele Informationen wie der Viewer hergibt" — die vollständige Liste:
+
+### Geometrie
+- Positionen, Normalen, Tangenten, UV-Koordinaten (mehrere Sets),
+  Vertex-Farben, Indizes, Morph-Targets (Blend Shapes)
+- Node-Hierarchie mit Transformationen (TRS/Matrix), benannte Nodes
+- Mehrere Meshes/Primitive pro Node, mehrere Szenen
+
+### Materialien & Texturen
+- PBR Metallic-Roughness: BaseColor, Metallic, Roughness (+ Texturen)
+- Normal Maps, Occlusion, Emissive (+ Texturen), Alpha-Modi
+- Erweiterungen: Clearcoat, Transmission, Iridescence, Sheen, Anisotropie,
+  Specular, Volume, IOR, Unlit, Material-Varianten
+- Alle Texturen eingebettet (PNG/JPEG) oder als KTX2 (wird transkodiert)
+
+### Animationen
+- Skelett-Animationen (Skins, Joints, Inverse-Bind-Matrices)
+- Morph-Target-Animationen
+- Node-Animationen (Position/Rotation/Skala, LINEAR/STEP/CUBICSPLINE)
+
+### Metadaten
+- `asset.generator`, `asset.copyright`, `asset.version`
+- `extras` an jedem Objekt (oft: Autor, GUID, Originaldateiname, IDs)
+- `KHR_xmp_json_ld` (Dublin Core: Creator, Description, Rights)
+- Node-/Mesh-/Material-Namen
+- `extensionsUsed`/`extensionsRequired` (Kompressions-Info)
+- Statistiken, die ThreeD selbst berechnet: Vertex-/Triangle-Zahl,
+  Bounding Box, Dateigröße, Texturauflösungen, Quell-URL, Zeitpunkt
+
+### Was NICHT extrahiert werden kann
+- Server-seitige Originaldateien (z. B. CAD-Quelldateien, .blend)
+- Verschlüsselte/DRM-geschützte Inhalte (wird nicht umgangen)
+- Daten, die der Viewer nie lädt (z. B. versteckte Varianten)
+- Exakte Shader-Programme (nur das gerenderte Ergebnis ist sichtbar)
+
+---
+
+## 6. Android-Architektur
+
+### Technologie-Stack (alles frei/Open Source)
+
+| Bereich | Komponente | Lizenz |
+|---|---|---|
+| Sprache | Kotlin | Apache 2.0 |
+| UI | Jetpack Compose + Material 3 | Apache 2.0 |
+| Navigation | Navigation Compose | Apache 2.0 |
+| WebView | Android WebView (System) | — |
+| Netzwerk | OkHttp 4 | Apache 2.0 |
+| Datenbank | Room (SQLite) | Apache 2.0 |
+| Bilder (Thumbnails) | Coil 3 | Apache 2.0 |
+| 3D-Vorschau | SceneView (Filament) | Apache 2.0 |
+| Rendering-Engine | Filament (Google) | Apache 2.0 |
+| JS-Export (in WebView) | Three.js `GLTFExporter` | MIT |
+| JS-Export (Babylon) | `@babylonjs/serializers` | Apache 2.0 |
+| Draco-Decoder | Draco WASM | Apache 2.0 |
+| meshopt-Decoder | meshoptimizer WASM | MIT |
+| KTX2-Transcoder | KTX-Software (Basis Universal) | Apache 2.0 |
+| GLB-Postprocessing | gltf-transform | MIT |
+| Coroutines | kotlinx.coroutines | Apache 2.0 |
+| JSON | kotlinx.serialization / org.json | Apache 2.0 / BSD |
+
+### Modulstruktur
+
+```
+app/
+└── src/main/java/com/threed/app/
+    ├── MainActivity.kt            # Einstieg, Compose-Theme
+    ├── ThreeDApp.kt               # Application-Klasse
+    ├── di/AppContainer.kt         # Manuelle Dependency Injection
+    ├── data/
+    │   ├── db/AppDatabase.kt
+    │   ├── db/ExtractedModelEntity.kt
+    │   ├── db/ExtractedModelDao.kt
+    │   ├── ModelRepository.kt     # Single Source of Truth
+    │   └── ModelFileStore.kt      # Dateien im internen Speicher
+    ├── extraction/
+    │   ├── ExtractorWebViewClient.kt  # Interception + HTML-Injektion
+    │   ├── JsBridge.kt                # @JavascriptInterface (JS → Kotlin)
+    │   ├── ModelDetector.kt           # URL-/Format-Erkennung
+    │   └── GlbParser.kt               # GLB-Header/JSON/Metadaten-Parser
+    └── ui/
+        ├── ThreeDNavHost.kt
+        ├── browser/BrowserScreen.kt   # WebView + Erkannt-Panel
+        ├── library/LibraryScreen.kt   # Modell-Bibliothek
+        ├── detail/ModelDetailScreen.kt# Vorschau + Metadaten
+        └── settings/SettingsScreen.kt
+```
+
+### Kern-Komponenten im Detail
+
+**`ExtractorWebViewClient`** — das Herzstück:
+- `shouldInterceptRequest`: erkennt Modell-URLs (Strategie B), fängt die
+  Main-Frame-HTML ab und injiziert `hooks.js` in den `<head>` (Strategie C).
+- `onPageStarted`: injiziert zusätzlich `three_export.js`/`babylon_export.js`
+  (Exporter-Helfer) und startet das DOM-Scanning (Strategie D).
+- `onPageFinished`: löst Szene-Export aus, wenn der Nutzer „Extrahieren"
+  tippt (Strategie A).
+
+**`JsBridge`** (`@JavascriptInterface`):
+- `onModelData(url, base64, mimeType)` — empfängt gefangene Modell-Bytes
+  aus dem JS-Hook (Strategie C) und schreibt sie in den `ModelFileStore`.
+- `onSceneExported(base64, engine)` — empfängt den Szene-Re-Export (A).
+- `onDetectedModel(url, format, source)` — meldet DOM-/Netzwerk-Funde (B/D).
+- Alle Callbacks laufen auf einem Hintergrund-Thread (WebView-Thread),
+  UI-Updates über `StateFlow`.
+
+**`GlbParser`** — liest GLB-Header (Magic, Version, Länge), JSON-Chunk und
+extrahiert Metadaten/Statistiken für die Detailansicht (Vertex-/Triangle-Zahl
+aus Accessors, Texturgrößen, Extensions, `asset`-Info). Reines Kotlin,
+keine native Abhängigkeit.
+
+**`ModelFileStore`** — speichert GLBs im internen Speicher
+(`filesDir/models/<id>.glb`), Thumbnails als PNG, Metadaten in Room.
+Export über MediaStore (Android 10+) in den Download-Ordner.
+
+**Vorschau** — SceneView (Filament) rendert das GLB nativ mit
+PBR-Materialien, HDR-Licht und Orbit-Kamera. Alternative: Three.js-Viewer
+in einer zweiten WebView (für Draco/KTX2-Modelle, die Filament nicht
+dekodiert). ThreeD nutzt SceneView als Standard.
+
+### Berechtigungen & Plattform-Hinweise
+
+- `INTERNET` — für WebView + Downloads.
+- Keine Speicher-Berechtigung nötig (MediaStore + interner Speicher).
+- `WebView.setWebContentsDebuggingEnabled(true)` **nur im Debug-Build**
+  (Security: OWASP MASVS) — für die Entwicklung mit Chrome DevTools
+  (`chrome://inspect`) nützlich, um Hooks zu testen.
+- Android 9+ (API 28) als Minimum (WebView-Interception mit
+  `WebResourceRequest` ab API 21, Compose ab API 21).
+
+---
+
+## 7. Freie Komponenten (nur Open Source)
+
+Alle Komponenten sind frei nutzbar (keine Lizenzkosten, keine
+Closed-Source-Abhängigkeiten):
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| Kotlin / Jetpack Compose | App + UI | Apache 2.0 | Google |
+| Material 3 | Design-System | Apache 2.0 | Google |
+| OkHttp | HTTP-Downloads | Apache 2.0 | Square |
+| Room | Datenbank | Apache 2.0 | Google |
+| Coil | Thumbnail-Laden | Apache 2.0 | Coil |
+| SceneView | 3D-Vorschau (Compose) | Apache 2.0 | SceneView |
+| Filament | Rendering-Engine | Apache 2.0 | Google |
+| Three.js (+ GLTFExporter) | Szene-Export in WebView | MIT | Three.js |
+| Babylon.js Serializers | Babylon-Export | Apache 2.0 | Microsoft |
+| Draco (WASM) | Draco-Dekodierung | Apache 2.0 | Google |
+| meshoptimizer (WASM) | meshopt-Dekodierung | MIT | Zeux |
+| KTX-Software / Basis Universal | KTX2-Transkodierung | Apache 2.0 | Khronos |
+| gltf-transform | GLB-Optimierung | MIT | Don McCurdy |
+| glTF-Spec | Format-Standard | Khronos IP Framework (frei nutzbar) | Khronos Group |
+
+**Ergebnis:** 100 % freie Komponenten, keine Lizenzkosten, keine
+Tracking-/Analytics-SDKs, keine Werbung.
+
+---
+
+## 8. UI/GUI-Design
+
+### Design-Prinzipien
+- **Material 3** (Google Design-System), Dark Theme als Standard
+  (3D-Content wirkt darauf am besten), dynamische Farben (Android 12+).
+- **Einfach & professionell:** drei Tabs, eine Hauptaktion („Extrahieren"),
+  klare Zustände (Erkannt → Gespeichert → Exportiert).
+- **Deutschsprachige UI** (App-Sprache: Deutsch, weitere Sprachen später).
+
+### Navigation (Bottom Navigation, 3 Ziele)
+
+```
+┌──────────────────────────────────────────────┐
+│  ThreeD                              ⋮ Menü  │  ← Top App Bar
+├──────────────────────────────────────────────┤
+│                                              │
+│   [ aktiver Tab-Inhalt ]                     │
+│                                              │
+├──────────────────────────────────────────────┤
+│   ◉ Browser    ▦ Bibliothek    ⚙ Einstellungen│  ← Bottom Navigation
+└──────────────────────────────────────────────┘
+```
+
+### Screen 1: Browser („Entdecken")
+
+- **URL-Leiste** oben (Eingabe + „Los"-Button), darunter die WebView
+  (füllt den Screen).
+- **FAB „Extrahieren"** (unten rechts) — löst den Szene-Re-Export aus
+  (Strategie A) bzw. öffnet das Erkannt-Panel.
+- **Erkannt-Panel** (Bottom Sheet, erscheint automatisch bei Funden):
+  Liste aller erkannten Modelle mit Format-Badge (GLB/GLTF/OBJ/FBX/…),
+  Quelle (Netzwerk/JS-Hook/Szene/DOM), Größe, Status.
+  Pro Eintrag: **Speichern**-Button. Oben: „Alle speichern".
+- **Fortschrittsanzeige** beim Speichern (Dateigröße, %).
+- Pull-to-Refresh / Zurück-Button der WebView (Hardware-Back).
+
+### Screen 2: Bibliothek
+
+- **Raster-Grid** aller gespeicherten Modelle: Thumbnail (aus der
+  3D-Vorschau gerendert), Name, Format, Größe, Datum.
+- **Suche** (nach Name/Quelle) + **Filter** (Format, nur mit Animation,
+  nur mit Texturen).
+- **Sortierung** (Neueste, Name, Größe).
+- Langdruck → Mehrfachauswahl → Löschen/Exportieren.
+- Leere-Zustand mit Hinweis „Öffne den Browser und extrahiere dein
+  erstes Modell".
+
+### Screen 3: Modell-Detail
+
+- **3D-Vorschau** (SceneView/Filament): Orbit-Gesten, Auto-Rotation,
+  Animation abspielen/pausieren, Wireframe-Toggle.
+- **Metadaten-Liste** (aus `GlbParser`):
+  - Name, Format, Größe, Quelle (URL), Extrahiert am
+  - Vertices, Triangles, Meshes, Nodes, Materialien, Texturen
+  - Animationen (Anzahl, Namen), Skins
+  - Extensions (Draco/meshopt/KTX2 erkannt?)
+  - Generator/Copyright aus `asset`
+- **Aktionen:** Teilen, Als GLB exportieren (MediaStore → Downloads),
+  In anderer App öffnen, Löschen.
+
+### Screen 4: Einstellungen
+
+- Extraktions-Strategien ein/aus (Szene-Export, Netzwerk, JS-Hook, DOM).
+- „Modelle optimieren" (Draco/meshopt entpacken, Texturen → PNG/JPEG).
+- Speicherverwaltung (Gesamtgröße, „Alle löschen").
+- Über ThreeD (Version, Open-Source-Lizenzen).
+
+### Zustände & Feedback
+- Toasts/Snackbars bei Erfolg („Modell gespeichert ✓").
+- Fehler-Karten bei Problemen („Szene nicht gefunden — Netzwerk-Fund
+  gespeichert").
+- Skeleton-Loader beim Laden der Bibliothek.
+
+---
+
+## 9. Datenfluss & Pipeline
+
+```
+                    ┌─────────────────────────────┐
+                    │   Online-3D-Viewer (Web)    │
+                    │   Three.js / Babylon / …    │
+                    └──────────────┬──────────────┘
+                                   │ WebView lädt Seite
+                                   ▼
+┌──────────────────────────────────────────────────────────────────┐
+│  ThreeD WebView                                                   │
+│                                                                   │
+│  1. shouldInterceptRequest ──► Modell-URL erkannt? ──► Queue      │
+│  2. hooks.js injiziert ──────► fetch/XHR/blob abgefangen         │
+│  3. DOM-Scan ────────────────► Modell-URLs gefunden               │
+│  4. Szene-Export (auf Knopf) ─► GLTFExporter / GLBAsync            │
+└──────┬──────────────┬──────────────┬──────────────┬───────────────┘
+       │              │              │              │
+       ▼              ▼              ▼              ▼
+   JsBridge ◄── Base64-Bytes / URLs / Export-Ergebnisse
+       │
+       ▼
+┌──────────────────┐     ┌──────────────────┐     ┌──────────────────┐
+│ ModelFileStore   │────►│ GlbParser        │────►│ Room-DB          │
+│ (filesDir/models)│     │ (Metadaten/Stats)│     │ (ExtractedModel) │
+└────────┬─────────┘     └──────────────────┘     └────────┬─────────┘
+         │                                                  │
+         ▼                                                  ▼
+   ┌──────────────┐    ┌──────────────┐    ┌──────────────────────┐
+   │ Bibliothek   │    │ 3D-Vorschau  │    │ Export (MediaStore)  │
+   │ (Compose)    │    │ (SceneView)  │    │ → Downloads/*.glb    │
+   └──────────────┘    └──────────────┘    └──────────────────────┘
+```
+
+**Ablauf im Detail:**
+1. Nutzer öffnet eine 3D-Viewer-Seite in der WebView.
+2. Hooks + Interception laufen automatisch; erkannte Modelle erscheinen
+   im Erkannt-Panel (mit Quelle + Qualität).
+3. Nutzer tippt „Speichern" (oder „Extrahieren" für Szene-Re-Export).
+4. Bytes → `ModelFileStore` (Datei), `GlbParser` extrahiert Metadaten,
+   Room speichert den Datensatz.
+5. Bibliothek zeigt das Modell mit Thumbnail; Detail-Screen rendert die
+   3D-Vorschau und alle Metadaten.
+6. Export kopiert die GLB über MediaStore in den Download-Ordner.
+
+---
+
+## 10. Limitationen, Risiken & Rechtliches
+
+### Technische Limitationen
+- **Verschlüsselte/DRM-geschützte Modelle** können nicht extrahiert werden
+  (und dürfen es auch nicht — kein DRM-Bypass).
+- **WebSocket-/WebRTC-Streaming** von Modellen wird nicht abgefangen
+  (selten bei 3D-Viewern).
+- **Service-Worker-Caches** umgehen `shouldInterceptRequest` teilweise —
+  JS-Hooking fängt diese Fälle ab.
+- **Sehr große Modelle** (100 MB+) brauchen Chunked-Base64-Übertragung
+  und Speicher-Streaming.
+- **Szene-Re-Export** verliert Custom-Shader und kann bei komplexen Szenen
+  langsam sein; KTX2-Texturen werden dekodiert (größere Datei).
+- **WebGL-Hooking** (Strategie E) liefert nur Geometrie ohne Materialien.
+
+### Rechtliches & Ethik
+- Nur Modelle extrahieren, an denen der Nutzer Nutzungsrechte hat
+  (eigene Inhalte, CC0/CC-BY, freie Lizenzen, Testzwecke).
+- Keine Umgehung von Paywalls, Logins oder DRM.
+- Die App enthält **keine** Tracking-, Analytics- oder Werbe-SDKs —
+  alle Daten bleiben lokal auf dem Gerät.
+- In der App wird ein Hinweis auf die Verantwortung des Nutzers angezeigt.
+
+### Sicherheit
+- `setWebContentsDebuggingEnabled` nur im Debug-Build (OWASP MASVS).
+- `@JavascriptInterface` nur für die eigene Bridge-Klasse, keine
+  generischen Interfaces.
+- WebView: `setJavaScriptEnabled(true)` ist nötig; `setAllowFileAccess`
+  bleibt deaktiviert, `setAllowUniversalAccessFromFileURLs(false)`.
+
+
+---
+
+## 11. Roadmap
+
+| Phase | Inhalt | Status |
+|---|---|---|
+| **1 — MVP** | WebView-Browser, Netzwerk-Interception, JS-Hooking, GLB-Speicherung, Bibliothek, Room-DB | ✅ Scaffold im Repo |
+| **2 — Szene-Export** | Three.js `GLTFExporter` + Babylon `GLBAsync` Injektion, Erkannt-Panel | ✅ JS-Assets im Repo |
+| **3 — Vorschau** | SceneView/Filament-Viewer mit Lade-/Fehlerzustand, Thumbnails, Metadaten | ✅ umgesetzt |
+| **4 — Entpacken** | Three.js-Bundle + Draco/meshopt/KTX2-Decoder, Entpacken komprimierter GLBs, User-Agent-Bereinigung, Custom-Tabs-Login | ✅ umgesetzt (62 Unit-Tests) |
+| **5 — Komfort** | Favoriten-Filter, Sortierung, Speicherverwaltung, Adressleiste mit Verlauf, Abmelden | ✅ umgesetzt |
+| **6 — AR** | AR-Ansicht (ARCore) für extrahierte Modelle | Optional |
+
+---
+
+## 12. Quellen
+
+- glTF 2.0 Specification (Khronos Group) — GLB-Layout, JSON-Schema, Accessors
+- Khronos glTF Extensions Registry — `KHR_draco_mesh_compression`,
+  `EXT_meshopt_compression`, `KHR_texture_basisu`, `KHR_materials_*`
+- Three.js Docs — `GLTFExporter` (Optionen: `binary`, `trs`, `onlyVisible`,
+  `maxTextureSize`, `animations`)
+- Babylon.js Docs — glTF Exporter (`GLTF2Export.GLBAsync`, `IExportOptions`)
+- Android Developers — `WebViewClient.shouldInterceptRequest`,
+  WebView-Debugging (`setWebContentsDebTools`), MediaStore
+- SceneView (GitHub) — Compose 3D/AR SDK auf Filament-Basis (Apache 2.0)
+- Bestehende Grabber-Extensions als Referenz für Erkennungs-Heuristiken:
+  „3D Model Extractor" (MIT), „3D Downloader", „chrome-3d-sniffer"
+  (Netzwerk + `__THREE_DEVTOOLS__` + WebGL-Hooks)
+- Draco / meshoptimizer / Basis Universal — Kompressions-Codecs
+- Google Developers Blog (29.06.2021) — „Upcoming security changes to
+  Google's OAuth 2.0 authorization endpoint in embedded webviews":
+  Blockade eingebetteter WebViews ab 30.09.2021, Fehler
+  `disallowed_useragent`
+- Google Identity — „Supported browsers": Android-/iOS-WebViews sind für
+  die Anmeldung nicht unterstützt; Empfehlung Chrome Custom Tabs
+- RFC 8252 (OAuth 2.0 for Native Apps) — externe User-Agents sind
+  verpflichtend, eingebettete Browser dürfen blockiert werden (§5, §8.12)
+- Android Developers — `WebSettings.setUserAgentString`,
+  `CookieManager.setAcceptThirdPartyCookies`, `WebViewDatabase`
+- Chrome for Developers — Custom Tabs, Ephemeral Custom Tabs (`androidx.browser`)
+- Three.js Docs — `GLTFLoader.setDRACOLoader/setKTX2Loader/setMeshoptDecoder`,
+  `KTX2Loader.detectSupport`, Decoder-Dateien unter `examples/jsm/libs/`
+
+---
+
+## 13. Fehleranalyse: was beim Prüfen der App tatsächlich kaputt war
+
+Nach dem ersten grünen CI-Lauf wurde die Anwendung systematisch auf
+Laufzeitfehler geprüft — also auf Dinge, die ein Compiler nicht sieht.
+Gefunden wurden 14 Fehler, davon mehrere mit Datenverlust.
+
+### Datenverlust
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| Dateiname nur aus `currentTimeMillis()` | „Alle speichern" schrieb mehrere Modelle in derselben Millisekunde → Dateien überschrieben sich gegenseitig | Zähler + freie Namenssuche |
+| Kein Duplikat-Schutz beim Speichern | jedes erneute Speichern legte einen zweiten Eintrag an, der alten Datei blieb als Waise liegen | Wiederkennung über die URL, `pruneMissingFiles()` |
+| Löschen ohne Rückfrage | ein Fehlgriff entfernte das Modell endgültig | Bestätigungsdialog |
+| Export immer als `.glb` | ein OBJ hieß danach `.glb` und ließ sich in keinem Programm öffnen | Endung und MIME-Typ bleiben erhalten, Dateiname bereinigt |
+
+### Fehlverhalten in der Oberfläche
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| Adressleiste zeigte die Start-URL | man sah nie, auf welcher Seite man ist; Zurück war unmöglich | Leiste folgt der geladenen Seite, Zurück-Knopf, Schema-Ergänzung, Suchfallback |
+| Fundliste blieb beim Seitenwechsel stehen | Modelle der Vorgängerseite wurden angeboten, obwohl sie dort nicht existieren | Zurücksetzen bei `onPageStarted` |
+| Vorschau lud nie | `rememberModelInstance` liest nackte Pfade als APK-Asset → FileNotFoundException, schwarze Fläche | `file://`-URI, Lade-/Fehlerzustand, „Erneut versuchen" |
+| „WebGL-Export erfolgreich" wurde als Fehler gemeldet | nach geglückter Rekonstruktion erschien „Keine exportierbare Szene gefunden" | `payload-sent` als Erfolg gewertet |
+| Einstellungen nicht scrollbar | Inhalt unterhalb des Bildschirms war unerreichbar | scrollbar, Regler für Timeout/Größe |
+| Entpacken konnte endlos warten | Oberfläche hing ohne Rückmeldung | 8-Sekunden-Zeitlimit mit Klartextmeldung |
+| Keine Fehlerseite | bei fehlender Verbindung blieb eine weiße Fläche | `onReceivedError`/`onReceivedHttpError` melden den Grund |
+
+### Wirkungslose oder falsche Logik
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| Timeout und Größenlimit gespeichert, aber nie gelesen | Einstellungen ohne Funktion | beide Werte wirken jetzt beim Download |
+| Format wurde geraten (immer `glb`) | OBJ/FBX aus dem Netzwerk-Hook wurde als GLB abgelegt | Magic Bytes entscheiden, dann Endung, dann MIME |
+| WebView-Marker-Entfernung erzeugte kaputte Agents | `(Linux; Android 14; wv)` wurde zu `(Linux; Android 14; wv` | Regex ohne verschluckte Klammer, idempotent, mit Tests |
+| Fremde URL-Schemata wurden verworfen | `mailto:`, `tel:`, `intent:` und Login-Rückkehr-URLs taten nichts | an Android weitergegeben |
+| JS-Assets pro Seitenaufruf neu gelesen | 1,4 MB I/O bei jedem Laden | Zwischenspeicher pro Klasse |
+| Beschädigte Datenbank | Bibliothek blieb leer oder die App starb | Hinweisbildschirm mit „Erneut versuchen"/„Zurücksetzen" |
+
+### Was daraus für die Architektur folgt
+
+1. **Dateinamen dürfen nie nur auf Zeitstempeln beruhen.**
+2. **Ein Erfolgswert der JS-Brücke ist ein Vertrag** — beide Seiten müssen
+   dieselben Zeichenketten kennen (`payload-sent`, `exporting`). Diese
+   Verträge sind jetzt mit Tests festgeschrieben.
+3. **Zustand gehört zur Seite, nicht zur Sitzung** (Fundliste).
+4. **Jede asynchrone Aktion braucht ein Zeitlimit** (Entpacken, Download).
+5. **Fehler müssen sichtbar sein** — stille `catch {}`-Blöcke sind der
+   häufigste Grund für „die App tut nichts".
+
+
+---
+
+## 14. Zweite Prüfrunde: Fehler in der Extraktions-Engine
+
+Die erste Runde hatte Oberfläche und Datenschicht geprüft. Diese Runde
+widmete sich der eigentlichen Engine — und dort steckten die gravierendsten
+Fehler, weil sie nur mit echten Webseiten auftreten.
+
+### Anmeldung war grundsätzlich unmöglich
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| HTML-Injektion auch bei POST | Der Request wurde nachgeladen, um die Seite zu verändern — dabei ging der **Formular-Body verloren**. Jede Anmeldung, jede Suche, jede Formularübermittlung scheiterte | Injektion ausschließlich bei GET |
+| gzip-Antworten als Text ausgeliefert | `Accept-Encoding` der WebView geerbt → komprimierte Bytes als „HTML" → **weiße Seite** ohne erkennbare Ursache | `Accept-Encoding: identity`, nur `text/html`, Zeichensatz aus dem Content-Type |
+| Weiterleitungen wurden abgefangen | Die WebView blieb auf der alten Adresse, die Adressleiste zeigte eine URL, die gar nicht geladen war | 3xx werden durchgereicht, die WebView folgt selbst |
+| Fehlende Cookies beim Nachladen | Seiten, die für den Inhalt angemeldet sein müssen, lieferten die Login-Seite | `CookieManager.getCookie()` wird mitgeschickt |
+
+Dazu kam ein stiller Folgefehler: Griff die Injektion nicht (POST,
+Weiterleitung, Kompression), fehlten die Hook-Skripte **komplett** — die
+Seite ließ sich nicht mehr extrahieren, ohne dass irgendwo stand, warum.
+Jetzt werden sie in `onPageFinished` nachgereicht.
+
+### Extraktion lieferte falsche oder veraltete Daten
+
+| Fehler | Wirkung | Behebung |
+|---|---|---|
+| WebGL-Rekorder wurde nie zurückgesetzt | Ein zweiter Export auf derselben Seite lieferte **die Geometrie des ersten Modells**; nach wenigen Modellen war der Puffer voll und es kam gar nichts mehr | `resetRecording()` nach erfolgreichem Export |
+| Position wurde geraten | „größter Puffer = Position" traf oft den Normalen- oder UV-Puffer | `vertexAttribPointer` wird mitgeschrieben: Index 0 mit `size 3, type FLOAT` ist Position |
+| `onlyVisible: true` beim Export | Ausgeblendete Teile (LOD-Stufen, künftige Bauteile) fehlten im Ergebnis — Widerspruch zum Ziel „maximale Information" | `onlyVisible: false` |
+| Renderer-Hook mit falschem `this` | `new OriginalRenderer(arguments[0])` verlor alle weiteren Optionen | `Reflect.construct` mit `new.target` |
+
+### Absturzgefahr (ANR)
+
+Die Chunk-Übertragung an Android lief in einer **synchronen Schleife**.
+Jeder `appendSceneExportChunk`-Aufruf blockiert den Render-Thread; bei
+einem Modell mit 20 MB sind das über 300 Aufrufe am Stück. Der Browser
+meldet „Keine Rückmeldung", Android wertet es als hängende App. Jetzt läuft
+die Übertragung über eine `setTimeout`-Kette — zwischen den Chunks kann der
+Thread zeichnen.
+
+Auf der Android-Seite fehlte das Gegenstück: Brach die Seite mitten im
+Transfer ab, rief niemand mehr `finishSceneExport` — der Puffer (bis
+512 MB) blieb für immer im Speicher. Verwaiste Aufträge werden jetzt nach
+zehn Minuten entfernt, und es gibt eine Obergrenze gleichzeitiger Exporte.
+
+### Sicherheit: Herkunftsprüfung der JS-Brücke
+
+Die Brücke ist auf **jeder** fremden Seite erreichbar — das ist bei
+`addJavascriptInterface` unvermeidbar, weil die Methoden im globalen
+Kontext der Seite liegen. Bisher konnte damit jede eingebundene Anzeige
+(auch in einem iframe) die Dekoder-Dateien der App abrufen: rund 770 KB
+App-Inhalte pro Seite.
+
+Jetzt gibt es ein Kontingent pro Seitenaufruf (8 Abrufe), das bei jedem
+Seitenwechsel erneuert wird. Das reicht für das Entpacken mehrerer Modelle
+auf derselben Seite, verhindert aber das Auslesen durch Fremdinhalte.
+
+### Domain-Prüfung war umgehbar
+
+`host.endsWith("google.com")` trifft auch auf `not-google.com` zu. Eine
+fremde Seite mit diesem Namen hätte als Google-Login gegolten und wäre im
+echten Browser geöffnet worden — der Nutzer hätte seine Zugangsdaten auf
+einer Angreifer-Seite eingegeben. Die Prüfung vergleicht jetzt auf
+Domain-Grenzen (`host == domain || host.endsWith(".$domain")`).
+
+### Bedienung
+
+- **Zurück-Taste** beendet nicht mehr die App, sondern geht im
+  Browser-Verlauf zurück — bei mehrseitigen Logins wichtig.
+- **Umbenennen und Teilen** in der Detailansicht. Server liefern Modelle
+  oft unter `/api/asset/7f3a`; ohne Umbenennen heißt der Bibliothekseintrag
+  „7f3a".
+
+### Was daraus folgt
+
+1. **Ein nachgeladener Request verliert seinen Body.** Bei `shouldInterceptRequest`
+   darf man nur idempotente Methoden anfassen.
+2. **`Accept-Encoding` wird von der WebView geerbt** — wer HTML nachlädt,
+   muss es explizit abschalten.
+3. **Synchroner Brückenaufruf in einer Schleife = ANR.** Alles über ~10
+   Aufrufe gehört in eine Makrotask-Kette.
+4. **Zustand, der pro Seite gilt, muss pro Seite zurückgesetzt werden** —
+   das galt für die Fundliste und für den WebGL-Rekorder.
+5. **Domain-Prüfungen brauchen die Punkt-Grenze.** `endsWith` ohne Punkt
+   ist eine Sicherheitslücke, keine Abkürzung.
+
+
+
+## 15. Dritte Prüfrunde: Sprache, Hilfe und Einführung
+
+Diese Runde beantwortet drei Fragen, die vorher offen waren: Wie wird die
+App mehrsprachig, ohne den Browser-Tab zu verlieren? Wo findet ein neuer
+Nutzer Antworten, ohne zu raten? Und wie erklären wir die Einwilligung,
+ohne sie zu verstecken?
+
+### Warum nicht `values-de/`
+
+Der naheliegende Weg — deutsche Texte in `res/values-de/strings.xml` — hat
+einen harten Nachteil: Android hält die Sprache einer Activity beim Start
+fest und **zerlegt die Activity, wenn die Sprache zur Laufzeit wechselt**
+(`configChanges` löst das nur teilweise; Prozesswechsel und
+Konfigurationsänderungen bleiben möglich). Genau das darf in dieser App
+nicht passieren: Die WebView hält die geöffnete Seite **und** die
+Anmeldungssitzung. Ein Neustart würde beides verlieren — die Umschaltung
+wäre in der Praxis unbrauchbar.
+
+Umgesetzt ist deshalb eine eigene Textschicht:
+
+- `Strings` ist ein Kotlin-Interface mit rund 200 Feldern und
+  Format-Funktionen; `StringsEn` und `StringsDe` implementieren es.
+- `LocalStrings` ist ein `staticCompositionLocalOf`; `ProvideStrings`
+  liefert es an den gesamten Baum. Ein Sprachwechsel ist damit ein
+  Zustandswechsel in Compose — **nur betroffene Texte werden neu gezeichnet**,
+  die WebView bleibt unberührt.
+- Fehlt ein Text, schlägt der **Compiler** fehl, nicht der Bildschirm. Das
+  ist der Grund für ein Interface statt einer `Map<String, String>`, wo ein
+  Tippfehler erst auf dem Gerät als leerer Text auffallen würde.
+
+Englisch ist die Hauptsprache. Deutsch wird nur dann vorgeschlagen, wenn
+die Systemsprache Deutsch ist **und** noch keine Wahl gespeichert wurde.
+Unbekannte gespeicherte Werte fallen auf Englisch zurück — nicht auf die
+Systemsprache, weil das Verhalten sonst unvorhersehbar wäre.
+
+### Veraltete Formatierung mitübersetzen
+
+Details, die man beim Übersetzen leicht übersieht und die die App dann
+„halb englisch" wirken lassen:
+
+- **Zahlen:** `%,d` mit deutscher Locale erzeugt `1.234`, mit
+  US-Locale `1,234`.
+- **Größen:** `formatSize` bekommt jetzt eine Locale — `1,5 MB` gegen
+  `1.5 MB`.
+- **Pluralformen:** Format-Funktionen statt Satz-Fragmente
+  (`"1 Modell gefunden"` / `"$n Modelle gefunden"`). Eine Sprache mit
+  anderen Pluralregeln lässt sich später ergänzen, ohne Aufrufstellen
+  anzufassen.
+
+### Hilfe als eigener Tab
+
+Die Hilfe ist kein Fließtext-Dialog, sondern ein durchsuchbarer Katalog mit
+zehn Themen. Warum so:
+
+- **Suche prüft Titel _und_ Text.** Wer „Draco" eingibt, findet den
+  Abschnitt zu komprimierten Modellen, auch wenn das Wort nur im Text steht.
+- **Bei aktiver Suche klappen alle Treffer auf.** Sonst sähe man
+  Überschriften, die den Suchbegriff gar nicht enthalten.
+- **`**fett**`-Auszeichnung mit Fehlertoleranz.** Ein vergessenes
+  Sternchenpaar darf niemals Text verschlucken; der Test prüft genau das.
+
+### Einführung: freiwillig, wiederholbar, nicht ersetzbar
+
+Der Wizard hat acht Schritte (Willkommen, Rechtliches, Sprache, Browser,
+Extrahieren, Komprimierte Modelle, Anmeldung, Abschluss). Drei
+Eigenschaften sind bewusst so entschieden:
+
+1. **Überspringbar** — ein Zwangsdialog beim Erststart ist der schnellste
+   Weg, dass niemand ihn liest.
+2. **Wiederholbar** — aus den Einstellungen und aus der Hilfe startbar.
+3. **Kein Ersatz für die Einwilligung.** Der Verantwortungshinweis bleibt
+   ein eigener Schritt; sein Häkchen wird beim Weitergehen gesetzt. Wer den
+   Wizard überspringt, hat ihn damit **nicht** angenommen — der Hinweis
+   erscheint weiterhin. Deshalb zwei getrennte Flags
+   (`legal_notice_accepted`, `intro_done`).
+
+### Was daraus für die Architektur folgt
+
+1. **Übersetzbare Oberfläche braucht eine Textschicht, keine XML-Dateien**,
+   wenn Zustand (hier: die WebView) einen Activity-Neustart verbietet.
+2. **Formatierung gehört zur Sprache.** Zahlen, Größen und Plurale ohne
+   Locale sind bei Mehrsprachigkeit falsch, auch wenn der Satz stimmt.
+3. **Sicherheitsrelevante Zustimmung darf nicht durch „Skip" verschwinden.**
+   Getrennte Flags sind kein Aufwand, sondern der Unterschied zwischen
+   Einwilligung und Klick.
+
+
+## 16. Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust
+
+Diesmal ging es nicht um neue Funktionen, sondern um Fehler, die im
+laufenden Betrieb Schaden anrichten — vier davon hätten Nutzer direkt
+getroffen.
+
+### „Alle speichern" füllte die Bibliothek mit JavaScript
+
+Die Erkennung im Netzwerkverkehr (`shouldInterceptRequest`) prüfte nur die
+Pfad-Heuristik: enthält `model`, `mesh`, `asset`, `3d` … Auf einer
+`model-viewer`-Seite trifft das auf `…/model-viewer.js`, auf jede Textur
+unter `/assets/` und auf jeden Analytics-Ping zu. Ein Klick auf „Alle
+speichern" lud dann dutzende Dateien, die als „Modelle" in der
+Bibliothek landeten.
+
+Zwei Änderungen:
+
+1. **[`NetworkModelFilter`]** meldet nur noch echte Kandidaten: bekannte
+   Modell-Endung am *Dateinamen*, oder eine endungslose Adresse mit
+   Modell-Hinweis. Code-, Bild-, Font- und Videotypen sind ausgeschlossen.
+2. **[`ModelVerdict`]** entscheidet **nach den Bytes**, nicht nach der
+   Endung. Eine „weiche 404" (HTML mit Status 200 auf einer `.glb`-URL)
+   und jedes Skript werden verworfen — vorher blieben sie dauerhaft
+   gespeichert.
+
+### Die 512-MB-Grenze beim Szene-Export gab es nicht
+
+Der Export sammelte Chunks in einem `ByteArrayOutputStream` und prüfte
+danach `size() > 512 MB`. Diese Bedingung konnte nie zutreffen: Android
+beendet den Prozess je nach Gerät bei 128–512 MB Heap. Für die Übergabe
+an das Repository kam zusätzlich `toByteArray()` — der doppelte Speicher.
+
+**[`SceneExportStore`]** schreibt jeden Chunk sofort in eine temporäre
+Datei. Die Grenzen (512 MB je Export, 1 GB gesamt) greifen **vor** dem
+Schreiben, und `ModelFileStore.adoptFile()` übernimmt die Datei per
+`renameTo` statt sie zu kopieren.
+
+Ein Test deckte dabei einen zweiten Fehler auf: Die Gesamtgrenze zählte
+den neuen Chunk nicht mit und ließ sich um genau einen Chunk
+überschreiten.
+
+### Jeder Tab-Wechsel warf die Arbeit weg
+
+WebView, `JsBridge` und `ExtractorWebViewClient` entstanden mit
+`remember` **im** Browser-Screen. Ein Wechsel auf „Bibliothek" verließ die
+Komposition — beim Zurückkehren lud eine neue WebView die Startseite. Die
+geöffnete Seite, eine laufende Anmeldung und alle erkannten Modelle waren
+weg. Das trifft genau den Ablauf, für den die App gedacht ist: erst
+stöbern, dann in der Bibliothek nachsehen.
+
+**[`BrowserSession`]** lebt jetzt im `AppContainer`. Der Screen hängt die
+Ansicht beim Verlassen nur ab (`release`); zerstört wird sie erst in
+`MainActivity.onDestroy`, wenn die Activity wirklich endet. Die JS-Brücke
+wird genau einmal angehängt — ein zweiter `addJavascriptInterface`-Aufruf
+hätte jede Meldung doppelt ausgelöst.
+
+### „Überspringen" wurde zur Einwilligung
+
+Seit der Wizard den Verantwortungstext zeigt, war der alte Dialog
+entfallen. Wer im Wizard „Überspringen" wählte, bekam den Hinweis nie zu
+sehen — der Knopf ersetzte faktisch die Zustimmung. Jetzt erscheint bei
+fehlender Einwilligung eine eigene Seite mit einer Bestätigung. Sie ist
+kein Dialog (der ließe sich mit „Zurück" schließen) und verschwindet erst
+mit dem Klick. Ein Test hält die Trennung fest: `Skip` setzt
+`intro_done`, aber nicht `legal_notice_accepted`.
+
+### Kleinere, aber reale Punkte
+
+- **Dekoder-Dateien für jede Seite.** `addJavascriptInterface` gilt für
+  *jede* Seite im WebView. Vorher konnte jede fremde Seite (auch per
+  iframe) die ~770 KB Dekoder auslesen, begrenzt nur durch ein Kontingent.
+  **[`BridgeTrust`]** liefert sie nur noch während eines von der App
+  gestarteten Entpack-Auftrags.
+- **Entpacken großer Modelle.** Der Base64-Weg durch die JS-Brücke belegt
+  das 1,33-Fache im Speicher. Über 96 MB wird nicht mehr entpackt; das
+  Original bleibt nutzbar, und der Nutzer erfährt warum.
+- **Adressleiste.** Die Entscheidung „Adresse oder Suche" lag als private
+  Funktion im Screen. **[`AddressInput`]** ist jetzt ein getestetes
+  Objekt — inklusive `localhost:3000`, IP mit Port und Suchbegriffen.
+- **Vorwärts-Navigation.** Der Vorwärts-Pfeil lud die Adresse aus dem Feld
+  erneut; der Verlauf war nicht erreichbar. Jetzt geht er vorwärts, „laden"
+  hat einen eigenen Knopf.
+- **Startseite und Suche** sind einstellbar (vorher fest verdrahtet),
+  inklusive Normalisierung von Schema und Platzhalter.
+- **Veralteter Code entfernt:** `LegalNoticeDialog` (der Wizard zeigt den
+  Text), doppelte Metadatenzeilen im Detail-Screen.
+
+### Was daraus für die Architektur folgt
+
+1. **Heuristiken brauchen eine Gegenprobe an den Daten.** Eine Pfad-Regel
+   allein ist keine Erkennung — die Bytes entscheiden.
+2. **Speichergrenzen müssen vor dem Schreiben greifen.** Eine Prüfung nach
+   dem Sammeln ist keine Grenze, sondern eine Behauptung.
+3. **Zustand, der Arbeit repräsentiert, gehört nicht in die Komposition.**
+   `remember` ist an die Ansicht gebunden, nicht an die Sitzung.
+4. **Sicherheitsrelevante Zustimmung braucht einen eigenen Weg.** Ein
+   „Skip"-Knopf in der Nähe einer Einwilligung ist ein umgangener Dialog.
+
+---
+
+## 17. Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe
+
+### 17.1 Die Suche war verkehrt herum
+
+Der Suchfilter der Bibliothek prüfte den eingegebenen Begriff gegen eine
+feste Liste von Statuswörtern:
+
+```kotlin
+// vorher — falsche Richtung
+"komprimiert".contains(query.lowercase())
+```
+
+Das fragt, ob der **Suchbegriff** im Wort „komprimiert" steckt. Zwei Folgen:
+
+- Wer „komprimiert" eintippte, bekam **nichts**, weil das Wort nicht in sich
+  selbst enthalten ist (nur als Teilmenge der eigenen Länge).
+- Wer „iert" oder auch nur „ert" eintippte, bekam **alle** komprimierten
+  Modelle — und zwar unabhängig davon, ob der Rest der Suche passte.
+
+Die Prüfung gehört ans Modell, nicht an den Suchbegriff. In `LibraryQuery`
+entscheidet jetzt der Zustand des Modells, ob ein Stichwort passt:
+
+```kotlin
+private fun matchesStatus(model: ExtractedModelEntity, q: String): Boolean {
+    val compressed = model.compression != "none"
+    // „unkomprimiert" enthält „komprimiert" — die Verneinung zuerst prüfen,
+    // sonst matcht jede Suche nach dem Zustand doppelt.
+    if (q.contains("unkomprimiert") || q.contains("uncompressed")) return !compressed
+    if (q.contains("komprimiert") || q.contains("compressed")) return compressed
+    return false
+}
+```
+
+Gesucht wird über Name, Quell-URL, Seiten-URL, Format, Herkunft
+(`extractionSource`), Generator und Kompressionsart — alles Felder, die im
+Detailbildschirm sichtbar sind. Wer sie dort liest, will sie auch finden.
+
+Der Fall „unkomprimiert enthält komprimiert" ist keine Spitzfindigkeit: ohne
+die Reihenfolge hätte die Suche nach dem entpackten Zustand auch alle
+komprimierten Modelle geliefert, weil das längere Wort das kürzere enthält.
+
+### 17.2 Mehrfachauswahl statt Einzellöschen
+
+Modelle lassen sich jetzt in mehreren Schritten markieren (langes Drücken
+startet die Auswahl, Antippen wählt um) und in einem Zug löschen. Zwei
+Entscheidungen dahinter:
+
+**Der Zustand liegt außerhalb der Komposition.** `SelectionModel` ist eine
+reine Klasse ohne Compose-Abhängigkeit, `SelectionState` nur die Hülle. Grund:
+Unit-Tests der App haben keine Compose-Runtime — Logik, die in
+`remember`/`mutableStateOf` steckt, ist dort nicht prüfbar.
+
+**Verwaiste Markierungen werden aufgeräumt.** Löscht man Modelle oder engt
+den Filter ein, kann eine markierte ID verschwinden. `retain(visible)` räumt
+solche IDs bei jeder Änderung der Modellliste ab — sonst zählt die Kopfzeile
+Modelle mit, die gar nicht mehr auf dem Bildschirm sind, und der Löschdialog
+verspräche mehr, als er löscht. Ist keine ID mehr markiert, endet der
+Auswahlmodus von selbst.
+
+Ein Test hat dabei einen echten Fehler gefunden: `toggleAll` mit leerer Liste
+setzte die Auswahl auf die leere Menge — also „alles abwählen", wenn man
+„alle auswählen" tippt. Praktisch passiert das, wenn man Modelle markiert,
+die Suche so weit einengt, dass nichts mehr übrig ist, und dann
+„Alle auswählen" antippt. Jetzt tut die Funktion bei leerer Liste nichts.
+
+Der Favoriten-Stern wird im Auswahlmodus ausgeblendet: zwei überlappende
+Tippziele auf derselben Karte sind mit dem Finger schon schwer zu treffen und
+mit einem Screenreader gar nicht trennbar.
+
+### 17.3 Bedienhilfe: eine Karte, eine Ansage
+
+Screenreader lesen eine Compose-Oberfläche Element für Element vor. Eine
+Modellkarte bestand aus Vorschaubild, Name, Format, Größe und Favoriten-Stern
+— also fünf Ansagen pro Karte, zwischen denen der Zusammenhang verloren geht.
+Schlimmer: der **Auswahlzustand war unhörbar**, weil er nur über die
+Hintergrundfarbe der Karte gezeigt wurde.
+
+`ModelAnnouncement.describe()` baut daraus eine Ansage in sinnvoller
+Reihenfolge: Name, Format, Größe, Kompression, entpackt, Favorit, Auswahl —
+komma-getrennt, was Screenreader als natürliche Pause sprechen. Die Karte
+trägt sie als `contentDescription`; die Gesten selbst sind beschriftet
+(`onClickLabel`/`onLongClickLabel`), damit „doppeltippen zum Öffnen" bzw.
+„Auswahl starten" angesagt wird und nicht nur „doppeltippen".
+
+Wichtig für die Praxis: `contentDescription = null` ist an den übrigen Icons
+**richtig**. Ein Symbol neben einem Text, das dasselbe sagt, doppelt
+vorzulesen, macht die Bedienung langsamer, nicht barrierefreier. Eine
+Beschreibung brauchen nur Elemente, deren Bedeutung ausschließlich im Symbol
+steckt — also IconButtons ohne Text und Zustände, die nur über Farbe laufen.
+
+### Was daraus für die Architektur folgt
+
+1. **Suchlogik prüft das Datenobjekt, nicht die Eingabe.** Ein Vergleich
+   `konstante.contains(eingabe)` ist fast immer ein Vorzeichenfehler.
+2. **Zustand, den man testen will, darf nicht in der Komposition leben.**
+   Reine Klassen mit einer dünnen Compose-Hülle sind der billigere Weg.
+3. **Auswahlzustand ist Inhalt, nicht Dekoration.** Was nur die Farbe zeigt,
+   existiert für einen Teil der Nutzer nicht.
+4. **Barrierefreiheit heißt nicht „überall eine Beschreibung".** Es heißt:
+   an jeder Stelle, an der Information sonst verloren geht.
+
+---
+
+*ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

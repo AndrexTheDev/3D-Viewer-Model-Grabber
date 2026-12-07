@@ -1,0 +1,743 @@
+package com.threed.app.ui.browser
+
+import android.annotation.SuppressLint
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
+import com.threed.app.ui.i18n.languageSwitcher
+import androidx.compose.ui.viewinterop.AndroidView
+import com.threed.app.di.AppContainer
+import com.threed.app.extraction.DetectedModel
+import com.threed.app.extraction.ExtractorWebViewClient
+import com.threed.app.extraction.JsBridge
+import com.threed.app.extraction.LoginBrowser
+import com.threed.app.extraction.LoginDomains
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlin.coroutines.resume
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Screen 1: Browser.
+ * - URL-Leiste oben, WebView darunter (füllt den Screen).
+ * - FAB "Extrahieren" löst den Szene-Re-Export aus (Strategie A).
+ * - Erkannt-Panel (Bottom Sheet) listet alle Funde mit Quelle/Format
+ *   und "Speichern"-Button (Strategien B/C/D).
+ */
+/**
+ * Registriert die JS-Brücke. Alle exponierten Methoden in [JsBridge] tragen
+ * @JavascriptInterface; Lint kann die Annotation bei Kotlin-Klassen in dieser
+ * Konstellation nicht auflösen ("methods ... (T)"), daher die Unterdrückung.
+ */
+@SuppressLint("JavascriptInterface")
+private fun attachJsBridge(view: WebView, jsBridge: JsBridge) {
+    view.addJavascriptInterface(jsBridge, "ThreeDBridge")
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BrowserScreen(container: AppContainer) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+
+    val t = com.threed.app.ui.i18n.strings
+
+    // Sitzung aus dem Container: WebView, Brücke und Client überdauern den
+    // Tab-Wechsel. Vorher entstand bei jedem Besuch dieses Bildschirms eine
+    // neue WebView — die geöffnete Seite, eine laufende Anmeldung und alle
+    // erkannten Modelle waren danach weg.
+    val session = container.browserSession
+
+    // Startseite aus den Einstellungen; ohne eigene Angabe ein Beispiel-
+    // Viewer, damit die App beim ersten Start etwas Sinnvolles zeigt.
+    val settingsValues = container.settings.current
+    val startUrl = settingsValues.startUrl.ifBlank { DEFAULT_START_URL }
+    val searchTemplate = settingsValues.searchTemplate
+    // Adresse aus der Sitzung übernehmen, falls die WebView schon eine Seite
+    // geladen hat (Rückkehr aus einem anderen Tab).
+    var urlText by remember { mutableStateOf(session.webView?.url ?: startUrl) }
+    var showSheet by remember { mutableStateOf(false) }
+    var isSaving by remember { mutableStateOf(false) }
+    var isExtracting by remember { mutableStateOf(false) }
+    var savedBefore by remember { mutableStateOf(0) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+
+    // Die WebView wird einmal gebaut und danach wiederverwendet.
+    val webView = remember(session) {
+        session.obtain(
+            context = context,
+            repository = container.repository,
+            settings = container.settings,
+            startUrl = startUrl
+        )
+    }
+    val bridge = session.bridge!!
+    val webViewClient = session.client!!
+
+    val detected by bridge.detected.collectAsState()
+    val savedCount by bridge.savedCount.collectAsState()
+    val errors by bridge.errors.collectAsState()
+    val messages by bridge.messages.collectAsState()
+    val savedUrls by bridge.savedUrls.collectAsState()
+
+    // Adresse beim ersten Aufbau der Sitzung übernehmen (die WebView hat
+    // die Seite bereits geladen).
+    LaunchedEffect(webView) {
+        if (urlText.isBlank()) urlText = webView.url ?: startUrl
+    }
+    // Zurück-Taste: erst im Browser-Verlauf zurück, sonst normal beenden.
+    // Ohne das schließt die Systemgeste die App, obwohl der Nutzer nur eine
+    // Seite zurück wollte — bei mehrseitigen Login-Vorgängen sehr störend.
+    androidx.activity.compose.BackHandler(enabled = canGoBack) {
+        if (webView.canGoBack()) webView.goBack()
+    }
+
+    // Beim Verlassen dieses Bildschirms (Tab-Wechsel) wird die WebView nur
+    // aus der Ansicht genommen — nicht zerstört. Zerstört wird sie erst
+    // beim Ende der Activity (MainActivity ruft session.destroy()).
+    DisposableEffect(webView) {
+        onDispose { session.release() }
+    }
+
+    // Adressleiste mit der tatsächlich geladenen Seite synchron halten:
+    // Navigation über Links, Weiterleitungen oder Login-Redirects soll
+    // sichtbar werden (sonst zeigt das Feld dauerhaft die alte Adresse).
+    DisposableEffect(webView, webViewClient) {
+        webViewClient.onPageChanged = { loadedUrl, back, forward ->
+            urlText = loadedUrl
+            canGoBack = back
+            canGoForward = forward
+        }
+        onDispose { webViewClient.onPageChanged = null }
+    }
+
+    // Die Brücke erst nach der Konstruktion registrieren (explizite Typen).
+    // Nur einmal pro WebView: Ein zweiter addJavascriptInterface-Aufruf auf
+    // derselben Ansicht würde die Brücke doppelt registrieren (und jede
+    // Meldung doppelt auslösen). Die Sitzung merkt sich, ob es geschah.
+    LaunchedEffect(webView) {
+        session.attachBridgeOnce { attachJsBridge(webView, bridge) }
+    }
+
+    // Login-Popups (target=_blank): im WebView öffnen, statt zu verwerfen.
+    // Ohne diese Fensterverwaltung bleiben "Mit Google anmelden"-Popups leer.
+    webView.webChromeClient = remember {
+        object : android.webkit.WebChromeClient() {
+            override fun onCreateWindow(
+                view: android.webkit.WebView,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: android.os.Message
+            ): Boolean {
+                // Ein temporäres Fenster fängt das Popup-Ziel ab und lädt es
+                // im Hauptfenster — das erhält Sitzung und Cookies.
+                val popup = android.webkit.WebView(view.context)
+                popup.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        v: android.webkit.WebView,
+                        request: android.webkit.WebResourceRequest
+                    ): Boolean {
+                        val target = request.url.toString()
+                        if (LoginDomains.requiresRealBrowser(target)) {
+                            LoginBrowser.open(view.context, target)
+                        } else {
+                            view.loadUrl(target)
+                        }
+                        popup.destroy()
+                        return true
+                    }
+                }
+                val transport = resultMsg.obj as android.webkit.WebView.WebViewTransport
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(t.tabBrowser) },
+                actions = {
+                    // Sprachumschalter: englische und deutsche Fassung liegen
+                    // beide im Speicher, der Wechsel wirkt sofort — die
+                    // WebView samt Anmeldung bleibt dabei bestehen.
+                    val languageState = languageSwitcher
+                    // `it` ist hier die deutsche Fassung; der Knopf zeigt
+                    // immer die Sprache, auf die gewechselt wird.
+                    TextButton(onClick = {
+                        languageState.set(
+                            if (languageState.language == com.threed.app.ui.i18n.Language.GERMAN) {
+                                com.threed.app.ui.i18n.Language.ENGLISH
+                            } else {
+                                com.threed.app.ui.i18n.Language.GERMAN
+                            }
+                        )
+                    }) {
+                        Text(
+                            if (languageState.language == com.threed.app.ui.i18n.Language.GERMAN) {
+                                "EN"
+                            } else {
+                                "DE"
+                            }
+                        )
+                    }
+                    IconButton(onClick = { webView.reload() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = t.reload)
+                    }
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = t.moreActions)
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(t.openInBrowser) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.OpenInBrowser, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                val target = webView.url ?: urlText
+                                if (LoginBrowser.open(context, target)) {
+                                    scope.launch {
+                                        snackbar.showSnackbar(
+                                            t.openedInBrowser
+                                        )
+                                    }
+                                } else {
+                                    scope.launch {
+                                        snackbar.showSnackbar(t.noBrowserFound)
+                                    }
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t.clearCookiesSignOut) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                webView.clearCache(true)
+                                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                                android.webkit.CookieManager.getInstance().flush()
+                                webView.reload()
+                                scope.launch {
+                                    snackbar.showSnackbar(t.signedOut)
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t.goHome) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Home, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                webView.loadUrl(startUrl)
+                            }
+                        )
+                    }
+                }
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    isExtracting = true
+                    webViewClient.exportCurrentScene(webView) {
+                        isExtracting = false
+                    }
+                },
+                icon = {
+                    if (isExtracting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null)
+                    }
+                },
+                text = { Text(if (isExtracting) t.extracting else t.extract) }
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // Adressleiste: zeigt die AKTUELLE Seite, erlaubt Navigation.
+            // Vorher war das Feld nur ein Eingabefeld für die Start-URL und
+            // zeigte nie an, wo man sich befindet.
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { if (webView.canGoBack()) webView.goBack() },
+                    enabled = canGoBack
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t.back)
+                }
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = { urlText = it },
+                    label = { Text(t.addressLabel) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onGo = { navigateTo(webView, urlText, searchTemplate) }
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(4.dp))
+                // Vorwärts: war bisher mit „Adresse laden" belegt — der
+                // eigentliche Verlauf war nicht erreichbar.
+                IconButton(
+                    onClick = { if (webView.canGoForward()) webView.goForward() },
+                    enabled = canGoForward
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = t.forward)
+                }
+                // Eigener Knopf für „diese Adresse laden" — vorher war das
+                // der Vorwärts-Pfeil, der dadurch den Verlauf nicht nutzte.
+                TextButton(onClick = { navigateTo(webView, urlText, searchTemplate) }) {
+                    Text(t.go)
+                }
+            }
+
+            // WebView
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Badge: Anzahl erkannter Modelle
+                if (detected.isNotEmpty()) {
+                    AssistChip(
+                        onClick = { showSheet = true },
+                        label = { Text(t.modelsDetectedFmt(detected.size)) },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(8.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // Erkannt-Panel
+    if (showSheet) {
+        ModalBottomSheet(onDismissRequest = { showSheet = false }) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(t.detectedModelsTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        t.detectedOnPageFmt(detected.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (detected.isNotEmpty()) {
+                    TextButton(
+                        enabled = !isSaving,
+                        onClick = {
+                            isSaving = true
+                            scope.launch {
+                                var ok = 0
+                                var skipped = 0
+                                var failed = 0
+                                val all = detected.toList()
+                                all.forEachIndexed { index, model ->
+                                    try {
+                                        // Fortschritt sichtbar machen — große
+                                        // Modelle brauchen einige Sekunden.
+                                        withContext(Dispatchers.Main) {
+                                            snackbar.showSnackbar(
+                                                t.savingFmt(index + 1, all.size)
+                                            )
+                                        }
+                                        val outcome = container.repository.downloadIfNew(
+                                            url = model.url,
+                                            sourcePage = bridge.currentPageUrl,
+                                            extractionSource = model.source
+                                        )
+                                        if (outcome.wasNew) ok++ else skipped++
+                                    } catch (_: Exception) {
+                                        failed++
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        bridge.markSaved(model.url)
+                                    }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    val parts = mutableListOf<String>()
+                                    if (ok > 0) parts += t.savedCountFmt(ok)
+                                    if (skipped > 0) parts += t.alreadyPresentCountFmt(skipped)
+                                    if (failed > 0) parts += t.failedCountFmt(failed)
+                                    if (parts.isEmpty()) parts += t.nothingToSave
+                                    snackbar.showSnackbar(parts.joinToString(", "))
+                                    isSaving = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text(t.saveAll)
+                    }
+                }
+            }
+            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                items(detected) { model ->
+                    DetectedModelRow(
+                        model = model,
+                        isSaving = isSaving,
+                        alreadySaved = savedUrls.contains(model.normalizedKey),
+                        onSave = {
+                            isSaving = true
+                            scope.launch {
+                                try {
+                                    saveDetectedModel(
+                                        model = model,
+                                        container = container,
+                                        webView = webView,
+                                        webViewClient = webViewClient,
+                                        bridge = bridge,
+                                        t = t,
+                                        onMessage = { msg -> withContext(Dispatchers.Main) { snackbar.showSnackbar(msg) } }
+                                    )
+                                } catch (e: Exception) {
+                                    snackbar.showSnackbar("Fehler: ${e.message}")
+                                } finally {
+                                    isSaving = false
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    // Rueckmeldung: hat der Szene-Export etwas gespeichert?
+    LaunchedEffect(savedCount) {
+        if (savedCount > savedBefore) {
+            savedBefore = savedCount
+            snackbar.showSnackbar(t.sceneSaved)
+            captureThumbnail(webView, container, scope)
+        } else if (savedCount < savedBefore) {
+            savedBefore = savedCount
+        }
+    }
+
+    // Hinweis-Snackbar (z. B. "keine Szene gefunden")
+    messages.lastOrNull()?.let { message ->
+        LaunchedEffect(message) {
+            snackbar.showSnackbar(message)
+        }
+    }
+
+    // Fehler-Snackbar
+    errors.lastOrNull()?.let { error ->
+        LaunchedEffect(error) {
+            snackbar.showSnackbar(error)
+        }
+    }
+}
+
+/**
+ * Nimmt einen stillen Screenshot des aktuell dargestellten Viewers auf und
+ * legt ihn als Vorschaubild zum zuletzt gespeicherten Modell ab.
+ * Schlägt das fehl (z. B. keine Zeichenfläche), bleibt das Modell ohne Bild.
+ */
+@SuppressLint("WrongThread")
+private fun captureThumbnail(
+    webView: WebView,
+    container: AppContainer,
+    scope: kotlinx.coroutines.CoroutineScope
+) {
+    val modelId = container.repository.lastSavedModelId ?: return
+    try {
+        // Skalierter Screenshot (Breite max. 512 px) für kleine Dateien
+        val contentWidth = webView.width.takeIf { it > 0 } ?: 1080
+        val targetWidth = minOf(contentWidth, 512)
+        val ratio = targetWidth.toFloat() / contentWidth
+        val targetHeight = (webView.height * ratio).toInt().coerceAtLeast(1)
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            targetWidth,
+            targetHeight,
+            android.graphics.Bitmap.Config.ARGB_8888
+        )
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.scale(ratio, ratio)
+        webView.draw(canvas)
+
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, out)
+        bitmap.recycle()
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                container.repository.setThumbnail(modelId, out.toByteArray())
+            } catch (_: Exception) {
+                // Vorschaubild ist optional
+            }
+        }
+    } catch (_: Exception) {
+        // Kein Screenshot möglich (z. B. Oberfläche gerade nicht sichtbar)
+    }
+}
+
+@Composable
+private fun DetectedModelRow(
+    model: DetectedModel,
+    isSaving: Boolean,
+    alreadySaved: Boolean,
+    onSave: () -> Unit
+) {
+    val t = com.threed.app.ui.i18n.strings
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(model.url.substringAfterLast('/').take(40))
+            Text(
+                t.formatAndSourceFmt(model.format, model.source),
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        when {
+            alreadySaved -> Icon(
+                Icons.Filled.Check,
+                contentDescription = t.alreadySaved,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(12.dp)
+            )
+            isSaving -> CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.dp
+            )
+            else -> IconButton(onClick = onSave) {
+                Icon(Icons.Filled.Download, contentDescription = t.save)
+            }
+        }
+    }
+}
+
+/**
+ * Lädt ein erkanntes Modell, prüft auf Kompression und entpackt es bei
+ * Bedarf im WebView (Three.js + Draco/meshopt/KTX2).
+ *
+ * Ablauf:
+ *   1. Download über die WebView-Cookies (Strategie B/C).
+ *   2. GLB-Metadaten lesen (GlbParser) → Kompression erkannt?
+ *   3. Wenn komprimiert und Entpacken aktiviert: Originaldatei in die
+ *      Bibliothek übernehmen (bleibt erhalten), dann im WebView
+ *      entpacken und als zusätzliche, unkomprimierte Datei speichern.
+ *   4. Rückmeldung an den Nutzer.
+ *
+ * Scheitert das Entpacken, bleibt das Original nutzbar — es wird nur
+ * ein Hinweis angezeigt. Verantwortung für die Nutzung liegt beim Nutzer.
+ */
+private suspend fun saveDetectedModel(
+    model: DetectedModel,
+    container: AppContainer,
+    webView: WebView,
+    webViewClient: ExtractorWebViewClient,
+    bridge: com.threed.app.extraction.JsBridge,
+    t: com.threed.app.ui.i18n.Strings,
+    onMessage: suspend (String) -> Unit
+) {
+    if (container.repository.existsForUrl(model.url)) {
+        onMessage(t.alreadyInLibrary)
+        return
+    }
+
+    val saved = container.repository.downloadFromUrl(
+        url = model.url,
+        sourcePage = "",
+        extractionSource = model.source
+    )
+
+    // Analyse: ist das gespeicherte Modell komprimiert?
+    val analysis = try {
+        val file = java.io.File(saved.filePath)
+        val bytes = file.readBytes()
+        val stats = com.threed.app.extraction.GlbParser.parse(bytes)
+        com.threed.app.extraction.CompressedModelReader.analyze(
+            stats.extensionsUsed ?: emptyList(),
+            stats.extensionsRequired ?: emptyList()
+        )
+    } catch (_: Exception) {
+        null
+    }
+
+    if (analysis == null || !analysis.needsDecoding) {
+        onMessage(t.modelSaved)
+        return
+    }
+
+    if (!container.settings.current.decodeCompressed) {
+        onMessage(t.compressedNeedsDecoderFmt(analysis.summary))
+        return
+    }
+
+    onMessage(t.unpackingFmt(analysis.summary))
+
+    // Entpacken im WebView: Datei als Base64 übergeben, das Ergebnis kommt
+    // gechunkt über die Brücke zurück und wird dort gespeichert. Erst wenn
+    // das Speichern fertig ist, meldet die Brücke das Ergebnis — so enthält
+    // die Rückmeldung den echten Ausgang statt „gestartet".
+    try {
+        val file = java.io.File(saved.filePath)
+        // Größe prüfen, bevor die Datei komplett in den Speicher gelesen
+        // wird: base64 belegt das 1,33-Fache, plus der String selbst. Ein
+        // 300-MB-GLB sprengt sonst den Heap des WebView-Prozesses.
+        if (file.length() > MAX_INLINE_DECODE_BYTES) {
+            onMessage(t.tooLargeToUnpackFmt(file.length() / (1024 * 1024)))
+            return
+        }
+        val bytes = file.readBytes()
+        val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+        val jobId = "decode-${System.currentTimeMillis()}"
+
+        // Nur für die Dauer dieses Auftrags dürfen die Dekoder-Dateien der
+        // App in die Seite — eine fremde Seite bekommt sie nie zu sehen.
+        bridge.openAppAssetGrant()
+        try {
+            // Auf das Ergebnis warten (mit Zeitlimit), parallel zum Start im WebView
+            val result = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
+                kotlinx.coroutines.coroutineScope {
+                    val started = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    launch(kotlinx.coroutines.Dispatchers.Main) {
+                        val ok = webViewClient.decodeCompressedGlbAsync(
+                            view = webView,
+                            base64Glb = base64,
+                            jobId = jobId,
+                            name = saved.name
+                        )
+                        started.complete(ok)
+                    }
+                    if (!started.await()) return@coroutineScope false
+                    bridge.awaitDecodeResult(jobId)
+                }
+            }
+
+            when (result) {
+                true -> onMessage(t.unpackedOk)
+                false -> onMessage(t.unpackFailed)
+                null -> onMessage(t.unpackTimeout)
+            }
+        } finally {
+            bridge.closeAppAssetGrant()
+        }
+    } catch (e: Exception) {
+        onMessage(t.savedOriginalFailedFmt(e.message ?: ""))
+    }
+}
+
+/**
+ * Obergrenze für das Entpacken über die JS-Brücke. Darüber wird nicht
+ * entpackt: Die Datei müsste als Base64-String (1,33-fach) durch die
+ * Brücke gehen, was den Prozess beenden würde. Das Original bleibt nutzbar.
+ */
+private const val MAX_INLINE_DECODE_BYTES = 96L * 1024 * 1024
+
+/**
+ * Zeitlimit für das Entpacken. Das Auflösen von Draco-Geometrie und
+ * KTX2-Texturen großer Modelle dauert auf einem Gerät leicht eine Minute —
+ * 8 Sekunden waren zu knapp und hätten gute Ergebnisse verworfen.
+ */
+private const val DECODE_TIMEOUT_MS = 180_000L
+
+/**
+ * Lädt eine Adresse aus der Adressleiste.
+ *
+ * Die Entscheidung „Adresse oder Suche" steckt in [AddressInput] — dort
+ * getestet, hier nur angewendet.
+ */
+private fun navigateTo(webView: WebView, input: String, searchTemplate: String) {
+    val target = AddressInput.resolve(input, searchTemplate) ?: return
+    webView.loadUrl(target)
+}
+
+/**
+ * Eingebaute Startseite: ein Beispiel-Viewer mit einem glTF-Modell.
+ * Zeigt beim ersten Start sofort, wozu die App gedacht ist, und dient als
+ * Testseite für die eigene Verbindung.
+ */
+const val DEFAULT_START_URL = "https://threejs.org/examples/webgl_loader_gltf.html"

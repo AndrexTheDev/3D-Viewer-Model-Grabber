@@ -1,0 +1,19 @@
+# Android
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# JS-Vendor: three_bundle.js + Decoder werden reproduzierbar gebaut
+# (siehe tools/build-three-bundle.sh) und sind eingecheckt, damit der
+# CI-Build ohne npm-Netzwerkzugriff funktioniert.
+# Nur lokale Experimente ignorieren:
+app/src/main/assets/js/vendor/experimental/

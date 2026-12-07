@@ -1,0 +1,215 @@
+package com.threed.app.extraction
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class GlbBuilderTest {
+
+    /** Ein Quad aus zwei Dreiecken. */
+    private fun quad(): GlbBuilder.Geometry = GlbBuilder.Geometry(
+        positions = floatArrayOf(
+            0f, 0f, 0f,
+            1f, 0f, 0f,
+            1f, 1f, 0f,
+            0f, 1f, 0f
+        ),
+        normals = floatArrayOf(
+            0f, 0f, 1f,
+            0f, 0f, 1f,
+            0f, 0f, 1f,
+            0f, 0f, 1f
+        ),
+        uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+        indices = intArrayOf(0, 1, 2, 0, 2, 3),
+        name = "Quad"
+    )
+
+    @Test
+    fun `erzeugt gueltigen GLB-Header`() {
+        val glb = GlbBuilder.build(quad())
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0x46546C67, buffer.getInt(0)) // "glTF"
+        assertEquals(2, buffer.getInt(4))           // Version 2
+        assertEquals(glb.size, buffer.getInt(8))    // Gesamtlänge
+        assertEquals(0x4E4F534A, buffer.getInt(16)) // JSON-Chunk
+        assertTrue(ModelDetector.isGlb(glb))
+    }
+
+    @Test
+    fun `GLB-Laenge ist durch 4 teilbar`() {
+        val glb = GlbBuilder.build(quad())
+        assertEquals(0, glb.size % 4)
+    }
+
+    @Test
+    fun `Roundtrip durch den Parser liefert korrekte Statistik`() {
+        val glb = GlbBuilder.build(quad())
+        val stats = GlbParser.parse(glb)
+        assertEquals(4L, stats.vertexCount)
+        assertEquals(2L, stats.triangleCount)
+        assertEquals(1, stats.meshCount)
+        assertEquals(1, stats.nodeCount)
+        assertEquals(1, stats.materialCount)
+        assertEquals("ThreeD (Android) — GLB-Builder", stats.generator)
+    }
+
+    @Test
+    fun `ohne Indizes werden Dreiecke aus Vertices abgeleitet`() {
+        val geometry = GlbBuilder.Geometry(
+            positions = floatArrayOf(
+                0f, 0f, 0f,
+                1f, 0f, 0f,
+                0f, 1f, 0f
+            )
+        )
+        val stats = GlbParser.parse(GlbBuilder.build(geometry))
+        assertEquals(3L, stats.vertexCount)
+        assertEquals(1L, stats.triangleCount)
+    }
+
+    @Test
+    fun `BIN-Chunk enthaelt die Positionsdaten`() {
+        val glb = GlbBuilder.build(quad())
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonLength = buffer.getInt(12)
+        val jsonEnd = 20 + jsonLength
+        val binLength = buffer.getInt(jsonEnd)
+        val binType = buffer.getInt(jsonEnd + 4)
+        assertEquals(0x004E4942, binType) // "BIN\0"
+        assertTrue(binLength >= 4 * 3 * 4) // 4 Vertices * 3 Float * 4 Byte
+
+        // ersten Vertex (0,0,0) und zweiten (1,0,0) prüfen
+        val binStart = jsonEnd + 8
+        assertEquals(0f, buffer.getFloat(binStart), 0.0001f)
+        assertEquals(1f, buffer.getFloat(binStart + 12), 0.0001f)
+    }
+
+    @Test
+    fun `Bounding-Box steckt im JSON`() {
+        val glb = GlbBuilder.build(quad())
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonLength = buffer.getInt(12)
+        val jsonText = String(glb, 20, jsonLength, Charsets.UTF_8)
+        assertTrue(jsonText.contains("\"min\""))
+        assertTrue(jsonText.contains("\"max\""))
+        assertTrue(jsonText.contains("\"POSITION\""))
+        assertTrue(jsonText.contains("\"indices\""))
+        assertTrue(jsonText.contains("\"TEXCOORD_0\""))
+        assertTrue(jsonText.contains("\"NORMAL\""))
+    }
+
+    @Test
+    fun `eingebettete Textur erzeugt images textures samplers`() {
+        val png = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0
+        )
+        val geometry = quad().copy(imageBytes = png, imageMimeType = "image/png")
+        val glb = GlbBuilder.build(geometry)
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonText = String(glb, 20, buffer.getInt(12), Charsets.UTF_8)
+        assertTrue(jsonText.contains("\"images\""))
+        assertTrue(jsonText.contains("\"textures\""))
+        assertTrue(jsonText.contains("\"samplers\""))
+        assertTrue(jsonText.contains("image/png"))
+        assertTrue(jsonText.contains("baseColorTexture"))
+        assertEquals(1, GlbParser.parse(glb).textureCount)
+        assertEquals(1, GlbParser.parse(glb).imageCount)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `unbrauchbare Geometrie wird abgelehnt`() {
+        GlbBuilder.build(GlbBuilder.Geometry(positions = floatArrayOf(0f, 0f)))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `falsche Normalenlaenge wird abgelehnt`() {
+        GlbBuilder.build(
+            GlbBuilder.Geometry(
+                positions = floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f),
+                normals = floatArrayOf(0f, 0f, 1f)
+            )
+        )
+    }
+
+    @Test
+    fun `Payload aus hooks js wird verarbeitet`() {
+        val payload = """
+            {
+              "v": 1,
+              "name": "HookedMesh",
+              "positions": [0,0,0, 1,0,0, 0,1,0],
+              "indices": [0,1,2],
+              "uvs": [0,0, 1,0, 0,1],
+              "doubleSided": true
+            }
+        """.trimIndent()
+
+        val glb = GlbBuilder.fromHookPayload(payload, "https://example.com")
+        assertNotNull(glb)
+        val stats = GlbParser.parse(glb!!)
+        assertEquals(3L, stats.vertexCount)
+        assertEquals(1L, stats.triangleCount)
+    }
+
+    @Test
+    fun `Payload mit Textur wird verarbeitet`() {
+        val pngBase64 = java.util.Base64.getEncoder()
+            .encodeToString(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0, 0, 0, 0))
+        val payload = """
+            { "v":1, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "imageBase64":"$pngBase64", "imageMime":"image/png" }
+        """.trimIndent()
+        val stats = GlbParser.parse(GlbBuilder.fromHookPayload(payload, "https://x")!!)
+        assertEquals(1, stats.textureCount)
+    }
+
+    @Test
+    fun `unvollstaendige Payload ergibt null`() {
+        assertNull(GlbBuilder.fromHookPayload("{}", "https://x"))
+        assertNull(GlbBuilder.fromHookPayload("kein json", "https://x"))
+        assertNull(GlbBuilder.fromHookPayload("""{"v":1,"positions":[0,0]}""", "https://x"))
+    }
+
+    @Test
+    fun `neuere Payload-Version wird abgelehnt`() {
+        val payload = """{"v":99,"positions":[0,0,0, 1,0,0, 0,1,0]}"""
+        assertNull(GlbBuilder.fromHookPayload(payload, "https://x"))
+    }
+
+    @Test
+    fun `Vertex-Farben werden als COLOR_0 geschrieben`() {
+        val geometry = GlbBuilder.Geometry(
+            positions = floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f),
+            colors = floatArrayOf(
+                1f, 0f, 0f, 1f,
+                0f, 1f, 0f, 1f,
+                0f, 0f, 1f, 1f
+            )
+        )
+        val glb = GlbBuilder.build(geometry)
+        val jsonText = String(
+            glb, 20,
+            ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN).getInt(12),
+            Charsets.UTF_8
+        )
+        assertTrue(jsonText.contains("COLOR_0"))
+    }
+
+    @Test
+    fun `Basisfarbe landet im Material`() {
+        val geometry = quad().copy(baseColorFactor = floatArrayOf(0.2f, 0.4f, 0.6f, 1f))
+        val glb = GlbBuilder.build(geometry)
+        val jsonText = String(
+            glb, 20,
+            ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN).getInt(12),
+            Charsets.UTF_8
+        )
+        assertTrue(jsonText.contains("baseColorFactor"))
+        assertTrue(jsonText.contains("0.2"))
+    }
+}

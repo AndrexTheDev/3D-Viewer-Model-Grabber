@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider-Pfade für "In anderer App öffnen" (ModelFileStore.openIntent) -->
+<paths>
+    <files-path name="models" path="models/" />
+    <cache-path name="thumbs" path="thumbs/" />
+</paths>

@@ -1,0 +1,382 @@
+package com.threed.app.data
+
+import android.webkit.CookieManager
+import com.threed.app.data.db.ExtractedModelDao
+import com.threed.app.data.db.ExtractedModelEntity
+import com.threed.app.extraction.GlbParser
+import com.threed.app.extraction.ModelDetector
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Single Source of Truth für extrahierte Modelle.
+ * Kümmert sich um: Speichern, Nachladen per URL (mit WebView-Cookies),
+ * Metadaten-Parsing (GlbParser) und DB-Einträge.
+ */
+class ModelRepository(
+    private val dao: ExtractedModelDao,
+    private val fileStore: ModelFileStore,
+    /**
+     * Liefert den aktuellen Timeout und die Größenbegrenzung. Wird beim
+     * Download abgefragt, damit Änderungen in den Einstellungen sofort
+     * wirken (vorher waren beide Werte gespeichert, aber unbenutzt).
+     */
+    private val limits: () -> Limits = { Limits() }
+) {
+
+    /**
+     * Fehler beim Nachladen — mit unterscheidbarer Ursache, damit die
+     * Oberfläche „zu groß" von „kein Modell" und „Serverfehler" trennen
+     * kann, statt überall denselben Satz zu zeigen.
+     */
+    class DownloadException(
+        val reason: Reason,
+        message: String
+    ) : Exception(message) {
+        enum class Reason { HTTP_STATUS, TOO_LARGE, NOT_A_MODEL, NETWORK }
+    }
+
+    /** Download-Grenzen aus den Einstellungen. */
+    data class Limits(
+        val timeoutSeconds: Int = 120,
+        val maxModelSizeMb: Int = 0
+    )
+
+    fun observeModels(): Flow<List<ExtractedModelEntity>> = dao.observeAll()
+
+    suspend fun getModel(id: Long): ExtractedModelEntity? = dao.getById(id)
+
+    /**
+     * Speichert bereits vorhandene Modell-Bytes (aus JS-Hook / Szene-Export).
+     */
+    suspend fun saveFromBytes(
+        bytes: ByteArray,
+        sourceUrl: String,
+        sourcePage: String,
+        format: String,
+        extractionSource: String,
+        name: String? = null,
+        replaceExisting: Boolean = false
+    ): ExtractedModelEntity = withContext(Dispatchers.IO) {
+        val file = fileStore.saveModel(bytes, format)
+        insertRecord(
+            file = file,
+            sourceUrl = sourceUrl,
+            sourcePage = sourcePage,
+            format = format,
+            extractionSource = extractionSource,
+            name = name,
+            replaceExisting = replaceExisting
+        )
+    }
+
+    /**
+     * Übernimmt eine bereits geschriebene Datei als Modell.
+     *
+     * Für Szene-Exporte: Die Chunks liegen schon als Datei vor (siehe
+     * [com.threed.app.extraction.SceneExportStore]). Ein `readBytes()` +
+     * `saveModel()` würde dieselben bis zu 512 MB ein zweites Mal in den
+     * Speicher laden und auf die Platte schreiben — bei großen Szenen der
+     * sichere Weg in einen OOM. Hier wird die Datei nur verschoben.
+     */
+    suspend fun saveFromFile(
+        file: File,
+        sourceUrl: String,
+        sourcePage: String,
+        format: String,
+        extractionSource: String,
+        name: String? = null
+    ): ExtractedModelEntity = withContext(Dispatchers.IO) {
+        val moved = fileStore.adoptFile(file)
+        insertRecord(
+            file = moved,
+            sourceUrl = sourceUrl,
+            sourcePage = sourcePage,
+            format = format,
+            extractionSource = extractionSource,
+            name = name
+        )
+    }
+
+    /**
+     * Lädt ein Modell per URL nach (Strategie B/D).
+     * Sendet die Cookies der WebView mit, damit signierte/authentifizierte
+     * URLs funktionieren.
+     */
+    /**
+     * Ergebnis eines Speichervorgangs. [wasNew] = false bedeutet, dass die
+     * Datei bereits in der Bibliothek lag und nichts übertragen wurde.
+     */
+    data class SaveOutcome(val model: ExtractedModelEntity, val wasNew: Boolean)
+
+    /** True, wenn für diese URL bereits ein Bibliothekseintrag existiert. */
+    suspend fun existsForUrl(url: String): Boolean = withContext(Dispatchers.IO) {
+        dao.getByUrl(url) != null || dao.getByUrl(normalize(url)) != null
+    }
+
+    /** Entfernt Cache-Buster, damit identische Dateien erkannt werden. */
+    private fun normalize(url: String): String = url.substringBefore('#')
+
+    /**
+     * Lädt ein Modell per URL nach (Strategie B/D). Ist es bereits
+     * vorhanden, wird nichts erneut geladen.
+     */
+    suspend fun downloadIfNew(
+        url: String,
+        sourcePage: String,
+        extractionSource: String
+    ): SaveOutcome = withContext(Dispatchers.IO) {
+        dao.getByUrl(url)?.let { return@withContext SaveOutcome(it, false) }
+        val entity = downloadFromUrl(url, sourcePage, extractionSource)
+        SaveOutcome(entity, true)
+    }
+
+    suspend fun downloadFromUrl(
+        url: String,
+        sourcePage: String,
+        extractionSource: String,
+        replaceExisting: Boolean = false
+    ): ExtractedModelEntity = withContext(Dispatchers.IO) {
+        val cookieHeader = CookieManager.getInstance().getCookie(url) ?: ""
+        val limits = limits()
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30_000
+            // Timeout aus den Einstellungen (Sekunden)
+            readTimeout = (limits.timeoutSeconds.coerceAtLeast(10)) * 1000
+            instanceFollowRedirects = true
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Referer", sourcePage)
+            if (cookieHeader.isNotEmpty()) setRequestProperty("Cookie", cookieHeader)
+        }
+
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw DownloadException(
+                    DownloadException.Reason.HTTP_STATUS,
+                    "Download fehlgeschlagen: HTTP $code"
+                )
+            }
+            val format = ModelDetector.formatFromUrl(url)
+            val maxBytes = limits.maxModelSizeMb.toLong() * 1024 * 1024
+
+            // Größe vorab prüfen: Wenn der Server sie nennt, wird gar nicht
+            // erst übertragen. Behauptet er eine unrealistisch kleine Größe
+            // (oder schweigt er), greift die laufende Prüfung unten.
+            val declared = connection.contentLengthLong
+            if (maxBytes > 0 && declared > maxBytes) {
+                throw DownloadException(
+                    DownloadException.Reason.TOO_LARGE,
+                    "Modell ist größer als das Limit von ${maxBytes / (1024 * 1024)} MB"
+                )
+            }
+
+            // Inhaltstyp prüfen, BEVOR Bytes auf die Platte gehen: Eine
+            // Fehlerseite mit 200 OK ("weiche 404") ist kein Modell.
+            val mimeType = connection.contentType
+            val mime = mimeType?.lowercase()?.substringBefore(';')?.trim().orEmpty()
+            if (mime.startsWith("text/html") || mime.startsWith("application/xhtml")) {
+                throw DownloadException(
+                    DownloadException.Reason.NOT_A_MODEL,
+                    "Die Antwort ist eine Webseite, kein Modell"
+                )
+            }
+
+            val file = connection.inputStream.use { stream ->
+                fileStore.saveModelStream(stream, format, maxBytes)
+            }
+
+            // Format an den echten Bytes nachbessern (Server liefern Modelle
+            // oft ohne Endung aus; dann wäre "glb" geraten und falsch) und
+            // dabei prüfen, ob der Inhalt überhaupt ein Modell ist.
+            val head = readHead(file, 256)
+            val verdict = com.threed.app.extraction.ModelVerdict.check(head, url, mimeType)
+            if (!verdict.isAccepted) {
+                fileStore.delete(file.absolutePath)
+                throw DownloadException(
+                    DownloadException.Reason.NOT_A_MODEL,
+                    "Kein 3D-Modell: ${verdict.reason}"
+                )
+            }
+            insertRecord(
+                file, url, sourcePage, verdict.format, extractionSource, null, replaceExisting
+            )
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Liest höchstens [count] Bytes vom Dateianfang (für die Formatprüfung). */
+    private fun readHead(file: File, count: Int): ByteArray = try {
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(count)
+            val read = stream.read(buffer)
+            if (read <= 0) ByteArray(0) else buffer.copyOf(read)
+        }
+    } catch (_: Exception) {
+        ByteArray(0)
+    }
+
+    private suspend fun insertRecord(
+        file: File,
+        sourceUrl: String,
+        sourcePage: String,
+        format: String,
+        extractionSource: String,
+        name: String?,
+        replaceExisting: Boolean = false
+    ): ExtractedModelEntity {
+        // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll)
+        val stats = if (format == "glb" || ModelDetector.isGlb(readHead(file, 12))) {
+            GlbParser.parse(file)
+        } else {
+            GlbParser.Stats()
+        }
+
+        // Doppelte Einträge vermeiden: dieselbe Datei wurde schon gespeichert.
+        // Ohne diese Prüfung entstehen bei jedem erneuten "Speichern" neue
+        // Einträge, die auf dasselbe Modell zeigen — und die Datei des alten
+        // Eintrags bleibt als Waisen-Datei liegen.
+        val existing = dao.getByUrl(sourceUrl)
+        if (existing != null && !replaceExisting) {
+            // Neue Datei wieder verwerfen, den vorhandenen Eintrag behalten
+            fileStore.delete(file.absolutePath)
+            lastSavedModelId = existing.id
+            return existing
+        }
+        if (existing != null && replaceExisting) {
+            fileStore.delete(existing.filePath)
+            existing.thumbnailPath?.let { fileStore.delete(it) }
+            dao.delete(existing)
+        }
+
+        val entity = ExtractedModelEntity(
+            name = name ?: ModelDetector.nameFromUrl(sourceUrl),
+            sourceUrl = sourceUrl,
+            sourcePage = sourcePage,
+            format = format,
+            extractionSource = extractionSource,
+            sizeBytes = file.length(),
+            filePath = file.absolutePath,
+            vertexCount = stats.vertexCount,
+            triangleCount = stats.triangleCount,
+            meshCount = stats.meshCount,
+            nodeCount = stats.nodeCount,
+            materialCount = stats.materialCount,
+            textureCount = stats.textureCount,
+            animationCount = stats.animationCount,
+            hasSkins = stats.hasSkins,
+            hasMorphTargets = stats.hasMorphTargets,
+            imageCount = stats.imageCount,
+            cameraCount = if (stats.hasCameras) 1 else 0,
+            hasLights = stats.hasLights,
+            gltfVersion = stats.generatorVersion,
+            compression = stats.compression,
+            generator = stats.generator,
+            copyright = stats.copyright,
+            extensionsUsed = stats.extensionsUsed?.joinToString(",")
+        )
+        val id = dao.insert(entity)
+        lastSavedModelId = id
+        return entity.copy(id = id)
+    }
+
+    suspend fun setFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)
+
+    /**
+     * Benennt ein Modell um.
+     *
+     * Viele Server liefern Modelle unter URLs ohne Dateinamen
+     * (`/api/asset/7f3a`) — dann heißt der Eintrag „7f3a". Ohne
+     * Umbenennen bleibt die Bibliothek unbrauchbar.
+     *
+     * @return der tatsächlich gespeicherte Name (leere Eingaben werden
+     *         abgelehnt, damit kein Eintrag namenlos wird)
+     */
+    suspend fun rename(model: ExtractedModelEntity, newName: String): String {
+        val cleaned = newName.trim().replace(Regex("""\s{2,}"""), " ").take(120)
+        if (cleaned.isBlank()) return model.name
+        dao.setName(model.id, cleaned)
+        return cleaned
+    }
+
+    /**
+     * Setzt das Vorschaubild für ein Modell (Screenshot des Viewers
+     * zum Zeitpunkt der Extraktion).
+     */
+    suspend fun setThumbnail(id: Long, pngBytes: ByteArray): File =
+        withContext(Dispatchers.IO) {
+            val file = fileStore.saveThumbnail(pngBytes)
+            dao.setThumbnail(id, file.absolutePath)
+            file
+        }
+
+    /** ID des zuletzt gespeicherten Modells (für Thumbnail-Zuordnung). */
+    @Volatile
+    var lastSavedModelId: Long? = null
+        private set
+
+    suspend fun delete(model: ExtractedModelEntity) {
+        fileStore.delete(model.filePath)
+        model.thumbnailPath?.let { fileStore.delete(it) }
+        dao.delete(model)
+        if (lastSavedModelId == model.id) lastSavedModelId = null
+    }
+
+    /**
+     * Entfernt Verweise auf Dateien, die nicht mehr existieren
+     * (z. B. nachdem Android den Cache geleert hat). Verhindert, dass
+     * die Bibliothek Einträge zeigt, die sich nicht mehr öffnen lassen.
+     */
+    suspend fun pruneMissingFiles(): Int = withContext(Dispatchers.IO) {
+        val missing = dao.allOnce().filter { !File(it.filePath).exists() }
+        missing.forEach {
+            it.thumbnailPath?.let { t -> fileStore.delete(t) }
+            dao.delete(it)
+        }
+        missing.size
+    }
+
+    /**
+     * Exportiert das Modell in den Download-Ordner.
+     *
+     * Der Dateiname behält seine ursprüngliche Endung: Ein OBJ als „.glb"
+     * zu speichern macht die Datei für jedes Programm unbrauchbar, weil
+     * die Endung das Format bestimmt. Fehlt die Endung, wird sie aus dem
+     * gespeicherten Format ergänzt.
+     */
+    suspend fun export(model: ExtractedModelEntity): android.net.Uri? =
+        withContext(Dispatchers.IO) {
+            val baseName = sanitizeFileName(model.name)
+            val name = if (baseName.contains('.')) {
+                baseName
+            } else {
+                "$baseName.${model.format.ifBlank { "glb" }}"
+            }
+            fileStore.exportToDownloads(File(model.filePath), name, model.format)
+        }
+
+    /**
+     * Entfernt Zeichen, die im Dateisystem unzulässig sind, und kürzt
+     * überlange Namen (MediaStore lehnt sie sonst ab).
+     */
+    private fun sanitizeFileName(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("""[/\\:*?"<>|]"""), "_")
+            .replace(Regex("""[\x00-\x1F]"""), "")
+            .trim()
+            .trimEnd('.')
+        val safe = cleaned.ifBlank { "modell" }
+        return if (safe.length <= 80) safe else safe.substring(0, 80)
+    }
+
+    suspend fun totalSizeBytes(): Long = dao.totalSizeBytes()
+    suspend fun count(): Int = dao.count()
+}

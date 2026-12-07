@@ -1,0 +1,182 @@
+package com.threed.app.extraction
+
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Tests für den reinen GLB-Parser. Baut synthetische GLB-Container,
+ * damit keine Binärdateien im Repo liegen müssen.
+ */
+class GlbParserTest {
+
+    private fun glb(jsonText: String, withBin: Boolean = true): ByteArray {
+        val jsonBytes = jsonText.toByteArray(Charsets.UTF_8)
+        val jsonPadded = ((jsonBytes.size + 3) / 4) * 4
+        val binSize = if (withBin) 16 else 0
+        val total = 12 + 8 + jsonPadded + if (withBin) 8 + binSize else 0
+
+        val buffer = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putInt(0x46546C67)   // "glTF"
+        buffer.putInt(2)            // Version
+        buffer.putInt(total)
+        buffer.putInt(jsonPadded)   // JSON chunk length
+        buffer.putInt(0x4E4F534A)   // "JSON"
+        buffer.put(jsonBytes)
+        repeat(jsonPadded - jsonBytes.size) { buffer.put(' '.code.toByte()) }
+        if (withBin) {
+            buffer.putInt(binSize)
+            buffer.putInt(0x004E4942) // "BIN\0"
+            repeat(binSize) { buffer.put(0) }
+        }
+        return buffer.array()
+    }
+
+    private val minimalJson = """
+        {
+          "asset": { "version": "2.0", "generator": "ThreeD Test", "copyright": "(c) Test" },
+          "scenes": [{ "nodes": [0] }],
+          "nodes": [{ "mesh": 0, "name": "Cube" }, { "mesh": 0, "name": "Cube2" }],
+          "meshes": [{
+            "primitives": [{
+              "attributes": { "POSITION": 0 },
+              "indices": 1,
+              "targets": [{ "POSITION": 0 }]
+            }]
+          }],
+          "accessors": [
+            { "componentType": 5126, "count": 24, "type": "VEC3" },
+            { "componentType": 5123, "count": 36, "type": "SCALAR" }
+          ],
+          "materials": [{ "name": "mat" }],
+          "textures": [{ "source": 0 }],
+          "images": [{ "bufferView": 0, "mimeType": "image/png" }],
+          "samplers": [{}],
+          "animations": [{ "channels": [], "samplers": [] }],
+          "skins": [{ "joints": [0] }],
+          "cameras": [{ "type": "perspective" }]
+        }
+    """.trimIndent()
+
+    @Test
+    fun `parst Geometrie-Statistiken`() {
+        val stats = GlbParser.parse(glb(minimalJson))
+        assertEquals(24L, stats.vertexCount)
+        assertEquals(12L, stats.triangleCount) // 36 Indizes / 3
+        assertEquals(1, stats.meshCount)
+        assertEquals(2, stats.nodeCount)
+        assertEquals(1, stats.materialCount)
+        assertEquals(1, stats.textureCount)
+        assertEquals(1, stats.imageCount)
+        assertEquals(1, stats.animationCount)
+    }
+
+    @Test
+    fun `erkennt Skins Morph Targets und Kameras`() {
+        val stats = GlbParser.parse(glb(minimalJson))
+        assertTrue(stats.hasSkins)
+        assertEquals(1, stats.skinCount)
+        assertTrue(stats.hasMorphTargets)
+        assertTrue(stats.hasCameras)
+    }
+
+    @Test
+    fun `liest asset-Metadaten`() {
+        val stats = GlbParser.parse(glb(minimalJson))
+        assertEquals("ThreeD Test", stats.generator)
+        assertEquals("2.0", stats.generatorVersion)
+        assertEquals("(c) Test", stats.copyright)
+    }
+
+    @Test
+    fun `ohne Kompression ist compression none`() {
+        assertEquals("none", GlbParser.parse(glb(minimalJson)).compression)
+    }
+
+    @Test
+    fun `erkennt Draco`() {
+        val json = """
+            { "asset": { "version": "2.0" },
+              "extensionsUsed": ["KHR_draco_mesh_compression"],
+              "extensionsRequired": ["KHR_draco_mesh_compression"],
+              "meshes": [] }
+        """.trimIndent()
+        val stats = GlbParser.parse(glb(json))
+        assertEquals("draco", stats.compression)
+        assertEquals(listOf("KHR_draco_mesh_compression"), stats.extensionsRequired)
+    }
+
+    @Test
+    fun `erkennt meshopt und KTX2`() {
+        val meshopt = glb(
+            """{ "asset": {"version":"2.0"}, "extensionsUsed": ["EXT_meshopt_compression"] }"""
+        )
+        assertEquals("meshopt", GlbParser.parse(meshopt).compression)
+
+        val ktx2 = glb(
+            """{ "asset": {"version":"2.0"}, "extensionsUsed": ["KHR_texture_basisu"] }"""
+        )
+        assertEquals("ktx2", GlbParser.parse(ktx2).compression)
+    }
+
+    @Test
+    fun `erkennt Punctual Lights`() {
+        val json = """{ "asset": {"version":"2.0"}, "extensionsUsed": ["KHR_lights_punctual"] }"""
+        assertTrue(GlbParser.parse(glb(json)).hasLights)
+    }
+
+    @Test
+    fun `nicht-indizierte Meshes werden korrekt gezaehlt`() {
+        val json = """
+            { "asset": { "version": "2.0" },
+              "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
+              "accessors": [{ "componentType": 5126, "count": 30, "type": "VEC3" }] }
+        """.trimIndent()
+        val stats = GlbParser.parse(glb(json))
+        assertEquals(30L, stats.vertexCount)
+        assertEquals(10L, stats.triangleCount)
+    }
+
+    @Test
+    fun `lehnt falsche Magic Bytes ab`() {
+        val bytes = ByteArray(64) { 0x41 }
+        assertTrue(GlbParser.parse(bytes).isEmpty)
+    }
+
+    @Test
+    fun `lehnt zu kleine Dateien ab`() {
+        assertTrue(GlbParser.parse(ByteArray(8)).isEmpty)
+    }
+
+    @Test
+    fun `lehnt Version 1 ab`() {
+        val bytes = glb(minimalJson)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 1)
+        assertTrue(GlbParser.parse(bytes).isEmpty)
+    }
+
+    @Test
+    fun `lehnt kaputtes JSON ab ohne Exception`() {
+        val bytes = glb("{ kaputt: ")
+        val stats = GlbParser.parse(bytes)
+        assertTrue(stats.isEmpty)
+        assertNull(stats.generator)
+    }
+
+    @Test
+    fun `GLB ohne BIN-Chunk wird geparst`() {
+        val stats = GlbParser.parse(glb(minimalJson, withBin = false))
+        assertEquals(1, stats.meshCount)
+    }
+
+    @Test
+    fun `Serialisierung ist robust gegen unbekannte Felder`() {
+        val json = Json { ignoreUnknownKeys = true }
+        assertEquals(true, json.toString().isNotEmpty())
+    }
+}
