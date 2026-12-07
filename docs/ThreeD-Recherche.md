@@ -36,6 +36,7 @@
 15. [Dritte Prüfrunde: Sprache, Hilfe und Einführung](#15-dritte-prüfrunde-sprache-hilfe-und-einführung)
 16. [Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust](#16-vierte-prüfrunde-datenmüll-speicher-und-sitzungsverlust)
 17. [Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe](#17-fünfte-prüfrunde-suche-mehrfachauswahl-und-bedienhilfe)
+18. [Sechste Prüfrunde: Export, Öffnen und Dateizugriffe](#18-sechste-prüfrunde-export-öffnen-und-dateizugriffe)
 
 ---
 
@@ -1195,6 +1196,102 @@ steckt — also IconButtons ohne Text und Zustände, die nur über Farbe laufen.
    existiert für einen Teil der Nutzer nicht.
 4. **Barrierefreiheit heißt nicht „überall eine Beschreibung".** Es heißt:
    an jeder Stelle, an der Information sonst verloren geht.
+
+---
+
+## 18. Sechste Prüfrunde: Export, Öffnen und Dateizugriffe
+
+### 18.1 Die Endung entschied ein Punkt
+
+Der Exportnamen-Code fragte `name.contains('.')`. Das klingt nach „hat schon
+eine Endung", ist aber nur „enthält irgendwo einen Punkt":
+
+| Modellname | `contains('.')` | angehängte Endung | Ergebnis |
+|---|---|---|---|
+| `Sportwagen` | nein | ja | `Sportwagen.glb` ✓ |
+| `Modell 2.0` | **ja** | nein | `Modell 2.0` ✗ |
+| `BMW M3 v1.5` | **ja** | nein | `BMW M3 v1.5` ✗ |
+| `szene.v2` | **ja** | nein | `szene.v2` ✗ |
+
+Versionsnummern in Modellnamen sind keine Seltenheit. Die Datei landete dann
+ohne Endung im Download-Ordner — und die Endung ist dort die einzige Auskunft
+über das Format. Android zeigt kein Modell-Symbol, die eigene „Öffnen"-Funktion
+erkennt nichts, und fremde Programme erst recht nicht.
+
+Richtig ist die Frage: Steht eine **bekannte** Modell-Endung am Ende? Dafür
+gibt es jetzt `ExportFileName.build()`, das dieselbe Endungsliste wie die
+Formaterkennung benutzt.
+
+Zweiter Fehler in derselben Funktion: Der Name wurde hart auf 80 Zeichen
+gekürzt. Ein 90 Zeichen langer Name mit `.glb` verlor dabei genau die Endung,
+die man gerade retten wollte. Jetzt wird der Rumpf gekürzt, die Endung bleibt.
+Und führende Punkte fliegen raus — unter Android sind das versteckte Dateien,
+und ein Export, den niemand im Download-Ordner sieht, ist kein Export.
+
+### 18.2 Erfolg gemeldet, nichts geschrieben
+
+`exportViaMediaStore` sah so aus:
+
+```kotlin
+val uri = resolver.insert(...) ?: return null
+resolver.openOutputStream(uri)?.use { out -> ... }   // nullptr? kein Fehler.
+resolver.update(uri, values, null, null)             // Ergebnis? egal.
+return uri                                           // → "gespeichert ✓"
+```
+
+Zwei stille Fehlerquellen:
+
+1. `openOutputStream` kann `null` liefern. Der `?.use`-Aufruf läuft dann
+   einfach nicht durch — ohne Ausnahme. Die Datei bleibt leer, der
+   MediaStore-Eintrag steht auf `IS_PENDING = 1` (also für andere Apps
+   unsichtbar) und der belegte Platz ist trotzdem weg.
+2. Scheitert das Freigeben per `update`, ist die Datei geschrieben, aber
+   unsichtbar. Die App meldete trotzdem Erfolg.
+
+Jetzt wird geprüft, ob wirklich geschrieben und freigegeben wurde. Wenn
+nicht: Eintrag löschen, `null` zurückgeben, Fehler zeigen. Der Legacy-Pfad
+für API 26–28 hat kein `IS_PENDING` und prüft deshalb nach dem Kopieren die
+Länge; unvollständige Reste werden gelöscht.
+
+Dazu passend die Fehlermeldung: „Export fehlgeschlagen — prüf den freien
+Speicherplatz" war eine Vermutung, die den Nutzer allein ließ. Jetzt steht
+dabei, was zu tun ist.
+
+### 18.3 Dateizugriffe auf dem Main-Thread
+
+`repository.delete()` lief ohne `withContext(Dispatchers.IO)`: Datei löschen,
+Vorschaubild löschen, Datenbankeintrag löschen — alles auf dem Main-Thread.
+Seit der Mehrfachauswahl löscht die Bibliothek mehrere Modelle nacheinander in
+einer Schleife. Bei 30 Modellen ist das eine echte ANR-Gefahr, und zwar genau
+dann, wenn der Nutzer am meisten löscht. `rename()` und `setFavorite()` hatten
+dasselbe Muster und sind mitkorrigiert.
+
+### 18.4 Jede Datei als GLB angeboten
+
+`openIntent()` deklarierte fest `model/gltf-binary`. Android wählt die
+Ziel-App beim `ACTION_VIEW` über den MIME-Typ. Ein OBJ oder FBX wurde damit
+der falschen App angeboten — oder keiner, obwohl ein passender Betrachter
+installiert war. Der Typ kommt jetzt aus dem gespeicherten Format.
+
+Dabei fiel auf, dass die Typ-Tabelle selbst Lücken hatte: `dae`, `3mf`, `mtl`
+und `bin` fielen auf `application/octet-stream`, obwohl es für COLLADA und 3MF
+echte Typen gibt. Die Zuordnung liegt jetzt in `ModelMime` — ohne `Context`,
+also testbar — und ein Test prüft, dass **jede** Endung, die die
+Formaterkennung kennt, auch einen Typ hat. Sonst driften beide Listen still
+auseinander, und das Format wird erkannt, aber nicht geöffnet.
+
+### Was daraus für die Architektur folgt
+
+1. **`contains('.')` beantwortet nicht die Frage „hat eine Endung".**
+   Endungen prüft man gegen die Liste der bekannten Endungen.
+2. **Ein `?.`-Aufruf auf einem nullable Rückgabewert ist keine
+   Fehlerbehandlung.** Er überspringt still — und das sah hier aus wie Erfolg.
+3. **Erfolg melden heißt prüfen, nicht annehmen.** Jeder Pfad, der `true`
+   zurückgibt, braucht eine Gegenprobe an den Daten.
+4. **Dateisystem und Datenbank gehören nicht auf den Main-Thread**, auch
+   wenn der einzelne Aufruf schnell aussieht. In der Schleife summiert es sich.
+5. **Zwei Listen, die zusammengehören, brauchen einen Test, der sie
+   vergleicht.** Erkennung und MIME-Zuordnung waren schon einmal auseinander.
 
 ---
 
