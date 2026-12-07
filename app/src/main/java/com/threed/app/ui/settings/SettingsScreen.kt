@@ -77,6 +77,14 @@ fun SettingsScreen(container: AppContainer) {
                 onChange = settings::setJsHook
             )
             SettingSwitch(
+                label = "Komprimierte Modelle entpacken",
+                description = "Draco, meshopt und KTX2 werden beim Speichern " +
+                    "aufgelöst (Three.js-Decoder sind in der App enthalten). " +
+                    "Das Ergebnis lädt in jedem 3D-Programm.",
+                checked = values.decodeCompressed,
+                onChange = settings::setDecodeCompressed
+            )
+            SettingSwitch(
                 label = "DOM-Scanning",
                 description = "Sucht Modell-Verweise im Seitenquelltext " +
                     "(model-viewer, data-Attribute, Skript-JSON).",
@@ -101,6 +109,22 @@ fun SettingsScreen(container: AppContainer) {
             ) {
                 Text("Speicher aktualisieren")
             }
+
+            Text(
+                "Browser & Anmeldung",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            Text(
+                "ThreeD meldet sich als normaler Chrome (ohne den WebView-Zusatz " +
+                    "\"; wv\"), damit Seiten keine Versions- oder Browserfehler melden. " +
+                    "Anmeldeschaltflächen, die in eingebetteten Browsern grundsätzlich " +
+                    "blockiert werden (z. B. Google), öffnet die App in deinem echten " +
+                    "Browser; danach zurückkehren und die Seite neu laden — die " +
+                    "Anmeldung bleibt erhalten.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Text(
                 "Über ThreeD",

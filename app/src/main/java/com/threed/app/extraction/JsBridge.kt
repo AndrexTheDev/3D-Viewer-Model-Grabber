@@ -214,9 +214,18 @@ class JsBridge(
      * three.js hängen Dateinamen an den Pfad an; da die App die Dateien
      * unter einer App-URL ausliefert, genügt ein stabiler Pfad.
      */
+    /**
+     * Basis-URL für die Decoder-Dateien. DRACOLoader und KTX2Loader hängen
+     * die jeweiligen Dateinamen selbst an, daher genügt der Ordner.
+     * Ausgeliefert wird er von ExtractorWebViewClient.serveDecoderAsset().
+     */
     @JavascriptInterface
     fun getDecoderPath(kind: String): String {
-        return if (kind == "basis") DECODER_BASE_URL + "/decoders/basis/" else DECODER_BASE_URL + "/decoders/draco/gltf/"
+        return if (kind == "basis") {
+            "$DECODER_BASE_URL/decoders/basis/"
+        } else {
+            "$DECODER_BASE_URL/decoders/draco/"
+        }
     }
 
     companion object {

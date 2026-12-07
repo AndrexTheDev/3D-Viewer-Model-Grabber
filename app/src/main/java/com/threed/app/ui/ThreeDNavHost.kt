@@ -49,6 +49,16 @@ private val tabs = listOf(
 @Composable
 fun ThreeDNavHost(container: AppContainer) {
     val navController = rememberNavController()
+
+    // Einmaliger Hinweis: Verantwortung liegt beim Nutzer
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val (showLegal, acceptLegal) = rememberLegalNoticeState(context)
+    LegalNoticeDialog(
+        show = showLegal,
+        onAccept = acceptLegal,
+        onDismiss = acceptLegal
+    )
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 

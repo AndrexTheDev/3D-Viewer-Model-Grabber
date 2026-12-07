@@ -143,16 +143,16 @@ class ExtractorWebViewClient(
      * Pfade: /decoders/draco/... und /decoders/basis/...
      */
     private fun serveDecoderAsset(url: String): WebResourceResponse? {
-        val path = url.removePrefix(JsBridge.DECODER_BASE_URL).trimStart('/')
+        val path = url.removePrefix(JsBridge.DECODER_BASE_URL).trimStart('/').substringBefore('?')
+        // Nur erlaubte Dateinamen ausliefern (kein Pfad-Ausbruch)
+        val file = path.substringAfterLast('/')
+        val allowedDraco = setOf(
+            "draco_decoder.js", "draco_decoder.wasm", "draco_wasm_wrapper.js"
+        )
+        val allowedBasis = setOf("basis_transcoder.js", "basis_transcoder.wasm")
         val assetPath = when {
-            path.contains("draco") -> {
-                val file = path.substringAfterLast('/')
-                "decoders/draco/$file"
-            }
-            path.contains("basis") -> {
-                val file = path.substringAfterLast('/')
-                "decoders/basis/$file"
-            }
+            path.contains("/draco/") && allowedDraco.contains(file) -> "decoders/draco/$file"
+            path.contains("/basis/") && allowedBasis.contains(file) -> "decoders/basis/$file"
             else -> return null
         }
         return try {
