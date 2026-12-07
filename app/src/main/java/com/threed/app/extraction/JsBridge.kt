@@ -119,6 +119,7 @@ class JsBridge(
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 if (!ModelDetector.isGlb(bytes)) {
                     pushError("Export ist kein gültiges GLB")
+                    signalDecode(job.jobId, false)
                     return@launch
                 }
                 repository.saveFromBytes(
@@ -207,10 +208,38 @@ class JsBridge(
         val modelId: Long? = null
     )
 
+    /**
+     * Einmalige Wartende auf ein Entpack-Ergebnis (siehe BrowserScreen).
+     * Wird von [onDecodeFinished] oder am Ende von [finishSceneExport]
+     * benachrichtigt — je nachdem, was zuerst eintrifft.
+     */
+    private val decodeWaiters =
+        java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Boolean>>()
+
+    /** Meldet ein Ergebnis an einen Wartenden (falls vorhanden). */
+    private fun signalDecode(jobId: String, ok: Boolean) {
+        decodeWaiters.remove(jobId)?.complete(ok)
+    }
+
+    /**
+     * Wartet auf das Ergebnis des Entpackens eines bestimmten Auftrags.
+     * Läuft aus, wenn das JS nie antwortet (Aufrufer setzt ein Zeitlimit).
+     */
+    suspend fun awaitDecodeResult(jobId: String): Boolean {
+        val waiter = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        decodeWaiters[jobId] = waiter
+        return try {
+            waiter.await()
+        } finally {
+            decodeWaiters.remove(jobId)
+        }
+    }
+
     @JavascriptInterface
     fun onDecodeFinished(jobId: String, success: Boolean, message: String) {
         _decodeResults.value = _decodeResults.value + DecodeResult(jobId, success, message)
         if (!success && message.isNotBlank()) pushError(message)
+        signalDecode(jobId, success)
     }
 
     @JavascriptInterface
@@ -277,7 +306,11 @@ class JsBridge(
     // Chunked-Szene-Export (für große GLBs)
     // Vermeidet eine riesige Base64-Zeichenkette im WebView-Speicher.
     // ------------------------------------------------------------------
-    private class ExportJob(val engine: String, val expectedBytes: Long) {
+    private class ExportJob(
+        val engine: String,
+        val expectedBytes: Long,
+        val jobId: String = ""
+    ) {
         val output = java.io.ByteArrayOutputStream()
         @Volatile var failed = false
     }
@@ -286,7 +319,7 @@ class JsBridge(
 
     @JavascriptInterface
     fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
-        exportJobs[jobId] = ExportJob(engine, expectedBytes)
+        exportJobs[jobId] = ExportJob(engine, expectedBytes, jobId)
     }
 
     @JavascriptInterface
@@ -310,6 +343,7 @@ class JsBridge(
         val job = exportJobs.remove(jobId) ?: return
         if (job.failed) {
             pushError("Szene-Export unvollständig")
+            signalDecode(job.jobId, false)
             return
         }
         val bytes = job.output.toByteArray()
@@ -317,6 +351,7 @@ class JsBridge(
             try {
                 if (!ModelDetector.isGlb(bytes)) {
                     pushError("Export ist kein gültiges GLB")
+                    signalDecode(job.jobId, false)
                     return@launch
                 }
                 val isDecoded = job.engine.startsWith("decoded:")
@@ -347,12 +382,19 @@ class JsBridge(
                         message = "entpackt",
                         modelId = saved.id
                     )
-                    pushMessage("Komprimiertes Modell entpackt und gespeichert ✓")
+                    // Ein entpacktes Modell ist ebenfalls ein neues Modell in
+                    // der Bibliothek — es muss den Erfolgszähler erhöhen,
+                    // sonst bleibt die Rückmeldung in der Oberfläche aus.
+                    _savedCount.value = _savedCount.value + 1
+                    // Wartende Coroutine im Browser auflösen: Erst hier ist
+                    // das Modell wirklich gespeichert.
+                    signalDecode(job.jobId, true)
                 } else {
                     _savedCount.value = _savedCount.value + 1
                 }
             } catch (e: Exception) {
                 pushError("Szene-Export speichern fehlgeschlagen: ${e.message}")
+                signalDecode(job.jobId, false)
             }
         }
     }

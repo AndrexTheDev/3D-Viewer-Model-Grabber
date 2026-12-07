@@ -168,10 +168,15 @@
     }).then(function (result) {
       try {
         var out = result instanceof ArrayBuffer ? new Uint8Array(result) : result;
-        var ok = sendChunked(out, 'decoded:' + (name || 'model'), jobId);
-        try { b.onDecodeFinished(jobId, !!ok, ''); } catch (ignored) {}
+        // Der Erfolg wird NICHT hier gemeldet: sendChunked ruft am Ende
+        // finishSceneExport auf, und erst dort kennt Android das gespeicherte
+        // Modell (Name, ID). Ein zusätzliches onDecodeFinished würde die
+        // Coroutine in BrowserScreen mit dem falschen Wert (true) auflösen,
+        // bevor das Speichern fertig ist.
+        sendChunked(out, 'decoded:' + (name || 'model'), jobId);
       } catch (e) {
         try { b.onExportError('ThreeD: Übergabe fehlgeschlagen: ' + e.message); } catch (ignored) {}
+        try { b.onDecodeFinished(jobId, false, 'Übergabe fehlgeschlagen'); } catch (ignored) {}
       }
     }).catch(function (err) {
       var msg = (err && err.message) ? err.message : String(err);

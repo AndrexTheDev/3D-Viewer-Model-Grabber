@@ -315,6 +315,14 @@
     return null;
   }
 
+  /** Verwirft die Aufzeichnung (nach erfolgreichem Export). */
+  function resetRecording() {
+    recorded.length = 0;
+    attribBindings.length = 0;
+    recorder.oversize = false;
+    recorder.drawCount = 0;
+  }
+
   function totalRecordedBytes() {
     var total = 0;
     for (var i = 0; i < recorded.length; i++) total += recorded[i].data.byteLength;
@@ -329,7 +337,6 @@
       recorder.oversize = true;
       return;
     }
-    // Duplikate (gleiche Größe + gleiches Ziel) grob vermeiden
     recorded.push({ target: target || 0, data: data, usage: usage || 0 });
   }
 
@@ -341,10 +348,38 @@
     var origBufferSubData = gl.bufferSubData;
     var origDrawElements = gl.drawElements;
     var origDrawArrays = gl.drawArrays;
+    var origBindBuffer = gl.bindBuffer;
+    var origVertexAttribPointer = gl.vertexAttribPointer;
+
+    // Bindung mitzählen: Ein Puffer, der nie gebunden und gezeichnet wird,
+    // ist für die Rekonstruktion wertlos (z. B. ein Zwischenpuffer für
+    // Postprocessing). Vorher gewann schlicht der größte Puffer.
+    if (origBindBuffer) {
+      gl.bindBuffer = function (target, buffer) {
+        try {
+          if (buffer) {
+            buffer.__threedBinds = (buffer.__threedBinds || 0) + 1;
+            buffer.__threedTarget = target;
+            if (target === 34962 && buffer.__threedBytes) {
+              gl.__threedBoundBufferBytes = buffer.__threedBytes;
+            }
+          }
+        } catch (e) { /* ignore */ }
+        return origBindBuffer.apply(gl, arguments);
+      };
+    }
 
     if (origBufferData) {
       gl.bufferData = function (target, data, usage) {
-        try { remember(gl, target, copyArrayBuffer(data), usage); } catch (e) { /* ignore */ }
+        try {
+          // Größe am Puffer-Objekt vermerken, damit VertexAttribPointer
+          // den zugehörigen Puffer zuordnen kann (this = WebGLBuffer)
+          if (this && data) {
+            var bytes = (typeof data === 'number') ? data : (data.byteLength || 0);
+            if (bytes) this.__threedBytes = bytes;
+          }
+          remember(gl, target, copyArrayBuffer(data), usage);
+        } catch (e) { /* ignore */ }
         return origBufferData.apply(gl, arguments);
       };
     }
@@ -354,6 +389,26 @@
         return origBufferSubData.apply(gl, arguments);
       };
     }
+    // Attribut-Layout mitschreiben: welcher Index bekommt wie viele
+    // Komponenten welchen Typs? Index 0 ist in praktisch allen Engines
+    // POSITION. Damit ist die Positionserkennung keine Vermutung mehr.
+    if (origVertexAttribPointer) {
+      gl.vertexAttribPointer = function (index, size, type, normalized, stride, offset) {
+        try {
+          attribBindings[index] = {
+            index: index,
+            size: size,
+            type: type,
+            stride: stride,
+            offset: offset,
+            byteLength: gl.__threedBoundBufferBytes || 0
+          };
+          if (attribBindings.length > 16) attribBindings.length = 16;
+        } catch (e) { /* ignore */ }
+        return origVertexAttribPointer.apply(gl, arguments);
+      };
+    }
+
     if (origDrawElements) {
       gl.drawElements = function () {
         recorder.drawCount++;
@@ -418,16 +473,37 @@
     return out;
   }
 
+  // Bekannte Attribut-Layouts des aktuell gebundenen Programms.
+  // Ohne VertexAttribPointer-Wissen war die Zuordnung „größter Puffer =
+  // Position" reine Vermutung. Hier wird mitgeschrieben, welche
+  // Puffergröße an welchem Attributindex (meist 0 = Position) hängt.
+  var attribBindings = [];   // { index, size, type, stride, offset }
+
   function buildPayload() {
     var vertexBuffers = recorded.filter(function (r) { return r.target === 34962; });
     var indexBuffers = recorded.filter(function (r) { return r.target === 34963; });
 
     if (vertexBuffers.length === 0) return null;
 
-    // POSITION ist VEC3 aus Float32 = 12 Bytes pro Vertex. Puffer, deren
-    // Länge ein Vielfaches von 12 ist, sind daher die besseren Kandidaten —
-    // sonst gewinnt z. B. ein größerer Normalen- oder UV-Puffer.
+    // Kandidaten für POSITION, beste zuerst:
+    //  1. Puffer mit „size 3, type FLOAT" laut VertexAttribPointer
+    //  2. Puffer, deren Länge durch 12 teilbar ist (VEC3 float32)
+    //  3. längerer Puffer
+    var posHint = -1;
+    for (var ai = 0; ai < attribBindings.length; ai++) {
+      var ab = attribBindings[ai];
+      if (ab.index === 0 && ab.size === 3 && ab.type === 5126) {
+        posHint = ab.byteLength || -1;
+        break;
+      }
+    }
+
     vertexBuffers.sort(function (a, b) {
+      if (posHint > 0) {
+        var aHint = a.data.byteLength === posHint ? 1 : 0;
+        var bHint = b.data.byteLength === posHint ? 1 : 0;
+        if (aHint !== bHint) return bHint - aHint;
+      }
       var aOk = (a.data.byteLength % 12) === 0 ? 1 : 0;
       var bOk = (b.data.byteLength % 12) === 0 ? 1 : 0;
       if (aOk !== bOk) return bOk - aOk;
@@ -495,6 +571,12 @@
 
     try {
       bridge.onGeometryPayload(JSON.stringify(payload));
+      // Nach erfolgreicher Übergabe zurücksetzen: Die aufgezeichneten Puffer
+      // gehören zum gerade exportierten Modell. Ohne das Zurücksetzen
+      // liefert ein zweiter Export (anderes Modell auf derselben Seite)
+      // erneut die alte Geometrie, und der Speicher läuft voll, weil
+      // MAX_BUFFERS bald erreicht ist.
+      resetRecording();
       return 'payload-sent';
     } catch (e) {
       return 'error: ' + e.message;

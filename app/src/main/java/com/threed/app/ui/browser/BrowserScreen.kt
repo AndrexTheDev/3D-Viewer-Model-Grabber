@@ -599,35 +599,42 @@ private suspend fun saveDetectedModel(
 
     onMessage("Gespeichert ✓ — ${analysis.summary}, wird entpackt …")
 
-    // Entpacken im WebView: Datei als Base64 übergeben, Ergebnis kommt
-    // gechunkt über die Brücke zurück und wird als zweites Modell abgelegt.
-    // WICHTIG: Ein Zeitlimit verhindert, dass die Oberfläche ewig auf ein
-    // Ergebnis wartet, wenn die Seite den Helfer nicht ausführen kann.
+    // Entpacken im WebView: Datei als Base64 übergeben, das Ergebnis kommt
+    // gechunkt über die Brücke zurück und wird dort gespeichert. Erst wenn
+    // das Speichern fertig ist, meldet die Brücke das Ergebnis — so enthält
+    // die Rückmeldung den echten Ausgang statt „gestartet".
     try {
         val bytes = java.io.File(saved.filePath).readBytes()
         val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
         val jobId = "decode-${System.currentTimeMillis()}"
-        val started = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
-            kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
-                webView.post {
-                    webViewClient.decodeCompressedGlb(
+
+        // Auf das Ergebnis warten (mit Zeitlimit), parallel zum Start im WebView
+        val result = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
+            kotlinx.coroutines.coroutineScope {
+                val started = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                launch(kotlinx.coroutines.Dispatchers.Main) {
+                    val ok = webViewClient.decodeCompressedGlbAsync(
                         view = webView,
                         base64Glb = base64,
                         jobId = jobId,
                         name = saved.name
-                    ) { ok -> if (cont.isActive) cont.resume(ok) }
+                    )
+                    started.complete(ok)
                 }
+                if (!started.await()) return@coroutineScope false
+                bridge.awaitDecodeResult(jobId)
             }
         }
-        when (started) {
-            true -> Unit // Entpacken läuft; Ergebnis kommt über die Brücke
-            null -> onMessage(
-                "Original gespeichert. Das Entpacken antwortet nicht — " +
-                    "prüfe die Bibliothek oder lade die Seite neu."
-            )
+
+        when (result) {
+            true -> onMessage("Modell entpackt und zusätzlich gespeichert ✓")
             false -> onMessage(
-                "Original gespeichert. Entpacken auf dieser Seite nicht möglich " +
-                    "(Three.js-Helfer blockiert)."
+                "Original gespeichert, das Entpacken hat nicht geklappt. " +
+                    "Die Originaldatei bleibt nutzbar."
+            )
+            null -> onMessage(
+                "Original gespeichert. Das Entpacken dauert ungewöhnlich lange — " +
+                    "prüfe später die Bibliothek."
             )
         }
     } catch (e: Exception) {
@@ -635,8 +642,12 @@ private suspend fun saveDetectedModel(
     }
 }
 
-/** Zeitlimit für die Antwort des Entpack-Helfers im WebView. */
-private const val DECODE_TIMEOUT_MS = 8_000L
+/**
+ * Zeitlimit für das Entpacken. Das Auflösen von Draco-Geometrie und
+ * KTX2-Texturen großer Modelle dauert auf einem Gerät leicht eine Minute —
+ * 8 Sekunden waren zu knapp und hätten gute Ergebnisse verworfen.
+ */
+private const val DECODE_TIMEOUT_MS = 180_000L
 
 /**
  * Lädt eine Adresse. Ergänzt fehlendes Schema (Nutzer tippen oft

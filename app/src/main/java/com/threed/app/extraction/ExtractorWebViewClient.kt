@@ -31,6 +31,14 @@ class ExtractorWebViewClient(
     private val appContext: Context = context.applicationContext
 
     /**
+     * true, sobald hooks.js per HTML-Injektion geliefert wurde. Wenn nicht
+     * (POST-Formular, Weiterleitung, komprimierte Antwort), werden die
+     * Helfer nach dem Laden per evaluateJavascript nachgereicht.
+     */
+    @Volatile
+    private var hooksInjectedForCurrentPage: Boolean = false
+
+    /**
      * Wird bei jedem Seitenwechsel aufgerufen (geladene URL + ob ein
      * Zurück möglich ist). Die Oberfläche spiegelt damit die Adressleiste.
      */
@@ -88,16 +96,32 @@ class ExtractorWebViewClient(
 
         // --- Strategie C: Main-Frame-HTML abfangen + hooks.js injizieren ---
         // Das Hook-Script läuft dadurch VOR jedem Seitenskript.
-        if (request.isForMainFrame && request.url.scheme in listOf("http", "https")) {
+        //
+        // NUR bei GET: Einen POST-Request nachzuladen und die Antwort
+        // zurückzugeben, würde den Request-Body (Formulardaten) verlieren —
+        // Anmeldungen und jede andere Formularübermittlung schlügen fehl,
+        // weil die Seite ihre Eingaben nie erhielte.
+        if (request.isForMainFrame &&
+            request.method.equals("GET", ignoreCase = true) &&
+            request.url.scheme in listOf("http", "https")
+        ) {
             // Injektion nur, wenn mindestens eine JS-Strategie aktiv ist
             if (!config.jsHook && !config.domScan && !config.webGlBuffers) return null
-            val html = fetchHtml(url, request.requestHeaders) ?: return null
+            val fetched = fetchHtml(url, request.requestHeaders) ?: return null
+            // Weiterleitungen und Fehlerseiten NICHT abfangen: sonst landet
+            // die WebView auf der falschen Adresse und die Adressleiste
+            // zeigt eine URL, die gar nicht geladen ist.
+            if (fetched.code !in 200..299) return null
+            // Komprimierte Antworten nicht anfassen (siehe fetchHtml)
+            if (!fetched.isHtml) return null
+            val html = fetched.html
             val injected = injectHooks(
                 html,
                 jsHook = config.jsHook,
                 domScan = config.domScan,
                 webGl = config.webGlBuffers
             )
+            hooksInjectedForCurrentPage = true
             return WebResourceResponse(
                 "text/html",
                 "UTF-8",
@@ -108,24 +132,84 @@ class ExtractorWebViewClient(
         return null // null = WebView lädt normal weiter
     }
 
+    /** Ergebnis des HTML-Abrufs für die Injektion. */
+    private class FetchedHtml(
+        val code: Int,
+        val html: String,
+        /** true, wenn der Inhalt einwandfrei als Text vorliegt */
+        val isHtml: Boolean
+    )
+
     /**
      * Lädt die HTML selbst nach (mit den Request-Headern der WebView),
      * damit wir sie vor der Auslieferung an die WebView modifizieren können.
+     *
+     * Wichtig:
+     *  - Es wird ausdrücklich um *unkomprimierte* Antworten gebeten.
+     *    Andernfalls liefert der Server gzip/br und der Text wäre
+     *    Byte-Salat — die Seite blieb dann weiß, und die Fehlerursache
+     *    war von außen nicht zu erkennen.
+     *  - Weiterleitungen (3xx) werden gemeldet, nicht verfolgt: Die
+     *    WebView soll sie selbst ausführen, sonst zeigt die Adressleiste
+     *    eine andere URL als die tatsächlich geladene Seite.
      */
-    private fun fetchHtml(url: String, headers: Map<String, String>): String? {
+    private fun fetchHtml(url: String, headers: Map<String, String>): FetchedHtml? {
         return try {
             val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             headers.forEach { (k, v) ->
-                if (!k.equals("Host", ignoreCase = true)) connection.setRequestProperty(k, v)
+                if (!k.equals("Host", ignoreCase = true)) {
+                    connection.setRequestProperty(k, v)
+                }
             }
+            // Unkomprimiert anfordern (überschreibt ein geerbtes Accept-Encoding)
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 15_000
             connection.readTimeout = 15_000
-            if (connection.responseCode !in 200..299) return null
-            connection.inputStream.bufferedReader().use { it.readText() }
-        } catch (e: Exception) {
+            // Nutzer-Cookies mitschicken, sonst hängt die Seite in der
+            // Anmeldung und liefert die Login-Seite statt des Inhalts.
+            try {
+                val cookies = android.webkit.CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) connection.setRequestProperty("Cookie", cookies)
+            } catch (_: Exception) {
+                // Cookie-Abruf ist ein Zusatz, kein Muss
+            }
+
+            val code = connection.responseCode
+            val encoding = (connection.contentEncoding ?: "").lowercase()
+            if (code !in 200..299) return FetchedHtml(code, "", false)
+            val contentType = (connection.contentType ?: "").lowercase()
+            // Nur HTML anfassen; alles andere (JSON, Bilder, WASM) durchreichen
+            if (!contentType.contains("text/html")) {
+                return FetchedHtml(code, "", false)
+            }
+
+            val stream = connection.inputStream
+            val bytes = stream.use { it.readBytes() }
+            val text = if (encoding.contains("gzip") || encoding.contains("br") ||
+                encoding.contains("deflate") || encoding.contains("zstd")
+            ) {
+                // Komprimiert: nicht selbst entpacken (kein Bibliotheks-Zwang),
+                // sondern die WebView normal laden lassen.
+                return FetchedHtml(code, "", false)
+            } else {
+                // Zeichensatz aus dem Content-Type beachten
+                val charset = contentType.substringAfter("charset=", "")
+                    .substringBefore(';').trim().ifBlank { "utf-8" }
+                runCatching { bytes.toString(charsetOf(charset)) }.getOrNull()
+            }
+
+            if (text == null) FetchedHtml(code, "", false)
+            else FetchedHtml(code, text, true)
+        } catch (_: Exception) {
             null // Bei Fehler: WebView lädt selbst (Fallback)
         }
     }
+
+    /** Namensauflösung für charsetOf() — unbekannte Namen fallen auf UTF-8 zurück. */
+    private fun charsetOf(name: String): java.nio.charset.Charset =
+        runCatching { java.nio.charset.Charset.forName(name) }
+            .getOrDefault(Charsets.UTF_8)
 
     private fun injectHooks(
         html: String,
@@ -258,6 +342,16 @@ class ExtractorWebViewClient(
         super.onPageFinished(view, url)
         bridge.currentPageUrl = url
         onPageChanged?.invoke(url, view.canGoBack())
+
+        // Die Injektion greift nur bei GET-Antworten ohne Kompression und
+        // ohne Weiterleitung. In allen anderen Fällen (z. B. nach einem
+        // Login-Formular) fehlten die Hook-Skripte komplett — die Seite
+        // ließ sich dann nicht extrahieren. Deshalb hier nachreichen.
+        // Nachteil gegenüber der Injektion: das Skript läuft erst, wenn die
+        // Seitenskripte schon gelaufen sind. Es ist ein Fallback, kein Ersatz.
+        if (!hooksInjectedForCurrentPage && settings.current.jsHook) {
+            if (hooksJs.isNotBlank()) view.evaluateJavascript(hooksJs, null)
+        }
     }
 
     /**
@@ -363,6 +457,28 @@ class ExtractorWebViewClient(
         view.evaluateJavascript(script) { raw ->
             val result = raw?.trim()?.trim('"') ?: ""
             onResult?.invoke(result == "decoding")
+        }
+    }
+
+    /**
+     * Wie [decodeCompressedGlb], aber als suspend-Funktion: liefert true,
+     * wenn der Entpack-Helfer auf der Seite gestartet ist.
+     *
+     * Der Umweg über suspend ist nötig, weil evaluateJavascript nur auf dem
+     * UI-Thread aufgerufen werden darf, das Ergebnis aber in einer Coroutine
+     * gebraucht wird — und weil ein fehlender Helfer (blockiert, nicht
+     * injiziert) nicht als Erfolg durchgehen darf.
+     */
+    suspend fun decodeCompressedGlbAsync(
+        view: WebView,
+        base64Glb: String,
+        jobId: String,
+        name: String
+    ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            decodeCompressedGlb(view, base64Glb, jobId, name) { ok ->
+                if (cont.isActive) cont.resume(ok)
+            }
         }
     }
 
