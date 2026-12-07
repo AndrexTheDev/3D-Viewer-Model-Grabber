@@ -2215,7 +2215,7 @@ Das fängt eine ganze Fehlerklasse nicht:
 
 Deshalb gibt es jetzt `tools/js-tests/`: ein Gerüst, das `window`,
 `document`, `fetch`, Blob-URLs, Canvas und eine WebGL-Attrappe nachbaut und
-die Skripte **wirklich ausführt**. 39 Tests, in der CI vor dem Android-Build.
+die Skripte **wirklich ausführt**. 41 Tests, in der CI vor dem Android-Build.
 
 ### 29.2 Der Befund, der sofort auffiel
 
@@ -2377,7 +2377,7 @@ verlässliche Mittel dagegen.
 
 | Schicht | vorher | jetzt |
 |---|---|---|
-| JS-Skripte | `node --check` | 39 Tests in nachgebauter Seite, in der CI |
+| JS-Skripte | `node --check` | 41 Tests in nachgebauter Seite, in der CI |
 | Engines mit Szenen-Export | 2 | 3 (+ PlayCanvas), Fähigkeiten werden gemeldet |
 | Puffer-Rekonstruktion | Position + Indizes | + Normalen, UVs, Farben, interleaved |
 | Szene-Suche (Three.js) | Globals + nie gefülltes Array | Ereignis, verschachtelt, `model-viewer` |
