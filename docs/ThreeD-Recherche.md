@@ -46,6 +46,7 @@
 25. [Dateien, die allein nicht funktionieren](#25-dateien-die-allein-nicht-funktionieren)
 26. [Prüfungen, die nur auf einem Weg liefen](#26-prüfungen-die-nur-auf-einem-weg-liefen)
 27. [Abschluss: was Tests nicht sehen](#27-abschluss-was-tests-nicht-sehen)
+28. [Systematische Schlussprüfung: die Schichten unter der Oberfläche](#28-systematische-schlussprüfung-die-schichten-unter-der-oberfläche)
 
 ---
 
@@ -2069,6 +2070,123 @@ nicht-trivialen Werkzeuge eigene Tests.
    sind Text — man kann sie testen, und man sollte es.
 6. **Prüfwerkzeuge brauchen eigene Tests.** Ein Werkzeug, das falsch warnt,
    wird ignoriert; eines, das falsch schweigt, ist schlimmer.
+
+---
+
+## 28. Systematische Schlussprüfung: die Schichten unter der Oberfläche
+
+Nach dem Abschluss (Kap. 27) wurde die App Durchgang für Durchgang danach
+abgesucht, wo eine einzelne Stelle richtig ist und der *Zusammenhang*
+falsch. Acht Durchgänge, sieben echte Befunde. Das Muster aus Kap. 27 hat
+sich bestätigt — und verschärft: Die schlimmsten Fehler lagen dort, wo
+niemand hinsieht, weil nichts abstürzt.
+
+### Der schwerste Befund: eine Berechtigung, die nie erteilt wird
+
+Auf Android 8 und 9 braucht der Export in den Download-Ordner
+`WRITE_EXTERNAL_STORAGE` als **Laufzeit**-Berechtigung. Die Berechtigung
+stand im Manifest (sogar sauber auf `maxSdkVersion="28"` begrenzt), der
+Code fragte sie aber nie an. Kein Manifest-Eintrag erteilt eine
+Laufzeit-Berechtigung — der Export konnte auf diesen Versionen also
+**grundsätzlich nicht** funktionieren, und die App meldete dazu „prüf den
+freien Speicherplatz". Betroffen ist genau der Bereich, den `minSdk 26`
+öffnet.
+
+Das ist der lehrreichste Fall dieser Runde: Jede einzelne Zutat war
+korrekt. Manifest ja, Berechtigungsprüfung im Code ja (im Exportpfad),
+Fehlerbehandlung ja. Es fehlte der eine Aufruf, der die Kette schließt.
+
+### Sieben Befunde, ein Muster
+
+| # | Befund | Warum unsichtbar |
+|---|---|---|
+| 1 | Export gab für jeden Fehler `null` zurück; die Meldung sprach immer von Speicherplatz | Kein Absturz, nur ein falscher Satz |
+| 2 | `WRITE_EXTERNAL_STORAGE` wurde nie angefragt (Android 8/9) | Funktioniert auf dem Testgerät ab Android 10 |
+| 3 | Liegengebliebene `.part`-Dateien nach abgebrochenen Exporten | Wächst langsam, im Cache |
+| 4 | `onDestroy` zerstörte die WebView nur bei `isFinishing` — beim Prozess-Ende blieb der Renderer | Kostet nur Speicher, nichts sichtbar |
+| 5 | „Unbegrenzt" beim Zeitlimit bedeutete 10 Sekunden (`coerceAtLeast(10)`) | Über den Slider nicht erreichbar, nur über die Prefs |
+| 6 | Negative Größengrenze ergab `maxBytes < 0` → jedes Modell „zu groß" | Nur über die Prefs erreichbar |
+| 7 | Meldungen aus `JsBridge`/`ExtractorWebViewClient` waren deutsche Literale | Fällt nur auf, wenn die App auf Englisch steht |
+
+Dazu zwei Befunde auf der Datenseite: Die **Auffälligkeiten** eines
+Modells (Skin ohne Gelenke, Animation ohne Kanäle, Knoten mit fester
+Matrix statt TRS) wurden berechnet, durchgereicht und **nie gelesen** —
+die Detailansicht zeigte „3 Animationen" und sonst nichts. Und
+`resetDatabase()` gab `true` zurück, auch wenn `deleteDatabase()` die
+Datei nicht löschen konnte.
+
+### Die gemeinsame Ursache: eine Schicht kennt die Sprache nicht
+
+Die Befunde 1 und 7 haben dieselbe Wurzel. Die Extraktionsschicht weiß
+nicht, in welcher Sprache die Oberfläche steht — sie hatte aber deutsche
+Sätze. Also reiste der Satz nach oben und wurde unverändert angezeigt.
+
+Die Lösung ist überall dieselbe: **Die Schicht meldet, *was* passiert ist;
+die Oberfläche entscheidet, *wie* sie es sagt.**
+
+```
+JsBridge  ──► "bridge:EXPORT_TOO_LARGE:512"  ──►  BridgeMessages  ──►  Text DE/EN
+ExportFidelity ──► Lost.What.ANIMATIONS_ONLY ──►  lostText()      ──►  Text DE/EN
+AnimationInfo  ──► "3|warn:empty-channels"   ──►  AnimationSummary ──► Text DE/EN
+```
+
+Drei Konsequenzen, die daraus folgen:
+
+1. **Details reisen mit, nicht im Satz.** Ein Grenzwert, eine Anzahl, ein
+   Dateiname — sie gehören als Argument an die Übersetzung, nicht in einen
+   fertig formatierten deutschen Satz.
+2. **Kodierung und Auflösung liegen zusammen und werden im Kreis
+   getestet.** Ein Round-Trip-Test über jeden Fall fängt die Drift, bevor
+   sie auf dem Gerät als Sprachmix erscheint.
+3. **Unbekannte Texte bleiben unverändert.** Was die Seite selbst sagt,
+   ist nicht von der App und wird nicht übersetzt — aber auch nicht
+   verschluckt.
+
+### Der Test, der die Klasse Fehler schließt
+
+Ein Verbot ist mehr wert als zehn Einzelfixes, wenn es prüfbar ist:
+
+```kotlin
+// ReleaseMessagesTest: In app/src/main/.../extraction/ darf kein deutscher
+// Satz als Literal stehen, und pushError("…") mit fertigem Text ist verboten.
+```
+
+Die Heuristik (Umlaute in Literalen ab 15 Zeichen, Kommentare ausgenommen)
+ist bewusst grob — und sie hat ihre eigene Grenze **im Test dokumentiert**:
+Ein deutscher Satz ohne Umlaut („Seite konnte nicht geladen werden") wird
+von ihr *nicht* erkannt. Diese Lücke schließt die zweite Prüfung
+(Kennung statt Text). Dass beides dasteht, ist Absicht: Ein Werkzeug, das
+seine Grenzen nicht nennt, wird überschätzt.
+
+Beim Schreiben dieses Tests waren drei Anläufe falsch — zweimal hatte ich
+deutsche Beispielsätze ohne Umlaut als „wird erkannt" behauptet, einmal
+einen Enum-Pfad falsch qualifiziert. Die CI hat alle drei gefunden. Das
+gehört zur Bilanz: Neue Prüfungen sind selbst Code und brauchen dieselbe
+Skepsis wie der Code, den sie prüfen.
+
+### Was sich geändert hat, in Zahlen
+
+| | vorher | nachher |
+|---|---|---|
+| Unit-Tests | 514 | 562 |
+| Erkannte Fehler in acht Durchgängen | — | 7 + 3 Datenseite |
+| Deutsche Literale in der Extraktionsschicht | 13 | 0 |
+| DB-Version | 3 | 4 (Auffälligkeiten) |
+
+### Die Reihenfolge, die sich bewährt hat
+
+1. **Datenpfade von Anfang bis Ende gehen** — nicht Funktionen prüfen,
+   sondern Wege: erkennen → speichern → Bibliothek → Detail → Export →
+   löschen. Der Berechtigungsfehler wäre bei jeder Funktionsprüfung
+   durchgegangen.
+2. **Fehlerfälle ernst nehmen.** Ein `null` oder `false`, das mehrere
+   Ursachen hat, ist eine verlorene Information.
+3. **Zustand, der berechnet und nicht gelesen wird, ist entweder tot oder
+   ein Leck.** Beides kostet.
+4. **Ressourcen, die niemand freigibt, wachsen.** Dateien im Cache wie
+   Strings im Heap.
+5. **Jede Prüfung selbst prüfen** — mit einem Selbsttest und mit einer
+   ausdrücklich benannten Grenze.
 
 ---
 

@@ -80,8 +80,14 @@ object GlbBuilder {
      */
     fun build(geometry: Geometry): ByteArray {
         require(geometry.isValid()) {
-            "Ungültige Geometrie: ${geometry.vertexCount} Vertices, " +
-                "positions=${geometry.positions.size}, normals=${geometry.normals?.size}"
+            // Die Zahlen gehoeren dazu: Ohne sie ist "ungueltige Geometrie"
+            // nicht von einem Fehler in dieser App zu unterscheiden.
+            com.threed.app.ui.i18n.BridgeMessages.text(
+                com.threed.app.ui.i18n.BridgeMessages.Kind.INVALID_GEOMETRY,
+                value = "${geometry.vertexCount} (positions=${geometry.positions.size}, " +
+                    "normals=${geometry.normals?.size})",
+                t = com.threed.app.ui.i18n.StringsEn
+            )
         }
 
         val vertexCount = geometry.vertexCount

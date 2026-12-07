@@ -1,5 +1,7 @@
 package com.threed.app.extraction
 
+import com.threed.app.ui.i18n.BridgeMessages
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.webkit.WebResourceRequest
@@ -324,8 +326,7 @@ class ExtractorWebViewClient(
             val opened = LoginBrowser.open(appContext, url)
             if (opened) {
                 bridge.pushMessage(
-                    "Anmeldung wurde im Browser geöffnet. Kehre nach dem Login " +
-                        "zu ThreeD zurück und lade die Seite neu."
+                    BridgeMessages.Kind.LOGIN_IN_BROWSER
                 )
                 return true
             }
@@ -391,10 +392,9 @@ class ExtractorWebViewClient(
         // Nur Hauptdokument-Fehler sind für den Nutzer relevant
         if (!request.isForMainFrame) return
         val text = error.description?.toString().orEmpty()
-        bridge.pushError(
-            "Seite konnte nicht geladen werden" +
-                if (text.isNotBlank()) ": $text" else " (Netzwerk prüfen)"
-        )
+        // Fall statt Satz: Die Oberflaeche formuliert in der gewaehlten
+        // Sprache (siehe BridgeMessages).
+        bridge.pushError(BridgeMessages.Kind.PAGE_LOAD_FAILED, text)
     }
 
     override fun onReceivedHttpError(
@@ -407,10 +407,7 @@ class ExtractorWebViewClient(
         val code = errorResponse.statusCode
         // 403 auf Login-Seiten ist der bekannte disallowed_useragent-Fall
         if (code == 403 && LoginDomains.requiresRealBrowser(request.url.toString())) {
-            bridge.pushMessage(
-                "Diese Seite verlangt einen echten Browser. Öffne sie über " +
-                    "\"Im Browser öffnen\" in der Adressleiste."
-            )
+            bridge.pushMessage(BridgeMessages.Kind.NEEDS_REAL_BROWSER)
         }
     }
 
@@ -516,10 +513,7 @@ class ExtractorWebViewClient(
         onFinished: (() -> Unit)?
     ) {
         if (index >= stages.size) {
-            bridge.pushMessage(
-                "Keine exportierbare Szene gefunden. Versuche 'Neu laden' oder nutze " +
-                    "das Panel der erkannten Modelle."
-            )
+            bridge.pushMessage(BridgeMessages.Kind.NO_SCENE_FOUND)
             onFinished?.invoke()
             return
         }

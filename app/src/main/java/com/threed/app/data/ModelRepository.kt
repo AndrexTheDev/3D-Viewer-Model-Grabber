@@ -497,6 +497,11 @@ class ModelRepository(
             materialCount = stats.materialCount,
             textureCount = stats.textureCount,
             animationCount = stats.animationCount,
+            // Die Auswertung kennt die Kennungen; die Texte entstehen erst in
+            // der Oberflaeche (Sprache).
+            animationWarnings = stats.animationStatus.warnings
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(";"),
             hasSkins = stats.hasSkins,
             hasMorphTargets = stats.hasMorphTargets,
             imageCount = stats.imageCount,
@@ -591,7 +596,7 @@ class ModelRepository(
      * die Endung das Format bestimmt. Fehlt die Endung, wird sie aus dem
      * gespeicherten Format ergänzt.
      */
-    suspend fun export(model: ExtractedModelEntity): android.net.Uri? =
+    suspend fun export(model: ExtractedModelEntity): ExportResult =
         withContext(Dispatchers.IO) {
             // Namenslogik in ExportFileName: dort ist getestet, dass ein
             // Punkt im Namen („Modell 2.0") nicht als Endung durchgeht und

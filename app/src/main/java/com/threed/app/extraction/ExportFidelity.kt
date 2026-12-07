@@ -31,8 +31,17 @@ object ExportFidelity {
         /** Alles, was da war, ist noch da. */
         data object Kept : Outcome()
 
-        /** Animationen oder Skins fehlen im Export. */
-        data class Lost(val message: String) : Outcome()
+        /**
+         * Animationen oder Skins fehlen im Export.
+         *
+         * [what] ist eine Kennung, kein Satz: Diese Auswertung weiss nicht,
+         * in welcher Sprache die Oberflaeche steht. Der Text entsteht in
+         * `BridgeMessages` (Kind.SAVED_WITHOUT_ANIMATION).
+         */
+        data class Lost(val what: Lost.What) : Outcome() {
+            /** Was genau fehlt. */
+            enum class What { ANIMATIONS_AND_RIGGING, ANIMATIONS_ONLY, RIGGING_ONLY }
+        }
 
         /**
          * Nichts verloren, aber auch nichts zu erwarten — kein Befund,
@@ -56,13 +65,13 @@ object ExportFidelity {
 
         return when {
             animationsLost && skinsLost ->
-                Outcome.Lost("Animationen und Rigging fehlen im Export")
+                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_AND_RIGGING)
 
             animationsLost ->
-                Outcome.Lost("Animationen fehlen im Export (Rigging ist erhalten)")
+                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_ONLY)
 
             skinsLost ->
-                Outcome.Lost("Rigging fehlt im Export (Animationen sind erhalten)")
+                Outcome.Lost(Outcome.Lost.What.RIGGING_ONLY)
 
             else -> Outcome.Kept
         }

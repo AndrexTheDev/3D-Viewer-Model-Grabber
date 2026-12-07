@@ -91,25 +91,16 @@ class CompressedModelReaderTest {
     }
 
     @Test
-    fun `Hinweistexte sind verstaendlich und nennen das Ergebnis`() {
+    fun `Hinweis faellt weg, wenn nichts zu entpacken ist`() {
+        // Der Text selbst lebt in der Oberflaeche (Strings, beide Sprachen).
+        // Hier bleibt nur die Einordnung: Muss ueberhaupt entpackt werden?
         val plain = CompressedModelReader.analyze(emptyList(), emptyList())
-        assertTrue(
-            CompressedModelReader.userHint(
-                plain, CompressedModelReader.Action.SAVE_AS_IS, decoded = false
-            ).contains("nicht komprimiert")
-        )
+        assertFalse(CompressedModelReader.needsDecodingHint(plain))
 
-        val draco = CompressedModelReader.analyze(listOf("KHR_draco_mesh_compression"), emptyList())
-        assertTrue(
-            CompressedModelReader.userHint(
-                draco, CompressedModelReader.Action.DECODE_IN_WEBVIEW, decoded = true
-            ).contains("entpackt")
+        val draco = CompressedModelReader.analyze(
+            listOf("KHR_draco_mesh_compression"), emptyList()
         )
-        assertTrue(
-            CompressedModelReader.userHint(
-                draco, CompressedModelReader.Action.DECODE_IN_WEBVIEW, decoded = false
-            ).contains("Original")
-        )
+        assertTrue(CompressedModelReader.needsDecodingHint(draco))
     }
 
     @Test

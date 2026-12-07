@@ -44,9 +44,12 @@ class ExportFidelityTest {
             ExportFidelity.Actual(animationCount = 0, skinCount = 1)
         )
         assertTrue(outcome is ExportFidelity.Outcome.Lost)
-        val message = (outcome as ExportFidelity.Outcome.Lost).message
-        assertTrue("Meldung unklar: $message", message.contains("Animationen fehlen"))
-        assertTrue("Rigging-Erhalt nicht erwähnt: $message", message.contains("Rigging ist erhalten"))
+        // Die Auswertung liefert eine Kennung; der Satz entsteht in der
+        // Oberflaeche (BridgeMessages.lostText), in der gewaehlten Sprache.
+        assertEquals(
+            ExportFidelity.Outcome.Lost.What.ANIMATIONS_ONLY,
+            (outcome as ExportFidelity.Outcome.Lost).what
+        )
     }
 
     @Test
@@ -55,8 +58,10 @@ class ExportFidelityTest {
             ExportFidelity.Expected(hadAnimations = true, hadSkins = true),
             ExportFidelity.Actual(animationCount = 2, skinCount = 0)
         )
-        val message = (outcome as ExportFidelity.Outcome.Lost).message
-        assertTrue("Meldung unklar: $message", message.contains("Rigging fehlt"))
+        assertEquals(
+            ExportFidelity.Outcome.Lost.What.RIGGING_ONLY,
+            (outcome as ExportFidelity.Outcome.Lost).what
+        )
     }
 
     @Test
@@ -65,9 +70,12 @@ class ExportFidelityTest {
             ExportFidelity.Expected(hadAnimations = true, hadSkins = true),
             ExportFidelity.Actual(animationCount = 0, skinCount = 0)
         )
-        val message = (outcome as ExportFidelity.Outcome.Lost).message
-        assertTrue("Beides betroffen, aber nur eins genannt: $message",
-            message.contains("Animationen und Rigging"))
+        // Beides betroffen, aber nur *eine* Meldung — sonst muesste der
+        // Nutzer zwei Zeilen lesen, die dasselbe sagen.
+        assertEquals(
+            ExportFidelity.Outcome.Lost.What.ANIMATIONS_AND_RIGGING,
+            (outcome as ExportFidelity.Outcome.Lost).what
+        )
     }
 
     @Test

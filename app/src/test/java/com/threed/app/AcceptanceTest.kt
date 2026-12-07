@@ -377,7 +377,10 @@ class AcceptanceTest {
             actual = ExportFidelity.Actual(animationCount = 0, skinCount = 1)
         )
         assertTrue(lost is ExportFidelity.Outcome.Lost)
-        assertTrue((lost as ExportFidelity.Outcome.Lost).message.contains("Animation"))
+        assertEquals(
+            ExportFidelity.Outcome.Lost.What.ANIMATIONS_ONLY,
+            (lost as ExportFidelity.Outcome.Lost).what
+        )
 
         val kept = ExportFidelity.check(
             expected = ExportFidelity.Expected(hadAnimations = true, hadSkins = true),
@@ -464,5 +467,11 @@ class AcceptanceTest {
         override val pathRotation = t.animationPathRotation
         override val pathScale = t.animationPathScale
         override val pathWeights = t.animationPathWeights
+        override val warnFixedMatrix = t.warnFixedMatrix
+        override val warnEmptyChannels = t.warnEmptyChannels
+        override fun warnEmptyChannelsCount(count: Int) = t.warnEmptyChannelsCount(count)
+        override val warnSkinNoJoints = t.warnSkinNoJoints
+        override val warnSkinMissingJoint = t.warnSkinMissingJoint
+        override val warnSkinNoBindPose = t.warnSkinNoBindPose
     }
 }

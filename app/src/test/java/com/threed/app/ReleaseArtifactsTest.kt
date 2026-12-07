@@ -297,6 +297,56 @@ class ReleaseArtifactsTest {
     }
 
     @Test
+    fun `legacy storage permission is actually requested at runtime`() {
+        // Der eigentliche Befund dieser Runde: WRITE_EXTERNAL_STORAGE stand
+        // im Manifest, aber der Code fragte sie nie an. Auf Android 8/9 ist
+        // sie eine *Laufzeit*-Berechtigung — ohne Anfrage scheitert jeder
+        // Export, und die Meldung sprach vom freien Speicherplatz.
+        //
+        // Ein Manifest ohne Anfrage ist eine Berechtigung, die nichts
+        // bewirkt; eine Anfrage ohne Manifest-Eintrag wird sofort
+        // abgelehnt. Beides muss zusammenpassen.
+        val manifest = read("app/src/main/AndroidManifest.xml")
+        assertTrue(
+            "WRITE_EXTERNAL_STORAGE fehlt im Manifest",
+            manifest.contains("WRITE_EXTERNAL_STORAGE")
+        )
+
+        val detail = read("app/src/main/java/com/threed/app/ui/detail/ModelDetailScreen.kt")
+        assertTrue(
+            "Berechtigung wird nie angefragt",
+            detail.contains("RequestPermission()")
+        )
+        assertTrue(
+            "Anfrage betrifft nicht die Speicher-Berechtigung",
+            detail.contains("Manifest.permission.WRITE_EXTERNAL_STORAGE")
+        )
+        // Und: nicht blind anfragen, wo sie gar nicht noetig ist (ab API 29).
+        assertTrue(
+            "keine Versionspruefung vor der Anfrage",
+            detail.contains("Build.VERSION_CODES.Q")
+        )
+    }
+
+    @Test
+    fun `every permission in the manifest has a purpose`() {
+        // Drei Berechtigungen sind vertretbar; jede weitere muesste hier
+        // bewusst ergaenzt werden. So faellt eine versehentlich
+        // hinzugefuegte Berechtigung auf, bevor sie jemand bemerkt.
+        val manifest = read("app/src/main/AndroidManifest.xml")
+        val permissions = Regex("""android\.permission\.([A-Z_]+)""")
+            .findAll(manifest)
+            .map { it.groupValues[1] }
+            .toSet()
+        val allowed = setOf("INTERNET", "ACCESS_NETWORK_STATE", "WRITE_EXTERNAL_STORAGE")
+        assertEquals(
+            "Unerwartete Berechtigung im Manifest: ${permissions - allowed}",
+            allowed,
+            permissions
+        )
+    }
+
+    @Test
     fun `cleartext traffic stays disabled`() {
         val manifest = read("app/src/main/AndroidManifest.xml")
         assertTrue(manifest.contains("android:usesCleartextTraffic=\"false\""))

@@ -1,0 +1,96 @@
+package com.threed.app.ui.i18n
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Meldungen aus der Extraktionsschicht.
+ *
+ * Der Befund: `JsBridge`, `ExtractorWebViewClient` und
+ * `CompressedModelReader` gaben deutsche Saetze nach oben, die unveraendert
+ * in der Oberflaeche landeten. Wer die App auf Englisch gestellt hatte, bekam
+ * an diesen Stellen weiter Deutsch — und das waren genau die Meldungen, die
+ * bei einem Fehlschlag erscheinen, also die, auf die es ankommt.
+ */
+class BridgeMessagesTest {
+
+    @Test
+    fun `every case has text in both languages`() {
+        BridgeMessages.Kind.entries.forEach { kind ->
+            val de = BridgeMessages.text(kind, "3", StringsDe)
+            val en = BridgeMessages.text(kind, "3", StringsEn)
+            assertTrue("$kind ist auf Deutsch leer", de.isNotBlank())
+            assertTrue("$kind ist auf Englisch leer", en.isNotBlank())
+        }
+    }
+
+    @Test
+    fun `the two languages actually differ`() {
+        // Ein deutscher Text, der in beiden Fassungen steht, waere die alte
+        // Lage — nur mit einem Zwischenschritt.
+        val same = BridgeMessages.Kind.entries.filter { kind ->
+            BridgeMessages.text(kind, "3", StringsDe) ==
+                BridgeMessages.text(kind, "3", StringsEn)
+        }
+        assertEquals("Diese Faelle sind in beiden Sprachen gleich: $same", emptyList<BridgeMessages.Kind>(), same)
+    }
+
+    @Test
+    fun `details reach the text`() {
+        // Die Zahl muss in der Meldung stehen, sonst ist sie unbrauchbar.
+        assertTrue(
+            BridgeMessages.text(BridgeMessages.Kind.EXPORT_TOO_LARGE, "512", StringsDe)
+                .contains("512")
+        )
+        assertTrue(
+            BridgeMessages.text(BridgeMessages.Kind.TOO_LARGE, "50", StringsEn)
+                .contains("50")
+        )
+    }
+
+    @Test
+    fun `a page load failure without detail still reads as a sentence`() {
+        assertEquals(StringsDe.bridgeLoadFailed, BridgeMessages.text(
+            BridgeMessages.Kind.PAGE_LOAD_FAILED, "", StringsDe
+        ))
+        val withDetail = BridgeMessages.text(
+            BridgeMessages.Kind.PAGE_LOAD_FAILED, "ERR_NAME_NOT_RESOLVED", StringsEn
+        )
+        assertTrue(withDetail.contains("ERR_NAME_NOT_RESOLVED"))
+        assertFalse("Detail ohne Kontext: $withDetail", withDetail.endsWith(":"))
+    }
+
+    @Test
+    fun `encoding and decoding belong together`() {
+        // Driftet eine der beiden Seiten, faellt es hier auf — und nicht erst
+        // als deutscher Text in einer englischen Oberflaeche.
+        BridgeMessages.Kind.entries.forEach { kind ->
+            val encoded = BridgeMessages.encode(kind, "7")
+            val decoded = BridgeMessages.localize(encoded, StringsEn)
+            assertEquals(
+                "Round trip fuer $kind: $encoded -> $decoded",
+                BridgeMessages.text(kind, "7", StringsEn),
+                decoded
+            )
+        }
+    }
+
+    @Test
+    fun `unknown text passes through untouched`() {
+        // Texte von der Seite selbst sind nicht von der App — sie werden
+        // nicht uebersetzt und auch nicht verschluckt.
+        assertEquals("Page says: hello", BridgeMessages.localize("Page says: hello", StringsDe))
+        // Ein bekannter Praefix mit unbekanntem Fall ebenso.
+        assertEquals("bridge:UNBEKANNT:x", BridgeMessages.localize("bridge:UNBEKANNT:x", StringsDe))
+    }
+
+    @Test
+    fun `page load failure encodes its detail`() {
+        val encoded = BridgeMessages.encodePageLoadFailed("ERR_INTERNET_DISCONNECTED")
+        val text = BridgeMessages.localize(encoded, StringsEn)
+        assertTrue("Detail fehlt: $text", text.contains("ERR_INTERNET_DISCONNECTED"))
+        assertTrue("Kein Satz: $text", text.contains(StringsEn.bridgeLoadFailed))
+    }
+}

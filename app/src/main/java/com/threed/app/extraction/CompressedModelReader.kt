@@ -100,26 +100,15 @@ object CompressedModelReader {
     }
 
     /**
-     * Hinweistext für die Oberfläche.
+     * Hinweistexte fuer die Oberflaeche.
      *
-     * Bewusst als reine Funktion, damit sie ohne Android testbar ist.
+     * Frueher stand hier ein fertiger deutscher Satz. Er wurde nirgends
+     * benutzt — die Oberflaeche formuliert die Hinweise selbst und in der
+     * gewaehlten Sprache (siehe Strings.bridgeDecodedOkFmt und
+     * BridgeMessages). Was bleibt, ist die Einordnung: ob ueberhaupt
+     * entpackt werden muss und ob es geklappt hat.
      */
-    fun userHint(analysis: Analysis, action: Action, decoded: Boolean): String = when {
-        !analysis.needsDecoding ->
-            "Modell gespeichert (nicht komprimiert)."
-
-        action == Action.DECODE_IN_WEBVIEW && decoded ->
-            "Modell entpackt und gespeichert — lädt jetzt in jedem 3D-Programm."
-
-        action == Action.DECODE_IN_WEBVIEW && !decoded ->
-            "Modell gespeichert, Entpacken war aber nicht möglich. " +
-                "Das Original bleibt erhalten; für die Anzeige wird ein " +
-                "Programm mit Decoder-Unterstützung benötigt."
-
-        else ->
-            "Modell gespeichert (${analysis.summary}). " +
-                "Zum Anzeigen wird ein Programm mit Decoder-Unterstützung benötigt."
-    }
+    fun needsDecodingHint(analysis: Analysis): Boolean = analysis.needsDecoding
 
     /** Dateinamen-Zusatz für entpackte Modelle. */
     fun decodedFileName(original: String): String {

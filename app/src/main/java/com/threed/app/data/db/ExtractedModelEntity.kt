@@ -102,5 +102,28 @@ data class ExtractedModelEntity(
      * Abgeleiteter Zustand: STATIC, RIGGED_POSE_ONLY, BLENDSHAPES_ONLY,
      * ANIMATED_RIG, ANIMATED_OBJECT (siehe AnimationStatus.Kind).
      */
-    val animationKind: String = "STATIC"
-)
+    val animationKind: String = "STATIC",
+
+    /**
+     * Auffaelligkeiten aus der Animationsauswertung, als Kennungen
+     * (siehe `AnimationInfoKeys`), mit ";" getrennt.
+     *
+     * Sie wurden bisher berechnet und dann verworfen: Wer ein Modell mit
+     * einem Skin ohne Gelenke vor sich hatte, sah nur "3 Animationen".
+     * Der Fehler liegt in der Quelle, nicht in der App — man kann ihn
+     * nicht beheben, aber man kann ihn benennen, statt ihn zu verschweigen.
+     */
+    val animationWarnings: String? = null
+) {
+    /**
+     * Die Auffaelligkeiten des Modells als Liste von Kennungen.
+     *
+     * Wird als Text gespeichert (";"-getrennt, siehe [animationWarnings]),
+     * weil Room hier keine Liste kennt und eine eigene Tabelle fuer einen
+     * Hinweistext zu viel waere. Kennungen statt Saetze: Die Auswertung weiss
+     * nicht, in welcher Sprache die Oberflaeche steht.
+     */
+    fun parseWarnings(): List<String> =
+        animationWarnings?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?: emptyList()
+}

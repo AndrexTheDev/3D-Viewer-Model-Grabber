@@ -172,6 +172,16 @@ object StringsEn : Strings {
     override val exportFailed = "Export failed — check free storage space"
     override val exportFailedHint =
         "Either storage is full or Android refused the write. Free up space and try again."
+    override val exportNoSpace =
+        "Export failed: storage is full. Free up space and try again."
+    override val exportRejected =
+        "Export failed: Android refused the write to Download/ThreeD. " +
+            "Does another app have the file open?"
+    override val exportPermissionNeeded =
+        "On Android 8 and 9 the Downloads folder needs a permission. " +
+            "Without it, saving here is not possible."
+    override val exportSourceMissing =
+        "The model file is gone — it was probably deleted outside the app."
     override val fileGone = "The file is no longer there"
     override val noAppToOpen = "No app found that can open this format"
     override val metadata = "Metadata"
@@ -457,4 +467,68 @@ object StringsEn : Strings {
         "Everything you just read is also under **Help**, along with a troubleshooting section " +
             "and a glossary.\n\n" +
             "A good first page is threejs.org/examples — it's already loaded in the Browser tab."
+
+    // --- Messages from the extraction layer ---
+    override fun bridgeTooLargeFmt(limitMb: String) =
+        "Model is larger than the $limitMb MB limit"
+    override val bridgeNotAModel = "Skipped: not a 3D model"
+    override val bridgeExportNotGlb = "Export is not a valid GLB"
+    override val bridgeExportIncomplete = "Scene export incomplete"
+    override fun bridgeExportTooLargeFmt(limitMb: String) =
+        "Export too large (limit $limitMb MB)"
+    override val bridgeLoginInBrowser =
+        "Sign-in was opened in the browser. Come back to ThreeD after logging in " +
+            "and reload the page."
+    override val bridgeNeedsRealBrowser =
+        "This page needs a real browser. Use \"Open in browser\" from the menu."
+    override val bridgeLoadFailed = "Could not load the page"
+    override fun bridgeLoadFailedFmt(detail: String) = "Could not load the page: $detail"
+    override fun bridgeDecodedOkFmt(name: String) =
+        "$name unpacked and saved — it now loads in any 3D program."
+    override val bridgeDecodeFailed =
+        "Model saved, but unpacking was not possible. The original is kept."
+    override val bridgeNeedsDecoder =
+        "Showing it needs a program with decoder support."
+    override fun bridgeEmptyAnimationChannelsFmt(count: String) =
+        if (count == "1") "One animation contains no channels"
+        else "$count animations contain no channels"
+    override fun bridgeInvalidGeometryFmt(count: String) =
+        "Invalid geometry: $count vertices"
+
+    // --- Model oddities ---
+    override val warnFixedMatrix =
+        "An animated node has a fixed matrix instead of translation/rotation/scale — " +
+            "the animation does not apply there."
+    override val warnEmptyChannels = "One animation contains no channels"
+    override fun warnEmptyChannelsCount(count: Int) =
+        "$count animations contain no channels"
+    override val warnSkinNoJoints = "A skin has no joints"
+    override val warnSkinMissingJoint = "A skin points to a joint that does not exist"
+    override val warnSkinNoBindPose =
+        "A skin has no inverse bind matrices — joints stay in their rest pose"
+    override val warningsTitle = "Oddities"
+    override val resetFailedBody =
+        "Reset did not work — the database is still open. Close the app and start it again."
+
+    override fun bridgeGltfMissingSiblingsFmt(files: String) =
+        "The glTF needs companion files that could not be loaded: $files"
+    override fun bridgeSaveFailedFmt(reason: String) = "Saving failed: $reason"
+    override val bridgeWebglBuildFailed =
+        "No valid GLB could be built from the WebGL buffers"
+    override fun bridgeWebglFailedFmt(reason: String) = "WebGL export failed: $reason"
+    override fun bridgeSavedWithoutAnimationFmt(reason: String) =
+        "File saved, but without animation: $reason"
+    override val bridgeExportBusy = "Too many exports at once — please wait a moment"
+    override val bridgeExportNotStarted = "The export could not be started"
+    override fun bridgeExportChunkFailedFmt(reason: String) =
+        "Transferring the export failed: $reason"
+    override val bridgeNoSceneFound =
+        "No exportable scene found. Reload the page or use the detected models list."
+
+    override val bridgeLostAnimationAndRigging =
+        "Animations and rigging are missing from the export"
+    override val bridgeLostAnimationsOnly =
+        "Animations are missing from the export (rigging is kept)"
+    override val bridgeLostRiggingOnly =
+        "Rigging is missing from the export (animations are kept)"
 }

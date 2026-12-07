@@ -184,6 +184,15 @@ interface Strings {
     val exportFailed: String
     /** Konkreter Hinweis: was der Nutzer tun kann. */
     val exportFailedHint: String
+
+    /** Der Speicher ist voll — das ist der haeufigste Grund. */
+    val exportNoSpace: String
+    /** Android hat das Schreiben abgelehnt, ohne dass der Speicher voll ist. */
+    val exportRejected: String
+    /** Android 8/9: Berechtigung fuer den Download-Ordner fehlt. */
+    val exportPermissionNeeded: String
+    /** Die Datei in der Bibliothek ist verschwunden. */
+    val exportSourceMissing: String
     val fileGone: String
     val noAppToOpen: String
     val metadata: String
@@ -333,4 +342,54 @@ interface Strings {
     val wizardLoginBody: String
     val wizardFinishTitle: String
     val wizardFinishBody: String
+
+    // --- Meldungen aus der Extraktionsschicht (siehe BridgeMessages) ---
+    // Diese Texte entstehen tief im Code, wo es keine Sprache gibt. Sie
+    // werden dort nur als Fall gemeldet und hier formuliert — vorher
+    // standen sie als deutsche Literale im Code und blieben auch dann
+    // deutsch, wenn die App auf Englisch stand.
+
+    fun bridgeTooLargeFmt(limitMb: String): String
+    val bridgeNotAModel: String
+    val bridgeExportNotGlb: String
+    val bridgeExportIncomplete: String
+    fun bridgeExportTooLargeFmt(limitMb: String): String
+    val bridgeLoginInBrowser: String
+    val bridgeNeedsRealBrowser: String
+    val bridgeLoadFailed: String
+    fun bridgeLoadFailedFmt(detail: String): String
+    fun bridgeDecodedOkFmt(name: String): String
+    val bridgeDecodeFailed: String
+    val bridgeNeedsDecoder: String
+    fun bridgeEmptyAnimationChannelsFmt(count: String): String
+    fun bridgeInvalidGeometryFmt(count: String): String
+
+    // --- Auffaelligkeiten des Modells (Datenfehler der Quelle) ---
+    val warnFixedMatrix: String
+    val warnEmptyChannels: String
+    fun warnEmptyChannelsCount(count: Int): String
+    val warnSkinNoJoints: String
+    val warnSkinMissingJoint: String
+    val warnSkinNoBindPose: String
+
+    /** Ueberschrift ueber der Liste der Auffaelligkeiten. */
+    val warningsTitle: String
+
+
+    /** Zuruecksetzen der Bibliothek ist fehlgeschlagen. */
+    val resetFailedBody: String
+
+    fun bridgeGltfMissingSiblingsFmt(files: String): String
+    fun bridgeSaveFailedFmt(reason: String): String
+    val bridgeWebglBuildFailed: String
+    fun bridgeWebglFailedFmt(reason: String): String
+    fun bridgeSavedWithoutAnimationFmt(reason: String): String
+    val bridgeExportBusy: String
+    val bridgeExportNotStarted: String
+    fun bridgeExportChunkFailedFmt(reason: String): String
+    val bridgeNoSceneFound: String
+
+    val bridgeLostAnimationAndRigging: String
+    val bridgeLostAnimationsOnly: String
+    val bridgeLostRiggingOnly: String
 }

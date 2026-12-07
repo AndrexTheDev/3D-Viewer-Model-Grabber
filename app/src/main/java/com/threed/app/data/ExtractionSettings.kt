@@ -57,8 +57,10 @@ class ExtractionSettings(context: Context) {
         domScan = prefs.getBoolean(KEY_DOM, true),
         webGlBuffers = prefs.getBoolean(KEY_WEBGL, true),
         decodeCompressed = prefs.getBoolean(KEY_DECODE, true),
-        downloadTimeoutSeconds = prefs.getInt(KEY_TIMEOUT, 120),
-        maxModelSizeMb = prefs.getInt(KEY_MAXSIZE, 0),
+        // Auch beim Laden normalisieren: Werte koennen aus einer frueheren
+        // Fassung stammen oder von Hand in den Prefs stehen.
+        downloadTimeoutSeconds = normalizedTimeout(prefs.getInt(KEY_TIMEOUT, 120)),
+        maxModelSizeMb = normalizedMaxSize(prefs.getInt(KEY_MAXSIZE, 0)),
         startUrl = prefs.getString(KEY_START_URL, "").orEmpty(),
         searchTemplate = prefs.getString(KEY_SEARCH, DEFAULT_SEARCH).orEmpty()
             .ifBlank { DEFAULT_SEARCH }
@@ -70,8 +72,27 @@ class ExtractionSettings(context: Context) {
     fun setDomScan(enabled: Boolean) = update { it.copy(domScan = enabled) }
     fun setWebGlBuffers(enabled: Boolean) = update { it.copy(webGlBuffers = enabled) }
     fun setDecodeCompressed(enabled: Boolean) = update { it.copy(decodeCompressed = enabled) }
-    fun setTimeoutSeconds(seconds: Int) = update { it.copy(downloadTimeoutSeconds = seconds) }
-    fun setMaxModelSizeMb(mb: Int) = update { it.copy(maxModelSizeMb = mb) }
+    /**
+     * Zeitlimit in Sekunden.
+     *
+     * Wird beim Speichern begrenzt, nicht nur im Slider: Ein gespeicherter
+     * Wert von 0 bedeutet in der Oberflaeche "unbegrenzt", im Download aber
+     * ein readTimeout von 10 Sekunden (coerceAtLeast(10) in
+     * ModelRepository.download). Ein Modell mit 60 MB waere dann
+     * unbenutzbar, und niemand wuerde den Grund verstehen.
+     */
+    fun setTimeoutSeconds(seconds: Int) =
+        update { it.copy(downloadTimeoutSeconds = normalizedTimeout(seconds)) }
+
+    /**
+     * Modellgroesse in MB (0 = unbegrenzt).
+     *
+     * Auch hier wird begrenzt gespeichert: Ein negativer Wert ergaebe in
+     * der Rechnung maxBytes < 0 — dann schluege die Pruefung "deklarierte
+     * Groesse > maxBytes" fuer jedes Modell zu, auch fuer ein 1-KB-Objekt.
+     */
+    fun setMaxModelSizeMb(mb: Int) =
+        update { it.copy(maxModelSizeMb = normalizedMaxSize(mb)) }
 
     /**
      * Startseite setzen. Leer bedeutet „eingebaute Beispielseite".
@@ -113,6 +134,30 @@ class ExtractionSettings(context: Context) {
         private const val KEY_MAXSIZE = "max_model_size_mb"
         private const val KEY_START_URL = "start_url"
         private const val KEY_SEARCH = "search_template"
+
+        /** Erlaubter Bereich des Zeitlimits (Sekunden). 0 = unbegrenzt. */
+        const val MIN_TIMEOUT = 10
+        const val MAX_TIMEOUT = 600
+
+        /** Erlaubter Bereich der Groessengrenze (MB). 0 = unbegrenzt. */
+        const val MAX_MAX_SIZE = 2048
+
+        /**
+         * Bringt ein Zeitlimit in den gueltigen Bereich.
+         *
+         * 0 bleibt 0 (unbegrenzt). Alles andere wird mindestens auf
+         * [MIN_TIMEOUT] gehoben: Ein Wert zwischen 1 und 9 waere im
+         * Download immer 10 Sekunden — die Anzeige wuerde luegen.
+         */
+        fun normalizedTimeout(seconds: Int): Int = when {
+            seconds <= 0 -> 0
+            seconds < MIN_TIMEOUT -> MIN_TIMEOUT
+            seconds > MAX_TIMEOUT -> MAX_TIMEOUT
+            else -> seconds
+        }
+
+        /** Negative Werte sind "unbegrenzt" — nie ein unbrauchbares Limit. */
+        fun normalizedMaxSize(mb: Int): Int = mb.coerceIn(0, MAX_MAX_SIZE)
 
         /** DuckDuckGo: keine Suchhistorie-Verknüpfung mit einem Konto. */
         const val DEFAULT_SEARCH = "https://duckduckgo.com/?q={q}"

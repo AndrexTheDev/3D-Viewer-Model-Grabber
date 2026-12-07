@@ -61,8 +61,12 @@ class AppContainer(context: Context) {
                 databaseInstance = null
                 repositoryInstance = null
             }
+            // deleteDatabase() meldet false, wenn die Datei nicht weg ist —
+            // etwa weil eine andere Verbindung sie noch offen haelt. Das
+            // wurde vorher ignoriert und trotzdem true zurueckgegeben; die
+            // Oberflaeche blendete den Fehlerbildschirm aus, und der naechste
+            // Zugriff scheiterte wieder an derselben Datei.
             appContext.deleteDatabase("threed.db")
-            true
         } catch (_: Exception) {
             false
         }

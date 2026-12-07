@@ -64,7 +64,7 @@ class AnimationInfoTest {
         assertEquals(1, r.animationCount)
         assertEquals(0, r.channelCount)
         assertFalse("Leere Animation darf nicht als lauffähig gelten", r.hasUsableAnimation)
-        assertTrue(r.warnings.any { it.contains("keine Kanäle") })
+        assertTrue(r.warnings.any { it.contains(AnimationInfoKeys.EMPTY_CHANNELS) })
     }
 
     @Test
@@ -121,7 +121,7 @@ class AnimationInfoTest {
         )
         assertTrue(
             "Matrix auf animiertem Knoten nicht gemeldet: ${r.warnings}",
-            r.warnings.any { it.contains("Matrix") }
+            r.warnings.any { it.contains(AnimationInfoKeys.FIXED_MATRIX) }
         )
     }
 
@@ -157,7 +157,7 @@ class AnimationInfoTest {
             """
         )
         assertEquals(1, r.skinCount)
-        assertTrue(r.warnings.any { it.contains("keine Gelenke") })
+        assertTrue(r.warnings.any { it.contains(AnimationInfoKeys.SKIN_NO_JOINTS) })
     }
 
     @Test
@@ -173,7 +173,7 @@ class AnimationInfoTest {
         )
         assertTrue(
             "Ungültiges Gelenk nicht gemeldet: ${r.warnings}",
-            r.warnings.any { it.contains("nicht vorhandenes Gelenk") }
+            r.warnings.any { it.contains(AnimationInfoKeys.SKIN_MISSING_JOINT) }
         )
     }
 
@@ -190,7 +190,7 @@ class AnimationInfoTest {
             }
             """
         )
-        assertTrue(r.warnings.any { it.contains("Bind-Pose") })
+        assertTrue(r.warnings.any { it.contains(AnimationInfoKeys.SKIN_NO_BIND_POSE) })
     }
 
     @Test
@@ -205,7 +205,7 @@ class AnimationInfoTest {
             """
         )
         assertEquals(2, r.jointCount)
-        assertFalse("Falsche Warnung: ${r.warnings}", r.warnings.any { it.contains("Bind-Pose") })
+        assertFalse("Falsche Warnung: ${r.warnings}", r.warnings.any { it.contains(AnimationInfoKeys.SKIN_NO_BIND_POSE) })
     }
 
     @Test

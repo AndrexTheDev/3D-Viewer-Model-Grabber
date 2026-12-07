@@ -103,6 +103,46 @@ class BrowserSession {
     }
 
     /**
+     * Die Seite, die der Nutzer zuletzt offen hatte.
+     *
+     * Wird vor dem Prozess-Ende gemerkt, damit die Sitzung nach einem
+     * Neustart dort weitermacht. Ohne das landete der Nutzer nach dem
+     * Zurueckkommen aus einer anderen App wieder auf der Startseite —
+     * mitten in einer Anmeldung ist das ein Bruch.
+     */
+    @Volatile
+    private var lastUrl: String? = null
+
+    /** Merkt sich die aktuelle Seite (wird bei jedem Seitenwechsel aufgerufen). */
+    fun rememberPage(url: String?) {
+        if (!url.isNullOrBlank() && !url.startsWith("about:")) lastUrl = url
+    }
+
+    /**
+     * Bereitet die Sitzung auf ein moegliches Prozess-Ende vor.
+     *
+     * Diese Aktivitaet kann sterben, waehrend der Nutzer sie nur verlaesst
+     * (Zurueck-Taste, andere App, Anruf) — dann ist `isFinishing` false.
+     * Die WebView mit ihrem Renderer-Prozess laeuft trotzdem weiter, bis
+     * Android den Arbeitsspeicher braucht. Das ist teuer: eine geladene
+     * WebView samt drei.js-Seite ist einer der groessten Posten im
+     * Arbeitsspeicher dieser App.
+     *
+     * Deshalb wird die Ansicht hier aus der Oberflaeche genommen und
+     * zerstoert, die zuletzt geladene Adresse aber gemerkt. Beim naechsten
+     * Start baut [obtain] eine frische WebView — mit derselben Seite und
+     * denselben Cookies (die liegen auf der Platte).
+     */
+    fun releaseForProcessEnd() {
+        if (webView == null) return
+        lastUrl = webView?.url?.takeIf { it.isNotBlank() } ?: lastUrl
+        destroy()
+    }
+
+    /** Seite, bei der eine neue Sitzung beginnen soll. */
+    fun resumeUrl(fallback: String): String = lastUrl ?: fallback
+
+    /**
      * Endgültig aufräumen — nur beim Beenden der Activity aufrufen.
      * Danach ist die Sitzung nicht mehr benutzbar.
      */

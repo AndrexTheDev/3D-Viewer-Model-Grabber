@@ -1,6 +1,7 @@
 package com.threed.app.ui.detail
 
 import com.threed.app.data.db.ExtractedModelEntity
+import com.threed.app.extraction.AnimationInfoKeys
 import com.threed.app.extraction.AnimationStatus
 
 /**
@@ -129,8 +130,51 @@ object AnimationSummary {
         }.joinToString(", ")
     }
 
+    /**
+     * Die gefundenen Datenfehler des Modells als lesbare Zeilen.
+     *
+     * Bisher wurden sie berechnet und dann nie gezeigt: `AnimationInfo`
+     * sammelte sie in `warnings`, `AnimationStatus` reichte sie weiter — und
+     * die Detailansicht las nur die Anzahl. Wer ein Modell mit einem Skin
+     * ohne Gelenke oder Animationen ohne Kanaele vor sich hatte, sah den
+     * Fehler nicht, sondern nur „3 Animationen".
+     *
+     * Der Fehler entsteht in der Quelle, nicht in der App — deshalb ist die
+     * Formulierung eine Erklärung, keine Fehlermeldung.
+     */
+    fun warnings(model: ExtractedModelEntity, labels: Labels): List<String> {
+        val raw = model.parseWarnings()
+        if (raw.isEmpty()) return emptyList()
+        return raw.map { warning ->
+            when (warning) {
+                // Feste Kennungen aus AnimationInfo — die Texte entstehen dort,
+                // wo die Daten gelesen werden, und werden hier uebersetzt.
+                AnimationInfoKeys.FIXED_MATRIX -> labels.warnFixedMatrix
+                AnimationInfoKeys.SKIN_NO_JOINTS -> labels.warnSkinNoJoints
+                AnimationInfoKeys.SKIN_MISSING_JOINT -> labels.warnSkinMissingJoint
+                AnimationInfoKeys.SKIN_NO_BIND_POSE -> labels.warnSkinNoBindPose
+                // "3|warn:empty-channels" -> Anzahl mitgeben
+                else -> if (warning.endsWith(AnimationInfoKeys.EMPTY_CHANNELS)) {
+                    val count = warning.substringBefore('|').toIntOrNull() ?: 0
+                    if (count > 1) labels.warnEmptyChannelsCount(count)
+                    else labels.warnEmptyChannels
+                } else {
+                    // Unbekannte Warnung unveraendert zeigen — besser als
+                    // sie zu verschlucken.
+                    warning
+                }
+            }
+        }
+    }
+
     /** Alle Texte, die diese Einheit braucht — von aussen hereingereicht. */
     interface Labels {
+        val warnFixedMatrix: String
+        val warnEmptyChannels: String
+        fun warnEmptyChannelsCount(count: Int): String
+        val warnSkinNoJoints: String
+        val warnSkinMissingJoint: String
+        val warnSkinNoBindPose: String
         fun animations(count: Int): String
         val rigging: String
         val riggedPoseOnly: String
