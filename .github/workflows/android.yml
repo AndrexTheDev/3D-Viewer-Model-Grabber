@@ -78,7 +78,32 @@ jobs:
           echo "::error::Dep-Diagnose: $(cat /tmp/deps-ann.txt)"
 
       - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --stacktrace --no-daemon
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest --stacktrace --no-daemon > /tmp/tests.txt 2>&1
+          STATUS=$?
+          set -e
+          if [ $STATUS -ne 0 ]; then
+            # Fehlgeschlagene Tests einzeln als Annotation melden
+            SUMMARY=$(for f in $(find app/build/test-results -name "*.xml" 2>/dev/null); do
+              python3 - "$f" <<'PYEOF'
+import sys, xml.etree.ElementTree as ET
+try:
+    t = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    sys.exit()
+for tc in t.iter('testcase'):
+    for fail in list(tc.iter('failure')) + list(tc.iter('error')):
+        msg = (fail.get('message') or '').strip().replace('%', '%25').replace('\n', ' ')[:300]
+        print(f"{tc.get('classname')}.{tc.get('name')}: {msg}%0A")
+PYEOF
+            done)
+            if [ -z "$SUMMARY" ]; then
+              SUMMARY=$(sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/tests.txt | head -20 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            fi
+            echo "::error::Unit-Tests fehlgeschlagen: $SUMMARY"
+            exit $STATUS
+          fi
 
       - name: Test-Zusammenfassung
         run: |
