@@ -362,6 +362,27 @@ class JsBridge(
     private val maxParallelExports = MAX_PARALLEL_JOBS
 
     @JavascriptInterface
+    /**
+     * Was die Seite vor dem Export an Animationsdaten hatte.
+     *
+     * Kommt als eigene Meldung von aussen (siehe three_export.js): Nur die
+     * Seite kennt ihre Clips. Ohne diese Angabe kann die App nicht
+     * unterscheiden, ob ein Modell ohne Animationen gebaut wurde oder ob
+     * der Export sie verloren hat — und genau diese Unterscheidung ist der
+     * Unterschied zwischen "muss ich melden" und "ist in Ordnung".
+     */
+    private val exportExpectations =
+        java.util.concurrent.ConcurrentHashMap<String, ExportFidelity.Expected>()
+
+    @JavascriptInterface
+    fun setExportExpectation(jobId: String, hadAnimations: Boolean, hadSkins: Boolean) {
+        exportExpectations[jobId] = ExportFidelity.Expected(
+            hadAnimations = hadAnimations,
+            hadSkins = hadSkins
+        )
+    }
+
+    @JavascriptInterface
     fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
         exportStore.pruneStale(STALE_JOB_MS)
         val job = exportStore.begin(jobId, engine, expectedBytes, maxParallelExports)
@@ -412,6 +433,28 @@ class JsBridge(
                     signalDecode(jobId, false)
                     return@launch
                 }
+                // Treuepruefung: Hatte die Seite Animationen/Rigging, und
+                // steht davon etwas im Export? Die Auswertung liest nur den
+                // JSON-Chunk (siehe GlbParser.parse(File)).
+                val expected = exportExpectations.remove(jobId)
+                run {
+                    val stats = GlbParser.parse(job.file)
+                    val outcome = ExportFidelity.check(
+                        expected = expected,
+                        actual = ExportFidelity.Actual(
+                            animationCount = stats.animationCount ?: 0,
+                            skinCount = stats.skinCount ?: 0
+                        )
+                    )
+                    if (outcome is ExportFidelity.Outcome.Lost) {
+                        // Bewusst als Fehler: Der Export ist nicht das, was
+                        // die Seite hatte. Stillschweigend speichern hiesse,
+                        // den Nutzer eine starre Pose fuer eine Animation
+                        // halten zu lassen.
+                        pushError("${outcome.message} — Datei wurde gespeichert, aber ohne Animation")
+                    }
+                }
+
                 val isDecoded = job.engine.startsWith("decoded:")
                 val saved = repository.saveFromFile(
                     file = job.file,
