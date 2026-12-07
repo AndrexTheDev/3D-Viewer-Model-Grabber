@@ -25,6 +25,9 @@ interface ExtractedModelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(model: ExtractedModelEntity): Long
 
+    @Query("UPDATE extracted_models SET name = :name WHERE id = :id")
+    suspend fun setName(id: Long, name: String)
+
     @Query("UPDATE extracted_models SET isFavorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
 

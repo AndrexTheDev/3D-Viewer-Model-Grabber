@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -26,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -74,9 +77,47 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     val snackbar = remember { SnackbarHostState() }
     var model by remember { mutableStateOf<ExtractedModelEntity?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameText by remember { mutableStateOf("") }
 
     LaunchedEffect(modelId) {
         model = container.repository.getModel(modelId)
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Modell umbenennen") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("Name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameText.isNotBlank(),
+                    onClick = {
+                        val m = model
+                        if (m != null) {
+                            scope.launch {
+                                val saved = container.repository.rename(m, renameText)
+                                model = container.repository.getModel(m.id)
+                                showRenameDialog = false
+                                snackbar.showSnackbar("Umbenannt in $saved")
+                            }
+                        } else {
+                            showRenameDialog = false
+                        }
+                    }
+                ) { Text("Speichern") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("Abbrechen") }
+            }
+        )
     }
 
     // Löschen ist nicht umkehrbar → Rückfrage statt sofortigem Datenverlust
@@ -118,6 +159,30 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                     }
                 },
                 actions = {
+                    IconButton(onClick = {
+                        model?.let { m ->
+                            val file = File(m.filePath)
+                            val intent = container.fileStore.shareIntent(
+                                file = file,
+                                format = m.format,
+                                subject = m.name
+                            )
+                            if (intent == null) {
+                                scope.launch {
+                                    snackbar.showSnackbar("Datei nicht mehr vorhanden")
+                                }
+                            } else {
+                                context.startActivity(
+                                    Intent.createChooser(intent, "Modell teilen")
+                                )
+                            }
+                        }
+                    }) {
+                        Icon(Icons.Filled.Share, contentDescription = "Teilen")
+                    }
+                    IconButton(onClick = { renameText = model?.name ?: ""; showRenameDialog = true }) {
+                        Icon(Icons.Filled.Edit, contentDescription = "Umbenennen")
+                    }
                     IconButton(onClick = { showDeleteDialog = true }) {
                         Icon(Icons.Filled.Delete, contentDescription = "Löschen")
                     }

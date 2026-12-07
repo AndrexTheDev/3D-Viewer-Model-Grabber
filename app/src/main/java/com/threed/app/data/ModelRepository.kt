@@ -217,6 +217,23 @@ class ModelRepository(
     suspend fun setFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)
 
     /**
+     * Benennt ein Modell um.
+     *
+     * Viele Server liefern Modelle unter URLs ohne Dateinamen
+     * (`/api/asset/7f3a`) — dann heißt der Eintrag „7f3a". Ohne
+     * Umbenennen bleibt die Bibliothek unbrauchbar.
+     *
+     * @return der tatsächlich gespeicherte Name (leere Eingaben werden
+     *         abgelehnt, damit kein Eintrag namenlos wird)
+     */
+    suspend fun rename(model: ExtractedModelEntity, newName: String): String {
+        val cleaned = newName.trim().replace(Regex("""\s{2,}"""), " ").take(120)
+        if (cleaned.isBlank()) return model.name
+        dao.setName(model.id, cleaned)
+        return cleaned
+    }
+
+    /**
      * Setzt das Vorschaubild für ein Modell (Screenshot des Viewers
      * zum Zeitpunkt der Extraktion).
      */

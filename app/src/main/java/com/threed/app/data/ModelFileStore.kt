@@ -166,6 +166,29 @@ class ModelFileStore(context: Context) {
         return Uri.fromFile(target)
     }
 
+    /**
+     * Intent zum Teilen der Datei (Mail, Messenger, Cloud, …).
+     * Nutzt denselben FileProvider wie [openIntent].
+     */
+    fun shareIntent(file: File, format: String, subject: String): Intent? {
+        if (!file.exists() || file.length() == 0L) return null
+        return try {
+            val uri = FileProvider.getUriForFile(
+                appContext,
+                "${appContext.packageName}.fileprovider",
+                file
+            )
+            Intent(Intent.ACTION_SEND).apply {
+                type = mimeFor(format)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Intent zum Öffnen der Datei in einer anderen App. */
     fun openIntent(file: File): Intent? {
         return try {
