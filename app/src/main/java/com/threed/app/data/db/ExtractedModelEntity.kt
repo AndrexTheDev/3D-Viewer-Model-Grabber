@@ -114,11 +114,11 @@ data class ExtractedModelEntity(
      * nicht beheben, aber man kann ihn benennen, statt ihn zu verschweigen.
      */
     val animationWarnings: String? = null
-)
+) {
     /**
      * Die Auffaelligkeiten des Modells als Liste von Kennungen.
      *
-     * Wird als Text gespeichert (Komma-getrennt, siehe [animationWarnings]),
+     * Wird als Text gespeichert (";"-getrennt, siehe [animationWarnings]),
      * weil Room hier keine Liste kennt und eine eigene Tabelle fuer einen
      * Hinweistext zu viel waere. Kennungen statt Saetze: Die Auswertung weiss
      * nicht, in welcher Sprache die Oberflaeche steht.
