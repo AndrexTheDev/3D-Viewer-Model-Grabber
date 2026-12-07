@@ -36,6 +36,17 @@ class GltfReferencesTest {
     }
 
     @Test
+    fun `buffer without uri is the bin chunk`() {
+        // Wichtig fuer den Umgang mit echten Dateien: glTF-Pipelines schreiben
+        // auch .gltf mit einem Buffer ohne uri. Der zeigt auf den BIN-Chunk
+        // und ist damit eingebettet — nicht "fehlende Datei".
+        val r = scan("""{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}]}""")
+        assertTrue("Buffer ohne uri gilt als fehlend: $r", r.isSelfContained)
+        assertEquals(1, r.embeddedCount)
+        assertTrue(r.references.isEmpty())
+    }
+
+    @Test
     fun `relative buffer is external`() {
         val r = scan(
             """

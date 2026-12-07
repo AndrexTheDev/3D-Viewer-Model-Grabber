@@ -83,6 +83,13 @@ object GltfReferences {
 
         root.arrayOrNull("buffers")?.forEachIndexed { index, element ->
             val obj = element as? JsonObject ?: return@forEachIndexed
+            // Ein Buffer ohne uri ist der BIN-Chunk eines GLB — eingebettet,
+            // kein Verweis. Genau so sieht eine mit glTF-Pipeline erzeugte
+            // .gltf aus, wenn sie kein .bin daneben braucht.
+            if (obj["uri"] == null) {
+                embedded++
+                return@forEachIndexed
+            }
             classify(obj, "buffers[$index]")?.let {
                 refs += it
                 if (it.kind == Kind.EMBEDDED) embedded++
