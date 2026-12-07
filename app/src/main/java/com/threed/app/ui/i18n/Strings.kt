@@ -87,6 +87,8 @@ interface Strings {
     val removeFavorite: String
     val favorite: String
     val notSelected: String
+    /** Kleingeschrieben, weil mitten in einer Satz-Ansage gebraucht. */
+    val selectedSpoken: String
     val toggleSelection: String
     val startSelection: String
     val openModel: String

@@ -45,7 +45,7 @@ object ModelAnnouncement {
             add(t.favorite)
         }
         if (selectionMode) {
-            add(if (selected) t.selected else t.notSelected)
+            add(if (selected) t.selectedSpoken else t.notSelected)
         }
     }.joinToString(", ")
 }

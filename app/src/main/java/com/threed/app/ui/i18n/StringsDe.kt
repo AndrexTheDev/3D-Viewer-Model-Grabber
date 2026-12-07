@@ -96,6 +96,7 @@ object StringsDe : Strings {
     override val removeFavorite = "Aus Favoriten entfernen"
     override val favorite = "Favorit"
     override val notSelected = "nicht ausgewählt"
+    override val selectedSpoken = "ausgewählt"
     override val toggleSelection = "Auswählen oder abwählen"
     override val startSelection = "Auswahl starten"
     override val openModel = "Öffnen"

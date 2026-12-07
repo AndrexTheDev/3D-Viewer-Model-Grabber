@@ -35,6 +35,7 @@
 14. [Zweite Prüfrunde: Fehler in der Extraktions-Engine](#14-zweite-prüfrunde-fehler-in-der-extraktions-engine)
 15. [Dritte Prüfrunde: Sprache, Hilfe und Einführung](#15-dritte-prüfrunde-sprache-hilfe-und-einführung)
 16. [Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust](#16-vierte-prüfrunde-datenmüll-speicher-und-sitzungsverlust)
+17. [Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe](#17-fünfte-prüfrunde-suche-mehrfachauswahl-und-bedienhilfe)
 
 ---
 
@@ -1091,6 +1092,109 @@ mit dem Klick. Ein Test hält die Trennung fest: `Skip` setzt
    `remember` ist an die Ansicht gebunden, nicht an die Sitzung.
 4. **Sicherheitsrelevante Zustimmung braucht einen eigenen Weg.** Ein
    „Skip"-Knopf in der Nähe einer Einwilligung ist ein umgangener Dialog.
+
+---
+
+## 17. Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe
+
+### 17.1 Die Suche war verkehrt herum
+
+Der Suchfilter der Bibliothek prüfte den eingegebenen Begriff gegen eine
+feste Liste von Statuswörtern:
+
+```kotlin
+// vorher — falsche Richtung
+"komprimiert".contains(query.lowercase())
+```
+
+Das fragt, ob der **Suchbegriff** im Wort „komprimiert" steckt. Zwei Folgen:
+
+- Wer „komprimiert" eintippte, bekam **nichts**, weil das Wort nicht in sich
+  selbst enthalten ist (nur als Teilmenge der eigenen Länge).
+- Wer „iert" oder auch nur „ert" eintippte, bekam **alle** komprimierten
+  Modelle — und zwar unabhängig davon, ob der Rest der Suche passte.
+
+Die Prüfung gehört ans Modell, nicht an den Suchbegriff. In `LibraryQuery`
+entscheidet jetzt der Zustand des Modells, ob ein Stichwort passt:
+
+```kotlin
+private fun matchesStatus(model: ExtractedModelEntity, q: String): Boolean {
+    val compressed = model.compression != "none"
+    // „unkomprimiert" enthält „komprimiert" — die Verneinung zuerst prüfen,
+    // sonst matcht jede Suche nach dem Zustand doppelt.
+    if (q.contains("unkomprimiert") || q.contains("uncompressed")) return !compressed
+    if (q.contains("komprimiert") || q.contains("compressed")) return compressed
+    return false
+}
+```
+
+Gesucht wird über Name, Quell-URL, Seiten-URL, Format, Herkunft
+(`extractionSource`), Generator und Kompressionsart — alles Felder, die im
+Detailbildschirm sichtbar sind. Wer sie dort liest, will sie auch finden.
+
+Der Fall „unkomprimiert enthält komprimiert" ist keine Spitzfindigkeit: ohne
+die Reihenfolge hätte die Suche nach dem entpackten Zustand auch alle
+komprimierten Modelle geliefert, weil das längere Wort das kürzere enthält.
+
+### 17.2 Mehrfachauswahl statt Einzellöschen
+
+Modelle lassen sich jetzt in mehreren Schritten markieren (langes Drücken
+startet die Auswahl, Antippen wählt um) und in einem Zug löschen. Zwei
+Entscheidungen dahinter:
+
+**Der Zustand liegt außerhalb der Komposition.** `SelectionModel` ist eine
+reine Klasse ohne Compose-Abhängigkeit, `SelectionState` nur die Hülle. Grund:
+Unit-Tests der App haben keine Compose-Runtime — Logik, die in
+`remember`/`mutableStateOf` steckt, ist dort nicht prüfbar.
+
+**Verwaiste Markierungen werden aufgeräumt.** Löscht man Modelle oder engt
+den Filter ein, kann eine markierte ID verschwinden. `retain(visible)` räumt
+solche IDs bei jeder Änderung der Modellliste ab — sonst zählt die Kopfzeile
+Modelle mit, die gar nicht mehr auf dem Bildschirm sind, und der Löschdialog
+verspräche mehr, als er löscht. Ist keine ID mehr markiert, endet der
+Auswahlmodus von selbst.
+
+Ein Test hat dabei einen echten Fehler gefunden: `toggleAll` mit leerer Liste
+setzte die Auswahl auf die leere Menge — also „alles abwählen", wenn man
+„alle auswählen" tippt. Praktisch passiert das, wenn man Modelle markiert,
+die Suche so weit einengt, dass nichts mehr übrig ist, und dann
+„Alle auswählen" antippt. Jetzt tut die Funktion bei leerer Liste nichts.
+
+Der Favoriten-Stern wird im Auswahlmodus ausgeblendet: zwei überlappende
+Tippziele auf derselben Karte sind mit dem Finger schon schwer zu treffen und
+mit einem Screenreader gar nicht trennbar.
+
+### 17.3 Bedienhilfe: eine Karte, eine Ansage
+
+Screenreader lesen eine Compose-Oberfläche Element für Element vor. Eine
+Modellkarte bestand aus Vorschaubild, Name, Format, Größe und Favoriten-Stern
+— also fünf Ansagen pro Karte, zwischen denen der Zusammenhang verloren geht.
+Schlimmer: der **Auswahlzustand war unhörbar**, weil er nur über die
+Hintergrundfarbe der Karte gezeigt wurde.
+
+`ModelAnnouncement.describe()` baut daraus eine Ansage in sinnvoller
+Reihenfolge: Name, Format, Größe, Kompression, entpackt, Favorit, Auswahl —
+komma-getrennt, was Screenreader als natürliche Pause sprechen. Die Karte
+trägt sie als `contentDescription`; die Gesten selbst sind beschriftet
+(`onClickLabel`/`onLongClickLabel`), damit „doppeltippen zum Öffnen" bzw.
+„Auswahl starten" angesagt wird und nicht nur „doppeltippen".
+
+Wichtig für die Praxis: `contentDescription = null` ist an den übrigen Icons
+**richtig**. Ein Symbol neben einem Text, das dasselbe sagt, doppelt
+vorzulesen, macht die Bedienung langsamer, nicht barrierefreier. Eine
+Beschreibung brauchen nur Elemente, deren Bedeutung ausschließlich im Symbol
+steckt — also IconButtons ohne Text und Zustände, die nur über Farbe laufen.
+
+### Was daraus für die Architektur folgt
+
+1. **Suchlogik prüft das Datenobjekt, nicht die Eingabe.** Ein Vergleich
+   `konstante.contains(eingabe)` ist fast immer ein Vorzeichenfehler.
+2. **Zustand, den man testen will, darf nicht in der Komposition leben.**
+   Reine Klassen mit einer dünnen Compose-Hülle sind der billigere Weg.
+3. **Auswahlzustand ist Inhalt, nicht Dekoration.** Was nur die Farbe zeigt,
+   existiert für einen Teil der Nutzer nicht.
+4. **Barrierefreiheit heißt nicht „überall eine Beschreibung".** Es heißt:
+   an jeder Stelle, an der Information sonst verloren geht.
 
 ---
 

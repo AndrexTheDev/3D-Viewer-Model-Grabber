@@ -97,6 +97,15 @@ class ModelAnnouncementTest {
     }
 
     @Test
+    fun `spoken selection text is not the headline label`() {
+        // Die Kopfzeile schreibt "Ausgewählt"/"Selected" gross. Mitten in
+        // einer Ansage klingt das wie ein Satzanfang, deshalb eigener Text.
+        val text = describe(model(), selectionMode = true, selected = true)
+        assertFalse("Kopfzeilen-Text in der Ansage: $text", text.contains("Selected"))
+        assertTrue(text.contains("selected"))
+    }
+
+    @Test
     fun `german announcement uses german words`() {
         val text = describe(model(compression = "draco", favorite = true), german = true)
         assertTrue("Deutsche Ansage erwartet: $text", text.contains("komprimiert"))
