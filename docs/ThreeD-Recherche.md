@@ -2537,6 +2537,7 @@ ist ein Datenfehler.
 | Lichter / Kameras / Metadaten | weder geschrieben noch geprüft | geschrieben, angemeldet, geprüft |
 | Babylon-Knotenfilter | nach Namen | keiner |
 | Verlustarten der Treueprüfung | 7 | 10 |
+| Kotlin-Unit-Tests | 602 | 620 |
 | JS-Tests | 41 | 46 |
 
 ---
