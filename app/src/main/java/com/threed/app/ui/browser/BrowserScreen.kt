@@ -150,6 +150,8 @@ fun BrowserScreen(container: AppContainer) {
     val errors by bridge.errors.collectAsState()
     val messages by bridge.messages.collectAsState()
     val savedUrls by bridge.savedUrls.collectAsState()
+    val messageCount by bridge.messageCount.collectAsState()
+    val errorCount by bridge.errorCount.collectAsState()
 
     // Adresse beim ersten Aufbau der Sitzung übernehmen (die WebView hat
     // die Seite bereits geladen).
@@ -543,17 +545,17 @@ fun BrowserScreen(container: AppContainer) {
     }
 
     // Hinweis-Snackbar (z. B. "keine Szene gefunden")
-    messages.lastOrNull()?.let { message ->
-        LaunchedEffect(message) {
-            snackbar.showSnackbar(message)
-        }
+    // Schluessel ist der Zaehler, nicht der Text: Bei zwei gleichen Fehlern
+    // hintereinander (etwa "Entpacken fehlgeschlagen" bei zwei Modellen)
+    // blieb der Text gleich, der Effekt lief nicht — der zweite Fehler war
+    // unsichtbar. Der Zaehler aendert sich bei jeder Meldung.
+    LaunchedEffect(messageCount) {
+        messages.lastOrNull()?.let { snackbar.showSnackbar(it) }
     }
 
     // Fehler-Snackbar
-    errors.lastOrNull()?.let { error ->
-        LaunchedEffect(error) {
-            snackbar.showSnackbar(error)
-        }
+    LaunchedEffect(errorCount) {
+        errors.lastOrNull()?.let { snackbar.showSnackbar(it) }
     }
 }
 
