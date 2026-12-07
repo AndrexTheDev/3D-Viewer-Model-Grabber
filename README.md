@@ -1,13 +1,15 @@
 # ThreeD — 3D-Modelle aus Online-Viewern extrahieren (Android)
 
 Eine Android-App, die 3D-Modelle aus beliebigen Online-3D-Viewern
-(Three.js, Babylon.js, model-viewer, …) direkt als **GLB** extrahiert —
-mit so vielen Informationen wie der Viewer hergibt: Geometrie,
-Materialien, Texturen, Animationen, Skins, Metadaten.
+(Three.js, Babylon.js, model-viewer, bare WebGL-Anwendungen, …) direkt als
+**GLB** extrahiert — mit so vielen Informationen wie der Viewer hergibt:
+Geometrie, Materialien, Texturen, Animationen, Skins, Morph Targets,
+Lichter, Kameras und Metadaten.
 
-**Nur freie/Open-Source-Komponenten** (Kotlin, Jetpack Compose, Material 3,
-OkHttp, Room, Coil, SceneView/Filament, Three.js, Babylon.js, Draco,
-meshoptimizer, KTX-Software, gltf-transform).
+**Nur freie/Open-Source-Komponenten**: Kotlin, Jetpack Compose, Material 3,
+Room, Coil, SceneView/Filament, Three.js, Babylon.js, Draco, meshoptimizer,
+KTX-Software, gltf-transform. Kein Tracking, keine Analytics, keine Werbung,
+keine kostenpflichtigen SDKs.
 
 📖 **Ausführliche Recherche & Architektur:** [docs/ThreeD-Recherche.md](docs/ThreeD-Recherche.md)
 
@@ -15,69 +17,108 @@ meshoptimizer, KTX-Software, gltf-transform).
 
 ## So funktioniert die Extraktion
 
-Die App kombiniert fünf Strategien (Priorität absteigend):
+Die App kombiniert fünf Strategien, gestaffelt nach Detailtreue. Der Knopf
+„Extrahieren" probiert sie automatisch der Reihe nach durch (A → Babylon → E):
 
 | # | Strategie | Was sie liefert |
 |---|---|---|
-| A | **Szene-Re-Export** | Live-Szene per `GLTFExporter` (Three.js) / `GLBAsync` (Babylon) als GLB — exakt wie angezeigt, inkl. Transformationen |
-| B | **Netzwerk-Interception** | `shouldInterceptRequest` erkennt Modell-Requests, Nachladen per OkHttp (mit WebView-Cookies) |
-| C | **JS-Hooking** | `hooks.js` fängt `fetch`/`XHR`/`blob:`-URLs ab und sendet die echten Bytes an Android |
-| D | **DOM-Scanning** | Findet `<model-viewer>`, `data-*`-Attribute, JSON-Modell-URLs |
-| E | **WebGL-Hooking** | Notfall-Fallback: Geometrie aus GPU-Buffern rekonstruieren |
+| A | **Szene-Re-Export** | Live-Szene per `GLTFExporter` (Three.js) / `GLBAsync` (Babylon) als GLB — exakt wie angezeigt, inkl. Transformationen, Materialien, Animationen, Skins und Texturen |
+| E | **WebGL-Puffer-Rekonstruktion** | Fallback ohne Exporter: `bufferData`/`bufferSubData` und Draw-Calls werden mitgeschnitten, die App baut daraus mit dem eigenen `GlbBuilder` ein valides GLB |
+| B | **Netzwerk-Interception** | `shouldInterceptRequest` erkennt Modell-Requests (URL-Endung, MIME, Pfad-Heuristik) und lädt sie nativ nach — mit den Cookies der WebView |
+| C | **JS-Hooking** | `hooks.js` fängt `fetch`, `XHR` und `blob:`-URLs ab und schickt die echten Bytes an Android (auch das, was `shouldInterceptRequest` nie sieht) |
+| D | **DOM-Scanning** | Findet `<model-viewer>`, `<a-asset-item>`, `data-*`-Attribute und Modell-URLs in Skript-JSON |
+
+**Große Modelle:** Szene-Exporte werden in 64-KB-Chunks an Android übertragen
+(`beginSceneExport` / `appendSceneExportChunk` / `finishSceneExport`), damit
+keine riesige Base64-Zeichenkette den WebView-Speicher sprengt.
+
+**Alle Strategien sind einzeln schaltbar** (Einstellungen) und werden live
+wirksam — inklusive der JS-Seite (`window.__THREED_CONFIG__`).
 
 ## Features
 
-- **Browser-Tab:** WebView mit URL-Leiste, „Extrahieren"-FAB,
-  Erkannt-Panel mit allen Funden (Format, Quelle, Speichern-Button)
-- **Bibliothek:** Raster aller Modelle mit Thumbnail, Suche, Favoriten
+- **Browser:** WebView mit URL-Leiste, „Extrahieren"-FAB mit Fortschritt,
+  Badge für erkannte Modelle, Bottom-Sheet mit allen Funden inklusive
+  „Alle speichern"
+- **Bibliothek:** Raster aller Modelle mit Thumbnail, Suche, Favoriten,
+  Format/Größe/Datum
 - **Detail:** 3D-Vorschau (Filament/SceneView), vollständige Metadaten
-  (Vertices, Triangles, Meshes, Materialien, Texturen, Animationen,
-  Kompression, Generator, Extensions), Export als GLB
-- **Einstellungen:** Strategien ein/aus, Speicherverwaltung
+  (Vertices, Dreiecke, Meshes, Nodes, Materialien, Texturen, eingebettete
+  Bilder, Animationen, Skins, Morph Targets, Lichter, Kameras, Kompression,
+  Generator, Copyright, Extensions), Export nach `Downloads/ThreeD`
+- **Einstellungen:** Strategien ein/aus (persistiert), Speicherverwaltung,
+  Open-Source-Nachweise
 
 ## Projektstruktur
 
 ```
 ├── docs/ThreeD-Recherche.md      # Systematische Recherche (Format, Strategien, UI)
-├── settings.gradle.kts
-├── build.gradle.kts
+├── .github/workflows/android.yml # CI: Debug, Tests, Lint, Release (R8), Artefakte
+├── gradle/wrapper/               # Gradle 9.9.2
 └── app/
     ├── build.gradle.kts
-    └── src/main/
-        ├── AndroidManifest.xml
-        ├── assets/js/
-        │   ├── hooks.js           # fetch/XHR/blob-Abfang + DOM-Scan
-        │   ├── three_export.js    # Three.js Szene-Re-Export
-        │   └── babylon_export.js  # Babylon.js Szene-Re-Export
-        └── java/com/threed/app/
-            ├── MainActivity.kt / ThreeDApp.kt
-            ├── di/AppContainer.kt
-            ├── data/              # Room-DB, FileStore, Repository
-            ├── extraction/        # WebViewClient, JsBridge, GLB-Parser, Detector
-            └── ui/                # Browser, Bibliothek, Detail, Einstellungen
+    └── src/
+        ├── main/
+        │   ├── AndroidManifest.xml
+        │   ├── assets/js/
+        │   │   ├── hooks.js           # fetch/XHR/blob + DOM-Scan + WebGL-Recorder
+        │   │   ├── three_export.js    # Three.js Szene-Re-Export (Chunked)
+        │   │   └── babylon_export.js  # Babylon.js Szene-Re-Export (Chunked)
+        │   └── java/com/threed/app/
+        │       ├── MainActivity.kt / ThreeDApp.kt
+        │       ├── di/AppContainer.kt
+        │       ├── data/              # Room-DB, FileStore, Repository, Settings
+        │       ├── extraction/        # WebViewClient, JsBridge, GlbParser,
+        │       │                      # GlbBuilder, ModelDetector
+        │       └── ui/                # Browser, Bibliothek, Detail, Einstellungen
+        └── test/java/com/threed/app/  # Unit-Tests (GLB-Parser/-Builder, Detector)
 ```
 
 ## Bauen
 
-Voraussetzungen: Android Studio (Hedgehog+) oder Android SDK + JDK 17.
+**Automatisch (empfohlen):** Jeder Push auf `main` oder einen `arena/**`-Branch
+löst die GitHub-Actions-Pipeline aus (`.github/workflows/android.yml`):
+
+1. Debug-APK (`assembleDebug`)
+2. Unit-Tests (`testDebugUnitTest`) mit Mindestanzahl als Qualitätsgate
+3. Lint (`lintDebug`, Fehler brechen den Build ab)
+4. Release-APK mit R8/ProGuard (`assembleRelease`)
+5. Upload aller Artefakte (Debug-APK, Release-APK, Lint- und Testberichte)
+
+**Lokal:** JDK 21 + Android SDK (Plattform 37).
 
 ```bash
-# Debug-APK bauen
-./gradlew assembleDebug
-
-# Auf einem verbundenen Gerät installieren
-./gradlew installDebug
+echo "sdk.dir=$ANDROID_HOME" > local.properties
+./gradlew assembleDebug        # Debug-APK
+./gradlew testDebugUnitTest    # Unit-Tests
+./gradlew lintDebug            # Lint
+./gradlew assembleRelease      # Release (minifiziert)
+./gradlew installDebug         # auf verbundenes Gerät
 ```
 
-> **Hinweis:** Für den Szene-Re-Export (Strategie A) muss der
-> `GLTFExporter` (Three.js, MIT) bzw. die Babylon-Serializers
-> (Apache 2.0) verfügbar sein — entweder lädt die Seite sie selbst,
-> oder sie werden unter `app/src/main/assets/js/vendor/` abgelegt
-> (siehe `.gitignore`).
+**Technik-Stack:** AGP 9.5.2, Kotlin 2.4.21 (built-in Kotlin von AGP),
+Gradle 9.9.2, compileSdk 37 / targetSdk 36 / minSdk 26, Compose BOM 2026.09.00,
+Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
+
+> **Hinweis zum Szene-Re-Export:** Der `GLTFExporter` (Three.js, MIT) bzw. die
+> Babylon-Serializers (Apache 2.0) müssen auf der Seite verfügbar sein — viele
+> Viewer bringen sie mit. Fehlen sie, greift automatisch Strategie E
+> (WebGL-Puffer). Vendor-Dateien können unter
+> `app/src/main/assets/js/vendor/` abgelegt werden (siehe `.gitignore`).
+
+## Tests
+
+36 Unit-Tests laufen ohne Emulator in der CI:
+
+- `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
+  (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
+- `GlbBuilderTest` — GLB-Erzeugung, 4-Byte-Ausrichtung, Bounding Box,
+  Roundtrip durch den Parser, eingebettete Texturen, Payload-Validierung
+- `ModelDetectorTest` — URL-/MIME-/Pfad-Erkennung, Namensableitung, GLB-Magic
 
 ## Rechtlicher Hinweis
 
 Bitte nur Modelle extrahieren, an denen du Nutzungsrechte hast
 (eigene Inhalte, CC0/CC-BY, freie Lizenzen, Testzwecke).
 Keine Umgehung von DRM, Paywalls oder Logins. Alle Daten bleiben
-lokal auf dem Gerät — kein Tracking, keine Analytics, keine Werbung.
+lokal auf dem Gerät.
