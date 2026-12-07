@@ -132,11 +132,19 @@ class ExtractionSettings(context: Context) {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return DEFAULT_SEARCH
             val withScheme = if (trimmed.startsWith("http")) trimmed else "https://$trimmed"
-            return if (withScheme.contains("{q}")) {
+            // Ohne Pfad einen „/" ergänzen: „https://search.example?q=…" ist
+            // zwar gültig, aber viele Suchseiten erwarten den Pfad-Trenner
+            // und behandeln die Query sonst als Teil des Hosts.
+            val normalized = if (withScheme.substringAfter("://").contains('/')) {
                 withScheme
             } else {
+                "$withScheme/"
+            }
+            return if (normalized.contains("{q}")) {
+                normalized
+            } else {
                 // Ohne Platzhalter anhängen statt zu verwerfen
-                withScheme + (if (withScheme.contains('?')) "&q=" else "?q=") + "{q}"
+                normalized + (if (normalized.contains('?')) "&q=" else "?q=") + "{q}"
             }
         }
     }
