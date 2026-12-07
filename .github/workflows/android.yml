@@ -85,7 +85,13 @@ jobs:
           set -e
           if [ $STATUS -ne 0 ]; then
             python3 tools/summarize-tests.py app/build/test-results || true
-            echo "::error::Unit-Tests fehlgeschlagen (siehe Log und Testberichte)"
+            # Ursache aus dem Gradle-Log als Annotation ausgeben
+            CAUSE=$(grep -E "^e: |Unresolved|error:|Execution failed|Caused by" /tmp/tests.txt \
+              | head -12 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            if [ -z "$CAUSE" ]; then
+              CAUSE=$(tail -20 /tmp/tests.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            fi
+            echo "::error::Unit-Tests fehlgeschlagen: $CAUSE"
             exit $STATUS
           fi
 
