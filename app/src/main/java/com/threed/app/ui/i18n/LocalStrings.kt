@@ -22,6 +22,23 @@ val LocalStrings = staticCompositionLocalOf<Strings> { StringsEn }
 /** Aktuelle Sprache (für Umschalter und Tests). */
 val LocalLanguage = staticCompositionLocalOf { Language.ENGLISH }
 
+/**
+ * Der Umschalter selbst.
+ *
+ * Wichtig: Er wird **einmal** ganz oben erzeugt und über dieses Local
+ * verteilt. Würde ein Bildschirm `rememberLanguageState()` erneut aufrufen,
+ * entstünde ein zweiter, unabhängiger Zustand — ein Klick dort bliebe ohne
+ * Wirkung, weil die Texte am oberen Zustand hängen. Genau dieser Fehler ist
+ * beim ersten Durchlauf passiert.
+ */
+val LocalLanguageState = staticCompositionLocalOf<LanguageState?> { null }
+
+/** Kurzschreibweise für ein Umschalt-Element in der Oberfläche. */
+val languageSwitcher: LanguageState
+    @Composable get() = checkNotNull(LocalLanguageState.current) {
+        "ProvideStrings(...) fehlt oberhalb dieses Bildschirms"
+    }
+
 /** Kurzschreibweise: `strings.helpTitle` statt `LocalStrings.current.helpTitle`. */
 val strings: Strings
     @Composable get() = LocalStrings.current
@@ -88,6 +105,7 @@ fun ProvideStrings(state: LanguageState, content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalStrings provides state.texts,
         LocalLanguage provides state.language,
+        LocalLanguageState provides state,
         content = content
     )
 }

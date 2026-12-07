@@ -49,7 +49,7 @@ private suspend fun storageSummary(container: AppContainer, locale: java.util.Lo
 @Composable
 fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
     val t = com.threed.app.ui.i18n.strings
-    val languageState = com.threed.app.ui.i18n.rememberLanguageState()
+    val languageState = com.threed.app.ui.i18n.languageSwitcher
     val scope = rememberCoroutineScope()
 
     // Persistente Einstellungen (SharedPreferences) — wirken sofort

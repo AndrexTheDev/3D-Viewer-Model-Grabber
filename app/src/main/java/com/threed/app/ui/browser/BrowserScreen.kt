@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
+import com.threed.app.ui.i18n.languageSwitcher
 import androidx.compose.ui.viewinterop.AndroidView
 import com.threed.app.di.AppContainer
 import com.threed.app.extraction.DetectedModel
@@ -210,7 +211,9 @@ fun BrowserScreen(container: AppContainer) {
                     // Sprachumschalter: englische und deutsche Fassung liegen
                     // beide im Speicher, der Wechsel wirkt sofort — die
                     // WebView samt Anmeldung bleibt dabei bestehen.
-                    val languageState = com.threed.app.ui.i18n.rememberLanguageState(context)
+                    val languageState = languageSwitcher
+                    // `it` ist hier die deutsche Fassung; der Knopf zeigt
+                    // immer die Sprache, auf die gewechselt wird.
                     TextButton(onClick = {
                         languageState.set(
                             if (languageState.language == com.threed.app.ui.i18n.Language.GERMAN) {
