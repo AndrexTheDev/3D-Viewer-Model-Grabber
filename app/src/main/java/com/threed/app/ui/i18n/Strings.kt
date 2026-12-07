@@ -54,6 +54,20 @@ interface Strings {
     val nothingToSave: String
     val modelSaved: String
     val alreadyInLibrary: String
+    /**
+     * Ehrlicher Zwischenstand für eine .gltf, deren Buffer und Texturen als
+     * Geschwisterdateien geladen werden mussten.
+     */
+    fun gltfSiblingsSavingFmt(count: Int): String
+
+    /** Die .gltf wurde samt [count] Geschwisterdateien zu einem GLB gepackt. */
+    fun gltfPackedFmt(count: Int): String
+
+    /**
+     * Die .gltf braucht Geschwisterdateien, die sich nicht laden liessen.
+     * [files] nennt sie.
+     */
+    fun gltfMissingFmt(files: String): String
     fun compressedNeedsDecoderFmt(summary: String): String
     fun unpackingFmt(summary: String): String
     val unpackedOk: String
@@ -114,6 +128,15 @@ interface Strings {
     val loadingModel: String
     val previewUnavailable: String
     val previewUnavailableBody: String
+
+    /** Grund der gescheiterten Vorschau: Format kann die Vorschau nicht. */
+    fun previewUnsupportedFmt(format: String): String
+
+    /** Grund: eine .gltf ohne ihre Geschwisterdateien. */
+    val previewExternalReferences: String
+
+    /** Grund: Datei ist leer. */
+    val previewEmptyFile: String
     val tryAgain: String
     val loadingModelText: String
     val fileMissing: String

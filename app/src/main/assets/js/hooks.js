@@ -34,10 +34,26 @@
   // ------------------------------------------------------------------
   // 1. Modell-Erkennung (URL-Endung / Query / Content-Type)
   // ------------------------------------------------------------------
+  // Eigenstaendige Modelle. Bewusst ohne '.bin' und '.mtl': Das sind
+  // Begleitdateien (Buffer von .gltf, Materialien von .obj). Wurden sie hier
+  // gefuehrt, meldete die Seite drei "Modelle", von denen zwei nie zu
+  // oeffnen waren.
   var MODEL_EXTENSIONS = [
-    '.glb', '.gltf', '.bin', '.obj', '.mtl', '.fbx', '.usdz', '.usd',
+    '.glb', '.gltf', '.obj', '.fbx', '.usdz', '.usd',
     '.stl', '.ply', '.dae', '.3mf', '.splat', '.spz', '.zip'
   ];
+
+  // Begleitdateien: kein eigenes Modell, auch wenn der Netzwerkfilter sie
+  // sieht. (Die native Seite kennt dieselbe Regel: ModelDetector.isSiblingFile.)
+  function isSiblingFile(url) {
+    if (!url) return false;
+    var clean = stripQuery(url);
+    for (var i = 0; i < SIBLING_EXTENSIONS.length; i++) {
+      if (clean.endsWith(SIBLING_EXTENSIONS[i])) return true;
+    }
+    return false;
+  }
+
   var MODEL_MIME_TYPES = [
     'model/gltf-binary', 'model/gltf+json', 'model/vnd.usdz+zip',
     'application/octet-stream', 'application/x-fbx', 'application/x-obj',
@@ -71,6 +87,7 @@
   }
 
   window.__THREED_isModelUrl = function (url) {
+    if (isSiblingFile(url)) return false;
     return hasModelExtension(url) || looksLikeModelPath(url);
   };
 

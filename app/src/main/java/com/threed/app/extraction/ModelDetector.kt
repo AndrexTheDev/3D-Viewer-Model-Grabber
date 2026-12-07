@@ -6,10 +6,31 @@ package com.threed.app.extraction
  */
 object ModelDetector {
 
+    /**
+     * Endungen, die ein **eigenstaendiges** Modell kennzeichnen.
+     *
+     * Bewusst **ohne** `bin` und `mtl`: Eine `.bin` ist ohne ihre `.gltf`
+     * nur ein Blob ohne Bedeutung, eine `.mtl` ohne ihre `.obj` nur eine
+     * Materialliste. Beide wurden vorher als Modelle gemeldet, gespeichert
+     * und in der Bibliothek angezeigt — als Eintrag, der sich nie oeffnen
+     * laesst. Siehe [SIBLING_EXTENSIONS] und [isSiblingFile].
+     */
     private val MODEL_EXTENSIONS = listOf(
-        "glb", "gltf", "bin", "obj", "mtl", "fbx", "usdz", "usd",
+        "glb", "gltf", "obj", "fbx", "usdz", "usd",
         "stl", "ply", "dae", "3mf", "splat", "spz", "zip"
     )
+
+    /**
+     * Endungen, die zu einem Modell **gehoeren**, aber keines sind:
+     * `.bin` (glTF-Buffer), `.mtl` (OBJ-Materialien).
+     */
+    val SIBLING_EXTENSIONS = listOf("bin", "mtl")
+
+    /** True, wenn die URL nur eine Begleitdatei ist (kein eigenes Modell). */
+    fun isSiblingFile(url: String): Boolean {
+        val clean = url.substringBefore('?').substringBefore('#').lowercase()
+        return SIBLING_EXTENSIONS.any { clean.endsWith(".$it") }
+    }
 
     private val MODEL_MIME_TYPES = listOf(
         "model/gltf-binary", "model/gltf+json", "model/vnd.usdz+zip",

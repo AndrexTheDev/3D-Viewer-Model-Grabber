@@ -4,6 +4,9 @@ import android.webkit.CookieManager
 import com.threed.app.data.db.ExtractedModelDao
 import com.threed.app.data.db.ExtractedModelEntity
 import com.threed.app.extraction.GlbParser
+import com.threed.app.extraction.GltfReferences
+import com.threed.app.extraction.GltfRepacker
+import com.threed.app.extraction.GltfSiblingLoader
 import com.threed.app.extraction.ModelDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -35,9 +38,30 @@ class ModelRepository(
      */
     class DownloadException(
         val reason: Reason,
-        message: String
+        message: String,
+        /**
+         * Bei [Reason.MISSING_SIBLINGS] und [Reason.REPACK_FAILED]: welche
+         * Dateien gebraucht werden bzw. warum es nicht ging. Leer sonst.
+         */
+        val detail: List<String> = emptyList()
     ) : Exception(message) {
-        enum class Reason { HTTP_STATUS, TOO_LARGE, NOT_A_MODEL, NETWORK }
+        enum class Reason {
+            HTTP_STATUS,
+            TOO_LARGE,
+            NOT_A_MODEL,
+            NETWORK,
+
+            /**
+             * Eine `.gltf`, deren Buffer und Texturen als Geschwisterdateien
+             * daneben liegen (oder gar nicht erreichbar sind). Allein
+             * gespeichert waere sie in jedem Programm unbrauchbar — deshalb
+             * wird sie nicht abgelegt, sondern der fehlende Teil gemeldet.
+             */
+            MISSING_SIBLINGS,
+
+            /** Umpacken der .gltf zu GLB fehlgeschlagen. */
+            REPACK_FAILED
+        }
     }
 
     /** Download-Grenzen aus den Einstellungen. */
@@ -111,7 +135,16 @@ class ModelRepository(
      * Ergebnis eines Speichervorgangs. [wasNew] = false bedeutet, dass die
      * Datei bereits in der Bibliothek lag und nichts übertragen wurde.
      */
-    data class SaveOutcome(val model: ExtractedModelEntity, val wasNew: Boolean)
+    data class SaveOutcome(
+        val model: ExtractedModelEntity,
+        val wasNew: Boolean,
+        /**
+         * Anzahl der Geschwisterdateien, die in ein GLB eingebettet wurden
+         * (0 bei allen anderen Formaten). Fuer die Rueckmeldung: Eine
+         * umgepackte glTF ist mehr als "gespeichert".
+         */
+        val packedSiblings: Int = 0
+    )
 
     /** True, wenn für diese URL bereits ein Bibliothekseintrag existiert. */
     suspend fun existsForUrl(url: String): Boolean = withContext(Dispatchers.IO) {
@@ -128,19 +161,35 @@ class ModelRepository(
     suspend fun downloadIfNew(
         url: String,
         sourcePage: String,
-        extractionSource: String
+        extractionSource: String,
+        onSiblingsFound: (suspend (Int) -> Unit)? = null
     ): SaveOutcome = withContext(Dispatchers.IO) {
         dao.getByUrl(url)?.let { return@withContext SaveOutcome(it, false) }
-        val entity = downloadFromUrl(url, sourcePage, extractionSource)
-        SaveOutcome(entity, true)
+        download(url, sourcePage, extractionSource, false, onSiblingsFound)
     }
 
     suspend fun downloadFromUrl(
         url: String,
         sourcePage: String,
         extractionSource: String,
-        replaceExisting: Boolean = false
+        replaceExisting: Boolean = false,
+        /**
+         * Wird mit der Anzahl der Geschwisterdateien aufgerufen, sobald
+         * feststeht, dass eine .gltf umgepackt werden muss. Fuer die
+         * Rueckmeldung waehrend des Ladens.
+         */
+        onSiblingsFound: (suspend (Int) -> Unit)? = null
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
+        download(url, sourcePage, extractionSource, replaceExisting, onSiblingsFound).model
+    }
+
+    private suspend fun download(
+        url: String,
+        sourcePage: String,
+        extractionSource: String,
+        replaceExisting: Boolean,
+        onSiblingsFound: (suspend (Int) -> Unit)?
+    ): SaveOutcome {
         val cookieHeader = CookieManager.getInstance().getCookie(url) ?: ""
         val limits = limits()
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -205,11 +254,154 @@ class ModelRepository(
                     "Kein 3D-Modell: ${verdict.reason}"
                 )
             }
-            insertRecord(
-                file, url, sourcePage, verdict.format, extractionSource, null, replaceExisting
+            return finalizeDownload(
+                file = file,
+                url = url,
+                sourcePage = sourcePage,
+                extractionSource = extractionSource,
+                format = verdict.format,
+                replaceExisting = replaceExisting,
+                onSiblingsFound = onSiblingsFound
             )
         } finally {
             connection.disconnect()
+        }
+    }
+
+    /**
+     * Schreibt Bytes aus dem WebView vorlaeufig in den Modellordner.
+     *
+     * Noetig, weil eine `.gltf` ihre Geschwisterdateien nur nachladen kann,
+     * wenn sie als Datei vorliegt: [GltfRepacker] arbeitet auf dem geparsten
+     * JSON, und der Weg dorthin fuehrt ueber die Datei. Ohne diesen Schritt
+     * wurden die Bytes direkt gespeichert — als `.gltf` ohne Buffer und
+     * Texturen daneben.
+     */
+    suspend fun stageIncoming(bytes: ByteArray, format: String): File =
+        withContext(Dispatchers.IO) {
+            fileStore.saveIncoming(bytes, if (format.isBlank()) "gltf" else format)
+        }
+
+    /**
+     * Bringt eine heruntergeladene Datei in die Bibliothek.
+     *
+     * Getrennt vom Download, damit die Byte-Quelle austauschbar ist: Der
+     * WebView-Pfad laedt selbst und uebergibt hier nur die Datei. Sonst
+     * haette eine im WebView geladene `.gltf` (hooks.js) nie ihre
+     * Geschwisterdateien bekommen — genau der Fehler, der in der Bibliothek
+     * als unoeffnbarer Eintrag landete.
+     *
+     * @param format Format laut Inhaltspruefung (nicht laut Endung)
+     */
+    suspend fun finalizeDownload(
+        file: File,
+        url: String,
+        sourcePage: String,
+        extractionSource: String,
+        format: String,
+        replaceExisting: Boolean = false,
+        onSiblingsFound: (suspend (Int) -> Unit)? = null
+    ): SaveOutcome = withContext(Dispatchers.IO) {
+        if (format == "gltf") {
+            repackSiblings(
+                file = file,
+                url = url,
+                sourcePage = sourcePage,
+                extractionSource = extractionSource,
+                replaceExisting = replaceExisting,
+                onSiblingsFound = onSiblingsFound
+            )
+        } else {
+            val saved = insertRecord(
+                file, url, sourcePage, format, extractionSource, null, replaceExisting
+            )
+            SaveOutcome(saved, true)
+        }
+    }
+
+    /**
+     * Packt eine heruntergeladene `.gltf` samt Buffer und Texturen zu einem
+     * GLB.
+     *
+     * Was vorher passierte: Die JSON wurde gespeichert, die Geschwisterdateien
+     * blieben liegen. Der Eintrag stand in der Bibliothek, die Vorschau
+     * scheiterte, und der Export war in jedem Programm kaputt — ohne einen
+     * Hinweis, warum. Jetzt gilt: entweder vollstaendig oder gar nicht.
+     */
+    private suspend fun repackSiblings(
+        file: File,
+        url: String,
+        sourcePage: String,
+        extractionSource: String,
+        replaceExisting: Boolean,
+        onSiblingsFound: (suspend (Int) -> Unit)?
+    ): SaveOutcome {
+        val root = try {
+            kotlinx.serialization.json.Json { ignoreUnknownKeys = true; isLenient = true }
+                .parseToJsonElement(file.readText(Charsets.UTF_8))
+                .let { it as? kotlinx.serialization.json.JsonObject }
+        } catch (_: Exception) {
+            null
+        }
+        // Kein lesbares JSON: Dann ist es keine glTF, sondern etwas anderes —
+        // die Inhaltspruefung hat nur auf "{" erkannt.
+        if (root == null) {
+            fileStore.delete(file.absolutePath)
+            throw DownloadException(
+                DownloadException.Reason.NOT_A_MODEL,
+                "Kein lesbares glTF"
+            )
+        }
+
+        val references = GltfReferences.scan(root)
+        if (references.isSelfContained) {
+            // Eingebettete Daten: Die Datei ist fuer sich nutzbar, bleibt .gltf.
+            val saved = insertRecord(
+                file, url, sourcePage, "gltf", extractionSource, null, replaceExisting
+            )
+            return SaveOutcome(saved, true)
+        }
+
+        // Fern liegende Verweise sind ladbar; unsichere Pfade nicht. Fehlt
+        // etwas, wird gar nichts gespeichert.
+        val needed = references.external.map { it.uri }
+        onSiblingsFound?.invoke(needed.size)
+        val reader = GltfSiblingLoader.reader(
+            gltfUrl = url,
+            cookie = { target -> CookieManager.getInstance().getCookie(target) ?: "" },
+            referer = sourcePage.ifBlank { url }
+        )
+        when (val result = GltfRepacker.repack(root, reader)) {
+            is GltfRepacker.Result.MissingFiles -> {
+                fileStore.delete(file.absolutePath)
+                throw DownloadException(
+                    DownloadException.Reason.MISSING_SIBLINGS,
+                    "glTF braucht Geschwisterdateien",
+                    detail = result.missing
+                )
+            }
+            is GltfRepacker.Result.Failed -> {
+                fileStore.delete(file.absolutePath)
+                throw DownloadException(
+                    DownloadException.Reason.REPACK_FAILED,
+                    result.reason
+                )
+            }
+            is GltfRepacker.Result.Repacked -> {
+                fileStore.delete(file.absolutePath)
+                val glb = fileStore.saveModel(result.glb, "glb")
+                val saved = insertRecord(
+                    glb, url, sourcePage, "glb", extractionSource, null, replaceExisting
+                )
+                return SaveOutcome(
+                    model = saved,
+                    // Die Bytes kamen nicht aus dem Netz, sondern aus der App
+                    // (hooks.js): Fuer die Bibliothek ist der Eintrag neu,
+                    // auch wenn eine gleichnamige URL schon existierte.
+                    wasNew = true,
+                    packedSiblings = result.embeddedBuffers + result.embeddedImages
+                )
+            }
         }
     }
 

@@ -54,6 +54,22 @@ class ModelDetectorTest {
     }
 
     @Test
+    fun `Begleitdateien sind keine eigenstaendigen Modelle`() {
+        // .bin ohne .gltf und .mtl ohne .obj sind nutzlos. Sie als Modell zu
+        // erkennen hiess: Eintrag in der Bibliothek, der sich nie oeffnen
+        // laesst — und beim Speichern ein Format "bin", das kein Viewer kennt.
+        assertTrue(ModelDetector.isSiblingFile("https://a/b/chair.bin"))
+        assertTrue(ModelDetector.isSiblingFile("https://a/b/chair.MTL?x=1"))
+        assertFalse(ModelDetector.hasModelExtension("https://a/b/chair.bin"))
+        assertFalse(ModelDetector.hasModelExtension("https://a/b/chair.mtl"))
+
+        // Die Modelle selbst bleiben selbstverstaendlich erkannt.
+        assertTrue(ModelDetector.hasModelExtension("https://a/b/chair.gltf"))
+        assertTrue(ModelDetector.hasModelExtension("https://a/b/chair.obj"))
+        assertFalse(ModelDetector.isSiblingFile("https://a/b/chair.gltf"))
+    }
+
+    @Test
     fun `GLB-Magic-Erkennung`() {
         val glb = byteArrayOf(0x67, 0x6C, 0x54, 0x46, 2, 0, 0, 0, 0, 0, 0, 0)
         assertTrue(ModelDetector.isGlb(glb))

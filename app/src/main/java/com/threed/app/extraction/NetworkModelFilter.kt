@@ -64,6 +64,11 @@ object NetworkModelFilter {
         val ext = extension(url)
         if (ext.isNotEmpty() && NON_MODEL_EXTENSIONS.contains(ext)) return false
 
+        // Begleitdateien sind keine Modelle: .bin gehoert zu .gltf, .mtl zu
+        // .obj. Sie einzeln zu melden hiesse, dem Nutzer einen Eintrag
+        // anzubieten, der sich nie oeffnen laesst.
+        if (ModelDetector.isSiblingFile(url)) return false
+
         // Bekannte Modell-Endung: eindeutig
         if (ModelDetector.hasModelExtension(url)) return true
 

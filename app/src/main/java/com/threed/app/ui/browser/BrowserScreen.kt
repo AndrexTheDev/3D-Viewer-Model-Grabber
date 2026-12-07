@@ -669,11 +669,39 @@ private suspend fun saveDetectedModel(
         return
     }
 
-    val saved = container.repository.downloadFromUrl(
-        url = model.url,
-        sourcePage = "",
-        extractionSource = model.source
-    )
+    // downloadIfNew statt downloadFromUrl: Eine .gltf mit Geschwisterdateien
+    // wird dabei zu einem GLB gepackt. Meldet die App den Zwischenstand,
+    // damit "nichts passiert" bei mehreren Dateien nicht wie ein Haenger
+    // aussieht.
+    val outcome = try {
+        container.repository.downloadIfNew(
+            url = model.url,
+            sourcePage = "",
+            extractionSource = model.source,
+            onSiblingsFound = { count -> onMessage(t.gltfSiblingsSavingFmt(count)) }
+        )
+    } catch (e: com.threed.app.data.ModelRepository.DownloadException) {
+        when (e.reason) {
+            // Ehrlich statt "Fehler: …": Diese glTF braucht Dateien, die es
+            // hier nicht gibt. Gespeichert waere sie in jedem Programm kaputt.
+            com.threed.app.data.ModelRepository.DownloadException.Reason.MISSING_SIBLINGS ->
+                onMessage(t.gltfMissingFmt(e.detail.joinToString(", ")))
+            com.threed.app.data.ModelRepository.DownloadException.Reason.REPACK_FAILED ->
+                onMessage(t.savedOriginalFailedFmt(e.message ?: ""))
+            else -> throw e
+        }
+        return
+    }
+    if (!outcome.wasNew) {
+        onMessage(t.alreadyInLibrary)
+        return
+    }
+    if (outcome.packedSiblings > 0) {
+        // Die Datei ist jetzt eigenstaendig — kein Decoder-Hinweis noetig.
+        onMessage(t.gltfPackedFmt(outcome.packedSiblings))
+        return
+    }
+    val saved = outcome.model
 
     // Analyse: ist das gespeicherte Modell komprimiert?
     val analysis = try {

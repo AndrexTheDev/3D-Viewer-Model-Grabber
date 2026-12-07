@@ -107,6 +107,17 @@ class ModelFileStore(context: Context) {
         return file
     }
 
+    /**
+     * Schreibt Rohdaten aus dem WebView in den Modellordner.
+     *
+     * Fuer Bytes, die erst nach der Inhaltspruefung ein Format bekommen: Eine
+     * `.gltf` kann ihre Geschwisterdateien nur nachladen, wenn die Datei einen
+     * Pfad hat (siehe [ModelRepository.finalizeDownload]). Die Endung ist hier
+     * nur vorlaeufig.
+     */
+    fun saveIncoming(bytes: ByteArray, extension: String = "gltf"): File =
+        saveModel(bytes, extension)
+
     fun saveThumbnail(bytes: ByteArray): File {
         val file = uniqueFile(thumbsDir, "png")
         FileOutputStream(file).use { it.write(bytes) }

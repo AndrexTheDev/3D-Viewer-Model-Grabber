@@ -49,6 +49,17 @@ class NetworkModelFilterTest {
     // --- Was gemeldet wird --------------------------------------------
 
     @Test
+    fun `sibling files are not reported as models`() {
+        // Der Netzwerkverkehr zeigt bei einer glTF-Seite drei Dateien. Ohne
+        // diese Regel standen .bin und .mtl als "Modelle" im Erkannt-Panel,
+        // liessen sich speichern und waren danach unoeffnbar.
+        assertFalse(NetworkModelFilter.shouldReport("https://cdn.example.com/m/chair.bin"))
+        assertFalse(NetworkModelFilter.shouldReport("https://cdn.example.com/m/chair.mtl"))
+        assertTrue(NetworkModelFilter.shouldReport("https://cdn.example.com/m/chair.gltf"))
+        assertTrue(NetworkModelFilter.shouldReport("https://cdn.example.com/m/chair.obj"))
+    }
+
+    @Test
     fun `model extension is always reported`() {
         listOf("glb", "gltf", "obj", "fbx", "usdz", "stl", "ply", "dae").forEach { ext ->
             assertTrue(

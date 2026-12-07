@@ -116,15 +116,32 @@ class JsBridge(
                     pushError("Übersprungen (${verdict.reason.name.lowercase()}): kein 3D-Modell")
                     return@launch
                 }
-                val format = verdict.format
-                repository.saveFromBytes(
-                    bytes = bytes,
-                    sourceUrl = url,
+                // Bytes erst auf die Platte, dann entscheiden: Eine .gltf mit
+                // Geschwisterdateien wird umgepackt (finalizeDownload), und
+                // das braucht die Datei. Vorher wurden genau diese Bytes
+                // direkt gespeichert — ohne Buffer und Texturen daneben, also
+                // als Eintrag, der nie zu oeffnen war.
+                val staged = repository.stageIncoming(bytes, verdict.format)
+                val outcome = repository.finalizeDownload(
+                    file = staged,
+                    url = url,
                     sourcePage = currentPageUrl,
-                    format = format,
-                    extractionSource = source
+                    extractionSource = source,
+                    format = verdict.format
                 )
+                if (outcome.packedSiblings > 0) {
+                    pushError(
+                        "glTF mit ${outcome.packedSiblings} Begleitdatei(en) als GLB gespeichert"
+                    )
+                }
                 _savedCount.value = _savedCount.value + 1
+            } catch (e: ModelRepository.DownloadException) {
+                // Ehrlich benennen, was fehlt, statt "Speichern fehlgeschlagen".
+                if (e.reason == ModelRepository.DownloadException.Reason.MISSING_SIBLINGS) {
+                    pushError("glTF braucht Begleitdateien: ${e.detail.joinToString(", ")}")
+                } else {
+                    pushError("Speichern fehlgeschlagen: ${e.message}")
+                }
             } catch (e: Exception) {
                 pushError("Speichern fehlgeschlagen: ${e.message}")
             }
@@ -170,6 +187,10 @@ class JsBridge(
     @JavascriptInterface
     fun onDetectedModel(url: String, format: String, source: String) {
         if (url.isBlank() || !url.startsWith("http")) return // blob:/data: sind hier nutzlos
+        // Begleitdateien (.bin, .mtl) sind keine Modelle. Ohne diese Pruefung
+        // standen sie im Erkannt-Panel und liessen sich als unoeffnbarer
+        // Eintrag speichern.
+        if (ModelDetector.isSiblingFile(url)) return
         val existing = _detected.value
         // Duplikat über die normalisierte URL erkennen (Query-Reihenfolge,
         // Cache-Buster und Fragmente unterscheiden sich sonst unnötig)
