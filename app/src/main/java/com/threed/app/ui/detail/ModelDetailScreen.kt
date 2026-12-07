@@ -506,6 +506,11 @@ private fun MetadataSection(model: ExtractedModelEntity) {
         MetadataRow(t.page, model.sourcePage)
         MetadataRow(t.extraction, model.extractionSource)
         model.vertexCount?.let { MetadataRow(t.vertices, formatNumber(it)) }
+        // Punktwolken und Linien vor den Dreiecken: Sie sind der Grund,
+        // warum es keine Dreieckszahl gibt. Wer nur "0 Dreiecke" liest,
+        // haelt die Datei fuer kaputt.
+        model.pointCount?.let { MetadataRow(t.points, formatNumber(it)) }
+        model.lineCount?.let { MetadataRow(t.lines, formatNumber(it)) }
         model.triangleCount?.let { MetadataRow(t.triangles, formatNumber(it)) }
         model.meshCount?.let { MetadataRow(t.meshes, it.toString()) }
         model.nodeCount?.let { MetadataRow(t.nodes, it.toString()) }

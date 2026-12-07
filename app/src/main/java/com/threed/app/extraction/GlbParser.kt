@@ -34,6 +34,18 @@ object GlbParser {
     data class Stats(
         val vertexCount: Long? = null,
         val triangleCount: Long? = null,
+        /** Anzahl der Primitive ueber alle Meshes (ein Mesh kann mehrere haben). */
+        val primitiveCount: Int? = null,
+        /**
+         * Punktwolken (`mode: 0`) und Linien (`mode: 1..3`).
+         *
+         * Der Befund: `triangleCount` rechnete `indexCount / 3` ohne den
+         * Modus anzusehen. Eine Punktwolke mit 30 000 Punkten meldete
+         * damit "10 000 Dreiecke" — eine Zahl, die es im Modell nicht
+         * gibt. Wer sie liest, schliesst auf Flaechen, die nicht da sind.
+         */
+        val pointCount: Long? = null,
+        val lineCount: Long? = null,
         val meshCount: Int? = null,
         val nodeCount: Int? = null,
         val materialCount: Int? = null,
@@ -177,6 +189,9 @@ object GlbParser {
 
         var vertices = 0L
         var triangles = 0L
+        var points = 0L
+        var lines = 0L
+        var primitives = 0
         var hasMorph = false
 
         meshes?.forEach { meshEl ->
@@ -198,10 +213,25 @@ object GlbParser {
                     ?.getOrNull(indicesIdx)
                     ?.let { (it as? JsonObject)?.longOrNull("count") }
 
-                triangles += when {
-                    indexCount != null -> indexCount / 3
-                    positionCount != null -> positionCount / 3
-                    else -> 0L
+                // Der Modus entscheidet, was gezaehlt wird. Nach glTF 2.0:
+                //   0 POINTS, 1 LINES, 2 LINE_LOOP, 3 LINE_STRIP,
+                //   4 TRIANGLES (Vorgabe), 5 TRIANGLE_STRIP, 6 TRIANGLE_FAN
+                // Ohne diese Unterscheidung galt jede Punktwolke als
+                // Dreiecksnetz (siehe pointCount).
+                primitives += 1
+                val mode = prim.longOrNull("mode")?.toInt() ?: 4
+                val count = indexCount ?: positionCount ?: 0L
+                when (mode) {
+                    0 -> points += count
+                    1 -> lines += count / 2
+                    2 -> lines += count
+                    3 -> lines += maxOf(0L, count - 1)
+                    5 -> triangles += maxOf(0L, count - 2)      // Strip
+                    6 -> triangles += maxOf(0L, count - 2)      // Fan
+                    // 4 TRIANGLES und alles Unbekannte: als Dreiecke zaehlen.
+                    // Unbekannt heisst hier "so behandeln wie die Vorgabe" —
+                    // lieber eine Zahl zu viel als gar keine.
+                    else -> triangles += count / 3
                 }
             }
         }
@@ -226,6 +256,9 @@ object GlbParser {
         return Stats(
             vertexCount = vertices.takeIf { it > 0 },
             triangleCount = triangles.takeIf { it > 0 },
+            primitiveCount = primitives.takeIf { it > 0 },
+            pointCount = points.takeIf { it > 0 },
+            lineCount = lines.takeIf { it > 0 },
             meshCount = meshes?.size,
             nodeCount = nodes?.size,
             materialCount = materials?.size,

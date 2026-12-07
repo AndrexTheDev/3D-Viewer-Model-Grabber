@@ -204,6 +204,12 @@ interface Strings {
     val vertices: String
     val triangles: String
     val meshes: String
+
+    /** Punktwolken (`mode: 0`) — keine Flaechen. */
+    val points: String
+
+    /** Linien (`mode: 1..3`) — Kanten statt Flaechen. */
+    val lines: String
     val nodes: String
     val materials: String
     val textures: String
@@ -392,4 +398,16 @@ interface Strings {
     val bridgeLostAnimationAndRigging: String
     val bridgeLostAnimationsOnly: String
     val bridgeLostRiggingOnly: String
+
+    /** Materialien fehlen im Export (Modell kommt grau an). */
+    val bridgeLostMaterialsOnly: String
+
+    /** Texturen fehlen im Export (Modell kommt farblos an). */
+    val bridgeLostTexturesOnly: String
+
+    /** Morph-Targets/Blendshapes fehlen im Export. */
+    val bridgeLostMorphsOnly: String
+
+    /** Animationen **und** Materialien fehlen. */
+    val bridgeLostAnimationsAndMaterials: String
 }

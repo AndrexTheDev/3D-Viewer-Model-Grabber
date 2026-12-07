@@ -47,6 +47,7 @@
 26. [Prüfungen, die nur auf einem Weg liefen](#26-prüfungen-die-nur-auf-einem-weg-liefen)
 27. [Abschluss: was Tests nicht sehen](#27-abschluss-was-tests-nicht-sehen)
 28. [Systematische Schlussprüfung: die Schichten unter der Oberfläche](#28-systematische-schlussprüfung-die-schichten-unter-der-oberfläche)
+29. [Abdeckung: alle Viewer, alle Informationen](#29-abdeckung-alle-viewer-alle-informationen)
 
 ---
 
@@ -2187,6 +2188,205 @@ Skepsis wie der Code, den sie prüfen.
    Strings im Heap.
 5. **Jede Prüfung selbst prüfen** — mit einem Selbsttest und mit einer
    ausdrücklich benannten Grenze.
+
+## 29. Abdeckung: alle Viewer, alle Informationen
+
+Die Anforderung dieser Runde war: **mit allen Online-3D-Viewern zurechtkommen
+und Modelle mit so vielen Informationen extrahieren, wie eine GLB tragen
+kann.** Das ist keine Funktion, die man einbaut, sondern eine Frage, die man
+an jede Schicht einzeln stellt. Die Bestandsaufnahme hat acht Stellen
+gefunden, an denen die Antwort „nein" war.
+
+### 29.1 Die Schicht, die nie getestet wurde
+
+`hooks.js`, `three_export.js`, `babylon_export.js`, `decode_glb.js` —
+zusammen rund 1 300 Zeilen JavaScript, die über Erfolg oder Misserfolg jeder
+Extraktion entscheiden. Geprüft wurde bis jetzt: `node --check`, also ob die
+Datei syntaktisch gültig ist.
+
+Das fängt eine ganze Fehlerklasse nicht:
+
+| Fehler | syntaktisch gültig | Wirkung |
+|---|---|---|
+| `SIBLING_EXTENSIONS` benutzt, nie definiert | ja | `ReferenceError` bei jedem Aufruf |
+| `devtools.scenes` gelesen (gibt es nicht) | ja | Szene wird nie gefunden |
+| `window.fetch.bind()` ohne Prüfung | ja | ganzes Skript bricht ab |
+| Animations-Option fehlt beim Exporter | ja | Modell kommt als starre Pose an |
+
+Deshalb gibt es jetzt `tools/js-tests/`: ein Gerüst, das `window`,
+`document`, `fetch`, Blob-URLs, Canvas und eine WebGL-Attrappe nachbaut und
+die Skripte **wirklich ausführt**. 39 Tests, in der CI vor dem Android-Build.
+
+### 29.2 Der Befund, der sofort auffiel
+
+```js
+function isSiblingFile(url) {
+  for (var i = 0; i < SIBLING_EXTENSIONS.length; i++) { … }
+}
+```
+
+Die Liste wurde nie definiert. `__THREED_isModelUrl` ruft diese Funktion auf
+— die Modellerkennung im Browser war damit **funktionslos**, sobald eine URL
+dort ankam. Aufgefallen ist es im ersten Testlauf, drei Sekunden nachdem das
+Gerüst stand.
+
+Dazu ein zweiter Fall derselben Art: `window.fetch.bind(window)` stand ohne
+Prüfung. Fehlt `fetch` (ältere WebView, oder die Seite hat es überschrieben),
+stirbt das **gesamte** Skript — keine Erkennung, kein DOM-Scan, keine
+Pufferaufzeichnung. Auf so einer Seite war die App blind, ohne Hinweis.
+
+### 29.3 Warum Strategie A meistens nicht startete
+
+Die Szene-Suche las als erste Quelle `__THREE_DEVTOOLS__.scenes[…]`. Dieses
+Array gibt es in Three.js nicht — der DevTools-Hook ist ein **Ereignisziel**:
+
+```
+__THREE_DEVTOOLS__.dispatchEvent(new CustomEvent("observe", {detail: scene}))
+```
+
+Nachweisbar im mitgelieferten Bundle. Die Suche fiel also immer auf eine
+Liste von Globals zurück (`window.scene`, `window.viewer`, …), die bei
+React-Anwendungen und Viewer-Bibliotheken praktisch nie zutrifft.
+
+Neu: Ereignis abonnieren (mehrfach versucht, weil die Seite den Hook später
+anlegen kann), Szenen mitschreiben, verschachtelte Anwendungen durchsuchen
+(`app.world.scene`), und `<model-viewer>`-Elemente prüfen. Der Test dazu
+prüft alle vier Wege einzeln.
+
+### 29.4 „Alle Viewer" hieß bisher: zwei
+
+Die Exportkette kannte Three.js und Babylon.js. PlayCanvas — die Engine
+hinter vielen Produktkonfiguratoren — fiel auf die Puffer-Rekonstruktion
+zurück. Ergebnis: Dreiecke ohne Hierarchie, ohne Material, ohne echte
+Normalen.
+
+`engine_export.js` überträgt stattdessen die fremde Szene in Three.js-Objekte
+und lässt den mitgelieferten Exporter schreiben:
+
+```
+PlayCanvas-Szene                     Three.js                        GLB
+────────────────                     ─────────                       ───
+node.getWorldTransform().data  ───►  matrix.fromArray()       ───►  Knotenhierarchie
+mesh.primitives[].positions    ───►  BufferGeometry           ───►  POSITION
+  .normals                     ───►  computeVertexNormals()   ───►  NORMAL
+  .uvs                         ───►  'uv'                     ───►  TEXCOORD_0
+  .indices                     ───►  setIndex()               ───►  Dreiecke
+material.diffuse / useLighting ───►  MeshStandard/Basic       ───►  PBR / unlit
+```
+
+Ein Punkt ist wichtig und wird auch so gemeldet: **PlayCanvas-Animationen
+lassen sich nicht übernehmen** — sie sind keine `AnimationClip`s. Der Adapter
+meldet sie als Erwartung an, die Treueprüfung stellt den Verlust fest, und
+der Nutzer erfährt es. Stillschweigend eine starre Pose zu speichern wäre
+der Fehler.
+
+Unity WebGL und Godot bleiben ohne Szenen-Export: Ihre Daten liegen in einem
+eigenen Speicherbereich, der von außen nicht lesbar ist. Das wird jetzt
+ehrlich gemeldet (`exportCapability`) statt als Fehlschlag.
+
+### 29.5 „So viele Informationen wie möglich" — was fehlte
+
+Die Puffer-Rekonstruktion (Strategie E, letzter Ausweg) lieferte **nur
+Positionen und Indizes**. Alles andere war vorhanden und wurde nicht gelesen.
+`GlbBuilder` konnte es längst schreiben.
+
+Neu gelesen werden `stride` und `offset` — also auch **interleaved** Puffer,
+wie sie jede moderne Engine anlegt:
+
+```
+[ px py pz | nx ny nz | u v ]  ← ein Puffer, drei Attribute
+   off 0      off 12    off 24, stride 32
+```
+
+Das war der schwierigste Teil. Zwei Fehler auf dem Weg dorthin sind
+lehrreich:
+
+1. **Vertexzahl aus `byteLength / 12`** — bei interleaved Daten ein
+   Vielfaches der echten Zahl. Die „Positionen" enthielten dann Normalen und
+   UVs als Koordinaten.
+2. **Attribute nach Puffer entdoppelt** — bei interleaved Daten liegen alle
+   drei in *einem* Puffer. Der Entdopplungsschutz verwarf genau die
+   Normalen, die man behalten wollte. Entdoppelt wird jetzt nach
+   Attribut-**Index**.
+
+### 29.6 Die Erkennung war zu grob — in beide Richtungen
+
+**Jedes JSON war glTF.** Geprüft war nur das erste Zeichen (`{`). Eine
+Konfigurationsdatei, ein API-Ergebnis, ein Analytics-Paket landete als
+„Modell" in der Bibliothek. Der Kommentar daneben behauptete „enthält asset",
+die Prüfung fehlte. Jetzt: `"asset"` **und** `"version"` in den ersten 512
+Bytes.
+
+**Jedes ZIP war „zip".** USDZ (Apple AR) und 3MF (3D-Druck) sind ZIPs; der
+Typ steht im Archiv (`model/…usdz`, `3D/3dmodel.model`). Die Bibliothek zeigte
+„zip", die Vorschau lehnte ab, Android bot ein Archivprogramm an — für eine
+Datei, die ein AR-Modell ist.
+
+**Im Browser fehlte die Ausschlussliste.** Kotlin kannte
+`NON_MODEL_EXTENSIONS` (kein `.js`, `.css`, `.png` …), `hooks.js` nicht. Ein
+JavaScript-Bundle mit `Content-Type: application/octet-stream` galt als
+Modell, wurde gelesen und Base64-kodiert an die App geschickt, die es dann
+verwarf. Bei Single-Page-Anwendungen passiert das bei jedem Laden.
+
+### 29.7 Der Parser zählte Dreiecke, die es nicht gibt
+
+`triangleCount` rechnete `indexCount / 3` ohne den Primitiv-Modus anzusehen.
+Nach glTF 2.0 bestimmt `mode`, was die Daten bedeuten:
+
+| mode | Bedeutung | Zählung jetzt |
+|---|---|---|
+| 0 | POINTS | `pointCount` |
+| 1–3 | LINES / LOOP / STRIP | `lineCount` |
+| 4 | TRIANGLES (Vorgabe) | `triangleCount` |
+| 5–6 | TRIANGLE_STRIP / FAN | `triangleCount` = count − 2 |
+
+Eine Punktwolke mit 30 000 Punkten meldete „10 000 Dreiecke". Die Zahl stand
+in der Detailansicht, und jeder Betrachter zeichnet dieselbe Datei als
+Punkte. Die Zählwerte reisen jetzt bis in die Anzeige, mit eigener Zeile für
+Punkte und Linien.
+
+### 29.8 Die Treueprüfung verglich zu wenig
+
+Sie kannte Animationen und Rigging. Ein Export, der **Materialien oder
+Texturen** verliert — real, weil der Three.js-Exporter keine eigenen Shader
+kennt — galt als „alles erhalten". Das Modell kam grau an, ohne Hinweis.
+
+Neu: `hadMaterials`, `hadTextures`, `hadMorphTargets`. Wichtig ist `null`:
+Es heißt „die Seite hat es nicht gemeldet", **nicht** „war nicht da". Wer
+hier einen Verlust meldet, warnt bei jedem Export ohne Selbstauskunft — und
+dann glaubt niemand mehr daran.
+
+### 29.9 Die Prüfung der Prüfung
+
+Zwei Anläufe dieser Runde waren selbst falsch:
+
+1. **Der Paritätstest meldete `png` als Widerspruch.** Er prüfte
+   `a.png`, wo „kein Modell" auch ohne Begleitdatei-Regel gilt. Richtig ist
+   ein Pfad, der sonst ein Kandidat wäre (`/asset/a.png`).
+2. **Die Gegenprobe fiel zuerst nicht auf.** Ich hatte `SIBLING_EXTENSIONS`
+   entfernt und erwartet, dass Tests fehlschlagen — sie taten es nicht,
+   weil `__THREED_isModelUrl` in keinem Test aufgerufen wurde. Erst der
+   Paritätstest fragt den echten Code. Danach: 4 Fehlschläge, Exit 1.
+
+Die Lehre ist dieselbe wie in Kapitel 28, nur konkreter: **Ein Test, der
+eine Funktion nicht aufruft, prüft diese Funktion nicht.** Die Gegenprobe
+(Fehler absichtlich einbauen, Fehlschlag erwarten) ist das einzige
+verlässliche Mittel dagegen.
+
+### 29.10 Stand
+
+| Schicht | vorher | jetzt |
+|---|---|---|
+| JS-Skripte | `node --check` | 39 Tests in nachgebauter Seite, in der CI |
+| Engines mit Szenen-Export | 2 | 3 (+ PlayCanvas), Fähigkeiten werden gemeldet |
+| Puffer-Rekonstruktion | Position + Indizes | + Normalen, UVs, Farben, interleaved |
+| Szene-Suche (Three.js) | Globals + nie gefülltes Array | Ereignis, verschachtelt, `model-viewer` |
+| JSON-Erkennung | `{` | `asset` + `version` |
+| ZIP-Erkennung | `zip` | `usdz` / `3mf` / gepacktes `obj` |
+| Dreieckszählung | `count / 3` | nach `mode` |
+| Treueprüfung | 2 Merkmale | 5 Merkmale (mit `null` = unbekannt) |
+
+---
 
 ---
 

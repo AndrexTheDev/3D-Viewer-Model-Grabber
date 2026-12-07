@@ -18,13 +18,29 @@ object ExportFidelity {
     /** Was wir erwartet haben (Angaben der Seite vor dem Export). */
     data class Expected(
         val hadAnimations: Boolean = false,
-        val hadSkins: Boolean = false
+        val hadSkins: Boolean = false,
+        /**
+         * Hatte die Szene Materialien, Texturen, Morph-Targets?
+         *
+         * Der Befund: Geprueft wurden nur Animationen und Skins. Ein Export
+         * ohne Materialien und Texturen — etwa weil eine Seite eigene
+         * Shader benutzt, die der Exporter nicht kennt — galt damit als
+         * "alles erhalten", und das Modell kam grau in der Bibliothek an.
+         * `null` heisst "die Seite konnte es nicht sagen" (nur Three.js
+         * und Babylon melden es).
+         */
+        val hadMaterials: Boolean? = null,
+        val hadTextures: Boolean? = null,
+        val hadMorphTargets: Boolean? = null
     )
 
     /** Was im exportierten GLB tatsaechlich steht. */
     data class Actual(
         val animationCount: Int = 0,
-        val skinCount: Int = 0
+        val skinCount: Int = 0,
+        val materialCount: Int = 0,
+        val textureCount: Int = 0,
+        val hasMorphTargets: Boolean = false
     )
 
     sealed class Outcome {
@@ -40,7 +56,23 @@ object ExportFidelity {
          */
         data class Lost(val what: Lost.What) : Outcome() {
             /** Was genau fehlt. */
-            enum class What { ANIMATIONS_AND_RIGGING, ANIMATIONS_ONLY, RIGGING_ONLY }
+            enum class What {
+                ANIMATIONS_AND_RIGGING,
+                ANIMATIONS_ONLY,
+                RIGGING_ONLY,
+
+                /** Materialien fehlen (Modell kommt grau an). */
+                MATERIALS_ONLY,
+
+                /** Texturen fehlen (Modell kommt flaechig/farblos an). */
+                TEXTURES_ONLY,
+
+                /** Morph-Targets (Blendshapes) fehlen. */
+                MORPHS_ONLY,
+
+                /** Mehreres gleichzeitig: Animationen und Materialien. */
+                ANIMATIONS_AND_MATERIALS
+            }
         }
 
         /**
@@ -62,16 +94,36 @@ object ExportFidelity {
 
         val animationsLost = expected.hadAnimations && actual.animationCount == 0
         val skinsLost = expected.hadSkins && actual.skinCount == 0
+        // Bei Materialien und Texturen zaehlt `null` als "unbekannt", nicht
+        // als "nein" — sonst meldete jede Seite ohne Selbstauskunft einen
+        // Verlust, der keiner ist.
+        val materialsLost = expected.hadMaterials == true && actual.materialCount == 0
+        val texturesLost = expected.hadTextures == true && actual.textureCount == 0
+        val morphsLost = expected.hadMorphTargets == true && !actual.hasMorphTargets
 
         return when {
+            // Animation und Rigging zuerst: Das ist der Verlust, der am
+            // meisten kostet (eine starre Pose statt eines bewegten Modells).
             animationsLost && skinsLost ->
                 Outcome.Lost(Outcome.Lost.What.ANIMATIONS_AND_RIGGING)
+
+            animationsLost && (materialsLost || texturesLost) ->
+                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_AND_MATERIALS)
 
             animationsLost ->
                 Outcome.Lost(Outcome.Lost.What.ANIMATIONS_ONLY)
 
             skinsLost ->
                 Outcome.Lost(Outcome.Lost.What.RIGGING_ONLY)
+
+            materialsLost ->
+                Outcome.Lost(Outcome.Lost.What.MATERIALS_ONLY)
+
+            texturesLost ->
+                Outcome.Lost(Outcome.Lost.What.TEXTURES_ONLY)
+
+            morphsLost ->
+                Outcome.Lost(Outcome.Lost.What.MORPHS_ONLY)
 
             else -> Outcome.Kept
         }

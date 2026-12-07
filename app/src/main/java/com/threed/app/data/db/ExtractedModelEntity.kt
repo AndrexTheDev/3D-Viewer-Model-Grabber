@@ -60,6 +60,21 @@ data class ExtractedModelEntity(
     /** Anzahl eingebetteter Bilder */
     val imageCount: Int? = null,
 
+    /** Anzahl der Primitive ueber alle Meshes. */
+    val primitiveCount: Int? = null,
+
+    /**
+     * Punktwolken und Linien.
+     *
+     * Eigene Spalten, weil beides **kein** Dreiecksnetz ist: Eine
+     * Punktwolke hat keine Flaechen, ein Linienmodell keine. Wer sie als
+     * "Dreiecke" zaehlt, behauptet Geometrie, die es nicht gibt — und in
+     * der Detailansicht stand dann eine Zahl, die zu keinem Betrachter
+     * passt.
+     */
+    val pointCount: Long? = null,
+    val lineCount: Long? = null,
+
     /** Anzahl Kameras */
     val cameraCount: Int? = null,
 

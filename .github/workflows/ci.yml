@@ -44,6 +44,15 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      # JavaScript-Tests: hooks.js / three_export.js / engine_export.js
+      # laufen in einer nachgebauten Seitenumgebung. Ohne sie ist die
+      # halbe Extraktions-Engine ungetestet — dort lagen Fehler wie ein
+      # nie definierter Bezeichner, der die Modell-Erkennung lahmlegte.
+      - name: JS-Tests (Extraktions-Skripte)
+        run: |
+          node --version
+          node tools/js-tests/run.js
+
       - name: Build Debug APK
         run: |
           set +e

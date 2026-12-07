@@ -121,18 +121,83 @@ object ModelDetector {
     }
 
     /**
+     * Bestimmt den Typ eines ZIP-Containers an seinen Dateinamen.
+     *
+     * Gelesen wird nur das **zentrale Verzeichnis am Dateiende** — bei
+     * `.usdz` (unkomprimiert) steht der erste Name aber am Anfang, deshalb
+     * werden beide Stellen geprueft. Es wird nichts entpackt: Die Frage ist
+     * nur "welches Format", nicht "was steht drin".
+     *
+     * @return "usdz", "3mf", "obj" (gepacktes OBJ) oder null
+     */
+    fun zipFormat(bytes: ByteArray): String? {
+        if (bytes.size < 30) return null
+        // 1. Namen am Anfang (usdz: erster Eintrag unkomprimiert)
+        val head = bytes.copyOf(minOf(bytes.size, 2048)).toString(Charsets.ISO_8859_1)
+        if (head.contains(".usdz")) return "usdz"
+        if (head.contains("3D/3dmodel.model")) return "3mf"
+        if (head.contains(".obj") && !head.contains(".gltf")) return "obj"
+        if (head.contains(".gltf") || head.contains(".glb")) return "zip"
+
+        // 2. Namen am Ende (zentrales Verzeichnis)
+        val tailStart = maxOf(0, bytes.size - 4096)
+        val tail = bytes.copyOfRange(tailStart, bytes.size).toString(Charsets.ISO_8859_1)
+        if (tail.contains(".usdz")) return "usdz"
+        if (tail.contains("3D/3dmodel.model")) return "3mf"
+        if (tail.contains(".obj") && !tail.contains(".gltf")) return "obj"
+        return null
+    }
+
+    /**
+     * True, wenn der Anfang einer JSON-Datei nach glTF aussieht.
+     *
+     * Geprueft wird auf `"asset"` **und** eine `"version"` in den ersten
+     * 512 Bytes. Das ist keine vollstaendige Validierung — es soll nur
+     * verhindern, dass beliebiges JSON als Modell gilt. Ob der Inhalt
+     * wirklich ladbar ist, entscheidet spaeter der Parser.
+     *
+     * Bewusst ohne JSON-Parser: Die Funktion laeuft fuer jede Antwort im
+     * Netzwerkverkehr; ein Parser auf 256 Bytes waere hier reine Last.
+     */
+    fun looksLikeGltfJson(bytes: ByteArray): Boolean {
+        val window = bytes.copyOf(minOf(bytes.size, 512))
+            .toString(Charsets.ISO_8859_1)
+        val hasAsset = window.contains("\"asset\"") || window.contains("\"asset\":")
+        val hasVersion = window.contains("\"version\"")
+        return hasAsset && hasVersion
+    }
+
+    /**
      * Format ausschließlich über Magic Bytes. Gibt null zurück, wenn
      * die Bytes zu keinem bekannten Format passen.
      */
     fun sniffFormat(bytes: ByteArray): String? {
         if (bytes.size < 4) return null
         if (isGlb(bytes)) return "glb"
-        // glTF (JSON) beginnt mit "{" und enthält "asset"
-        if (bytes[0] == '{'.code.toByte()) return "gltf"
-        // USDZ ist ein ZIP ohne Kompression der ersten Datei
+        // glTF (JSON) beginnt mit "{" — aber das tut jede JSON-Antwort.
+        //
+        // Der Befund: Geprueft war nur das erste Zeichen. Jede JSON-Antwort
+        // galt damit als Modell — eine Konfigurationsdatei, ein
+        // API-Ergebnis, ein Analytics-Paket landete als "glTF" in der
+        // Bibliothek. Der Kommentar daneben behauptete "enthaelt asset",
+        // die Pruefung fehlte.
+        //
+        // Eine glTF-JSON erkennt man an `"asset"` mit einer `version`.
+        // Beides muss in den ersten Bytes stehen (der JSON-Chunk beginnt
+        // bei glTF immer mit dem asset-Objekt) — ohne die ganze Datei zu
+        // lesen.
+        if (bytes[0] == '{'.code.toByte() && looksLikeGltfJson(bytes)) return "gltf"
+        // ZIP-basierte Formate: USDZ und 3MF sind ZIPs, und ein .zip kann
+        // ein gepacktes Modell enthalten. Die Endung entscheidet nur, wenn
+        // sie da ist — sonst bleibt es ein Archiv.
+        //
+        // Der Befund: Hier stand fest "zip". Fuer eine .usdz-Datei (Apple,
+        // AR-Viewer) hiess das: In der Bibliothek stand "zip", die Vorschau
+        // lehnte ab, und beim Oeffnen bot Android ein Archivprogramm an.
+        // Dabei steht der Typ im Archiv selbst: USDZ hat `model/…usdz`,
+        // 3MF hat `3D/3dmodel.model`.
         if (hasMagic(bytes, "PK\u0003\u0004")) {
-            // GLB in ZIP? Nein — ZIP kann USDZ, 3MF oder ein Archiv sein.
-            return "zip"
+            return zipFormat(bytes) ?: "zip"
         }
         if (hasMagic(bytes, "Kaydara FBX Binary")) return "fbx"
         // STL im ASCII-Format

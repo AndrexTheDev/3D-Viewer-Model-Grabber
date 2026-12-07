@@ -211,6 +211,8 @@ object StringsDe : Strings {
     override val vertices = "Vertices"
     override val triangles = "Dreiecke"
     override val meshes = "Meshes"
+    override val points = "Punkte"
+    override val lines = "Linien"
     override val nodes = "Knoten"
     override val materials = "Materialien"
     override val textures = "Texturen"
@@ -562,4 +564,12 @@ object StringsDe : Strings {
         "Animationen fehlen im Export (Rigging ist erhalten)"
     override val bridgeLostRiggingOnly =
         "Rigging fehlt im Export (Animationen sind erhalten)"
+    override val bridgeLostMaterialsOnly =
+        "Materialien fehlen im Export — das Modell kommt grau an"
+    override val bridgeLostTexturesOnly =
+        "Texturen fehlen im Export — das Modell kommt farblos an"
+    override val bridgeLostMorphsOnly =
+        "Blendshapes (Morph-Targets) fehlen im Export"
+    override val bridgeLostAnimationsAndMaterials =
+        "Animationen und Materialien fehlen im Export"
 }
