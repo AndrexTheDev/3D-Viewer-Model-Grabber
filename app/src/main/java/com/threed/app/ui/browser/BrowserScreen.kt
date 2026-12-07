@@ -16,7 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -24,12 +24,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.threed.app.di.AppContainer
@@ -51,6 +55,7 @@ import com.threed.app.extraction.JsBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Screen 1: Browser.
@@ -87,6 +92,8 @@ fun BrowserScreen(container: AppContainer) {
     var urlText by remember { mutableStateOf("https://threejs.org/examples/webgl_loader_gltf.html") }
     var showSheet by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+    var isExtracting by remember { mutableStateOf(false) }
+    var savedBefore by remember { mutableStateOf(0) }
 
     val webViewClient = remember {
         ExtractorWebViewClient(context, bridge)
@@ -126,9 +133,23 @@ fun BrowserScreen(container: AppContainer) {
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { webViewClient.exportCurrentScene(webView) },
-                icon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                text = { Text("Extrahieren") }
+                onClick = {
+                    isExtracting = true
+                    webViewClient.exportCurrentScene(webView) {
+                        isExtracting = false
+                    }
+                },
+                icon = {
+                    if (isExtracting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Filled.AutoFixHigh, contentDescription = null)
+                    }
+                },
+                text = { Text(if (isExtracting) "Extrahiere …" else "Extrahieren") }
             )
         }
     ) { padding ->
@@ -175,10 +196,46 @@ fun BrowserScreen(container: AppContainer) {
     // Erkannt-Panel
     if (showSheet) {
         ModalBottomSheet(onDismissRequest = { showSheet = false }) {
-            Text(
-                "Erkannte Modelle",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Erkannte Modelle", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${detected.size} Fund(e) auf dieser Seite",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (detected.isNotEmpty()) {
+                    TextButton(
+                        enabled = !isSaving,
+                        onClick = {
+                            isSaving = true
+                            scope.launch(Dispatchers.IO) {
+                                var ok = 0
+                                detected.forEach { model ->
+                                    try {
+                                        container.repository.downloadFromUrl(
+                                            url = model.url,
+                                            sourcePage = bridge.currentPageUrl,
+                                            extractionSource = model.source
+                                        )
+                                        ok++
+                                    } catch (_: Exception) { /* einzeln weiter */ }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    snackbar.showSnackbar("$ok von ${detected.size} gespeichert")
+                                    isSaving = false
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Alle speichern")
+                    }
+                }
+            }
             LazyColumn(modifier = Modifier.fillMaxWidth()) {
                 items(detected) { model ->
                     DetectedModelRow(
@@ -209,6 +266,16 @@ fun BrowserScreen(container: AppContainer) {
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    // Rueckmeldung: hat der Szene-Export etwas gespeichert?
+    LaunchedEffect(savedCount) {
+        if (savedCount > savedBefore) {
+            savedBefore = savedCount
+            snackbar.showSnackbar("Modell extrahiert und in der Bibliothek gespeichert ✓")
+        } else if (savedCount < savedBefore) {
+            savedBefore = savedCount
         }
     }
 
