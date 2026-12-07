@@ -276,6 +276,7 @@ fun BrowserScreen(container: AppContainer) {
         if (savedCount > savedBefore) {
             savedBefore = savedCount
             snackbar.showSnackbar("Modell extrahiert und in der Bibliothek gespeichert ✓")
+            captureThumbnail(webView, container, scope)
         } else if (savedCount < savedBefore) {
             savedBefore = savedCount
         }
@@ -293,6 +294,49 @@ fun BrowserScreen(container: AppContainer) {
         LaunchedEffect(error) {
             snackbar.showSnackbar(error)
         }
+    }
+}
+
+/**
+ * Nimmt einen stillen Screenshot des aktuell dargestellten Viewers auf und
+ * legt ihn als Vorschaubild zum zuletzt gespeicherten Modell ab.
+ * Schlägt das fehl (z. B. keine Zeichenfläche), bleibt das Modell ohne Bild.
+ */
+@SuppressLint("WrongThread")
+private fun captureThumbnail(
+    webView: WebView,
+    container: AppContainer,
+    scope: kotlinx.coroutines.CoroutineScope
+) {
+    val modelId = container.repository.lastSavedModelId ?: return
+    try {
+        // Skalierter Screenshot (Breite max. 512 px) für kleine Dateien
+        val contentWidth = webView.width.takeIf { it > 0 } ?: 1080
+        val targetWidth = minOf(contentWidth, 512)
+        val ratio = targetWidth.toFloat() / contentWidth
+        val targetHeight = (webView.height * ratio).toInt().coerceAtLeast(1)
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            targetWidth,
+            targetHeight,
+            android.graphics.Bitmap.Config.ARGB_8888
+        )
+        val canvas = android.graphics.Canvas(bitmap)
+        canvas.scale(ratio, ratio)
+        webView.draw(canvas)
+
+        val out = java.io.ByteArrayOutputStream()
+        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, out)
+        bitmap.recycle()
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                container.repository.setThumbnail(modelId, out.toByteArray())
+            } catch (_: Exception) {
+                // Vorschaubild ist optional
+            }
+        }
+    } catch (_: Exception) {
+        // Kein Screenshot möglich (z. B. Oberfläche gerade nicht sichtbar)
     }
 }
 

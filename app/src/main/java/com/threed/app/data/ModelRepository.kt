@@ -117,10 +117,27 @@ class ModelRepository(
             extensionsUsed = stats.extensionsUsed?.joinToString(",")
         )
         val id = dao.insert(entity)
+        lastSavedModelId = id
         return entity.copy(id = id)
     }
 
     suspend fun setFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)
+
+    /**
+     * Setzt das Vorschaubild für ein Modell (Screenshot des Viewers
+     * zum Zeitpunkt der Extraktion).
+     */
+    suspend fun setThumbnail(id: Long, pngBytes: ByteArray): File =
+        withContext(Dispatchers.IO) {
+            val file = fileStore.saveThumbnail(pngBytes)
+            dao.setThumbnail(id, file.absolutePath)
+            file
+        }
+
+    /** ID des zuletzt gespeicherten Modells (für Thumbnail-Zuordnung). */
+    @Volatile
+    var lastSavedModelId: Long? = null
+        private set
 
     suspend fun delete(model: ExtractedModelEntity) {
         fileStore.delete(model.filePath)
