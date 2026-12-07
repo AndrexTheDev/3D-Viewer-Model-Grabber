@@ -191,7 +191,7 @@ object GlbParser {
         var triangles = 0L
         var points = 0L
         var lines = 0L
-        var primitives = 0
+        var primitiveTotal = 0
         var hasMorph = false
 
         meshes?.forEach { meshEl ->
@@ -218,7 +218,7 @@ object GlbParser {
                 //   4 TRIANGLES (Vorgabe), 5 TRIANGLE_STRIP, 6 TRIANGLE_FAN
                 // Ohne diese Unterscheidung galt jede Punktwolke als
                 // Dreiecksnetz (siehe pointCount).
-                primitives += 1
+                primitiveTotal += 1
                 val mode = prim.longOrNull("mode")?.toInt() ?: 4
                 val count = indexCount ?: positionCount ?: 0L
                 when (mode) {
@@ -256,7 +256,7 @@ object GlbParser {
         return Stats(
             vertexCount = vertices.takeIf { it > 0 },
             triangleCount = triangles.takeIf { it > 0 },
-            primitiveCount = primitives.takeIf { it > 0 },
+            primitiveCount = primitiveTotal.takeIf { it > 0 },
             pointCount = points.takeIf { it > 0 },
             lineCount = lines.takeIf { it > 0 },
             meshCount = meshes?.size,
