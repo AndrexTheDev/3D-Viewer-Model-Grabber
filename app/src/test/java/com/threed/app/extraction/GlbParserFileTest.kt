@@ -41,8 +41,11 @@ class GlbParserFileTest {
         return buffer.array()
     }
 
+    private var counter = 0
+
+    /** Jeder Aufruf eine eigene Datei — newFile lehnt doppelte Namen ab. */
     private fun write(bytes: ByteArray): File =
-        temp.newFile("m.glb").also { it.writeBytes(bytes) }
+        temp.newFile("m${counter++}.glb").also { it.writeBytes(bytes) }
 
     @Test
     fun `parses metadata from file`() {
