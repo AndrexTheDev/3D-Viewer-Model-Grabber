@@ -89,6 +89,7 @@ fun BrowserScreen(container: AppContainer) {
     val detected by bridge.detected.collectAsState()
     val savedCount by bridge.savedCount.collectAsState()
     val errors by bridge.errors.collectAsState()
+    val messages by bridge.messages.collectAsState()
 
     var urlText by remember { mutableStateOf("https://threejs.org/examples/webgl_loader_gltf.html") }
     var showSheet by remember { mutableStateOf(false) }
@@ -277,6 +278,13 @@ fun BrowserScreen(container: AppContainer) {
             snackbar.showSnackbar("Modell extrahiert und in der Bibliothek gespeichert ✓")
         } else if (savedCount < savedBefore) {
             savedBefore = savedCount
+        }
+    }
+
+    // Hinweis-Snackbar (z. B. "keine Szene gefunden")
+    messages.lastOrNull()?.let { message ->
+        LaunchedEffect(message) {
+            snackbar.showSnackbar(message)
         }
     }
 

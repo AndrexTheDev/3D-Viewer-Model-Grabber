@@ -185,6 +185,10 @@ class ExtractorWebViewClient(
         onFinished: (() -> Unit)?
     ) {
         if (index >= stages.size) {
+            bridge.pushMessage(
+                "Keine exportierbare Szene gefunden. Versuche 'Neu laden' oder nutze " +
+                    "das Panel der erkannten Modelle."
+            )
             onFinished?.invoke()
             return
         }

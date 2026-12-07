@@ -221,6 +221,14 @@ class JsBridge(
         }
     }
 
+    /** Informationsmeldung für die UI (kein Fehler, aber wichtig). */
+    private val _messages = MutableStateFlow<List<String>>(emptyList())
+    val messages: StateFlow<List<String>> = _messages.asStateFlow()
+
+    fun pushMessage(message: String) {
+        _messages.value = (_messages.value + message).takeLast(5)
+    }
+
     private fun pushError(message: String) {
         _errors.value = (_errors.value + message).takeLast(5)
     }
