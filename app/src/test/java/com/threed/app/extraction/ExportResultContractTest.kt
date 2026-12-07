@@ -34,6 +34,29 @@ class ExportResultContractTest {
         return file.readText()
     }
 
+
+    /**
+     * Entfernt Kommentare aus einem Quelltext, bevor er geprueft wird.
+     *
+     * Anlass: Die Pruefung "kein Namensfilter" schlug an, weil der
+     * **Kommentar** daneben den entfernten Filter zitiert ("skybox|
+     * background"), um zu erklaeren, warum er weg ist. Gleiches bei
+     * `maxTextureSize: 4096`. Ein Waechter, der die Begruendung als
+     * Verstoss liest, bestraft die Dokumentation.
+     */
+    private fun withoutComments(js: String): String =
+        js.replace(Regex("""/\*[\s\S]*?\*/"""), "")
+            .lines()
+            .joinToString("\n") { line ->
+                val i = line.indexOf("//")
+                // Ein "//" in einer Zeichenkette (etwa in einer URL) darf
+                // nicht abgeschnitten werden: nur schneiden, wenn davor
+                // eine gerade Anzahl Anfuehrungszeichen steht.
+                if (i < 0) line
+                else if (line.take(i).count { it == '"' } % 2 == 1) line
+                else line.take(i)
+            }
+
     private fun asset(name: String): String {
         val candidates = listOf(
             java.io.File("src/main/assets/js/$name"),
@@ -92,7 +115,7 @@ class ExportResultContractTest {
         // Math.min(breite, maxTextureSize) — eine 8K-Textur wurde damit
         // halbiert, ohne jede Meldung. Ein Test, der 4096 erwartete, war
         // gruen und schrieb den Verlust fest.
-        val js = asset("three_export.js")
+        val js = withoutComments(asset("three_export.js"))
         assertFalse(
             "three: Texturgrenze setzt still die Groesse herab",
             Regex("""maxTextureSize\s*:\s*\d+""").containsMatchIn(js)
@@ -136,7 +159,7 @@ class ExportResultContractTest {
         // jeden Knoten, dessen Name "Background" enthielt — ein echtes
         // Bauteil kann so heissen. Ein Namensfilter ist kein
         // Hintergrundfilter.
-        val js = asset("babylon_export.js")
+        val js = withoutComments(asset("babylon_export.js"))
         assertFalse(
             "babylon: Namensfilter entfernt echte Bauteile",
             js.contains("skybox|background")
