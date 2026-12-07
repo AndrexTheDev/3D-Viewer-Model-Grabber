@@ -90,8 +90,22 @@ class LoginDomainsTest2 {
      */
     @Test
     fun `aehnliche Domain wird nicht verwechselt`() {
+        // "not-google.com" endet auf "google.com" — das darf NICHT als
+        // Google-Login gelten, sonst ließe sich eine Login-Weiterleitung
+        // auf eine fremde Seite vortäuschen.
         assertFalse(LoginDomains.requiresRealBrowser("https://not-google.com/signin"))
+        // Umgekehrt: fremde Domain mit "google.com" als Teilzeichenkette
         assertFalse(LoginDomains.requiresRealBrowser("https://google.com.evil.example/signin"))
+        assertFalse(LoginDomains.requiresRealBrowser("https://accounts.google.com.evil.example/"))
+    }
+
+    @Test
+    fun `Domain-Grenze wird exakt geprueft`() {
+        assertTrue(LoginDomains.isSameOrSubdomain("google.com", "google.com"))
+        assertTrue(LoginDomains.isSameOrSubdomain("accounts.google.com", "google.com"))
+        assertFalse(LoginDomains.isSameOrSubdomain("not-google.com", "google.com"))
+        assertFalse(LoginDomains.isSameOrSubdomain("google.com.evil.example", "google.com"))
+        assertFalse(LoginDomains.isSameOrSubdomain("", "google.com"))
     }
 
     // --- Login-Flow-Erkennung -------------------------------------------

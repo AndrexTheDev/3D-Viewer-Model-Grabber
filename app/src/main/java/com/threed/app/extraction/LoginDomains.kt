@@ -31,11 +31,13 @@ object LoginDomains {
     /** Weitere Login-Pfade, die in WebViews oft scheitern. */
     private val FORCED_BROWSER_PATHS = listOf(
         "oauth2/auth",
+        "oauth/authorize",
         "o/oauth2",
         "signin/oauth",
         "accounts/login",
         "/session/new",
-        "/users/sign_in"
+        "/users/sign_in",
+        "/login/oauth"
     )
 
     /**
@@ -65,15 +67,19 @@ object LoginDomains {
         if (!clean.startsWith("http")) return false
 
         val host = extractHost(clean)
-        if (FORCED_BROWSER_DOMAINS.any { host == it || host.endsWith(".$it") }) {
+        if (FORCED_BROWSER_DOMAINS.any { isSameOrSubdomain(host, it) }) {
             return true
         }
-        // Google-Login erscheint auch unter anderen Subdomains
-        if (host.endsWith("google.com") && (clean.contains("oauth") || clean.contains("/signin"))) {
+        // Google-Login erscheint auch unter anderen Subdomains.
+        // Wichtig: echte Domain-Grenze prüfen — "not-google.com" endet zwar
+        // auf "google.com", ist aber eine fremde Seite.
+        if (isSameOrSubdomain(host, "google.com") &&
+            (clean.contains("oauth") || clean.contains("/signin"))
+        ) {
             return true
         }
         // OAuth-Pfad NUR auf Login-Domains — nicht auf beliebigen Seiten
-        val onOAuthHost = OAUTH_HOST_DOMAINS.any { host == it || host.endsWith(".$it") }
+        val onOAuthHost = OAUTH_HOST_DOMAINS.any { isSameOrSubdomain(host, it) }
         if (onOAuthHost && FORCED_BROWSER_PATHS.any { clean.contains(it) }) {
             return true
         }
@@ -88,6 +94,18 @@ object LoginDomains {
             clean.contains("consent") ||
             clean.contains("checkin") ||
             clean.contains("challenge")
+    }
+
+    /**
+     * True, wenn [host] exakt [domain] ist oder eine echte Subdomain davon.
+     *
+     * `endsWith(".example.com")` allein genügt nicht: ohne den Punkt vor
+     * der Domain würde "not-example.com" als Subdomain von "example.com"
+     * gelten. Genau darüber lassen sich Login-Weiterleitungen vortäuschen.
+     */
+    fun isSameOrSubdomain(host: String, domain: String): Boolean {
+        if (host.isEmpty()) return false
+        return host == domain || host.endsWith(".$domain")
     }
 
     private fun extractHost(url: String): String {
