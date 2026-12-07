@@ -127,24 +127,56 @@ class ExtractionSettings(context: Context) {
             return trimmed
         }
 
-        /** Stellt sicher, dass der Platzhalter vorhanden ist. */
+        /**
+         * Stellt sicher, dass die Suchvorlage brauchbar ist.
+         *
+         * Regeln, jede aus einem konkreten Fehlerfall:
+         *
+         * 1. **Jedes Schema bleibt stehen.** Frueher wurde „https://" an
+         *    alles angehaengt, was nicht mit „http" beginnt — aus
+         *    `file:///…` wurde damit `https://file:///…`, eine unbrauchbare
+         *    Adresse.
+         * 2. **Ohne Schema wird https ergaenzt**, aber nur bei einer
+         *    Domain-artigen Eingabe.
+         * 3. **Der Platzhalter wird nicht verdoppelt.** Enthaelt die
+         *    Vorlage schon `?q=` oder `&q=` ohne `{q}`, wird dieser Parameter
+         *    ergaenzt statt ein zweiter angehaengt.
+         * 4. **Der Pfad-Trenner kommt nur, wenn wirklich kein Pfad da ist.**
+         */
         fun normalizeSearchTemplate(raw: String): String {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return DEFAULT_SEARCH
-            val withScheme = if (trimmed.startsWith("http")) trimmed else "https://$trimmed"
-            // Ohne Pfad einen „/" ergänzen: „https://search.example?q=…" ist
-            // zwar gültig, aber viele Suchseiten erwarten den Pfad-Trenner
-            // und behandeln die Query sonst als Teil des Hosts.
-            val normalized = if (withScheme.substringAfter("://").contains('/')) {
-                withScheme
-            } else {
-                "$withScheme/"
+
+            // 1/2: Schema erkennen — nur ergaenzen, wenn keines da ist.
+            val hasScheme = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*://""").containsMatchIn(trimmed)
+            var normalized = if (hasScheme) trimmed else "https://$trimmed"
+
+            // 3: Pfad-Trenner ergaenzen, wenn direkt nach dem Host die Query
+            // kommt. Bei "https://search.example?q=…" fehlt der "/".
+            val afterScheme = normalized.substringAfter("://")
+            if (!afterScheme.contains('/')) {
+                val host = afterScheme.substringBefore('?')
+                val query = afterScheme.removePrefix(host)
+                normalized = normalized.substringBefore("://") + "://" + host + "/" + query
             }
-            return if (normalized.contains("{q}")) {
-                normalized
+
+            // 4: Platzhalter sichern, ohne einen vorhandenen zu verdoppeln.
+            if (normalized.contains("{q}")) return normalized
+
+            val queryStart = normalized.indexOf('?')
+            if (queryStart >= 0) {
+                // Schon eine Query: nur ergaenzen, wenn kein q-Parameter da ist.
+                val query = normalized.substring(queryStart + 1)
+                val hasQParam = query.split('&').any {
+                    val name = it.substringBefore('=').trim()
+                    name == "q" || name == "query"
+                }
+                return if (hasQParam) "$normalized{q}" else "$normalized&q={q}"
+            }
+            return if (normalized.endsWith("/")) {
+                "${normalized}?q={q}"
             } else {
-                // Ohne Platzhalter anhängen statt zu verwerfen
-                normalized + (if (normalized.contains('?')) "&q=" else "?q=") + "{q}"
+                "${normalized}/?q={q}"
             }
         }
     }
