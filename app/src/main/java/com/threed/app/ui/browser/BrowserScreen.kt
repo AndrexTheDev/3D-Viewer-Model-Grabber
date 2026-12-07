@@ -24,6 +24,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -112,6 +118,7 @@ fun BrowserScreen(container: AppContainer) {
     var isExtracting by remember { mutableStateOf(false) }
     var savedBefore by remember { mutableStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
 
     val webViewClient = remember {
         ExtractorWebViewClient(context, bridge, container.settings)
@@ -193,6 +200,62 @@ fun BrowserScreen(container: AppContainer) {
                 actions = {
                     IconButton(onClick = { webView.reload() }) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Neu laden")
+                    }
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
+                    }
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Im Browser öffnen") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.OpenInBrowser, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                val target = webView.url ?: urlText
+                                if (LoginBrowser.open(context, target)) {
+                                    scope.launch {
+                                        snackbar.showSnackbar(
+                                            "Im Browser geöffnet — nach der Anmeldung " +
+                                                "zurückkehren und neu laden"
+                                        )
+                                    }
+                                } else {
+                                    scope.launch {
+                                        snackbar.showSnackbar("Kein Browser gefunden")
+                                    }
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Cookies löschen (abmelden)") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                webView.clearCache(true)
+                                android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                                android.webkit.CookieManager.getInstance().flush()
+                                webView.reload()
+                                scope.launch {
+                                    snackbar.showSnackbar("Abgemeldet und Cookies gelöscht")
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Startseite") },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Home, contentDescription = null)
+                            },
+                            onClick = {
+                                showMenu = false
+                                webView.loadUrl(startUrl)
+                            }
+                        )
                     }
                 }
             )

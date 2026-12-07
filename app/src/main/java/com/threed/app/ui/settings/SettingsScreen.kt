@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +50,13 @@ fun SettingsScreen(container: AppContainer) {
     Scaffold(
         topBar = { TopAppBar(title = { Text("Einstellungen") }) }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
+        ) {
             Text("Extraktions-Strategien", style = MaterialTheme.typography.titleMedium)
             SettingSwitch(
                 label = "Szene-Re-Export (Three.js/Babylon)",
@@ -93,21 +102,75 @@ fun SettingsScreen(container: AppContainer) {
             )
 
             Text(
+                "Downloads",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            // Grenzen wirken sofort beim nächsten Download
+            SettingSlider(
+                label = "Zeitlimit pro Download",
+                valueLabel = if (values.downloadTimeoutSeconds <= 0) {
+                    "unbegrenzt"
+                } else {
+                    "${values.downloadTimeoutSeconds} s"
+                },
+                value = values.downloadTimeoutSeconds.toFloat(),
+                range = 30f..600f,
+                steps = 0,
+                onChange = { settings.setTimeoutSeconds(it.toInt()) }
+            )
+            SettingSlider(
+                label = "Maximale Modellgröße",
+                valueLabel = if (values.maxModelSizeMb <= 0) {
+                    "unbegrenzt"
+                } else {
+                    "${values.maxModelSizeMb} MB"
+                },
+                value = values.maxModelSizeMb.toFloat(),
+                range = 0f..500f,
+                steps = 0,
+                onChange = { settings.setMaxModelSizeMb(it.toInt()) }
+            )
+            Text(
+                "0 MB bedeutet unbegrenzt. Sehr große Modelle können den " +
+                    "Gerätespeicher füllen — ein Limit schützt davor.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
                 "Speicher",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 16.dp)
             )
             Text("Gespeichert: $storageInfo")
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        storageInfo = "${container.repository.count()} Modelle · " +
-                            formatSize(container.repository.totalSizeBytes())
+            Row(modifier = Modifier.padding(top = 8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            storageInfo = "${container.repository.count()} Modelle · " +
+                                formatSize(container.repository.totalSizeBytes())
+                        }
                     }
-                },
-                modifier = Modifier.padding(top = 8.dp)
-            ) {
-                Text("Speicher aktualisieren")
+                ) {
+                    Text("Aktualisieren")
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            // Verweise auf gelöschte Dateien entfernen
+                            val removed = container.repository.pruneMissingFiles()
+                            storageInfo = if (removed > 0) {
+                                "$removed fehlende Datei(en) entfernt"
+                            } else {
+                                "Alles in Ordnung — keine fehlenden Dateien"
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(start = 8.dp)
+                ) {
+                    Text("Aufräumen")
+                }
             }
 
             Text(
@@ -143,6 +206,37 @@ fun SettingsScreen(container: AppContainer) {
                 style = MaterialTheme.typography.bodySmall
             )
         }
+    }
+}
+
+/** Schieberegler für numerische Einstellungen (Timeout, Größenlimit). */
+@Composable
+private fun SettingSlider(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, modifier = Modifier.weight(1f))
+            Text(
+                valueLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+            steps = steps
+        )
     }
 }
 

@@ -196,6 +196,25 @@ class ExtractorWebViewClient(
         request: WebResourceRequest
     ): Boolean {
         val url = request.url.toString()
+        val scheme = request.url.scheme?.lowercase()
+
+        // Fremde Schemata (mailto:, tel:, intent:, market:, app-spezifische
+        // Rückkehr-URLs nach dem Login) kann der WebView nicht laden — ohne
+        // Weitergabe an Android passiert schlicht nichts. Nach der Übergabe
+        // darf die Seite stehen bleiben, wo sie ist.
+        if (scheme != null && scheme !in setOf("http", "https", "about", "data", "blob")) {
+            return try {
+                val intent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    request.url
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(intent)
+                true
+            } catch (_: Exception) {
+                false // Keine passende App — WebView versucht es selbst
+            }
+        }
+
         if (LoginDomains.requiresRealBrowser(url)) {
             val opened = LoginBrowser.open(appContext, url)
             if (opened) {
@@ -239,6 +258,43 @@ class ExtractorWebViewClient(
         super.onPageFinished(view, url)
         bridge.currentPageUrl = url
         onPageChanged?.invoke(url, view.canGoBack())
+    }
+
+    /**
+     * Netzwerk- und Ladefehler sichtbar machen. Vorher blieb bei fehlender
+     * Verbindung eine leere weiße Fläche stehen — der Nutzer dachte, die
+     * App sei hängen geblieben.
+     */
+    override fun onReceivedError(
+        view: WebView,
+        request: WebResourceRequest,
+        error: android.webkit.WebResourceError
+    ) {
+        super.onReceivedError(view, request, error)
+        // Nur Hauptdokument-Fehler sind für den Nutzer relevant
+        if (!request.isForMainFrame) return
+        val text = error.description?.toString().orEmpty()
+        bridge.pushError(
+            "Seite konnte nicht geladen werden" +
+                if (text.isNotBlank()) ": $text" else " (Netzwerk prüfen)"
+        )
+    }
+
+    override fun onReceivedHttpError(
+        view: WebView,
+        request: WebResourceRequest,
+        errorResponse: WebResourceResponse
+    ) {
+        super.onReceivedHttpError(view, request, errorResponse)
+        if (!request.isForMainFrame) return
+        val code = errorResponse.statusCode
+        // 403 auf Login-Seiten ist der bekannte disallowed_useragent-Fall
+        if (code == 403 && LoginDomains.requiresRealBrowser(request.url.toString())) {
+            bridge.pushMessage(
+                "Diese Seite verlangt einen echten Browser. Öffne sie über " +
+                    "\"Im Browser öffnen\" in der Adressleiste."
+            )
+        }
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -335,11 +391,15 @@ class ExtractorWebViewClient(
         view.evaluateJavascript(script) { raw ->
             // evaluateJavascript liefert den String JSON-kodiert (mit Anführungszeichen)
             val result = raw?.trim()?.trim('"') ?: ""
-            if (result.startsWith("exporting")) {
-                // Stufe läuft asynchron weiter (Ergebnis kommt über die Brücke)
+            // "exporting" = Szene-Exporter läuft asynchron weiter.
+            // "payload-sent" = WebGL-Puffer wurden bereits an die Brücke
+            // geschickt. Beides ist ein Erfolg — vorher wurde "payload-sent"
+            // nicht erkannt und dem Nutzer fälschlich „Keine exportierbare
+            // Szene gefunden" gemeldet, obwohl das Modell gespeichert wurde.
+            val started = result.startsWith("exporting") || result == "payload-sent"
+            if (started) {
                 onFinished?.invoke()
             } else {
-                // Nächste Stufe versuchen
                 runStage(view, stages, index + 1, onFinished)
             }
         }

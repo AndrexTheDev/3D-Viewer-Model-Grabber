@@ -33,7 +33,15 @@ class AppContainer(context: Context) {
     val repository: ModelRepository by lazy {
         ModelRepository(
             dao = database.extractedModelDao(),
-            fileStore = fileStore
+            fileStore = fileStore,
+            // Grenzen live aus den Einstellungen lesen (nicht beim Start kopieren)
+            limits = {
+                val current = settings.current
+                ModelRepository.Limits(
+                    timeoutSeconds = current.downloadTimeoutSeconds,
+                    maxModelSizeMb = current.maxModelSizeMb
+                )
+            }
         )
     }
 }

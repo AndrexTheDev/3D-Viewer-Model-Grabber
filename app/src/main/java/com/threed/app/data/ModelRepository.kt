@@ -19,8 +19,20 @@ import java.net.URL
  */
 class ModelRepository(
     private val dao: ExtractedModelDao,
-    private val fileStore: ModelFileStore
+    private val fileStore: ModelFileStore,
+    /**
+     * Liefert den aktuellen Timeout und die Größenbegrenzung. Wird beim
+     * Download abgefragt, damit Änderungen in den Einstellungen sofort
+     * wirken (vorher waren beide Werte gespeichert, aber unbenutzt).
+     */
+    private val limits: () -> Limits = { Limits() }
 ) {
+
+    /** Download-Grenzen aus den Einstellungen. */
+    data class Limits(
+        val timeoutSeconds: Int = 120,
+        val maxModelSizeMb: Int = 0
+    )
 
     fun observeModels(): Flow<List<ExtractedModelEntity>> = dao.observeAll()
 
@@ -90,9 +102,11 @@ class ModelRepository(
         replaceExisting: Boolean = false
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
         val cookieHeader = CookieManager.getInstance().getCookie(url) ?: ""
+        val limits = limits()
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 30_000
-            readTimeout = 120_000
+            // Timeout aus den Einstellungen (Sekunden)
+            readTimeout = (limits.timeoutSeconds.coerceAtLeast(10)) * 1000
             instanceFollowRedirects = true
             setRequestProperty(
                 "User-Agent",
@@ -108,8 +122,9 @@ class ModelRepository(
                 throw IllegalStateException("Download fehlgeschlagen: HTTP $code")
             }
             val format = ModelDetector.formatFromUrl(url)
+            val maxBytes = limits.maxModelSizeMb.toLong() * 1024 * 1024
             val file = connection.inputStream.use { stream ->
-                fileStore.saveModelStream(stream, format)
+                fileStore.saveModelStream(stream, format, maxBytes)
             }
             // Format an den echten Bytes nachbessern (Server liefern Modelle
             // oft ohne Endung aus; dann wäre "glb" geraten und falsch).

@@ -53,11 +53,38 @@ class ModelFileStore(context: Context) {
         return file
     }
 
-    /** Schreibt Modell-Bytes aus einem InputStream (Streaming für große Dateien). */
-    fun saveModelStream(input: java.io.InputStream, extension: String = "glb"): File {
+    /**
+     * Schreibt Modell-Bytes aus einem InputStream (Streaming für große Dateien).
+     *
+     * @param maxBytes Obergrenze (0 = unbegrenzt). Wird sie überschritten,
+     *   bricht der Download ab und die angebrochene Datei wird gelöscht —
+     *   sonst füllt ein einzelnes riesiges Modell den Gerätespeicher.
+     */
+    fun saveModelStream(
+        input: java.io.InputStream,
+        extension: String = "glb",
+        maxBytes: Long = 0L
+    ): File {
         val file = uniqueFile(modelsDir, extension, "_stream")
-        FileOutputStream(file).use { out ->
-            input.copyTo(out, bufferSize = 64 * 1024)
+        try {
+            FileOutputStream(file).use { out ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (maxBytes > 0 && total > maxBytes) {
+                        throw IllegalStateException(
+                            "Modell ist größer als das Limit von ${maxBytes / (1024 * 1024)} MB"
+                        )
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+        } catch (e: Exception) {
+            file.delete()
+            throw e
         }
         return file
     }

@@ -424,8 +424,15 @@
 
     if (vertexBuffers.length === 0) return null;
 
-    // größten Vertexpuffer wählen (mutmaßlich POSITION)
-    vertexBuffers.sort(function (a, b) { return b.data.byteLength - a.data.byteLength; });
+    // POSITION ist VEC3 aus Float32 = 12 Bytes pro Vertex. Puffer, deren
+    // Länge ein Vielfaches von 12 ist, sind daher die besseren Kandidaten —
+    // sonst gewinnt z. B. ein größerer Normalen- oder UV-Puffer.
+    vertexBuffers.sort(function (a, b) {
+      var aOk = (a.data.byteLength % 12) === 0 ? 1 : 0;
+      var bOk = (b.data.byteLength % 12) === 0 ? 1 : 0;
+      if (aOk !== bOk) return bOk - aOk;
+      return b.data.byteLength - a.data.byteLength;
+    });
     var positions = floatsFromBuffer(vertexBuffers[0].data);
 
     // Nur vollständige VEC3-Tripel verwenden
