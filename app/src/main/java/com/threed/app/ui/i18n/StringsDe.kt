@@ -190,6 +190,16 @@ object StringsDe : Strings {
     override val exportFailed = "Export fehlgeschlagen — prüf den freien Speicherplatz"
     override val exportFailedHint =
         "Kein freier Platz, oder Android hat das Schreiben abgelehnt. Speicher freigeben und erneut versuchen."
+    override val exportNoSpace =
+        "Export fehlgeschlagen: Der Speicher ist voll. Platz freigeben und erneut versuchen."
+    override val exportRejected =
+        "Export fehlgeschlagen: Android hat das Schreiben in Download/ThreeD abgelehnt. " +
+            "Hat eine andere App die Datei gerade offen?"
+    override val exportPermissionNeeded =
+        "Für den Download-Ordner braucht Android 8 und 9 eine Berechtigung. " +
+            "Ohne sie lässt sich hier nicht speichern."
+    override val exportSourceMissing =
+        "Die Modelldatei ist nicht mehr vorhanden — sie wurde wohl außerhalb der App gelöscht."
     override val fileGone = "Die Datei ist nicht mehr vorhanden"
     override val noAppToOpen = "Keine App gefunden, die dieses Format öffnen kann"
     override val metadata = "Metadaten"

@@ -591,7 +591,7 @@ class ModelRepository(
      * die Endung das Format bestimmt. Fehlt die Endung, wird sie aus dem
      * gespeicherten Format ergänzt.
      */
-    suspend fun export(model: ExtractedModelEntity): android.net.Uri? =
+    suspend fun export(model: ExtractedModelEntity): ExportResult =
         withContext(Dispatchers.IO) {
             // Namenslogik in ExportFileName: dort ist getestet, dass ein
             // Punkt im Namen („Modell 2.0") nicht als Endung durchgeht und

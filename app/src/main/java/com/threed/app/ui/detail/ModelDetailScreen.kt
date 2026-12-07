@@ -1,7 +1,13 @@
 package com.threed.app.ui.detail
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,8 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.threed.app.data.ExportResult
 import com.threed.app.data.db.ExtractedModelEntity
 import com.threed.app.di.AppContainer
 import com.threed.app.extraction.ModelDetector
@@ -83,6 +89,27 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
+
+    // Auf Android 8/9 braucht der Download-Ordner eine Laufzeit-Berechtigung.
+    // Sie stand im Manifest, wurde aber nie angefragt — der Export konnte
+    // dort also nie klappen, und die Meldung sprach vom Speicherplatz.
+    // Der Launcher gehoert an den Anfang: Innerhalb der scrollenden Liste
+    // wuerde er bei jeder Neuzusammensetzung neu registriert.
+    val exportPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val m = model ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = container.repository.export(m)
+            snackbar.showSnackbar(
+                if (!granted && result == ExportResult.PermissionNeeded) {
+                    t.exportPermissionNeeded
+                } else {
+                    exportMessage(result, t)
+                }
+            )
+        }
+    }
 
     LaunchedEffect(modelId) {
         model = container.repository.getModel(modelId)
@@ -221,17 +248,16 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
             // --- Aktionen ---
             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Button(onClick = {
-                    scope.launch {
-                        val uri = container.repository.export(m)
-                        snackbar.showSnackbar(
-                            if (uri != null) {
-                                t.exportedOk
-                            } else {
-                                // "Export fehlgeschlagen" allein laesst den
-                                // Nutzer raten, was zu tun ist.
-                                "${t.exportFailed} ${t.exportFailedHint}"
-                            }
-                        )
+                    val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                        context.checkSelfPermission(
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        ) != PackageManager.PERMISSION_GRANTED
+                    if (needsPermission) {
+                        exportPermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        scope.launch {
+                            snackbar.showSnackbar(exportMessage(container.repository.export(m), t))
+                        }
                     }
                 }) {
                     Icon(Icons.Filled.Download, contentDescription = null)
@@ -562,3 +588,22 @@ private fun animationLabels(t: com.threed.app.ui.i18n.Strings): AnimationSummary
         override val pathScale = t.animationPathScale
         override val pathWeights = t.animationPathWeights
     }
+
+/**
+ * Text zu einem Exportergebnis.
+ *
+ * Jeder Fall bekommt seinen eigenen Satz. Vorher lautete jede Fehlermeldung
+ * "pruef den freien Speicherplatz" — auch dann, wenn die Datei fehlte oder
+ * (auf Android 8/9) die Berechtigung nicht erteilt war. Der Nutzer konnte
+ * daraus nichts ableiten.
+ */
+private fun exportMessage(
+    result: ExportResult,
+    t: com.threed.app.ui.i18n.Strings
+): String = when (result) {
+    is ExportResult.Done -> t.exportedOk
+    ExportResult.SourceMissing -> t.exportSourceMissing
+    ExportResult.PermissionNeeded -> t.exportPermissionNeeded
+    ExportResult.NoSpace -> t.exportNoSpace
+    is ExportResult.Rejected -> t.exportRejected
+}

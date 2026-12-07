@@ -184,6 +184,15 @@ interface Strings {
     val exportFailed: String
     /** Konkreter Hinweis: was der Nutzer tun kann. */
     val exportFailedHint: String
+
+    /** Der Speicher ist voll — das ist der haeufigste Grund. */
+    val exportNoSpace: String
+    /** Android hat das Schreiben abgelehnt, ohne dass der Speicher voll ist. */
+    val exportRejected: String
+    /** Android 8/9: Berechtigung fuer den Download-Ordner fehlt. */
+    val exportPermissionNeeded: String
+    /** Die Datei in der Bibliothek ist verschwunden. */
+    val exportSourceMissing: String
     val fileGone: String
     val noAppToOpen: String
     val metadata: String

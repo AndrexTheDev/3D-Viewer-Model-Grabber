@@ -129,6 +129,24 @@ class ModelFileStore(context: Context) {
     }
 
     /**
+     * Prueft, ob auf diesem Geraet eine Berechtigung fuer den oeffentlichen
+     * Download-Ordner fehlt.
+     *
+     * Ab Android 10 (API 29) schreibt MediaStore ohne Berechtigung; darunter
+     * braucht der klassische Weg WRITE_EXTERNAL_STORAGE — und zwar als
+     * *Laufzeit*-Berechtigung, nicht nur als Manifest-Eintrag. Genau das
+     * fehlte: Die Berechtigung stand im Manifest, wurde aber nie angefragt,
+     * also schlug jeder Export auf Android 8/9 fehl, mit einer Meldung ueber
+     * den freien Speicherplatz.
+     */
+    @Suppress("DEPRECATION")
+    fun needsLegacyPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+            appContext.checkSelfPermission(
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /**
      * Exportiert die GLB in den öffentlichen Download-Ordner.
      *
      * Ab Android 10 (API 29) über MediaStore — ohne Speicher-Berechtigung.
@@ -136,19 +154,32 @@ class ModelFileStore(context: Context) {
      * öffentlichen Download-Ordner (dort ist noch WRITE_EXTERNAL_STORAGE nötig,
      * das nur für diesen Fall im Manifest mit maxSdkVersion begrenzt ist).
      *
-     * Gibt die content-URI zurück oder null bei Fehler.
+     * Liefert immer einen Grund: „hat nicht geklappt" ohne Ursache ist der
+     * Fehler, den diese Klasse schon einmal hatte.
      */
     @Suppress("DEPRECATION")
-    fun exportToDownloads(source: File, displayName: String, format: String = "glb"): Uri? {
-        if (!source.exists() || source.length() == 0L) return null
+    fun exportToDownloads(
+        source: File,
+        displayName: String,
+        format: String = "glb"
+    ): ExportResult {
+        if (!source.exists() || source.length() == 0L) return ExportResult.SourceMissing
+
+        if (needsLegacyPermission()) return ExportResult.PermissionNeeded
+
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 exportViaMediaStore(source, displayName, mimeFor(format))
             } else {
                 exportLegacy(source, displayName)
             }
-        } catch (_: Exception) {
-            null
+            // null heisst bei beiden Wegen: geschrieben, aber nicht sichtbar
+            // oder nicht vollstaendig. Das ist kein Erfolg.
+            uri?.let { ExportResult.Done(it.toString()) }
+                ?: ExportResult.Rejected("nicht freigegeben")
+        } catch (e: Exception) {
+            // Ausnahme einordnen, damit die Meldung stimmt.
+            ExportResult.classify(e.message ?: e.javaClass.simpleName)
         }
     }
 
