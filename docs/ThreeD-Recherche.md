@@ -37,6 +37,7 @@
 16. [Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust](#16-vierte-prüfrunde-datenmüll-speicher-und-sitzungsverlust)
 17. [Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe](#17-fünfte-prüfrunde-suche-mehrfachauswahl-und-bedienhilfe)
 18. [Sechste Prüfrunde: Export, Öffnen und Dateizugriffe](#18-sechste-prüfrunde-export-öffnen-und-dateizugriffe)
+19. [Siebte Prüfrunde: Speicher bei großen Dateien](#19-siebte-prüfrunde-speicher-bei-großen-dateien)
 
 ---
 
@@ -1292,6 +1293,90 @@ auseinander, und das Format wird erkannt, aber nicht geöffnet.
    wenn der einzelne Aufruf schnell aussieht. In der Schleife summiert es sich.
 5. **Zwei Listen, die zusammengehören, brauchen einen Test, der sie
    vergleicht.** Erkennung und MIME-Zuordnung waren schon einmal auseinander.
+
+---
+
+## 19. Siebte Prüfrunde: Speicher bei großen Dateien
+
+### 19.1 Der Parser las die ganze Datei für ein paar Kilobyte
+
+`GlbParser.parse(file)` stand als
+
+```kotlin
+fun parse(file: File): Stats = try {
+    parse(file.readBytes())       // alles einlesen
+} catch …
+```
+
+Der Parser braucht aber nur den Header (12 Byte), den Chunk-Kopf (8 Byte) und
+den JSON-Chunk. Bei einer GLB mit 4 MB Texturen sind das 67 KB von 4 MB — bei
+einer 96-MB-Szene (der Obergrenze des Downloads) sind es 96 MB Heap für
+vielleicht 200 KB JSON.
+
+Das fällt genau an der unangenehmsten Stelle auf: nach einem erfolgreichen
+Download, wenn der Nutzer denkt, es hat geklappt. Die App stirbt dann an einem
+`OutOfMemoryError`, und auf Geräten mit knappem Speicher oder bei mehreren
+geöffneten Bibliotheksansichten ist das nicht theoretisch.
+
+Jetzt liest `RandomAccessFile` gezielt:
+
+```kotlin
+val chunkHeader = ByteArray(8)
+raf.readFully(chunkHeader)
+val jsonChunkLength = …getInt(0)
+if (jsonChunkLength > file.length() - 20) return Stats()   // abgebrochen
+val jsonBytes = ByteArray(jsonChunkLength)
+raf.readFully(jsonBytes)
+```
+
+Die Prüfung gegen das Dateiende ist dabei nicht Beiwerk: Ein abgebrochener
+Download hat einen JSON-Chunk-Kopf, der auf Daten zeigt, die nie geschrieben
+wurden. Ohne die Prüfung läse der Parser Nullen und würde daraus Metadaten
+erfinden — eine Bibliothek mit falschen Zahlen ist schlimmer als eine leere.
+
+Dieselbe Verschwendung stand in `BrowserScreen`: Für die Kompressionsanalyse
+wurde die Datei komplett gelesen, obwohl der Parser die Bytes gar nicht
+brauchte.
+
+### 19.2 HTML ohne Obergrenze
+
+Der Injektionspfad holte die Seite selbst:
+
+```kotlin
+val bytes = stream.use { it.readBytes() }
+val text = bytes.toString(charset)       // Bytes → String
+val injected = injectHooks(text, …)      // String → String
+ByteArrayInputStream(injected.toByteArray())  // String → Bytes
+```
+
+Drei Kopien derselben Daten, keine Grenze. Eine Seite mit eingebetteten
+Daten-URIs (Base64-Bilder, Webfonts) kommt schnell auf hunderte Megabyte —
+solche Seiten gibt es, und der Injektionspfad greift auf **jeder**
+Hauptseite.
+
+Jetzt 8 MB Obergrenze, geprüft an zwei Stellen:
+
+1. **`Content-Length`**, wenn der Server eine Länge nennt — dann wird gar nicht
+   erst gelesen.
+2. **Während des Lesens**, weil `chunked`-Antworten keine Länge haben.
+
+Ist die Grenze überschritten, gibt es keinen Hook und die WebView lädt die
+Seite selbst. Das ist der richtige Kompromiss: Strategien, die Injektion
+brauchen, greifen auf dieser Seite nicht — aber die App stürzt nicht ab, und
+der Nutzer kann die Seite weiter benutzen.
+
+### Was daraus für die Architektur folgt
+
+1. **Ein Parser braucht selten die ganze Datei.** Wer `readBytes()` schreibt,
+   sollte begründen können, warum es nicht anders geht.
+2. **Grenzen gehören an die Stelle des Lesens, nicht danach.** Eine Prüfung
+   nach dem Einlesen ist keine Grenze.
+3. **Unbekannte Länge ist kein Freibrief.** `Content-Length` fehlt bei
+   `chunked`, also muss die Leseschleife selbst zählen.
+4. **Abgebrochene Dateien brauchen eine Plausibilitätsprüfung.** Sonst
+   entstehen aus Nullen erfundene Messwerte.
+5. **Der Speicherfehler kommt nach dem Erfolg.** Deshalb ist er so teuer:
+   Der Nutzer hat schon bezahlt (Wartezeit, Datenvolumen) und verliert alles.
 
 ---
 
