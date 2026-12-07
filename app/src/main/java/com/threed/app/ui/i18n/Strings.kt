@@ -39,6 +39,12 @@ interface Strings {
     val detectedModelsTitle: String
     fun detectedOnPageFmt(n: Int): String
     val saveAll: String
+
+    /** Anzeige waehrend eines laufenden Speichervorgangs. */
+    val saveDetectedModel: String
+
+    /** Zusatz, wenn ein Vorgang laenger dauert als erwartet. */
+    val busyStillRunning: String
     val save: String
     val alreadySaved: String
     fun savingFmt(index: Int, total: Int): String
