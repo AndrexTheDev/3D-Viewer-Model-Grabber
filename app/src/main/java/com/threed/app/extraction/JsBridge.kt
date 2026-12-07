@@ -365,7 +365,7 @@ class JsBridge(
         _messages.value = (_messages.value + message).takeLast(5)
     }
 
-    private fun pushError(message: String) {
+    fun pushError(message: String) {
         _errors.value = (_errors.value + message).takeLast(5)
     }
 
