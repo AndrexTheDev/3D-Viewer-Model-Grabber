@@ -42,6 +42,7 @@
 21. [Neunte Prüfrunde: Meldungen, die niemand sieht](#21-neunte-prüfrunde-meldungen-die-niemand-sieht)
 22. [Zehnte Prüfrunde: Adressen, die falsch zusammengesetzt wurden](#22-zehnte-prüfrunde-adressen-die-falsch-zusammengesetzt-wurden)
 23. [Elfte Prüfrunde: Exporte, die sich gegenseitig löschten](#23-elfte-prüfrunde-exporte-die-sich-gegenseitig-löschten)
+24. [Animationen und Rigging](#24-animationen-und-rigging)
 
 ---
 
@@ -1676,6 +1677,103 @@ zerfällt — eine URL mit `#anker` hätte sonst plötzlich vier Segmente.
    unterscheidbar sind.
 4. **Eine Meldung „schon vorhanden" ist eine Behauptung.** Sie muss stimmen,
    sonst ist sie eine stille Ablehnung.
+
+---
+
+## 24. Animationen und Rigging
+
+Vollständige Durchsicht entlang der Kette (Erkennung → Speicherung → Anzeige →
+Export → Vorschau). Die Einzelheiten stehen in
+[`docs/Animation-Rigging-Recherche.md`](Animation-Rigging-Recherche.md).
+
+### 24.1 Der Datenverlust: Strategie A warf alle Animationen weg
+
+`THREE.GLTFExporter` schreibt `animations` **nur**, wenn sie als Option
+übergeben werden — er sammelt sie nicht aus der Szene. `three_export.js`
+übergab sie nicht:
+
+```js
+// vorher
+exporter.parse(scene, onDone, onError, { binary: true, onlyVisible: false, trs: false });
+```
+
+Ergebnis: Jedes geriggte Modell ging als **eingefrorene Pose** durch den
+Export — auf dem Pfad, der als „höchste Fidelity" beworben wird. Die App
+zeigte vorher „3 Animationen" an. Der Widerspruch wäre erst in Blender
+aufgefallen.
+
+Dass es richtig geht, zeigt das mitgelieferte Vendor-Bundle an anderer Stelle:
+
+```js
+exporter.parse(data.scene, ok, err, {
+  animations: data.animations.length > 0 ? data.animations : undefined
+});
+```
+
+Jetzt sammelt `collectAnimations()` Clips dort, wo echte Seiten sie halten —
+`obj.animations`, `AnimationMixer._actions[i]._clip`, globale Sammlungen,
+`scene.animations` — und übergibt sie.
+
+### 24.2 Ein Zähler ist keine Aussage
+
+Die Detailansicht zeigte drei Zeilen: „Animationen 3", „Skins ja",
+„Morph Targets ja". Die täuschendste Kombination ist **„0 Animationen /
+Skins ja"**: Sie liest sich wie „geriggt", bedeutet aber eine starre Pose.
+
+Erst die Kombination sagt, was man erwarten kann:
+
+| Animationen | Skin | Morph | Bedeutung |
+|---|---|---|---|
+| >0 | ja | – | lauffähiges Rigging |
+| 0 | ja | – | **eingefrorene Pose** |
+| >0 | nein | ja | Morph-Animation |
+| 0 | nein | ja | Blendshapes, von Hand regelbar |
+| >0 | nein | nein | Objekt-/Kamera-Animation |
+
+Und selbst „Animationen 3" ist keine Zusage: Nach glTF 2.0 sind Animationen
+ohne Kanäle, Kanäle mit totem Zielknoten und animierte Knoten mit fester
+`matrix` formal vorhanden und praktisch wirkungslos. Die Spezifikation sagt
+dazu ausdrücklich: „When a node is targeted for animation, only TRS
+properties may be present."
+
+Deshalb wertet `AnimationInfo` die Daten aus (Kanäle, Pfade, Dauer, Gelenke,
+Morph-Targets, Auffälligkeiten) und `AnimationStatus` leitet daraus den
+Zustand ab. Die Anzeige nennt jetzt die Aussage, nicht die Rohzahlen.
+
+### 24.3 Verluste bemerken statt hoffen
+
+Nach dem Szene-Export zählt die App im erzeugten GLB nach, was die Seite
+vorher hatte. Das JS meldet die Erwartung (`setExportExpectation`), Kotlin
+prüft das Ergebnis (`ExportFidelity`). Fehlt etwas, das da war, gibt es eine
+Meldung:
+
+> „Animationen fehlen im Export (Rigging ist erhalten) — Datei wurde
+> gespeichert, aber ohne Animation"
+
+Die Prüfung ist bewusst nachsichtig in eine Richtung: **mehr** Einträge als
+erwartet sind kein Fehler (Morph-Kanäle kommen als zusätzliche Animation
+dazu).
+
+### 24.4 Kein Abspielknopf ohne Bewegung
+
+`autoAnimate = true` war eine stumme Zusage: Bei einem geriggten Modell ohne
+Animation bewegte sich nichts, und der Nutzer suchte den Fehler bei der App.
+Jetzt gibt es einen Schalter „Abspielen/Anhalten" — oder, wenn es nichts
+abzuspielen gibt, den Hinweis „Nur Ruhepose — keine Animation".
+
+### Was daraus für die Architektur folgt
+
+1. **Ein Exporter nimmt nur, was man ihm gibt.** „Die Szene ist doch da" ist
+   keine Übergabe.
+2. **Rohzahlen sind keine Aussage.** Drei Zahlen nebeneinander beantworten
+   die Frage nicht, für die man sie zeigt.
+3. **Zählen ist nicht prüfen.** Nach dem Export nachzuzählen ist die einzige
+   Möglichkeit, einen stillen Verlust zu bemerken.
+4. **Ein Bedienelement ohne Wirkung ist schlimmer als keins.** Wo nichts
+   abzuspielen ist, gehört der Grund hin.
+5. **Spezifikationsregeln sind Fehlerquellen.** `matrix` auf animierten
+   Knoten, `weights` statt einer eigenen Erweiterung, fehlende
+   `inverseBindMatrices` — alles legal aussehende Dateien, die nicht laufen.
 
 ---
 

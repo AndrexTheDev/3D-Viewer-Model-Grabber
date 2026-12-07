@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import com.threed.app.data.db.ExtractedModelEntity
 import com.threed.app.di.AppContainer
 import com.threed.app.ui.library.formatSize
+import com.threed.app.ui.library.localeFor
+import com.threed.app.ui.i18n.languageSwitcher
 import io.github.sceneview.ModelLoadState
 import io.github.sceneview.SceneView
 import io.github.sceneview.node.ModelNode
@@ -201,7 +203,16 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
         ) {
             // --- 3D-Vorschau (Filament via SceneView) ---
-            ModelPreview(filePath = m.filePath)
+            ModelPreview(
+                filePath = m.filePath,
+                // Nur abspielen, wenn es etwas abzuspielen gibt. Bei einem
+                // geriggten Modell ohne Animation war "autoAnimate" eine
+                // stumme Zusage — jetzt steht dort ein Hinweis.
+                canPlay = AnimationSummary.canPlay(m),
+                hasRiggingWithoutAnimation =
+                    AnimationSummary.kindOf(m) ==
+                        com.threed.app.extraction.AnimationStatus.Kind.RIGGED_POSE_ONLY
+            )
 
             Spacer(Modifier.height(8.dp))
 
@@ -273,8 +284,16 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
  * einen neuen Versuch ohne Zurücknavigieren.
  */
 @Composable
-private fun ModelPreview(filePath: String) {
+private fun ModelPreview(
+    filePath: String,
+    canPlay: Boolean = true,
+    hasRiggingWithoutAnimation: Boolean = false
+) {
     val t = com.threed.app.ui.i18n.strings
+    // Wiedergabe umschaltbar: Bei mehreren Animationen laufen sonst alle
+    // gleichzeitig (oder nur die erste), und wer die Ruhepose sehen will,
+    // kann sie nicht anhalten.
+    var playing by remember(filePath) { mutableStateOf(canPlay) }
     val file = remember(filePath) { File(filePath) }
     val exists = remember(filePath, file) { file.exists() && file.length() > 0 }
     var retryKey by remember(filePath) { mutableIntStateOf(0) }
@@ -301,8 +320,8 @@ private fun ModelPreview(filePath: String) {
                     ModelNode(
                         modelInstance = loadState.instance,
                         scaleToUnits = 1.0f,
-                        autoAnimate = true,
-                        animationLoop = true
+                        autoAnimate = playing,
+                        animationLoop = playing
                     )
                 }
             }
@@ -334,6 +353,37 @@ private fun ModelPreview(filePath: String) {
                     OutlinedButton(onClick = { retryKey++ }) { Text(t.tryAgain) }
                 }
                 is ModelLoadState.Ready -> Unit
+            }
+
+            // Steuerung unten in der Vorschau: Wer die Ruhepose sehen will,
+            // muss sie anhalten koennen. Vorher lief alles automatisch und
+            // in Schleife — bei 12 Animationen unbrauchbar.
+            if (loadState is ModelLoadState.Ready && (canPlay || hasRiggingWithoutAnimation)) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                ) {
+                    if (canPlay) {
+                        androidx.compose.material3.FilledTonalButton(
+                            onClick = { playing = !playing }
+                        ) {
+                            Text(if (playing) t.animationStop else t.animationPlay)
+                        }
+                    } else {
+                        // Kein Schalter ohne Wirkung: stattdessen der Grund.
+                        androidx.compose.material3.Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Text(
+                                t.animationPoseOnlyShort,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -382,9 +432,37 @@ private fun MetadataSection(model: ExtractedModelEntity) {
         model.materialCount?.let { MetadataRow(t.materials, it.toString()) }
         model.textureCount?.let { MetadataRow(t.textures, it.toString()) }
         model.imageCount?.let { MetadataRow(t.embeddedImages, it.toString()) }
-        model.animationCount?.let { MetadataRow(t.animations, it.toString()) }
-        MetadataRow(t.skins, if (model.hasSkins) t.yes else t.no)
-        MetadataRow(t.morphTargets, if (model.hasMorphTargets) t.yes else t.no)
+        // Animation und Rigging: eine Aussage statt drei unverbundener Zeilen.
+        // "Skins: ja" bei 0 Animationen liest sich wie "animiert", ist aber
+        // eine starre Pose — deshalb die Zusammenfassung zuerst.
+        if (AnimationSummary.isInteresting(model)) {
+            val labels = animationLabels(t)
+            MetadataRow(t.animations, AnimationSummary.headline(model, labels))
+            AnimationSummary.explanation(model, labels)?.let { sentence ->
+                Text(
+                    sentence,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+            AnimationSummary.durationText(model, localeFor(languageSwitcher.language))
+                ?.let { MetadataRow(t.animationDuration, it) }
+            AnimationSummary.pathText(model, labels)
+                ?.let { MetadataRow(t.animationPaths, it) }
+            if (model.animationChannelCount > 0) {
+                MetadataRow(t.animationChannels, model.animationChannelCount.toString())
+            }
+            if (model.hasSkins) {
+                MetadataRow(t.skins, if (model.jointCount > 0) model.jointCount.toString() else t.yes)
+            }
+            if (model.hasMorphTargets) {
+                MetadataRow(
+                    t.morphTargets,
+                    if (model.morphTargetCount > 0) model.morphTargetCount.toString() else t.yes
+                )
+            }
+        }
         MetadataRow(
             t.compression,
             when {
@@ -432,3 +510,25 @@ private fun formatNumber(n: Long): String {
     }
     return "%,d".format(locale, n)
 }
+
+/**
+ * Verbindet die Sprachtexte mit [AnimationSummary.Labels].
+ *
+ * Die Zusammenfassung kennt keine Sprachressourcen — sie bekommt die Texte
+ * hereingereicht, damit sie ohne Compose-Umgebung testbar bleibt.
+ */
+private fun animationLabels(t: com.threed.app.ui.i18n.Strings): AnimationSummary.Labels =
+    object : AnimationSummary.Labels {
+        override fun animations(count: Int) = t.animationCountFmt(count)
+        override val rigging = t.animationRigging
+        override val riggedPoseOnly = t.animationRiggedPoseOnly
+        override val blendshapesOnly = t.animationBlendshapesOnly
+        override val static = t.animationStatic
+        override val poseOnly = t.animationPoseOnly
+        override fun poseOnlyWithJoints(joints: Int) = t.animationPoseOnlyJointsFmt(joints)
+        override fun blendshapesCount(count: Int) = t.animationBlendshapesCountFmt(count)
+        override val pathTranslation = t.animationPathTranslation
+        override val pathRotation = t.animationPathRotation
+        override val pathScale = t.animationPathScale
+        override val pathWeights = t.animationPathWeights
+    }

@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-322 Unit-Tests laufen ohne Emulator in der CI:
+382 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -186,6 +186,13 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 - `SourceUrlTest` — Herkunfts-URL selbst erzeugter Modelle: verschiedene
   Seiten und wiederholte Exporte müssen unterscheidbar sein (vorher wurden
   spätere Exporte als Dubletten verworfen)
+- `AnimationInfoTest` — Animationen auswerten statt zählen: leere Kanäle,
+  tote Zielknoten, `matrix` auf animierten Knoten, Skin ohne gültige Gelenke
+- `AnimationStatusTest` — der Zustand, der die Frage „läuft das?" beantwortet
+  (Rigging ohne Animation ist eine starre Pose, keine Animation)
+- `ExportFidelityTest` — nach dem Szene-Export nachzählen, ob Animationen und
+  Rigging erhalten sind
+- `AnimationSummaryTest` — was in der Detailansicht steht und was nicht
 
 ## Bedienung in Kurzform
 

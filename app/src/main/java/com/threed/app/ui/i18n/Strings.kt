@@ -150,6 +150,25 @@ interface Strings {
     val textures: String
     val embeddedImages: String
     val animations: String
+    fun animationCountFmt(count: Int): String
+    val animationRigging: String
+    val animationRiggedPoseOnly: String
+    val animationBlendshapesOnly: String
+    val animationStatic: String
+    val animationPoseOnly: String
+    fun animationPoseOnlyJointsFmt(joints: Int): String
+    fun animationBlendshapesCountFmt(count: Int): String
+    val animationPathTranslation: String
+    val animationPathRotation: String
+    val animationPathScale: String
+    val animationPathWeights: String
+    val animationDuration: String
+    val animationPaths: String
+    val animationChannels: String
+    val animationPlay: String
+    val animationStop: String
+    /** Kurzhinweis in der Vorschau, wenn nichts abzuspielen ist. */
+    val animationPoseOnlyShort: String
     val skins: String
     val morphTargets: String
     val compression: String
