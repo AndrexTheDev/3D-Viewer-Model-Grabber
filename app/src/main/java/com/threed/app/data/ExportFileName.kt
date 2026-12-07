@@ -22,8 +22,15 @@ package com.threed.app.data
 object ExportFileName {
 
     /** Endungen, die als Modell-Datei gelten (bewusst dieselbe Liste wie die Erkennung). */
+    /**
+     * Endungen, die ein eigenstaendiges Modell kennzeichnen — bewusst ohne
+     * `bin` und `mtl`: Die sind Begleitdateien (Buffer von `.gltf`,
+     * Materialien von `.obj`). Standen sie in dieser Liste, galt ein Name
+     * wie „Szene 1.mtl" als „hat schon eine Endung", und der Export bekam
+     * keine echte Modell-Endung.
+     */
     private val MODEL_EXTENSIONS = listOf(
-        "glb", "gltf", "bin", "obj", "mtl", "fbx", "usdz", "usd",
+        "glb", "gltf", "obj", "fbx", "usdz", "usd",
         "stl", "ply", "dae", "3mf", "splat", "spz", "zip"
     )
 

@@ -42,6 +42,16 @@ class ExportFileNameTest {
     }
 
     @Test
+    fun `sibling extension is not a model extension`() {
+        // .bin und .mtl sind Begleitdateien. Wurden sie als Modell-Endung
+        // gezaehlt, galt "Szene 1.mtl" als fertig benannt.
+        val mtl = ExportFileName.build("Szene 1.mtl", "glb")
+        assertTrue("Keine echte Endung ergaenzt: $mtl", mtl.endsWith(".mtl.glb"))
+        val bin = ExportFileName.build("buffer.bin", "glb")
+        assertTrue("Keine echte Endung ergaenzt: $bin", bin.endsWith(".bin.glb"))
+    }
+
+    @Test
     fun `blank format falls back to glb`() {
         assertEquals("Modell.glb", ExportFileName.build("Modell", ""))
         assertEquals("Modell.glb", ExportFileName.build("Modell", "   "))

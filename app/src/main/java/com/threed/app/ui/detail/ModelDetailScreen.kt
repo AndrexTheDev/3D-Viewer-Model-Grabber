@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.threed.app.data.db.ExtractedModelEntity
 import com.threed.app.di.AppContainer
+import com.threed.app.extraction.ModelDetector
 import com.threed.app.ui.library.formatSize
 import com.threed.app.ui.library.localeFor
 import com.threed.app.ui.i18n.languageSwitcher
@@ -205,6 +206,7 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
             // --- 3D-Vorschau (Filament via SceneView) ---
             ModelPreview(
                 filePath = m.filePath,
+                format = m.format,
                 // Nur abspielen, wenn es etwas abzuspielen gibt. Bei einem
                 // geriggten Modell ohne Animation war "autoAnimate" eine
                 // stumme Zusage — jetzt steht dort ein Hinweis.
@@ -286,6 +288,12 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
 @Composable
 private fun ModelPreview(
     filePath: String,
+    /**
+     * Gespeichertes Format. Wird nur fuer den *Grund* gebraucht, wenn die
+     * Vorschau scheitert: „Format kann die Vorschau nicht" ist eine andere
+     * Auskunft als „Datei ist defekt" (siehe PreviewDiagnosis).
+     */
+    format: String = "glb",
     canPlay: Boolean = true,
     hasRiggingWithoutAnimation: Boolean = false
 ) {
@@ -338,13 +346,35 @@ private fun ModelPreview(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(16.dp)
                 ) {
+                    // Der Grund entscheidet, was der Nutzer tun kann. Vorher
+                    // stand hier fuer jeden Fall derselbe Satz.
+                    val diagnosis = remember(filePath, format) {
+                        PreviewDiagnosis.of(
+                            format = format,
+                            sizeBytes = file.length(),
+                            isGlbHeader = runCatching {
+                                file.inputStream().use { stream ->
+                                    val head = ByteArray(12)
+                                    val read = stream.read(head)
+                                    read == 12 && ModelDetector.isGlb(head)
+                                }
+                            }.getOrDefault(false)
+                        )
+                    }
                     Text(
                         t.previewUnavailable,
                         style = MaterialTheme.typography.titleSmall
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        t.previewUnavailableBody,
+                        when (diagnosis.cause) {
+                            PreviewDiagnosis.Cause.UNSUPPORTED_FORMAT ->
+                                t.previewUnsupportedFmt(diagnosis.format)
+                            PreviewDiagnosis.Cause.EXTERNAL_REFERENCES ->
+                                t.previewExternalReferences
+                            PreviewDiagnosis.Cause.EMPTY_FILE -> t.previewEmptyFile
+                            PreviewDiagnosis.Cause.UNKNOWN -> t.previewUnavailableBody
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

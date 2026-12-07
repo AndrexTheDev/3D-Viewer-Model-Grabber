@@ -36,6 +36,15 @@ object StringsDe : Strings {
     override val nothingToSave = "Nichts zu speichern"
     override val modelSaved = "In der Bibliothek gespeichert"
     override val alreadyInLibrary = "Ist bereits in deiner Bibliothek"
+    override fun gltfSiblingsSavingFmt(count: Int) =
+        "glTF erkannt — $count Begleitdateien werden geladen …"
+
+    override fun gltfPackedFmt(count: Int) =
+        "Als GLB gespeichert ✓ — $count Begleitdatei(en) eingebettet, jetzt eigenständig nutzbar"
+
+    override fun gltfMissingFmt(files: String) =
+        "Nicht gespeichert: Diese .gltf braucht $files. Ohne sie wäre die Datei unbrauchbar."
+
     override fun compressedNeedsDecoderFmt(summary: String) =
         "Gespeichert ($summary). Entpacken ist aus — die Datei braucht zum Öffnen noch einen Decoder."
     override fun unpackingFmt(summary: String) = "Gespeichert ✓ — $summary, wird entpackt …"
@@ -120,6 +129,18 @@ object StringsDe : Strings {
     override val model = "Modell"
     override val loadingModel = "Modell wird geladen …"
     override val previewUnavailable = "Vorschau nicht möglich"
+    override fun previewUnsupportedFmt(format: String) =
+        "Das Format ${format.uppercase()} kann die Vorschau nicht laden. " +
+            "Die Datei ist in Ordnung — exportiere sie und öffne sie in einem 3D-Programm."
+
+    override val previewExternalReferences =
+        "Diese glTF verweist auf Buffer und Texturen, die neben ihr liegen. " +
+            "Im Speicher der App sind sie nicht enthalten — exportiere die Datei nur, " +
+            "wenn du ihre Begleitdateien hast, oder lade die Seite erneut."
+
+    override val previewEmptyFile =
+        "Die Datei ist leer. Der Download wurde vermutlich abgebrochen — bitte erneut speichern."
+
     override val previewUnavailableBody =
         "Das Modell ist gespeichert und lässt sich exportieren, kann aber nicht angezeigt " +
             "werden — meist ein nicht unterstütztes Format oder ein fehlender Decoder."

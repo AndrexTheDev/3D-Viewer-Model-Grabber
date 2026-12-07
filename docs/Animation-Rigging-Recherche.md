@@ -253,3 +253,37 @@ und bei 96-MB-Modellen ist das keine Option.
 
 Die Schritte 1–4 sind ohne Gerät prüfbar (Unit-Tests + CI) und beheben die
 falschen Aussagen. Schritt 5 behebt den eigentlichen Datenverlust.
+
+---
+
+## 5. Nachtrag: Was das Umpacken mit Animationen und Rigging macht
+
+Die Runde „Dateien, die allein nicht funktionieren" (Kapitel 25 in
+`ThreeD-Recherche.md`) hat eine Stelle berührt, an der Animationen und Rigging
+**leicht verloren gehen könnten**: Eine `.gltf` mit externem Buffer wird zu
+einem GLB umgepackt. Dafür werden Buffer verschoben, BufferViews neu
+geschrieben und Bilder als BufferViews angehängt.
+
+Warum dabei nichts verloren geht — und warum das geprüft wird:
+
+- Ein Accessor zeigt auf einen **BufferView-Index**, ein BufferView auf
+  `{buffer, byteOffset}`. Verschoben wird nur `byteOffset`; der Index bleibt.
+- Ein Animations-Sampler zeigt auf **Accessor-Indizes** (`input`, `output`).
+  Damit bleibt die Kette Accessor → BufferView → Buffer intakt.
+- Ein Skin zeigt auf Knoten und auf einen Accessor für
+  `inverseBindMatrices`. Auch das sind Indizes.
+- `JOINTS_0`/`WEIGHTS_0` sind Vertex-Attribute in einem BufferView — sie
+  werden als Bytes mitkopiert, nicht umgeschrieben.
+
+Der Test dafür ist ein Rundlauf, kein Sichtvergleich:
+`GltfRepackerTest.animations and skins survive repacking` packt eine glTF mit
+Skin und Rotationskanal um, liest das Ergebnis mit `GlbParser`/`AnimationInfo`
+zurück und verlangt `hasUsableAnimation == true` sowie `skinCount == 1`. Dazu
+prüfen zwei weitere Tests, dass Geometrie- und Indexbytes **byteweise** gleich
+bleiben — denn ein GLB, das nur wie ein Modell aussieht, wäre schlimmer als
+keines.
+
+Für die Oberfläche heißt das: Eine umgepackte glTF meldet
+„Als GLB gespeichert ✓ — n Begleitdatei(en) eingebettet" und wird danach wie
+jedes andere GLB behandelt — inklusive Animationsauswertung, Wiedergabeschalter
+und Export-Treueprüfung.

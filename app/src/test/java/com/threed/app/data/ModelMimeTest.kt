@@ -58,8 +58,10 @@ class ModelMimeTest {
     fun `every format in the detection list has an answer`() {
         // Drift zwischen Erkennung und Oeffnen waere still: das Format
         // wird erkannt, aber der Typ fehlt. Deshalb hier alle pruefen.
+        // Begleitdateien (.bin, .mtl) gehoeren nicht dazu — sie werden seit
+        // dieser Runde nicht mehr als eigenstaendige Modelle gespeichert.
         val known = listOf(
-            "glb", "gltf", "bin", "obj", "mtl", "fbx", "usdz", "usd",
+            "glb", "gltf", "obj", "fbx", "usdz", "usd",
             "stl", "ply", "dae", "3mf", "splat", "spz", "zip"
         )
         known.forEach { format ->

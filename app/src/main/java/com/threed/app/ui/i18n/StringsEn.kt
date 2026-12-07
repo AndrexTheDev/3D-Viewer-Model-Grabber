@@ -35,6 +35,15 @@ object StringsEn : Strings {
     override val nothingToSave = "Nothing to save"
     override val modelSaved = "Saved to your library"
     override val alreadyInLibrary = "Already in your library"
+    override fun gltfSiblingsSavingFmt(count: Int) =
+        "glTF found — loading $count companion files…"
+
+    override fun gltfPackedFmt(count: Int) =
+        "Saved as GLB ✓ — $count companion file(s) embedded, now self-contained"
+
+    override fun gltfMissingFmt(files: String) =
+        "Not saved: this .gltf needs $files. Without them the file would be unusable."
+
     override fun compressedNeedsDecoderFmt(summary: String) =
         "Saved ($summary). Unpacking is turned off, so the file still needs a decoder to open."
     override fun unpackingFmt(summary: String) = "Saved ✓ — $summary, unpacking…"
@@ -105,6 +114,18 @@ object StringsEn : Strings {
     override val model = "Model"
     override val loadingModel = "Loading model…"
     override val previewUnavailable = "Preview not available"
+    override fun previewUnsupportedFmt(format: String) =
+        "The preview can't load ${format.uppercase()} files. " +
+            "The file itself is fine — export it and open it in a 3D program."
+
+    override val previewExternalReferences =
+        "This glTF points at buffers and textures stored next to it. " +
+            "They aren't part of what was saved — export it only if you have the companion " +
+            "files, or reload the page."
+
+    override val previewEmptyFile =
+        "The file is empty. The download probably stopped early — please save it again."
+
     override val previewUnavailableBody =
         "The model is saved and can be exported, but it can't be displayed — usually an unsupported format or missing decoder."
     override val tryAgain = "Try again"
