@@ -17,7 +17,15 @@ data class DetectedModel(
     val source: String, // fetch, xhr, blob-url, network, dom-scan, scene-export
     val sizeBytes: Long? = null,
     val detectedAt: Long = System.currentTimeMillis()
-)
+) {
+    /**
+     * Vergleichsschlüssel ohne Cache-Buster und Fragment. Damit wird
+     * dieselbe Datei nicht mehrfach gelistet, wenn die Seite sie mit
+     * wechselndem `?v=…` anfragt.
+     */
+    val normalizedKey: String
+        get() = url.substringBefore('#').substringBefore('?').lowercase()
+}
 
 /** Ergebnis eines Szene-Exports. */
 data class SceneExportResult(
@@ -55,6 +63,25 @@ class JsBridge(
     val savedCount: StateFlow<Int> = _savedCount.asStateFlow()
 
     /**
+     * URLs, die bereits in der Bibliothek liegen. Die Oberfläche zeigt sie
+     * als „gespeichert" an, statt sie erneut übertragen zu lassen.
+     */
+    private val _savedUrls = MutableStateFlow<Set<String>>(emptySet())
+    val savedUrls: StateFlow<Set<String>> = _savedUrls.asStateFlow()
+
+    /** Markiert eine URL als gespeichert (nach erfolgreichem Download). */
+    fun markSaved(url: String) {
+        if (url.isBlank()) return
+        _savedUrls.value = _savedUrls.value + normalizedKey(url)
+    }
+
+    /** Zustand nach einem Seitenwechsel zurücksetzen. */
+    fun resetDetected() {
+        _detected.value = emptyList()
+        _savedUrls.value = emptySet()
+    }
+
+    /**
      * hooks.js sendet gefangene Modell-Bytes (Base64) hierher.
      * @param url Quell-URL (kann blob: sein)
      * @param base64 Modell-Daten als Base64
@@ -66,12 +93,7 @@ class JsBridge(
         scope.launch(Dispatchers.IO) {
             try {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
-                val format = when {
-                    ModelDetector.isGlb(bytes) -> "glb"
-                    ModelDetector.hasModelExtension(url) -> ModelDetector.formatFromUrl(url)
-                    ModelDetector.isModelMime(mimeType) -> "glb"
-                    else -> "glb"
-                }
+                val format = ModelDetector.detectFormat(bytes, url, mimeType)
                 repository.saveFromBytes(
                     bytes = bytes,
                     sourceUrl = url,
@@ -119,10 +141,25 @@ class JsBridge(
      */
     @JavascriptInterface
     fun onDetectedModel(url: String, format: String, source: String) {
+        if (url.isBlank() || !url.startsWith("http")) return // blob:/data: sind hier nutzlos
         val existing = _detected.value
-        if (existing.any { it.url == url }) return // Duplikat ignorieren
-        _detected.value = existing + DetectedModel(url, format, source)
+        // Duplikat über die normalisierte URL erkennen (Query-Reihenfolge,
+        // Cache-Buster und Fragmente unterscheiden sich sonst unnötig)
+        if (existing.any { it.normalizedKey == normalizedKey(url) }) return
+        // Format nachbessern: hooks.js sendet bei unbekannter Endung "" —
+        // dann aus URL/MIME ableiten, sonst bleibt es bei "unbekannt".
+        val fmt = format.ifBlank {
+            if (ModelDetector.hasModelExtension(url)) ModelDetector.formatFromUrl(url) else "unbekannt"
+        }
+        _detected.value = existing + DetectedModel(url, fmt, source)
     }
+
+    /** Schlüssel, der dieselbe Datei trotz Cache-Buster erkennt. */
+    private fun normalizedKey(url: String): String =
+        url.substringBefore('#').substringBefore('?').lowercase()
+
+    /** Schlüssel zum Wiedererkennen bereits gespeicherter URLs. */
+    internal fun urlKey(url: String): String = normalizedKey(url)
 
     /**
      * Strategie E: Das Hook-Skript hat WebGL-Puffer aufgezeichnet und

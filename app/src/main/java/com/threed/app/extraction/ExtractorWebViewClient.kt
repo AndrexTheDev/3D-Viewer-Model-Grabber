@@ -30,20 +30,28 @@ class ExtractorWebViewClient(
 
     private val appContext: Context = context.applicationContext
 
-    private val hooksJs: String by lazy {
-        readAsset("js/hooks.js")
-    }
-    private val threeExportJs: String by lazy {
-        readAsset("js/three_export.js")
-    }
-    private val babylonExportJs: String by lazy {
-        readAsset("js/babylon_export.js")
-    }
-    private val decodeGlbJs: String by lazy {
-        readAsset("js/decode_glb.js")
-    }
-    private val threeBundleJs: String by lazy {
-        readAsset("js/vendor/three_bundle.js")
+    /**
+     * Wird bei jedem Seitenwechsel aufgerufen (geladene URL + ob ein
+     * Zurück möglich ist). Die Oberfläche spiegelt damit die Adressleiste.
+     */
+    var onPageChanged: ((url: String, canGoBack: Boolean) -> Unit)? = null
+
+    // Assets werden pro Klasse nur EINMAL von der Platte gelesen.
+    // Vorher las jede Instanz (pro Seitenaufruf) u. a. das 900-KB-Bundle
+    // neu — auf einem Gerät spürbar verzögert.
+    private val hooksJs: String get() = assetCache.getOrPut("js/hooks.js") { readAsset("js/hooks.js") }
+    private val threeExportJs: String get() =
+        assetCache.getOrPut("js/three_export.js") { readAsset("js/three_export.js") }
+    private val babylonExportJs: String get() =
+        assetCache.getOrPut("js/babylon_export.js") { readAsset("js/babylon_export.js") }
+    private val decodeGlbJs: String get() =
+        assetCache.getOrPut("js/decode_glb.js") { readAsset("js/decode_glb.js") }
+    private val threeBundleJs: String get() =
+        assetCache.getOrPut("js/vendor/three_bundle.js") { readAsset("js/vendor/three_bundle.js") }
+
+    companion object {
+        /** Gemeinsamer Asset-Cache über alle Instanzen (JS-Dateien, ~1,4 MB). */
+        private val assetCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     }
 
     private fun readAsset(path: String): String {
@@ -203,7 +211,15 @@ class ExtractorWebViewClient(
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
-        bridge.currentPageUrl = url
+        if (!url.startsWith("about:")) {
+            onPageChanged?.invoke(url, view.canGoBack())
+        }
+        // Neue Seite = neue Fundliste. Sonst zeigt das Panel Modelle der
+        // vorherigen Seite, die auf der aktuellen gar nicht existieren.
+        if (!url.startsWith("about:")) {
+            bridge.currentPageUrl = url
+            bridge.resetDetected()
+        }
 
         // Export-Helfer laden (Szene-Re-Export, Strategie A).
         // evaluateJavascript läuft außerhalb der CSP und ist daher zuverlässig.
@@ -222,6 +238,12 @@ class ExtractorWebViewClient(
     override fun onPageFinished(view: WebView, url: String) {
         super.onPageFinished(view, url)
         bridge.currentPageUrl = url
+        onPageChanged?.invoke(url, view.canGoBack())
+    }
+
+    override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        super.doUpdateVisitedHistory(view, url, isReload)
+        onPageChanged?.invoke(url, view.canGoBack())
     }
 
     /**

@@ -14,6 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -61,6 +67,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Screen 1: Browser.
@@ -94,12 +101,16 @@ fun BrowserScreen(container: AppContainer) {
     val savedCount by bridge.savedCount.collectAsState()
     val errors by bridge.errors.collectAsState()
     val messages by bridge.messages.collectAsState()
+    val savedUrls by bridge.savedUrls.collectAsState()
 
-    var urlText by remember { mutableStateOf("https://threejs.org/examples/webgl_loader_gltf.html") }
+    // Startseite als Beispiel-Viewer; die Leiste folgt danach der echten Seite.
+    val startUrl = "https://threejs.org/examples/webgl_loader_gltf.html"
+    var urlText by remember { mutableStateOf(startUrl) }
     var showSheet by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
     var isExtracting by remember { mutableStateOf(false) }
     var savedBefore by remember { mutableStateOf(0) }
+    var canGoBack by remember { mutableStateOf(false) }
 
     val webViewClient = remember {
         ExtractorWebViewClient(context, bridge, container.settings)
@@ -111,7 +122,7 @@ fun BrowserScreen(container: AppContainer) {
             // Drittanbieter-Cookies, Multi-Window, Mixed-Content, Storage).
             WebViewSetup.configure(context, this)
             this.webViewClient = webViewClient
-            loadUrl(urlText)
+            loadUrl(startUrl)
         }
     }
 
@@ -120,6 +131,17 @@ fun BrowserScreen(container: AppContainer) {
         onDispose {
             WebViewSetup.persistCookies()
         }
+    }
+
+    // Adressleiste mit der tatsächlich geladenen Seite synchron halten:
+    // Navigation über Links, Weiterleitungen oder Login-Redirects soll
+    // sichtbar werden (sonst zeigt das Feld dauerhaft die alte Adresse).
+    DisposableEffect(webView, webViewClient) {
+        webViewClient.onPageChanged = { loadedUrl, back ->
+            urlText = loadedUrl
+            canGoBack = back
+        }
+        onDispose { webViewClient.onPageChanged = null }
     }
 
     // Die Brücke erst nach der Konstruktion registrieren (explizite Typen).
@@ -198,21 +220,36 @@ fun BrowserScreen(container: AppContainer) {
         }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            // URL-Leiste
+            // Adressleiste: zeigt die AKTUELLE Seite, erlaubt Navigation.
+            // Vorher war das Feld nur ein Eingabefeld für die Start-URL und
+            // zeigte nie an, wo man sich befindet.
             Row(
-                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = { if (webView.canGoBack()) webView.goBack() },
+                    enabled = canGoBack
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                }
                 OutlinedTextField(
                     value = urlText,
                     onValueChange = { urlText = it },
-                    label = { Text("URL eines 3D-Viewers") },
+                    label = { Text("Adresse") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onGo = { navigateTo(webView, urlText) }
+                    ),
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { webView.loadUrl(urlText) }) {
-                    Text("Los")
+                Spacer(Modifier.width(4.dp))
+                IconButton(onClick = { navigateTo(webView, urlText) }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Los")
                 }
             }
 
@@ -257,20 +294,40 @@ fun BrowserScreen(container: AppContainer) {
                         enabled = !isSaving,
                         onClick = {
                             isSaving = true
-                            scope.launch(Dispatchers.IO) {
+                            scope.launch {
                                 var ok = 0
-                                detected.forEach { model ->
+                                var skipped = 0
+                                var failed = 0
+                                val all = detected.toList()
+                                all.forEachIndexed { index, model ->
                                     try {
-                                        container.repository.downloadFromUrl(
+                                        // Fortschritt sichtbar machen — große
+                                        // Modelle brauchen einige Sekunden.
+                                        withContext(Dispatchers.Main) {
+                                            snackbar.showSnackbar(
+                                                "Speichere ${index + 1}/${all.size} …"
+                                            )
+                                        }
+                                        val outcome = container.repository.downloadIfNew(
                                             url = model.url,
                                             sourcePage = bridge.currentPageUrl,
                                             extractionSource = model.source
                                         )
-                                        ok++
-                                    } catch (_: Exception) { /* einzeln weiter */ }
+                                        if (outcome.wasNew) ok++ else skipped++
+                                    } catch (_: Exception) {
+                                        failed++
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        bridge.markSaved(model.url)
+                                    }
                                 }
                                 withContext(Dispatchers.Main) {
-                                    snackbar.showSnackbar("$ok von ${detected.size} gespeichert")
+                                    val parts = mutableListOf<String>()
+                                    if (ok > 0) parts += "$ok gespeichert"
+                                    if (skipped > 0) parts += "$skipped bereits vorhanden"
+                                    if (failed > 0) parts += "$failed fehlgeschlagen"
+                                    if (parts.isEmpty()) parts += "Nichts zu speichern"
+                                    snackbar.showSnackbar(parts.joinToString(", "))
                                     isSaving = false
                                 }
                             }
@@ -285,6 +342,7 @@ fun BrowserScreen(container: AppContainer) {
                     DetectedModelRow(
                         model = model,
                         isSaving = isSaving,
+                        alreadySaved = savedUrls.contains(model.normalizedKey),
                         onSave = {
                             isSaving = true
                             scope.launch {
@@ -380,7 +438,12 @@ private fun captureThumbnail(
 }
 
 @Composable
-private fun DetectedModelRow(model: DetectedModel, isSaving: Boolean, onSave: () -> Unit) {
+private fun DetectedModelRow(
+    model: DetectedModel,
+    isSaving: Boolean,
+    alreadySaved: Boolean,
+    onSave: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -389,13 +452,22 @@ private fun DetectedModelRow(model: DetectedModel, isSaving: Boolean, onSave: ()
             Text(model.url.substringAfterLast('/').take(40))
             Text(
                 "Format: ${model.format} · Quelle: ${model.source}",
-                style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (isSaving) {
-            androidx.compose.material3.CircularProgressIndicator()
-        } else {
-            IconButton(onClick = onSave) {
+        when {
+            alreadySaved -> Icon(
+                Icons.Filled.Check,
+                contentDescription = "Bereits gespeichert",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(12.dp)
+            )
+            isSaving -> CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                strokeWidth = 2.dp
+            )
+            else -> IconButton(onClick = onSave) {
                 Icon(Icons.Filled.Download, contentDescription = "Speichern")
             }
         }
@@ -424,6 +496,11 @@ private suspend fun saveDetectedModel(
     webViewClient: ExtractorWebViewClient,
     onMessage: suspend (String) -> Unit
 ) {
+    if (container.repository.existsForUrl(model.url)) {
+        onMessage("Bereits in der Bibliothek vorhanden")
+        return
+    }
+
     val saved = container.repository.downloadFromUrl(
         url = model.url,
         sourcePage = "",
@@ -460,27 +537,54 @@ private suspend fun saveDetectedModel(
 
     // Entpacken im WebView: Datei als Base64 übergeben, Ergebnis kommt
     // gechunkt über die Brücke zurück und wird als zweites Modell abgelegt.
+    // WICHTIG: Ein Zeitlimit verhindert, dass die Oberfläche ewig auf ein
+    // Ergebnis wartet, wenn die Seite den Helfer nicht ausführen kann.
     try {
         val bytes = java.io.File(saved.filePath).readBytes()
         val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
         val jobId = "decode-${System.currentTimeMillis()}"
-        val started = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
-            webView.post {
-                webViewClient.decodeCompressedGlb(
-                    view = webView,
-                    base64Glb = base64,
-                    jobId = jobId,
-                    name = saved.name
-                ) { ok -> cont.resume(ok) }
+        val started = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
+            kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+                webView.post {
+                    webViewClient.decodeCompressedGlb(
+                        view = webView,
+                        base64Glb = base64,
+                        jobId = jobId,
+                        name = saved.name
+                    ) { ok -> if (cont.isActive) cont.resume(ok) }
+                }
             }
         }
-        if (!started) {
-            onMessage(
-                "Original gespeichert, Entpacken nicht möglich " +
-                    "(Three.js-Helfer auf dieser Seite nicht verfügbar)."
+        when (started) {
+            null -> onMessage(
+                "Original gespeichert. Das Entpacken antwortet nicht — " +
+                    "prüfe die Bibliothek oder lade die Seite neu."
+            )
+            false -> onMessage(
+                "Original gespeichert. Entpacken auf dieser Seite nicht möglich " +
+                    "(Three.js-Helfer blockiert)."
             )
         }
     } catch (e: Exception) {
         onMessage("Original gespeichert, Entpacken fehlgeschlagen: ${e.message}")
     }
+}
+
+/** Zeitlimit für die Antwort des Entpack-Helfers im WebView. */
+private const val DECODE_TIMEOUT_MS = 8_000L
+
+/**
+ * Lädt eine Adresse. Ergänzt fehlendes Schema (Nutzer tippen oft
+ * "sketchfab.com/…") und sucht sonst bei offensichtlichen Suchbegriffen.
+ */
+private fun navigateTo(webView: WebView, input: String) {
+    val trimmed = input.trim()
+    if (trimmed.isEmpty()) return
+    val withScheme = when {
+        trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+        trimmed.contains(" ") || !trimmed.contains(".") ->
+            "https://duckduckgo.com/?q=" + java.net.URLEncoder.encode(trimmed, "UTF-8")
+        else -> "https://$trimmed"
+    }
+    webView.loadUrl(withScheme)
 }

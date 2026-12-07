@@ -59,10 +59,64 @@ object ModelDetector {
      * GLB sind): "glTF" = 0x46546C67, Version 2.
      */
     fun isGlb(bytes: ByteArray): Boolean {
+        // Ein vollständiger GLB-Header ist 12 Bytes: magic + version + length
         if (bytes.size < 12) return false
-        return bytes[0] == 0x67.toByte() && // 'g'
-            bytes[1] == 0x6C.toByte() && // 'l'
-            bytes[2] == 0x54.toByte() && // 'T'
-            bytes[3] == 0x46.toByte() // 'F'
+        if (!hasMagic(bytes, "glTF")) return false
+        // Container-Version (Bytes 4..7, little endian) muss 2 sein
+        val version = (bytes[4].toInt() and 0xFF) or
+            ((bytes[5].toInt() and 0xFF) shl 8) or
+            ((bytes[6].toInt() and 0xFF) shl 16) or
+            ((bytes[7].toInt() and 0xFF) shl 24)
+        return version == 2
+    }
+
+    private fun hasMagic(bytes: ByteArray, magic: String): Boolean {
+        if (bytes.size < magic.length) return false
+        return magic.indices.all { bytes[it] == magic[it].code.toByte() }
+    }
+
+    /**
+     * Bestimmt das Format aus den tatsächlichen Bytes — das ist
+     * verlässlicher als die URL-Endung, weil viele Server Modelle unter
+     * URLs ohne Endung ausliefern (z. B. `/api/asset/7f3a`).
+     *
+     * Reihenfolge: Magic Bytes → Dateiendung → MIME-Typ → "unbekannt".
+     */
+    fun detectFormat(bytes: ByteArray?, url: String, mimeType: String?): String {
+        bytes?.let { sniffFormat(it) }?.let { return it }
+        if (hasModelExtension(url)) return formatFromUrl(url)
+        val mime = mimeType?.lowercase()?.substringBefore(';')?.trim()
+        when (mime) {
+            "model/gltf-binary" -> return "glb"
+            "model/gltf+json", "application/json+gltf" -> return "gltf"
+            "model/vnd.usdz+zip" -> return "usdz"
+            "application/x-fbx", "application/octet-stream+fbx" -> return "fbx"
+            "application/zip" -> return "zip"
+            "model/obj", "text/plain+obj" -> return "obj"
+            "model/stl", "application/sla" -> return "stl"
+            "model/ply" -> return "ply"
+        }
+        return "unbekannt"
+    }
+
+    /**
+     * Format ausschließlich über Magic Bytes. Gibt null zurück, wenn
+     * die Bytes zu keinem bekannten Format passen.
+     */
+    fun sniffFormat(bytes: ByteArray): String? {
+        if (bytes.size < 4) return null
+        if (isGlb(bytes)) return "glb"
+        // glTF (JSON) beginnt mit "{" und enthält "asset"
+        if (bytes[0] == '{'.code.toByte()) return "gltf"
+        // USDZ ist ein ZIP ohne Kompression der ersten Datei
+        if (hasMagic(bytes, "PK\u0003\u0004")) {
+            // GLB in ZIP? Nein — ZIP kann USDZ, 3MF oder ein Archiv sein.
+            return "zip"
+        }
+        if (hasMagic(bytes, "Kaydara FBX Binary")) return "fbx"
+        // STL im ASCII-Format
+        if (hasMagic(bytes, "solid ")) return "stl"
+        if (hasMagic(bytes, "ply")) return "ply"
+        return null
     }
 }

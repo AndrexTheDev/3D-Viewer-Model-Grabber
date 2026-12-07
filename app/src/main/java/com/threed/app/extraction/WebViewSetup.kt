@@ -69,27 +69,33 @@ object WebViewSetup {
         if (userAgent.isBlank()) return userAgent
         var ua = userAgent
 
-        // "; wv" innerhalb der Klammergruppe entfernen
-        ua = ua.replace(Regex(""";\s*wv\s*\)"""), ")")
-        // Falls "wv" allein steht (z. B. "(Linux; Android 14; wv)")
-        ua = ua.replace(Regex("""\(\s*wv\s*\)"""), "")
-        ua = ua.replace(Regex(""";\s*wv(?=;|\))"""), "")
+        // 1. "; wv" aus der Klammergruppe entfernen — genau das Token, an dem
+        //    Seiten (und Google) einen eingebetteten Browser erkennen.
+        //    Beispiele: "(Linux; Android 14; wv)" -> "(Linux; Android 14)"
+        //               "(Linux; Android 14; Pixel 8 Build/X; wv)" -> ohne "wv"
+        ua = ua.replace(Regex(""";\s*wv(?=[;)])"""), "")
 
-        // "Version/4.0" ist der alte WebView-Marker
-        ua = ua.replace(Regex("""\s*Version/4\.0\s*"""), " ")
+        // 2. "Version/4.0" (alte WebView-Kennung) samt Folgeleerzeichen entfernen
+        ua = ua.replace(Regex("""\s*Version/4\.0\b"""), "")
 
-        // Mehrfache Leerzeichen normalisieren
+        // 3. Doppelte Leerzeichen zusammenfassen
         ua = ua.replace(Regex("""\s{2,}"""), " ").trim()
 
-        // Sicherstellen, dass "Chrome/" vorhanden ist; wenn nicht, ergänzen
+        // 4. Kein "Chrome/" vorhanden (sehr alte WebView): echte Version ergänzen.
+        //    Bewusst KEINE erfundene Version — nur die tatsächlich installierte.
         if (!ua.contains("Chrome/")) {
             val chromeMajor = detectWebViewMajor()
-            ua = ua.replace(
-                "AppleWebKit/537.36 (KHTML, like Gecko)",
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeMajor.0.0.0"
-            )
+            if (ua.contains("AppleWebKit/537.36 (KHTML, like Gecko)")) {
+                ua = ua.replace(
+                    "AppleWebKit/537.36 (KHTML, like Gecko)",
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeMajor.0.0.0"
+                )
+            }
         }
-        return ua
+
+        // 5. Nach der Bereinigung dürfen keine Reste bleiben
+        ua = ua.replace(Regex("""\s+([;)])"""), "$1")
+        return ua.trim()
     }
 
     /** Grobe Hauptversion der System-WebView (nur als Fallback). */

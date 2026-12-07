@@ -87,16 +87,48 @@
     return btoa(binary);
   }
 
+  // Obergrenze für die Base64-Übertragung über die JS-Brücke.
+  // Ein String > ~30 MB kann die Brücke zum Absturz bringen; größere
+  // Dateien werden stattdessen als URL gemeldet und nativ nachgeladen.
+  var MAX_BRIDGE_BYTES = 32 * 1024 * 1024;
+
+  // Bereits übertragene Blobs merken (gleiche Datei kommt oft mehrfach)
+  var sentSignatures = Object.create(null);
+
+  function signatureOf(buffer) {
+    var view = new Uint8Array(buffer, 0, Math.min(24, buffer.byteLength));
+    var s = '' + buffer.byteLength;
+    for (var i = 0; i < view.length; i++) s += ',' + view[i];
+    return s;
+  }
+
   function sendModelData(url, buffer, mimeType, source) {
     var bridge = BRIDGE();
-    if (!bridge) return;
+    if (!bridge || !buffer) return;
+    var size = buffer.byteLength || 0;
+    if (size === 0) return;
+
+    // Zu groß für die Brücke → nur die URL melden, nativ nachladen
+    if (size > MAX_BRIDGE_BYTES) {
+      try { bridge.onDetectedModel(url, '', source || 'js-hook'); } catch (ignored) {}
+      return;
+    }
+
+    // Duplikat (gleiche Bytes schon übertragen) nicht erneut schicken
+    try {
+      var sig = signatureOf(buffer);
+      if (sentSignatures[sig]) return;
+      sentSignatures[sig] = true;
+    } catch (ignored) { /* Signatur ist nur eine Optimierung */ }
+
     try {
       var base64 = arrayBufferToBase64(buffer);
       bridge.onModelData(url, base64, mimeType || '', source || 'js-hook');
     } catch (e) {
-      // Base64-Übertragung fehlgeschlagen (z. B. zu groß) → URL melden,
+      // Base64-Übertragung fehlgeschlagen (z. B. Speicher voll) → URL melden,
       // Android lädt dann nativ (HttpURLConnection) nach.
-      try { bridge.onDetectedModel(url, 'unknown', source || 'js-hook'); } catch (ignored) {}
+      delete sentSignatures[signatureOf(buffer)];
+      try { bridge.onDetectedModel(url, '', source || 'js-hook'); } catch (ignored) {}
     }
   }
 
@@ -170,7 +202,9 @@
   if (JS_HOOK_ENABLED) URL.createObjectURL = function (obj) {
     var blobUrl = originalCreateObjectURL(obj);
     try {
-      if (obj instanceof Blob && (isModelMime(obj.type) || obj.size > 1024 * 50)) {
+      // Blobs > 8 KB können Modelle sein; Signatur-Dedupe verhindert
+      // Mehrfachübertragung desselben Inhalts.
+      if (obj instanceof Blob && (isModelMime(obj.type) || obj.size > 8 * 1024)) {
         obj.arrayBuffer().then(function (buf) {
           sendModelData(blobUrl, buf, obj.type, 'blob-url');
         }).catch(function () { /* ignore */ });

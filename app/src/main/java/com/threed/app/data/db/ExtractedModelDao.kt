@@ -16,6 +16,9 @@ interface ExtractedModelDao {
     @Query("SELECT * FROM extracted_models WHERE id = :id")
     suspend fun getById(id: Long): ExtractedModelEntity?
 
+    @Query("SELECT * FROM extracted_models")
+    suspend fun allOnce(): List<ExtractedModelEntity>
+
     @Query("SELECT * FROM extracted_models WHERE sourceUrl = :url LIMIT 1")
     suspend fun getByUrl(url: String): ExtractedModelEntity?
 

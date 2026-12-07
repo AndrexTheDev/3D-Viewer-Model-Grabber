@@ -35,10 +35,19 @@ class ModelRepository(
         sourcePage: String,
         format: String,
         extractionSource: String,
-        name: String? = null
+        name: String? = null,
+        replaceExisting: Boolean = false
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
         val file = fileStore.saveModel(bytes, format)
-        insertRecord(file, sourceUrl, sourcePage, format, extractionSource, name)
+        insertRecord(
+            file = file,
+            sourceUrl = sourceUrl,
+            sourcePage = sourcePage,
+            format = format,
+            extractionSource = extractionSource,
+            name = name,
+            replaceExisting = replaceExisting
+        )
     }
 
     /**
@@ -46,10 +55,39 @@ class ModelRepository(
      * Sendet die Cookies der WebView mit, damit signierte/authentifizierte
      * URLs funktionieren.
      */
-    suspend fun downloadFromUrl(
+    /**
+     * Ergebnis eines Speichervorgangs. [wasNew] = false bedeutet, dass die
+     * Datei bereits in der Bibliothek lag und nichts übertragen wurde.
+     */
+    data class SaveOutcome(val model: ExtractedModelEntity, val wasNew: Boolean)
+
+    /** True, wenn für diese URL bereits ein Bibliothekseintrag existiert. */
+    suspend fun existsForUrl(url: String): Boolean = withContext(Dispatchers.IO) {
+        dao.getByUrl(url) != null || dao.getByUrl(normalize(url)) != null
+    }
+
+    /** Entfernt Cache-Buster, damit identische Dateien erkannt werden. */
+    private fun normalize(url: String): String = url.substringBefore('#')
+
+    /**
+     * Lädt ein Modell per URL nach (Strategie B/D). Ist es bereits
+     * vorhanden, wird nichts erneut geladen.
+     */
+    suspend fun downloadIfNew(
         url: String,
         sourcePage: String,
         extractionSource: String
+    ): SaveOutcome = withContext(Dispatchers.IO) {
+        dao.getByUrl(url)?.let { return@withContext SaveOutcome(it, false) }
+        val entity = downloadFromUrl(url, sourcePage, extractionSource)
+        SaveOutcome(entity, true)
+    }
+
+    suspend fun downloadFromUrl(
+        url: String,
+        sourcePage: String,
+        extractionSource: String,
+        replaceExisting: Boolean = false
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
         val cookieHeader = CookieManager.getInstance().getCookie(url) ?: ""
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -73,7 +111,14 @@ class ModelRepository(
             val file = connection.inputStream.use { stream ->
                 fileStore.saveModelStream(stream, format)
             }
-            insertRecord(file, url, sourcePage, format, extractionSource, null)
+            // Format an den echten Bytes nachbessern (Server liefern Modelle
+            // oft ohne Endung aus; dann wäre "glb" geraten und falsch).
+            val realFormat = ModelDetector.detectFormat(
+                bytes = file.readBytes(64),
+                url = url,
+                mimeType = connection.contentType
+            )
+            insertRecord(file, url, sourcePage, realFormat, extractionSource, null, replaceExisting)
         } finally {
             connection.disconnect()
         }
@@ -85,10 +130,32 @@ class ModelRepository(
         sourcePage: String,
         format: String,
         extractionSource: String,
-        name: String?
+        name: String?,
+        replaceExisting: Boolean = false
     ): ExtractedModelEntity {
         // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll)
-        val stats = if (format == "glb") GlbParser.parse(file) else GlbParser.Stats()
+        val stats = if (format == "glb" || ModelDetector.isGlb(file.readBytes(12))) {
+            GlbParser.parse(file)
+        } else {
+            GlbParser.Stats()
+        }
+
+        // Doppelte Einträge vermeiden: dieselbe Datei wurde schon gespeichert.
+        // Ohne diese Prüfung entstehen bei jedem erneuten "Speichern" neue
+        // Einträge, die auf dasselbe Modell zeigen — und die Datei des alten
+        // Eintrags bleibt als Waisen-Datei liegen.
+        val existing = dao.getByUrl(sourceUrl)
+        if (existing != null && !replaceExisting) {
+            // Neue Datei wieder verwerfen, den vorhandenen Eintrag behalten
+            fileStore.delete(file.absolutePath)
+            lastSavedModelId = existing.id
+            return existing
+        }
+        if (existing != null && replaceExisting) {
+            fileStore.delete(existing.filePath)
+            existing.thumbnailPath?.let { fileStore.delete(it) }
+            dao.delete(existing)
+        }
 
         val entity = ExtractedModelEntity(
             name = name ?: ModelDetector.nameFromUrl(sourceUrl),
@@ -143,6 +210,21 @@ class ModelRepository(
         fileStore.delete(model.filePath)
         model.thumbnailPath?.let { fileStore.delete(it) }
         dao.delete(model)
+        if (lastSavedModelId == model.id) lastSavedModelId = null
+    }
+
+    /**
+     * Entfernt Verweise auf Dateien, die nicht mehr existieren
+     * (z. B. nachdem Android den Cache geleert hat). Verhindert, dass
+     * die Bibliothek Einträge zeigt, die sich nicht mehr öffnen lassen.
+     */
+    suspend fun pruneMissingFiles(): Int = withContext(Dispatchers.IO) {
+        val missing = dao.allOnce().filter { !File(it.filePath).exists() }
+        missing.forEach {
+            it.thumbnailPath?.let { t -> fileStore.delete(t) }
+            dao.delete(it)
+        }
+        missing.size
     }
 
     suspend fun export(model: ExtractedModelEntity): android.net.Uri? =

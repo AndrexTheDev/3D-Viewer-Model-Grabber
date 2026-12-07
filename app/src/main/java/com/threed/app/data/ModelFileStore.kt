@@ -26,16 +26,36 @@ class ModelFileStore(context: Context) {
     private val modelsDir: File = File(appContext.filesDir, "models").apply { mkdirs() }
     private val thumbsDir: File = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
 
+    /**
+     * Eindeutiger Dateiname.
+     *
+     * Früher wurde nur `System.currentTimeMillis()` verwendet — beim
+     * „Alle speichern" entstanden dadurch innerhalb einer Millisekunde
+     * mehrere Dateien mit demselben Namen, die einander überschrieben
+     * haben (stiller Datenverlust). Jetzt wird zusätzlich ein Zähler
+     * hochgezählt und notfalls ein freier Name gesucht.
+     */
+    private val counter = java.util.concurrent.atomic.AtomicLong(0)
+
+    private fun uniqueFile(dir: File, extension: String, suffix: String = ""): File {
+        while (true) {
+            val stamp = System.currentTimeMillis()
+            val seq = counter.incrementAndGet()
+            val file = File(dir, "${stamp}_${seq}${suffix}.$extension")
+            if (!file.exists()) return file
+        }
+    }
+
     /** Schreibt Modell-Bytes in eine Datei und gibt den Pfad zurück. */
     fun saveModel(bytes: ByteArray, extension: String = "glb"): File {
-        val file = File(modelsDir, "${System.currentTimeMillis()}_${bytes.size}.$extension")
+        val file = uniqueFile(modelsDir, extension)
         FileOutputStream(file).use { it.write(bytes) }
         return file
     }
 
     /** Schreibt Modell-Bytes aus einem InputStream (Streaming für große Dateien). */
     fun saveModelStream(input: java.io.InputStream, extension: String = "glb"): File {
-        val file = File(modelsDir, "${System.currentTimeMillis()}_stream.$extension")
+        val file = uniqueFile(modelsDir, extension, "_stream")
         FileOutputStream(file).use { out ->
             input.copyTo(out, bufferSize = 64 * 1024)
         }
@@ -43,7 +63,7 @@ class ModelFileStore(context: Context) {
     }
 
     fun saveThumbnail(bytes: ByteArray): File {
-        val file = File(thumbsDir, "${System.currentTimeMillis()}.png")
+        val file = uniqueFile(thumbsDir, "png")
         FileOutputStream(file).use { it.write(bytes) }
         return file
     }
