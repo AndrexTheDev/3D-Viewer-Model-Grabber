@@ -84,40 +84,24 @@ jobs:
           STATUS=$?
           set -e
           if [ $STATUS -ne 0 ]; then
-            # Fehlgeschlagene Tests einzeln als Annotation melden
-            SUMMARY=$(for f in $(find app/build/test-results -name "*.xml" 2>/dev/null); do
-              python3 - "$f" <<'PYEOF'
-import sys, xml.etree.ElementTree as ET
-try:
-    t = ET.parse(sys.argv[1]).getroot()
-except Exception:
-    sys.exit()
-for tc in t.iter('testcase'):
-    for fail in list(tc.iter('failure')) + list(tc.iter('error')):
-        msg = (fail.get('message') or '').strip().replace('%', '%25').replace('\n', ' ')[:300]
-        print(f"{tc.get('classname')}.{tc.get('name')}: {msg}%0A")
-PYEOF
-            done)
-            if [ -z "$SUMMARY" ]; then
-              SUMMARY=$(sed -n '/\* What went wrong:/,/BUILD FAILED/p' /tmp/tests.txt | head -20 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
-            fi
-            echo "::error::Unit-Tests fehlgeschlagen: $SUMMARY"
+            python3 tools/summarize-tests.py app/build/test-results || true
+            echo "::error::Unit-Tests fehlgeschlagen (siehe Log und Testberichte)"
             exit $STATUS
           fi
 
       - name: Test-Zusammenfassung
         run: |
-          TOTAL=0; FAILS=0; ERRORS=0
-          for f in $(find app/build/test-results -name "*.xml" 2>/dev/null); do
-            T=$(grep -o 'tests="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
-            F=$(grep -o 'failures="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
-            E=$(grep -o 'errors="[0-9]*"' "$f" | head -1 | grep -o '[0-9]*')
-            TOTAL=$((TOTAL + ${T:-0})); FAILS=$((FAILS + ${F:-0})); ERRORS=$((ERRORS + ${E:-0}))
-          done
-          echo "::notice::Unit-Tests: $TOTAL ausgefuehrt, $FAILS Fehlschläge, $ERRORS Fehler"
-          echo "Unit-Tests: $TOTAL ausgefuehrt, $FAILS Fehlschläge, $ERRORS Fehler"
-          if [ "$TOTAL" -lt 20 ]; then
-            echo "::error::Es wurden nur $TOTAL Tests ausgefuehrt — erwartet mindestens 20."
+          OUT=$(python3 tools/summarize-tests.py app/build/test-results)
+          echo "$OUT"
+          TOTAL=$(echo "$OUT" | head -1 | sed -n 's/.*TOTAL=\([0-9]*\).*/\1/p')
+          FAILS=$(echo "$OUT" | head -1 | sed -n 's/.*FAILS=\([0-9]*\).*/\1/p')
+          echo "::notice::Unit-Tests: ${TOTAL:-0} ausgefuehrt, ${FAILS:-0} Fehlschlaege"
+          if [ -z "$TOTAL" ] || [ "$TOTAL" -lt 60 ]; then
+            echo "::error::Nur ${TOTAL:-0} Tests ausgefuehrt — erwartet mindestens 60."
+            exit 1
+          fi
+          if [ "${FAILS:-0}" -ne 0 ]; then
+            echo "::error::$FAILS Tests fehlgeschlagen."
             exit 1
           fi
 
