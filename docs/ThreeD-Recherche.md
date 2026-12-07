@@ -49,6 +49,7 @@
 28. [Systematische Schlussprüfung: die Schichten unter der Oberfläche](#28-systematische-schlussprüfung-die-schichten-unter-der-oberfläche)
 29. [Abdeckung: alle Viewer, alle Informationen](#29-abdeckung-alle-viewer-alle-informationen)
 30. [Was der Exporteur still wegwirft](#30-was-der-exporteur-still-wegwirft)
+31. [Der Weg vom GLB bis zur Anzeige](#31-der-weg-vom-glb-bis-zur-anzeige)
 
 ---
 
@@ -2378,7 +2379,7 @@ verlässliche Mittel dagegen.
 
 | Schicht | vorher | jetzt |
 |---|---|---|
-| JS-Skripte | `node --check` | 46 Tests in nachgebauter Seite, in der CI |
+| JS-Skripte | `node --check` | 50 Tests in nachgebauter Seite, in der CI |
 | Engines mit Szenen-Export | 2 | 3 (+ PlayCanvas), Fähigkeiten werden gemeldet |
 | Puffer-Rekonstruktion | Position + Indizes | + Normalen, UVs, Farben, interleaved |
 | Szene-Suche (Three.js) | Globals + nie gefülltes Array | Ereignis, verschachtelt, `model-viewer` |
@@ -2539,6 +2540,156 @@ ist ein Datenfehler.
 | Verlustarten der Treueprüfung | 7 | 10 |
 | Kotlin-Unit-Tests | 602 | 620 |
 | JS-Tests | 41 | 46 |
+
+
+## 31. Der Weg vom GLB bis zur Anzeige
+
+Kapitel 30 hat die Ausfuhr betrachtet. Kapitel 31 stellt die Gegenfrage:
+**Was passiert mit einer GLB, die schon da ist?**
+
+Anlass war eine Matrix, keine Fehlermeldung. `GlbParser` liest 26 Felder aus
+dem GLB-JSON. Für jedes Feld gibt es vier Stationen: gelesen → in der Entity
+gespeichert → im Repository zugewiesen → in der Detailansicht gezeigt. Trägt
+man das auf, endet der Weg bei sechs Feldern vorher irgendwo unterwegs.
+
+Ein Feld, das gelesen und dann verworfen wird, ist Arbeit ohne Ergebnis — und
+schlimmer: Es sieht aus wie eine Angabe, die es gibt.
+
+### 31.1 Die Matrix
+
+| Feld | gelesen | Entity | Repository | Anzeige |
+|---|---|---|---|---|
+| `primitiveCount` | ja | ja | ja | **—** |
+| `skinCount` | ja | **—** | **—** | **—** |
+| `hasExtras` | **—** | **—** | **—** | **—** |
+| `extensionsRequired` | ja | **—** | **—** | **—** |
+| `cameraCount` | als `hasCameras` | ja | **1/0** | „ja" |
+
+Die mittlere Zeile ist die Ursache dieser Runde: `hasExtras` hatte ich im
+vorigen Kapitel eingebaut — gelesen, geprüft, aber nie gespeichert. Ein
+Befund, den nur eine systematische Aufstellung findet: Jede einzelne Datei
+war für sich korrekt.
+
+### 31.2 `cameraCount` war ein Ja/Nein
+
+```kotlin
+cameraCount = if (stats.hasCameras) 1 else 0
+```
+
+Der Parser kannte `cameras?.size`, das Repository warf die Zahl weg und
+schrieb 1 oder 0. Ein Modell mit vier festgelegten Ansichten war damit von
+einem mit einer nicht zu unterscheiden — obwohl die Zahl im JSON stand und
+gelesen wurde.
+
+Dasselbe Muster bei `skinCount`: Der Parser hatte die Zahl, die Entity nur
+`hasSkins`.
+
+### 31.3 `extensionsRequired` fehlte ganz
+
+`extensionsUsed` und `extensionsRequired` sind zwei verschiedene Aussagen:
+
+- `extensionsUsed`: „kommt vor, ignoriere es, wenn du es nicht kennst."
+- `extensionsRequired`: „ohne mich ist das Modell nicht darstellbar."
+
+Die App speicherte nur die erste Liste. Ein Modell, das ein Betrachter
+**gar nicht öffnen kann**, war damit von einem unproblematischen nicht zu
+unterscheiden — obwohl die Angabe im GLB steht und der Parser sie seit
+Runde 1 ausliest.
+
+### 31.4 Der Weg durch die Puffer-Rekonstruktion
+
+Der zweite Teil dieser Runde betrifft Strategie E — den Pfad für Seiten ohne
+three.js und ohne Babylon. Dort wird nicht die Szene exportiert, sondern es
+werden die WebGL-Puffer mitgeschnitten und daraus eine GLB gebaut.
+
+**Befund: Bei mehreren Meshes kam nur das letzte an.**
+
+`buildPayload` nahm genau einen Positionspuffer (den an Attribut 0) und
+einen Indexpuffer (den längsten). Eine Szene mit zwei Meshes — jedes mit
+eigenem VBO, wie es jede Engine macht — lieferte damit ein Drittel der
+Teile. Nachgemessen: 4 + 3 Vertices erwartet, 3 geliefert, `indices: null`.
+
+**Ursache:** Die Information, welche Puffer zusammen gezeichnet werden, war
+nie aufgezeichnet worden. Sie entsteht nur an einer Stelle: im Aufruf von
+`drawElements`/`drawArrays`, wenn die Bindung feststeht.
+
+**Lösung:** `recordDraw` hält je Zeichenaufruf die Attribut-Layouts und den
+gebundenen Indexpuffer fest. `splitUnits` fasst Aufrufe mit demselben
+Positionspuffer zu einem Mesh zusammen (mehrere Aufrufe auf denselben Puffer
+sind Materialgruppen desselben Meshes), `mergeUnits` führt die Meshes zu
+einem Payload zusammen und **verschiebt die Indizes** um die Vertexzahl der
+vorangehenden.
+
+### 31.5 Ein Indexfilter, der Dreiecke verschiebt
+
+Im selben Pfad stand:
+
+```js
+indices = indices.filter(function (v) { return v < vertexCount; });
+indices = indices.slice(0, indices.length - (indices.length % 3));
+```
+
+Der Gedanke: ungültige Indizes entfernen. Die Wirkung: Ein einziges
+ungültiges Index entfernt **ein Element** und zieht alle folgenden eine
+Position nach vorn.
+
+```
+vorher:  [0,1,2,  3,999,5,  6,7,8]
+nachher: [0,1,2,  3,5,6,    7,8,9]
+```
+
+Die Dreiecke 2 und 3 zeigen danach auf falsche Vertices. Ergebnis: eine
+verschobene, verbogene Oberfläche — kein Fehler, keine Meldung, und der
+Nutzer sieht ein Modell, das „fast" stimmt.
+
+Ein Dreieck ist die Einheit: Ist eines ungültig, fällt es ganz weg, die
+anderen bleiben. Weggefallene Dreiecke werden gezählt und gemeldet
+(`WEBGL_DROPPED_TRIANGLES`) — ein benannter Verlust ist eine Information,
+eine stille Lücke ein Datenfehler.
+
+### 31.6 Der Indextyp wurde geraten
+
+Die alte Typbestimmung las den Puffer erst als `Uint32` und nur dann als
+`Uint16`, wenn der größte Wert kleiner als die Vertexzahl war. Zwei Fehler in
+einer Zeile:
+
+1. Zwei `Uint16`-Werte werden als `Uint32` zu **einem** Wert verklebt. Die
+   Prüfung trifft dadurch zufällig — oder nicht, je nach Zahlenlage.
+2. Ein einzelnes ungültiges Index hebt den Maximalwert über die Vertexzahl.
+   Dann lehnt auch der `Uint16`-Zweig ab, und es kommen **gar keine**
+   Indizes an statt „viele gültige, eines kaputt".
+
+Der Typ steht im Aufruf: `drawElements(mode, count, type, offset)`. Er wird
+jetzt dort gelesen.
+
+### 31.7 Zwei weitere Fehler beim Lesen
+
+- **Byte-Offset als Elementindex.** `offset` in `drawElements` ist ein
+  Byte-Offset (Spec), die Indexliste ist in Elementen indiziert. Ohne
+  Division durch die Elementbreite liest man ab der falschen Stelle — bei
+  `offset 12` und Uint16 ab Element 12 statt 6.
+- **Indexpuffer ohne Bytes.** `remember()` legte die Bytes nur für
+  `ARRAY_BUFFER` am Puffer-Objekt ab (`target === 34962`). Der Indexpuffer
+  hatte damit keine Daten, und die Rekonstruktion konnte ihn nicht lesen.
+
+Beide sind Beispiele für denselben Grundsatz: **Ein Wert, der in einer
+Einheit gemeint ist und in einer anderen benutzt wird, ist ein Fehler, der
+erst bei mehreren Objekten auffällt.** Bei einem einzigen Mesh mit
+`offset 0` stimmt beides zufällig.
+
+### 31.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Parser-Felder bis zur Anzeige | 20 von 26 | 26 von 26 (2 benannt ausgenommen) |
+| `cameraCount` | 1/0 | die Zahl |
+| `skinCount` | nicht gespeichert | Zahl, angezeigt bei > 1 |
+| `extensionsRequired` | nicht gespeichert | eigene Zeile |
+| Meshes aus WebGL-Puffern | 1 (das letzte) | alle gezeichneten |
+| Ungültige Indizes | verschieben die folgenden | Dreieck fällt weg, wird gemeldet |
+| Indextyp | geraten | aus `drawElements` |
+| JS-Tests | 46 | 50 |
+| Kotlin-Tests | 620 | (siehe CI) |
 
 ---
 

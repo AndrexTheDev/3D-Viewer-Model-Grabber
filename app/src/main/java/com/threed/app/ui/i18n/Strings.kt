@@ -246,6 +246,9 @@ interface Strings {
     val generator: String
     val copyright: String
     val extensions: String
+
+    /** Erforderliche glTF-Erweiterungen (ohne sie ist das Modell nicht darstellbar). */
+    val extensionsRequired: String
     val yes: String
     val no: String
 
@@ -422,6 +425,12 @@ interface Strings {
 
     /** Metadaten (`extras`) fehlen im Export. */
     val bridgeLostMetadataOnly: String
+
+    /**
+     * Beim Rekonstruieren aus WebGL-Puffern sind Dreiecke weggefallen,
+     * weil sie auf nicht vorhandene Vertices zeigten. Platzhalter: Anzahl.
+     */
+    fun bridgeWebglDroppedTrianglesFmt(count: Int): String
 
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String

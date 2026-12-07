@@ -91,7 +91,13 @@ object BridgeMessages {
         NO_SCENE_FOUND,
 
         /** glTF mit Begleitdateien wurde zu einem GLB gepackt. */
-        GLTF_PACKED
+        GLTF_PACKED,
+
+        /**
+         * Beim Zusammenfuehren der WebGL-Puffer sind Dreiecke weggefallen,
+         * weil sie auf nicht vorhandene Vertices zeigten. Detail: Anzahl.
+         */
+        WEBGL_DROPPED_TRIANGLES
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -190,5 +196,7 @@ object BridgeMessages {
             Kind.EXPORT_CHUNK_FAILED -> t.bridgeExportChunkFailedFmt(value)
             Kind.NO_SCENE_FOUND -> t.bridgeNoSceneFound
             Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_DROPPED_TRIANGLES ->
+                t.bridgeWebglDroppedTrianglesFmt(value.toIntOrNull() ?: 0)
         }
 }

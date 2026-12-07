@@ -1,0 +1,116 @@
+package com.threed.app.extraction
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Jedes Feld, das der Parser ausliest, muss bis zur Anzeige kommen.
+ *
+ * Der Befund dieser Runde kam aus einer Matrix, nicht aus einem Fehler:
+ * `GlbParser` liest 25 Angaben aus dem GLB. Fuer vier davon endete der Weg
+ * unterwegs — `cameraCount` wurde im Repository auf `1`/`0` zusammengelegt,
+ * `extensionsRequired` nie gespeichert, `primitiveCount` nie angezeigt.
+ *
+ * Ein Feld, das gelesen und dann verworfen wird, ist eine Arbeit ohne
+ * Ergebnis. Dieser Test haelt den Weg fest: Parser → Entity → Repository
+ * → Detailansicht. Er prueft Namen im Quelltext, weil ein Kompilierfehler
+ * hier nicht anschlaegt — ein Feld kann in allen vier Dateien existieren
+ * und trotzdem nirgends zugewiesen werden.
+ */
+class ParserFieldCoverageTest {
+
+    private fun source(rel: String): String {
+        val candidates = listOf(
+            java.io.File("src/main/java/com/threed/app/$rel"),
+            java.io.File("app/src/main/java/com/threed/app/$rel")
+        )
+        return (candidates.firstOrNull { it.exists() } ?: error("nicht gefunden: $rel")).readText()
+    }
+
+    /**
+     * Felder, die bewusst nicht bis in die Anzeige gehen — mit Grund.
+     * Wer hier etwas eintraegt, muss den Grund nennen.
+     */
+    private val allowedGaps = mapOf(
+        // Wird zu cameraCount/hasCameras verdichtet; die Zahl ist die Aussage.
+        "hasCameras" to "wird als cameraCount angezeigt",
+        // Sammelobjekte, deren Inhalt in Einzelfeldern steckt.
+        "animation" to "Inhalt steckt in animationChannelCount/Duration/Paths",
+        "animationStatus" to "Inhalt steckt in animationWarnings",
+        // heisst in der Entity gltfVersion (asset.version ist die
+        // glTF-Fassung, nicht die des Generators)
+        "generatorVersion" to "als gltfVersion gespeichert"
+    )
+
+    @Test
+    fun `every parsed field reaches the entity`() {
+        val parser = source("extraction/GlbParser.kt")
+        val entity = source("data/db/ExtractedModelEntity.kt")
+        val block = parser.substringAfter("data class Stats(").substringBefore("\n    )")
+        val fields = Regex("""val (\w+):""").findAll(block).map { it.groupValues[1] }.toList()
+        assertTrue("keine Felder gefunden — Regex passt nicht mehr", fields.size >= 20)
+
+        val missing = fields.filter { field ->
+            field !in allowedGaps && !Regex("""val $field:""").containsMatchIn(entity)
+        }
+        assertTrue(
+            "Diese Felder liest der Parser, speichert aber niemand: $missing",
+            missing.isEmpty()
+        )
+    }
+
+    @Test
+    fun `every stored field is assigned by the repository`() {
+        val entity = source("data/db/ExtractedModelEntity.kt")
+        val repository = source("data/ModelRepository.kt")
+        val block = entity.substringAfter("data class ExtractedModelEntity(")
+            .substringBefore("\n) {")
+        val fields = Regex("""val (\w+):""").findAll(block).map { it.groupValues[1] }.toList()
+        assertTrue("keine Felder gefunden", fields.size >= 20)
+
+        // Diese Felder setzt der Aufrufer (Datei, URL, Zeitpunkt), nicht stats.
+        val fromCaller = setOf(
+            "id", "name", "sourceUrl", "sourcePage", "format", "extractionSource",
+            "sizeBytes", "filePath", "thumbnailPath", "extractedAt", "isFavorite"
+        )
+        val missing = fields.filter { field ->
+            field !in fromCaller && !Regex("""\b$field\s*=""").containsMatchIn(repository)
+        }
+        assertTrue(
+            "Diese Spalten speichert niemand: $missing",
+            missing.isEmpty()
+        )
+    }
+
+    @Test
+    fun `camera count is a number, not a flag`() {
+        // Vorher: cameraCount = if (stats.hasCameras) 1 else 0
+        val repository = source("data/ModelRepository.kt")
+        assertTrue(
+            "cameraCount wird wieder aus einem Ja/Nein abgeleitet — dann ist " +
+                "ein Modell mit vier Ansichten nicht von einem mit einer zu unterscheiden",
+            !repository.contains("cameraCount = if (")
+        )
+        assertTrue(repository.contains("cameraCount = stats.cameraCount"))
+    }
+
+    @Test
+    fun `required extensions are stored separately`() {
+        // extensionsUsed heisst "kann vorkommen", extensionsRequired heisst
+        // "ohne mich nicht darstellbar". Eine gemeinsame Liste verliert den
+        // Unterschied.
+        val entity = source("data/db/ExtractedModelEntity.kt")
+        val repository = source("data/ModelRepository.kt")
+        val detail = source("ui/detail/ModelDetailScreen.kt")
+        assertTrue("extensionsRequired fehlt in der Entity", entity.contains("val extensionsRequired"))
+        assertTrue("extensionsRequired wird nicht gespeichert", repository.contains("extensionsRequired = stats.extensionsRequired"))
+        assertTrue("extensionsRequired wird nicht angezeigt", detail.contains("model.extensionsRequired"))
+    }
+
+    @Test
+    fun `the dropped triangle message is translated`() {
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue(messages.contains("WEBGL_DROPPED_TRIANGLES"))
+        assertTrue(messages.contains("bridgeWebglDroppedTrianglesFmt"))
+    }
+}

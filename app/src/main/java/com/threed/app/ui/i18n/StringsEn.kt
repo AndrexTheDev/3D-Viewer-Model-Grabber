@@ -235,6 +235,7 @@ object StringsEn : Strings {
     override val generator = "Generator"
     override val copyright = "Copyright"
     override val extensions = "Extensions"
+    override val extensionsRequired = "Required extensions"
     override val yes = "Yes"
     override val no = "No"
 
@@ -545,6 +546,9 @@ object StringsEn : Strings {
         "Cameras are missing from the export — fixed views are lost"
     override val bridgeLostMetadataOnly =
         "Metadata (extras) is missing from the export — credits and extra details are lost"
+    override fun bridgeWebglDroppedTrianglesFmt(count: Int) =
+        "$count triangles could not be carried over (they pointed at vertices "
+            + "that do not exist in the buffer). The rest is complete."
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
 }
