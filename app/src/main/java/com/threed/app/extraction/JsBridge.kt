@@ -361,7 +361,6 @@ class JsBridge(
     /** Höchstens so viele gleichzeitige Exporte (jeder hält eine Datei offen). */
     private val maxParallelExports = MAX_PARALLEL_JOBS
 
-    @JavascriptInterface
     /**
      * Was die Seite vor dem Export an Animationsdaten hatte.
      *
@@ -374,6 +373,9 @@ class JsBridge(
     private val exportExpectations =
         java.util.concurrent.ConcurrentHashMap<String, ExportFidelity.Expected>()
 
+    /**
+     * Meldet, ob die Seite Animationen und Rigging hatte (kommt aus dem JS).
+     */
     @JavascriptInterface
     fun setExportExpectation(jobId: String, hadAnimations: Boolean, hadSkins: Boolean) {
         exportExpectations[jobId] = ExportFidelity.Expected(
