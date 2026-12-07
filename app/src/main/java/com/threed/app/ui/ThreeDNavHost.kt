@@ -21,6 +21,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.threed.app.di.AppContainer
 import androidx.compose.material.icons.automirrored.filled.Help
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.threed.app.ui.browser.BrowserScreen
 import com.threed.app.ui.help.HelpScreen
 import com.threed.app.ui.help.rememberIntroState
@@ -100,16 +103,36 @@ private fun NavHostContent(
     // Einführung (optional, einmalig) — enthält den Verantwortungshinweis
     // als eigenen Schritt.
     val intro = rememberIntroState(context)
+
+    // Der Hinweis wird separat geführt: Wer die Einführung überspringt, hat
+    // ihn damit NICHT angenommen. Ohne diese Nachfrage würde „Überspringen"
+    // die Einwilligung umgehen — der frühere Dialog ist entfallen, seit der
+    // Wizard den Text zeigt.
+    var legalPending by remember { mutableStateOf(!LegalNotice.hasAccepted(context)) }
+
     if (intro.visible) {
         androidx.compose.material3.Surface(
             color = androidx.compose.material3.MaterialTheme.colorScheme.background
         ) {
             SetupWizard(
                 language = languageState,
-                onLegalAccepted = { LegalNotice.accept(context) },
+                onLegalAccepted = {
+                    LegalNotice.accept(context)
+                    legalPending = false
+                },
                 onFinish = { intro.finish() }
             )
         }
+        return
+    }
+
+    if (legalPending) {
+        LegalNoticeGate(
+            onAccept = {
+                LegalNotice.accept(context)
+                legalPending = false
+            }
+        )
         return
     }
 
