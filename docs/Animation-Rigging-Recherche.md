@@ -287,3 +287,27 @@ Für die Oberfläche heißt das: Eine umgepackte glTF meldet
 „Als GLB gespeichert ✓ — n Begleitdatei(en) eingebettet" und wird danach wie
 jedes andere GLB behandelt — inklusive Animationsauswertung, Wiedergabeschalter
 und Export-Treueprüfung.
+
+---
+
+## 6. Nachtrag: Der Babylon-Pfad prüfte nicht
+
+Befund aus der Durchsicht der Export-Pfade (Kapitel 26 in
+`ThreeD-Recherche.md`): Die Treueprüfung aus Runde 14 war nur an den
+three.js-Pfad angeschlossen. Auf einer Babylon-Seite mit Animationen lief sie
+nie — und weil sie im Erfolgsfall schweigt, sah das aus wie „alles in
+Ordnung". Ein Verlust blieb genau dort unbemerkt, wo er gemeldet werden
+sollte.
+
+Behoben:
+
+- `babylon_export.js` meldet vor `GLBAsync`, ob die Szene Animationsgruppen
+  und Skins hat.
+- Gezählt werden nur Gruppen mit `targetedAnimations`. Eine `AnimationGroup`
+  ohne Ziel bewegt nichts — sie mitzuzählen erzeugt eine Erwartung, die kein
+  Export erfüllen kann, und damit eine falsche Verlustmeldung.
+- Beide Engines geben die `jobId` auch im Ein-Aufruf-Pfad zurück, sonst
+  findet die Prüfung ihre Erwartung nicht.
+- Ein Vertragstest in der CI liest beide Skripte und verlangt beides. Die
+  Prüfung ist damit nicht mehr davon abhängig, dass jemand beim nächsten
+  Export-Skript daran denkt.
