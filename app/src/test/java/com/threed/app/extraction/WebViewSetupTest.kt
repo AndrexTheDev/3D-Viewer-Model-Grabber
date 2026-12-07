@@ -57,8 +57,8 @@ class WebViewSetupTest {
         assertTrue(WebViewSetup.looksLikeWebView(android14Wv))
         // Reihenfolge und Aufbau bleiben intakt
         assertTrue(
-            clean.indexOf("AppleWebKit") < clean.indexOf("Chrome/"),
-            "AppleWebKit muss vor Chrome stehen: $clean"
+            "AppleWebKit muss vor Chrome stehen: $clean",
+            clean.indexOf("AppleWebKit") < clean.indexOf("Chrome/")
         )
     }
 
