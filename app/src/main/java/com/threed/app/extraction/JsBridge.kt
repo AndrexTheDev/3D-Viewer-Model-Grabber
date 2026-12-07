@@ -220,16 +220,6 @@ class JsBridge(
     // ------------------------------------------------------------------
     // Entpack-Ergebnis (komprimierte Modelle)
     // ------------------------------------------------------------------
-    private val _decodeResults = MutableStateFlow<List<DecodeResult>>(emptyList())
-    val decodeResults: StateFlow<List<DecodeResult>> = _decodeResults.asStateFlow()
-
-    data class DecodeResult(
-        val name: String,
-        val success: Boolean,
-        val message: String,
-        val modelId: Long? = null
-    )
-
     /**
      * Einmalige Wartende auf ein Entpack-Ergebnis (siehe BrowserScreen).
      * Wird von [onDecodeFinished] oder am Ende von [finishSceneExport]
@@ -259,7 +249,10 @@ class JsBridge(
 
     @JavascriptInterface
     fun onDecodeFinished(jobId: String, success: Boolean, message: String) {
-        _decodeResults.value = _decodeResults.value + DecodeResult(jobId, success, message)
+        // Die frueher hier gefuellte Ergebnisliste wurde von niemandem
+        // gelesen und wuchs bei jedem Versuch — bei wiederholten Fehlern
+        // ohne Grenze. Was zaehlt, ist die Meldung an den Nutzer und der
+        // Wartende (siehe awaitDecodeResult).
         if (!success && message.isNotBlank()) pushError(message)
         signalDecode(jobId, success)
     }
@@ -419,12 +412,6 @@ class JsBridge(
                     }
                 )
                 if (isDecoded) {
-                    _decodeResults.value = _decodeResults.value + DecodeResult(
-                        name = saved.name,
-                        success = true,
-                        message = "entpackt",
-                        modelId = saved.id
-                    )
                     _savedCount.value = _savedCount.value + 1
                     signalDecode(jobId, true)
                 } else {
@@ -458,12 +445,27 @@ class JsBridge(
     private val _messages = MutableStateFlow<List<String>>(emptyList())
     val messages: StateFlow<List<String>> = _messages.asStateFlow()
 
+    /**
+     * Zaehler der insgesamt eingegangenen Meldungen.
+     *
+     * Die Listen selbst kuerzen auf die letzten fuenf — mit ihnen allein
+     * laesst sich ein wiederholter Text nicht von einem alten unterscheiden.
+     * Ohne diesen Zaehler blieb der zweite identische Fehler unsichtbar.
+     */
+    private val _messageCount = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val messageCount: kotlinx.coroutines.flow.StateFlow<Int> = _messageCount.asStateFlow()
+
+    private val _errorCount = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val errorCount: kotlinx.coroutines.flow.StateFlow<Int> = _errorCount.asStateFlow()
+
     fun pushMessage(message: String) {
         _messages.value = (_messages.value + message).takeLast(5)
+        _messageCount.value = _messageCount.value + 1
     }
 
     fun pushError(message: String) {
         _errors.value = (_errors.value + message).takeLast(5)
+        _errorCount.value = _errorCount.value + 1
     }
 
     /**
