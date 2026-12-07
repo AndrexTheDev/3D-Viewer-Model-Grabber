@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -119,6 +120,13 @@ fun BrowserScreen(container: AppContainer) {
     var urlText by remember { mutableStateOf(session.webView?.url ?: startUrl) }
     var showSheet by remember { mutableStateOf(false) }
     var isSaving by remember { mutableStateOf(false) }
+
+    // Laufender Status fuer lange Vorgaenge. Die Snackbar verschwindet nach
+    // rund vier Sekunden — beim Entpacken dauert der Vorgang bis zu drei
+    // Minuten. Ohne diese Anzeige sieht der Nutzer in der Zeit nichts und
+    // kann nicht unterscheiden, ob die App arbeitet oder haengt.
+    var busy by remember { mutableStateOf<BusyStatus.State?>(null) }
+    var busyElapsed by remember { mutableLongStateOf(0L) }
     var isExtracting by remember { mutableStateOf(false) }
     var savedBefore by remember { mutableStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
@@ -307,7 +315,21 @@ fun BrowserScreen(container: AppContainer) {
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = {
+            // Laufender Vorgang zuerst: eine Snackbar verschwindet nach
+            // Sekunden, das Entpacken dauert Minuten.
+            Column {
+                busy?.let { state ->
+                    BusyBanner(
+                        label = state.label,
+                        elapsedMs = busyElapsed,
+                        isSlow = busyElapsed >= state.slowAfterMs,
+                        slowHint = t.busyStillRunning
+                    )
+                }
+                SnackbarHost(snackbar)
+            }
+        },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = {
@@ -466,6 +488,13 @@ fun BrowserScreen(container: AppContainer) {
                         alreadySaved = savedUrls.contains(model.normalizedKey),
                         onSave = {
                             isSaving = true
+                            // Der Status deckt den ganzen Vorgang ab: Download,
+                            // Pruefung und das Entpacken, das bis zu drei
+                            // Minuten dauern kann.
+                            busy = BusyStatus.State(
+                                kind = BusyStatus.Kind.UNPACKING,
+                                label = t.saveDetectedModel
+                            )
                             scope.launch {
                                 try {
                                     saveDetectedModel(
@@ -481,6 +510,7 @@ fun BrowserScreen(container: AppContainer) {
                                     snackbar.showSnackbar("Fehler: ${e.message}")
                                 } finally {
                                     isSaving = false
+                                    busy = null
                                 }
                             }
                         }
@@ -488,6 +518,16 @@ fun BrowserScreen(container: AppContainer) {
                 }
             }
             Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    // Sekundentakt, solange ein Vorgang laeuft. `busy` ist der Schluessel:
+    // endet der Vorgang, endet auch der Timer.
+    LaunchedEffect(busy?.kind, busy?.label) {
+        busyElapsed = 0L
+        while (busy != null) {
+            kotlinx.coroutines.delay(1000)
+            busyElapsed += 1000
         }
     }
 

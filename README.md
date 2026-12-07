@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-280 Unit-Tests laufen ohne Emulator in der CI:
+292 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -177,6 +177,8 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
   abgeschnittene Dateien, falsche Magic Bytes, Version 1
 - `HtmlLimitTest` — die 8-MB-Grenze für HTML im Injektionspfad, inklusive
   unbekannter Länge (chunked)
+- `BusyStatusTest` — Rückmeldung bei langen Vorgängen: ab wann „dauert
+  länger", was abbrechbar sein soll, Zeitangabe
 
 ## Bedienung in Kurzform
 

@@ -24,6 +24,8 @@ object StringsDe : Strings {
     override val detectedModelsTitle = "Auf dieser Seite gefunden"
     override fun detectedOnPageFmt(n: Int) = if (n == 1) "1 Datei" else "$n Dateien"
     override val saveAll = "Alle speichern"
+    override val saveDetectedModel = "Modell wird gespeichert"
+    override val busyStillRunning = "Das dauert laenger als ueblich — bitte warten"
     override val save = "Speichern"
     override val alreadySaved = "Schon in der Bibliothek"
     override fun savingFmt(index: Int, total: Int) = "Speichere $index von $total …"
