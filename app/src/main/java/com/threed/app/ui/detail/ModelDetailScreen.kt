@@ -232,7 +232,7 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                         scope.launch { snackbar.showSnackbar(t.fileGone) }
                         return@OutlinedButton
                     }
-                    val intent = container.fileStore.openIntent(file)
+                    val intent = container.fileStore.openIntent(file, m.format)
                     if (intent == null) {
                         scope.launch {
                             snackbar.showSnackbar(t.noAppToOpen)

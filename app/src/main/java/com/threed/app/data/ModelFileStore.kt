@@ -176,7 +176,7 @@ class ModelFileStore(context: Context) {
                 source.inputStream().use { input -> input.copyTo(out) }
                 true
             } ?: false
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
 
@@ -217,7 +217,7 @@ class ModelFileStore(context: Context) {
                 target.delete()
                 null
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             target.delete()
             null
         }
@@ -247,14 +247,22 @@ class ModelFileStore(context: Context) {
     }
 
     /** Intent zum Öffnen der Datei in einer anderen App. */
-    fun openIntent(file: File): Intent? {
+    /**
+     * Intent zum Oeffnen in einer anderen App.
+     *
+     * Der MIME-Typ muss zum gespeicherten Format passen, nicht fest GLB
+     * sein: Android waelt die Ziel-App anhand des Typs. Ein OBJ als
+     * "model/gltf-binary" angeboten landet entweder bei der falschen App
+     * oder bei gar keiner — obwohl ein OBJ-Betrachter installiert ist.
+     */
+    fun openIntent(file: File, format: String = "glb"): Intent? {
         return try {
             val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
             Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, GLB_MIME)
+                setDataAndType(uri, mimeFor(format))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
