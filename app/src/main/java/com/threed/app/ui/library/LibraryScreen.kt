@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -71,17 +74,27 @@ enum class SortMode(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
-    val models by container.repository.observeModels().collectAsState(initial = emptyList())
+    val modelsFlow = remember(retryDb) { container.repository.observeModels() }
+    val models by modelsFlow.collectAsState(initial = emptyList())
     var search by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(SortMode.NEWEST) }
     var showSortMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    // Beim Öffnen der Bibliothek Verweise auf gelöschte Dateien entfernen.
-    // Ohne das zeigt die Liste Einträge, die sich nicht mehr öffnen lassen.
-    LaunchedEffect(Unit) {
-        container.repository.pruneMissingFiles()
+    // Datenbankfehler abfangen: Eine beschädigte SQLite-Datei würde sonst
+    // die Coroutine der Bibliothek beenden und eine leere, «hängende»
+    // Ansicht hinterlassen — ohne Hinweis, was zu tun ist.
+    var dbError by remember { mutableStateOf(false) }
+    var retryDb by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(retryDb) {
+        try {
+            container.repository.pruneMissingFiles()
+            dbError = false
+        } catch (_: Exception) {
+            dbError = true
+        }
     }
 
     val filtered = remember(models, search, favoritesOnly, sortMode) {
@@ -103,6 +116,18 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
                 }
             }
             .toList()
+    }
+
+    if (dbError) {
+        DatabaseErrorView(
+            onRetry = { retryDb++ },
+            onReset = {
+                container.resetDatabase()
+                dbError = false
+                retryDb++
+            }
+        )
+        return
     }
 
     Scaffold(
@@ -286,5 +311,61 @@ fun formatSize(bytes: Long): String {
         bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
         bytes < 1024 * 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
         else -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
+    }
+}
+
+/**
+ * Hinweis, wenn die Bibliotheksdatenbank nicht lesbar ist.
+ * Ohne diesen Bildschirm bliebe die App bei einer beschädigten
+ * SQLite-Datei stumm leer.
+ */
+@Composable
+private fun DatabaseErrorView(onRetry: () -> Unit, onReset: () -> Unit) {
+    var confirmReset by remember { mutableStateOf(false) }
+
+    if (confirmReset) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Bibliothek zurücksetzen?") },
+            text = {
+                Text(
+                    "Alle Bibliothekseinträge werden entfernt. Die Modelldateien " +
+                        "bleiben auf dem Gerät gespeichert, erscheinen aber nicht " +
+                        "mehr in der App."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmReset = false
+                    onReset()
+                }) { Text("Zurücksetzen") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmReset = false }) {
+                    Text("Abbrechen")
+                }
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("Bibliothek nicht lesbar", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Die Datenbank lässt sich nicht öffnen — meist ist die Datei " +
+                "beschädigt. Ein neuer Versuch hilft oft.",
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(16.dp))
+        androidx.compose.material3.Button(onClick = onRetry) { Text("Erneut versuchen") }
+        Spacer(Modifier.height(4.dp))
+        androidx.compose.material3.TextButton(onClick = { confirmReset = true }) {
+            Text("Bibliothek zurücksetzen")
+        }
     }
 }

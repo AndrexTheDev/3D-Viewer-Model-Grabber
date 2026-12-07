@@ -1,16 +1,6 @@
 package com.threed.app.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
@@ -22,9 +12,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -63,28 +50,6 @@ private val tabs = listOf(
 fun ThreeDNavHost(container: AppContainer) {
     val navController = rememberNavController()
 
-    // Schutz gegen eine beschädigte Datenbank: Ohne diesen Fallback bliebe
-    // die Bibliothek dauerhaft leer bzw. die App stürbe beim ersten Zugriff.
-    var databaseBroken by remember {
-        mutableStateOf(false)
-    }
-    if (databaseBroken) {
-        DatabaseErrorScreen(
-            onRetry = { databaseBroken = false },
-            onReset = { container.resetDatabase(); databaseBroken = false }
-        )
-        return
-    }
-
-    // Einmaliger Hinweis: Verantwortung liegt beim Nutzer
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val (showLegal, acceptLegal) = rememberLegalNoticeState(context)
-    LegalNoticeDialog(
-        show = showLegal,
-        onAccept = acceptLegal,
-        onDismiss = acceptLegal
-    )
-
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
@@ -122,15 +87,10 @@ fun ThreeDNavHost(container: AppContainer) {
                 BrowserScreen(container = container)
             }
             composable(Routes.LIBRARY) {
-                // Ein DB-Fehler darf die App nicht beenden: einmal neu bauen,
-                // bei erneutem Fehler den Hinweisbildschirm zeigen.
-                val failed = runCatching {
-                    LibraryScreen(
-                        container = container,
-                        onModelClick = { id -> navController.navigate(Routes.detail(id)) }
-                    )
-                }.isFailure
-                if (failed) databaseBroken = true
+                LibraryScreen(
+                    container = container,
+                    onModelClick = { id -> navController.navigate(Routes.detail(id)) }
+                )
             }
             composable(Routes.SETTINGS) {
                 SettingsScreen(container = container)
@@ -150,57 +110,3 @@ fun ThreeDNavHost(container: AppContainer) {
     }
 }
 
-/**
- * Wird angezeigt, wenn die Datenbank nicht geöffnet werden kann
- * (beschädigte SQLite-Datei). Bietet einen erneuten Versuch und —
- * nach ausdrücklicher Bestätigung — das Zurücksetzen.
- */
-@Composable
-private fun DatabaseErrorScreen(onRetry: () -> Unit, onReset: () -> Unit) {
-    var confirmReset by remember {
-        mutableStateOf(false)
-    }
-
-    if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            title = { Text("Datenbank zurücksetzen?") },
-            text = {
-                Text(
-                    "Alle Bibliothekseinträge werden entfernt. Gespeicherte " +
-                        "Modelldateien auf dem Gerät bleiben erhalten, sind aber " +
-                        "nicht mehr in der App gelistet."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmReset = false
-                    onReset()
-                }) { Text("Zurücksetzen") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmReset = false }) { Text("Abbrechen") }
-            }
-        )
-    }
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Bibliothek nicht lesbar", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Die Datenbank lässt sich nicht öffnen — meist ist die Datei " +
-                "beschädigt. Ein erneuter Versuch hilft oft schon.",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = onRetry) { Text("Erneut versuchen") }
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { confirmReset = true }) {
-            Text("Bibliothek zurücksetzen")
-        }
-    }
-}
