@@ -123,6 +123,8 @@ object StringsEn : Strings {
     override fun renamedFmt(name: String) = "Renamed to $name"
     override val exportedOk = "Saved to Download/ThreeD ✓"
     override val exportFailed = "Export failed — check free storage space"
+    override val exportFailedHint =
+        "Either storage is full or Android refused the write. Free up space and try again."
     override val fileGone = "The file is no longer there"
     override val noAppToOpen = "No app found that can open this format"
     override val metadata = "Metadata"

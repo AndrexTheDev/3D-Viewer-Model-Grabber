@@ -214,7 +214,9 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                             if (uri != null) {
                                 t.exportedOk
                             } else {
-                                t.exportFailed
+                                // "Export fehlgeschlagen" allein laesst den
+                                // Nutzer raten, was zu tun ist.
+                                "${t.exportFailed} ${t.exportFailedHint}"
                             }
                         )
                     }

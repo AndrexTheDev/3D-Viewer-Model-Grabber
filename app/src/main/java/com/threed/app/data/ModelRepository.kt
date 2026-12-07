@@ -354,28 +354,12 @@ class ModelRepository(
      */
     suspend fun export(model: ExtractedModelEntity): android.net.Uri? =
         withContext(Dispatchers.IO) {
-            val baseName = sanitizeFileName(model.name)
-            val name = if (baseName.contains('.')) {
-                baseName
-            } else {
-                "$baseName.${model.format.ifBlank { "glb" }}"
-            }
+            // Namenslogik in ExportFileName: dort ist getestet, dass ein
+            // Punkt im Namen („Modell 2.0") nicht als Endung durchgeht und
+            // Kürzen die Endung nicht verschluckt.
+            val name = ExportFileName.build(model.name, model.format)
             fileStore.exportToDownloads(File(model.filePath), name, model.format)
         }
-
-    /**
-     * Entfernt Zeichen, die im Dateisystem unzulässig sind, und kürzt
-     * überlange Namen (MediaStore lehnt sie sonst ab).
-     */
-    private fun sanitizeFileName(raw: String): String {
-        val cleaned = raw
-            .replace(Regex("""[/\\:*?"<>|]"""), "_")
-            .replace(Regex("""[\x00-\x1F]"""), "")
-            .trim()
-            .trimEnd('.')
-        val safe = cleaned.ifBlank { "modell" }
-        return if (safe.length <= 80) safe else safe.substring(0, 80)
-    }
 
     suspend fun totalSizeBytes(): Long = dao.totalSizeBytes()
     suspend fun count(): Int = dao.count()

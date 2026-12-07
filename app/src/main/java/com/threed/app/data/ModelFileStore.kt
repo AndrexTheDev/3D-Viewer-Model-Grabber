@@ -164,12 +164,40 @@ class ModelFileStore(context: Context) {
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-        resolver.openOutputStream(uri)?.use { out ->
-            source.inputStream().use { input -> input.copyTo(out) }
+
+        // Scheitert das Schreiben, ist der Eintrag in der Download-Liste
+        // angelegt und auf "ausstehend" — also unsichtbar, aber vorhanden,
+        // und der Platz bleibt belegt. Deshalb: aufräumen und Fehler melden.
+        // Vorher lief das durch: openOutputStream lieferte null (kein
+        // Fehler), die Datei blieb leer, und die App meldete trotzdem
+        // "gespeichert".
+        val written = try {
+            resolver.openOutputStream(uri)?.use { out ->
+                source.inputStream().use { input -> input.copyTo(out) }
+                true
+            } ?: false
+        } catch (e: Exception) {
+            false
         }
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
+
+        if (!written) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
+
+        // Auch das Freigeben kann scheitern — dann ist die Datei zwar
+        // geschrieben, aber für andere Apps nicht sichtbar. Als Erfolg
+        // melden wäre eine Lüge.
+        val published = runCatching {
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null) > 0
+        }.getOrDefault(false)
+
+        if (!published) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
         return uri
     }
 
@@ -180,8 +208,19 @@ class ModelFileStore(context: Context) {
             "ThreeD"
         ).apply { mkdirs() }
         val target = File(dir, displayName)
-        source.copyTo(target, overwrite = true)
-        return Uri.fromFile(target)
+        return try {
+            source.copyTo(target, overwrite = true)
+            // Auf API 26–28 gibt es kein IS_PENDING. Ein halb geschriebener
+            // Rest waere hier eine kaputte Datei im Download-Ordner —
+            // deshalb pruefen und aufraeumen statt melden.
+            if (target.length() == source.length()) Uri.fromFile(target) else {
+                target.delete()
+                null
+            }
+        } catch (e: Exception) {
+            target.delete()
+            null
+        }
     }
 
     /**
