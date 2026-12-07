@@ -19,6 +19,10 @@
 2. [Die fünf Extraktionsstrategien im Detail](#2-die-fünf-extraktionsstrategien-im-detail)
 3. [Das GLB-Format im Detail](#3-das-glb-format-im-detail)
 4. [Kompression: Draco, meshopt, KTX2](#4-kompression-draco-meshopt-ktx2)
+   - [4a. „Verschlüsselte" Modelle — was wirklich dahintersteckt](#4a-verschlüsselte-modelle-was-in-der-praxis-wirklich-dahintersteckt)
+   - [4b. Kompression auflösen](#4b-kompression-auflösen--der-weg-zu-sauberen-modellen)
+   - [4c. Anmeldung im App-Browser (Google & Co.)](#4c-anmeldung-im-app-browser-google--co)
+   - [4d. Verantwortung des Nutzers](#4d-verantwortung-des-nutzers)
 5. [Was alles extrahiert werden kann (Informationsgehalt)](#5-was-alles-extrahiert-werden-kann-informationsgehalt)
 6. [Android-Architektur](#6-android-architektur)
 7. [Freie Komponenten (nur Open Source)](#7-freie-komponenten-nur-open-source)
@@ -289,6 +293,115 @@ Formate **dekodieren**, um ein universell lesbares GLB zu erzeugen.
 - Optionaler **Optimierungs-Schritt** (gltf-transform, MIT): Draco/meshopt
   entpacken, Texturen nach PNG/JPEG, Duplikate entfernen → maximal
   kompatibles GLB.
+
+---
+
+## 4a. „Verschlüsselte" Modelle: Was in der Praxis wirklich dahintersteckt
+
+Nutzer sprechen oft von „verschlüsselten" Modellen. Systematisch geprüft
+gibt es dafür vier völlig unterschiedliche Ursachen — und nur die ersten
+beiden sind technisch lösbar:
+
+| Erscheinung | Tatsächliche Ursache | Lösung in ThreeD |
+|---|---|---|
+| Modell lädt nicht / bleibt grau | **Kompression** (Draco, meshopt, KTX2) — ohne Decoder zeigt der Viewer nichts | Decoder mitliefern und beim Speichern entpacken (Abschnitt 4b) |
+| Modell nur in der Seite sichtbar, keine Datei | Geometrie existiert nur im GPU-Speicher, kein GLB wird geladen | WebGL-Puffer rekonstruieren (Strategie E) |
+| „Encrypted" / „protected" im Dateinamen | oft nur ein **signierter Link** (CloudFront/SAS-Token) | Cookies und Referer mitschicken (Strategie B) |
+| Wirklich verschlüsselt (z. B. DRM, AES) | Inhalt ist ohne Schlüssel nicht lesbar | **nicht unterstützt** — die App umgeht keinen Kopierschutz |
+
+Rechtlich und technisch wichtig: ThreeD entschlüsselt nichts. Es speichert
+und entpackt nur, was die geöffnete Seite ohnehin an das Gerät überträgt.
+Ein echtes Verschlüsselungsverfahren (DRM) wird ausdrücklich nicht
+umgangen; die Verantwortung liegt beim Nutzer.
+
+## 4b. Kompression auflösen — der Weg zu „sauberen" Modellen
+
+Ein komprimiertes GLB ist gültig, aber ohne passenden Decoder in vielen
+Programmen unbrauchbar. Für ein sauberes Ergebnis muss die Datei
+**entpackt und neu geschrieben** werden. ThreeD macht das mit einem
+selbst enthaltenen Three.js-Bundle (MIT) und den offiziellen Decodern:
+
+```
+GLB (Draco/meshopt/KTX2)
+   │  GLTFLoader.parseAsync()  +  DRACOLoader / KTX2Loader / MeshoptDecoder
+   ▼
+Three.js-Szene (normale BufferGeometry + DataTexture)
+   │  GLTFExporter.parse({ binary: true, maxTextureSize })
+   ▼
+GLB ohne extensionsRequired  →  lädt in Blender, Godot, Windows-3D-Viewer …
+```
+
+Wichtige technische Entscheidungen:
+
+- **Decoder lokal, nicht vom CDN.** DRACOLoader und KTX2Loader laden ihre
+  WASM-Dateien normalerweise per HTTP nach. In einer fremden Seite würde
+  das an CSP oder CORS scheitern. ThreeD liefert die Dateien deshalb
+  über eine eigene virtuelle Herkunft (`https://threed.local/decoders/…`)
+  aus den App-Assets aus — `shouldInterceptRequest` beantwortet sie direkt.
+- **WASM statt JS-Decoder.** `draco_decoder.wasm` (188 KB) ist deutlich
+  schneller als der 504-KB-JS-Fallback.
+- **`detectSupport(renderer)`** wählt das richtige KTX2-Zielformat
+  (ASTC/ETC2 auf Android). Ohne diese Erkennung schlägt das Transcoding fehl.
+- **Original bleibt erhalten.** Das entpackte Modell wird zusätzlich
+  gespeichert; die Originaldatei wird nicht überschrieben (Rückverfolgbarkeit).
+- **Größenlimit.** Texturen werden beim Re-Export auf 4096 px begrenzt
+  (`maxTextureSize`), um Speicherprobleme auf Mobilgeräten zu vermeiden.
+
+Getestet wird das mit 62 Unit-Tests; die Kompressions-Erkennung
+(`CompressedModelReader`) ist vollständig ohne Android-Abhängigkeiten
+testbar.
+
+## 4c. Anmeldung im App-Browser (Google & Co.)
+
+Ein eingebauter Browser ist für 3D-Viewer unverzichtbar — und genau dort
+scheitern Anmeldungen. Systematisch recherchierter Stand:
+
+**Warum es scheitert**
+
+1. Android-WebViews senden `…; wv) AppleWebKit/… Version/4.0 Chrome/…`
+   im User-Agent. Das `wv`-Token und `Version/4.0` markieren die App als
+   eingebetteten Browser.
+2. Google **blockiert** seine OAuth- und Login-Endpunkte in eingebetteten
+   WebViews per Richtlinie seit 30.09.2021 (HTTP 403
+   `disallowed_useragent`). Das ist kein Bug, sondern eine bewusste
+   Sicherheitsentscheidung: In einem WebView kann die Host-App Skripte
+   einschleusen und Cookies lesen — der Nutzer kann die Adressleiste
+   nicht zur Prüfung nutzen.
+3. Viele Seiten liefern WebViews zusätzlich eine abgespeckte Oberfläche
+   oder Fehlermeldungen wie „Browser nicht unterstützt".
+
+**Was ThreeD tut (drei Stufen)**
+
+| Stufe | Maßnahme | Wirkung |
+|---|---|---|
+| 1 | User-Agent bereinigen: `; wv` und `Version/4.0` entfernen, **echte** Chrome-Version behalten | Keine falsche Versionsangabe; Seiten behandeln die App wie Chrome Mobile |
+| 2 | Login-Domains (Google, Apple, Microsoft) in **Chrome Custom Tabs** öffnen | Erfüllt Googles Richtlinie (echter Browser mit Adressleiste), Nutzer kann die Domain prüfen |
+| 3 | Cookies: Drittanbieter-Cookies an, `CookieManager.flush()`, Multi-Window für Popups | Sitzung bleibt nach Rückkehr und App-Neustart erhalten |
+
+Bewusst **nicht** gemacht: eine erfundene Chrome-Version eintragen. Das
+wäre eine Täuschung der Gegenseite und würde bei korrekter Erkennung
+sogar neue Fehler erzeugen. Die Bereinigung entfernt nur die
+WebView-Marker — die gemeldete Version ist die tatsächlich installierte.
+
+**Grenzen (ehrlich benannt):** Google verlangt für echte OAuth-Flows in
+eigenen Apps RFC 8252 (externer User-Agent) — genau das leisten Custom
+Tabs. Ein vollständig nahtloser Login *innerhalb* der App ist damit nicht
+möglich und von Google auch nicht gewollt. Der Nutzer kehrt nach dem
+Login zurück; die Sitzung liegt im gemeinsamen Cookie-Store.
+
+## 4d. Verantwortung des Nutzers
+
+ThreeD ist ein Werkzeug zum Speichern von Daten, die eine von dir
+geöffnete Seite ohnehin ausliefert. Die Verantwortung für die Nutzung
+liegt ausdrücklich beim Nutzer:
+
+- Nutzungsrechte am Modell prüfen (Urheberrecht, Lizenz, AGB der Seite)
+- Lizenzhinweise (z. B. CC-BY) bei Weitergabe einhalten
+- Keine Umgehung von Bezahlschranken, Zugangskontrollen oder Kopierschutz
+- Zugangsdaten nur auf den Seiten eingeben, denen man vertraut
+
+Die App macht das beim ersten Start in einem Dialog transparent und
+speichert Modelle ausschließlich lokal auf dem Gerät.
 
 ---
 
@@ -605,6 +718,7 @@ Tracking-/Analytics-SDKs, keine Werbung.
 - WebView: `setJavaScriptEnabled(true)` ist nötig; `setAllowFileAccess`
   bleibt deaktiviert, `setAllowUniversalAccessFromFileURLs(false)`.
 
+
 ---
 
 ## 11. Roadmap
@@ -614,7 +728,7 @@ Tracking-/Analytics-SDKs, keine Werbung.
 | **1 — MVP** | WebView-Browser, Netzwerk-Interception, JS-Hooking, GLB-Speicherung, Bibliothek, Room-DB | ✅ Scaffold im Repo |
 | **2 — Szene-Export** | Three.js `GLTFExporter` + Babylon `GLBAsync` Injektion, Erkannt-Panel | ✅ JS-Assets im Repo |
 | **3 — Vorschau** | SceneView/Filament-Viewer, Thumbnail-Rendering, Metadaten-Ansicht | Scaffold vorhanden |
-| **4 — Optimierung** | Draco/meshopt-Decoder, KTX2-Transcoder, gltf-transform-Pipeline | Geplant |
+| **4 — Entpacken** | Three.js-Bundle + Draco/meshopt/KTX2-Decoder, Entpacken komprimierter GLBs, User-Agent-Bereinigung, Custom-Tabs-Login | ✅ umgesetzt (62 Unit-Tests) |
 | **5 — Komfort** | Verlauf, Favoriten, Ordner, Teilen, Mehrsprachigkeit (EN), Dark/Light | Geplant |
 | **6 — AR** | AR-Ansicht (ARCore) für extrahierte Modelle | Optional |
 
@@ -635,6 +749,19 @@ Tracking-/Analytics-SDKs, keine Werbung.
   „3D Model Extractor" (MIT), „3D Downloader", „chrome-3d-sniffer"
   (Netzwerk + `__THREE_DEVTOOLS__` + WebGL-Hooks)
 - Draco / meshoptimizer / Basis Universal — Kompressions-Codecs
+- Google Developers Blog (29.06.2021) — „Upcoming security changes to
+  Google's OAuth 2.0 authorization endpoint in embedded webviews":
+  Blockade eingebetteter WebViews ab 30.09.2021, Fehler
+  `disallowed_useragent`
+- Google Identity — „Supported browsers": Android-/iOS-WebViews sind für
+  die Anmeldung nicht unterstützt; Empfehlung Chrome Custom Tabs
+- RFC 8252 (OAuth 2.0 for Native Apps) — externe User-Agents sind
+  verpflichtend, eingebettete Browser dürfen blockiert werden (§5, §8.12)
+- Android Developers — `WebSettings.setUserAgentString`,
+  `CookieManager.setAcceptThirdPartyCookies`, `WebViewDatabase`
+- Chrome for Developers — Custom Tabs, Ephemeral Custom Tabs (`androidx.browser`)
+- Three.js Docs — `GLTFLoader.setDRACOLoader/setKTX2Loader/setMeshoptDecoder`,
+  `KTX2Loader.detectSupport`, Decoder-Dateien unter `examples/jsm/libs/`
 
 ---
 

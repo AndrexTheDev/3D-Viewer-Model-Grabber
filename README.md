@@ -28,6 +28,19 @@ Die App kombiniert fünf Strategien, gestaffelt nach Detailtreue. Der Knopf
 | C | **JS-Hooking** | `hooks.js` fängt `fetch`, `XHR` und `blob:`-URLs ab und schickt die echten Bytes an Android (auch das, was `shouldInterceptRequest` nie sieht) |
 | D | **DOM-Scanning** | Findet `<model-viewer>`, `<a-asset-item>`, `data-*`-Attribute und Modell-URLs in Skript-JSON |
 
+**Komprimierte Modelle („verschlüsselte" GLBs):** Draco, meshopt und
+KTX2/Basis sind keine Verschlüsselung, sondern Kompression — ohne Decoder
+bleiben solche Modelle in vielen Programmen grau. ThreeD bringt deshalb ein
+eigenes Three.js-Bundle samt offizieller Decoder mit (alle frei: MIT /
+Apache 2.0), entpackt beim Speichern und schreibt ein unkomprimiertes GLB.
+Das Original bleibt erhalten. Echtes DRM wird **nicht** umgangen.
+
+**Anmeldung im App-Browser:** Der User-Agent wird von den WebView-Markern
+befreit (`; wv`, `Version/4.0`), die echte Chrome-Version bleibt — dadurch
+keine „Browser nicht unterstützt"-Fehler. Seiten, die Login in eingebetteten
+Browsern grundsätzlich blockieren (Google, Apple, Microsoft), öffnen sich in
+Chrome Custom Tabs; Drittanbieter-Cookies und `flush()` halten die Sitzung.
+
 **Große Modelle:** Szene-Exporte werden in 64-KB-Chunks an Android übertragen
 (`beginSceneExport` / `appendSceneExportChunk` / `finishSceneExport`), damit
 keine riesige Base64-Zeichenkette den WebView-Speicher sprengt.
@@ -108,17 +121,31 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-36 Unit-Tests laufen ohne Emulator in der CI:
+62 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
 - `GlbBuilderTest` — GLB-Erzeugung, 4-Byte-Ausrichtung, Bounding Box,
   Roundtrip durch den Parser, eingebettete Texturen, Payload-Validierung
 - `ModelDetectorTest` — URL-/MIME-/Pfad-Erkennung, Namensableitung, GLB-Magic
+- `CompressedModelReaderTest` — Draco/meshopt/KTX2-Erkennung, Entscheidungslogik
+  und Hinweistexte
+- `WebViewSetupTest` — User-Agent-Bereinigung (`wv`/`Version/4.0` raus,
+  echte Chrome-Version bleibt)
+- `LoginDomainsTest` — welche Login-Seiten einen echten Browser brauchen
 
-## Rechtlicher Hinweis
+## Rechtlicher Hinweis — Verantwortung liegt beim Nutzer
 
-Bitte nur Modelle extrahieren, an denen du Nutzungsrechte hast
-(eigene Inhalte, CC0/CC-BY, freie Lizenzen, Testzwecke).
-Keine Umgehung von DRM, Paywalls oder Logins. Alle Daten bleiben
-lokal auf dem Gerät.
+ThreeD speichert 3D-Modelle, die von dir geöffnete Webseiten ohnehin an dein
+Gerät übertragen. Die Verantwortung für die Nutzung liegt ausdrücklich bei
+dir:
+
+- Prüfe, ob du die Rechte am Modell hast (Urheberrecht, Lizenz, AGB der Seite).
+- Halte Lizenzhinweise ein (z. B. CC-BY mit Namensnennung).
+- Keine Umgehung von Bezahlschranken, Zugangskontrollen oder Kopierschutz —
+  ThreeD entschlüsselt nichts und umgeht kein DRM.
+- Melde dich nur auf Seiten an, denen du vertraust; Zugangsdaten gehen
+  ausschließlich an die von dir aufgerufene Seite.
+
+Die App weist beim ersten Start darauf hin. Alle Daten bleiben lokal auf dem
+Gerät — kein Tracking, keine Analyse, keine Werbung.
