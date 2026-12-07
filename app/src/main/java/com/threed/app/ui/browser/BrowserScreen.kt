@@ -557,6 +557,7 @@ private suspend fun saveDetectedModel(
             }
         }
         when (started) {
+            true -> Unit // Entpacken läuft; Ergebnis kommt über die Brücke
             null -> onMessage(
                 "Original gespeichert. Das Entpacken antwortet nicht — " +
                     "prüfe die Bibliothek oder lade die Seite neu."
