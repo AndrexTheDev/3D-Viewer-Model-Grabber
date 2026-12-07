@@ -282,14 +282,38 @@ class JsBridge(
                     pushError("Export ist kein gültiges GLB")
                     return@launch
                 }
-                repository.saveFromBytes(
+                val isDecoded = job.engine.startsWith("decoded:")
+                val saved = repository.saveFromBytes(
                     bytes = bytes,
-                    sourceUrl = "scene-export://${job.engine}",
+                    sourceUrl = if (isDecoded) {
+                        "decoded://${job.engine.removePrefix("decoded:")}"
+                    } else {
+                        "scene-export://${job.engine}"
+                    },
                     sourcePage = currentPageUrl,
                     format = "glb",
-                    extractionSource = "scene-export"
+                    extractionSource = if (isDecoded) "decoded" else "scene-export",
+                    name = if (isDecoded) {
+                        job.engine.removePrefix("decoded:").let { n ->
+                            com.threed.app.extraction.CompressedModelReader.decodedFileName(
+                                if (n.isBlank()) "modell.glb" else n
+                            )
+                        }
+                    } else {
+                        null
+                    }
                 )
-                _savedCount.value = _savedCount.value + 1
+                if (isDecoded) {
+                    _decodeResults.value = _decodeResults.value + DecodeResult(
+                        name = saved.name,
+                        success = true,
+                        message = "entpackt",
+                        modelId = saved.id
+                    )
+                    pushMessage("Komprimiertes Modell entpackt und gespeichert ✓")
+                } else {
+                    _savedCount.value = _savedCount.value + 1
+                }
             } catch (e: Exception) {
                 pushError("Szene-Export speichern fehlgeschlagen: ${e.message}")
             }

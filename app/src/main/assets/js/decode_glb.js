@@ -44,41 +44,57 @@
   }
 
   /**
-   * Holt die Decoder-Dateien von der App und setzt sie im Bundle.
-   * Wird nur einmal pro Seite ausgeführt.
+   * Setzt die Decoder-Pfade. Die Dateien liefert der WebViewClient unter
+   * https://threed.local/decoders/... aus den App-Assets aus — kein Netz.
    */
   var decodersReady = false;
   function ensureDecoders() {
     if (decodersReady || !bundleAvailable()) return decodersReady;
     var b = bridge();
-    if (!b || typeof b.getDecoderAsset !== 'function') return false;
+    if (!b || typeof b.getDecoderPath !== 'function') return false;
 
     try {
-      // Draco: Verzeichnis-URL mit abschließendem Slash erwartet
-      var dracoWrapper = b.getDecoderAsset('draco_wasm_wrapper.js');
-      var dracoWasm = b.getDecoderAsset('draco_decoder.wasm');
-      var basisJs = b.getDecoderAsset('basis_transcoder.js');
-      var basisWasm = b.getDecoderAsset('basis_transcoder.wasm');
-
-      if (dracoWasm && basisWasm) {
-        // Die Loader erwarten Pfade zu Dateien; wir übergeben Blob-URLs.
-        // DRACOLoader lädt Wrapper + WASM relativ zum Pfad — deshalb wird
-        // hier ein "virtueller Ordner" über Blob-URLs nicht möglich.
-        // Stattdessen: Decoder-Code direkt ausführen und global bereitstellen.
-        var dracoPath = b.getDecoderPath ? b.getDecoderPath() : null;
-        var basisPath = b.getDecoderPath ? b.getDecoderPath('basis') : null;
-
-        window.__THREED_GLTF__.installDecoders({
-          draco: dracoPath || null,
-          basis: basisPath || null
-        });
-        decodersReady = true;
-        return true;
-      }
+      window.__THREED_GLTF__.installDecoders({
+        draco: b.getDecoderPath('draco'),
+        basis: b.getDecoderPath('basis')
+      });
+      decodersReady = true;
+      return true;
     } catch (e) {
       try { console.warn('ThreeD: Decoder-Setup fehlgeschlagen', e); } catch (ignored) {}
     }
     return false;
+  }
+
+  /**
+   * Erzeugt einen abgespeckten WebGL-Renderer, der nur zur Format-
+   * erkennung dient. KTX2Loader.detectSupport() braucht ihn, um zu
+   * entscheiden, in welches GPU-Format (ASTC/ETC2/BC) transkodiert wird.
+   * Ohne diese Erkennung schlägt das Entpacken von KTX2-Texturen fehl.
+   */
+  var supportRenderer = null;
+  function getSupportRenderer() {
+    if (supportRenderer) return supportRenderer;
+    try {
+      var THREE = window.__THREED_GLTF__ && window.__THREED_GLTF__.THREE;
+      if (!THREE) return null;
+      var canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      supportRenderer = new THREE.WebGLRenderer({
+        canvas: canvas,
+        context: canvas.getContext('webgl2') || canvas.getContext('webgl'),
+        antialias: false,
+        alpha: true
+      });
+      supportRenderer.setSize(1, 1, false);
+      // Datenmüll aus der Seite nicht in die Ausgabe übernehmen
+      supportRenderer.outputEncoding = undefined;
+      return supportRenderer;
+    } catch (e) {
+      try { console.warn('ThreeD: Renderer für Formaterkennung nicht verfügbar', e); } catch (ignored) {}
+      return null;
+    }
   }
 
   /** Base64 → Uint8Array */
@@ -147,11 +163,13 @@
 
     window.__THREED_GLTF__.repack(bytes.buffer, {
       maxTextureSize: maxTexture,
-      onlyVisible: false // alle Objekte behalten, auch versteckte
+      onlyVisible: false,        // alle Objekte behalten, auch versteckte
+      renderer: getSupportRenderer() // nötig für KTX2-Formaterkennung
     }).then(function (result) {
       try {
         var out = result instanceof ArrayBuffer ? new Uint8Array(result) : result;
-        sendChunked(out, 'decoded:' + (name || 'model'), jobId);
+        var ok = sendChunked(out, 'decoded:' + (name || 'model'), jobId);
+        try { b.onDecodeFinished(jobId, !!ok, ''); } catch (ignored) {}
       } catch (e) {
         try { b.onExportError('ThreeD: Übergabe fehlgeschlagen: ' + e.message); } catch (ignored) {}
       }
