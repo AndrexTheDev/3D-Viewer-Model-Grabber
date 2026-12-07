@@ -509,4 +509,26 @@ object StringsEn : Strings {
     override val warningsTitle = "Oddities"
     override val resetFailedBody =
         "Reset did not work — the database is still open. Close the app and start it again."
+
+    override fun bridgeGltfMissingSiblingsFmt(files: String) =
+        "The glTF needs companion files that could not be loaded: $files"
+    override fun bridgeSaveFailedFmt(reason: String) = "Saving failed: $reason"
+    override val bridgeWebglBuildFailed =
+        "No valid GLB could be built from the WebGL buffers"
+    override fun bridgeWebglFailedFmt(reason: String) = "WebGL export failed: $reason"
+    override fun bridgeSavedWithoutAnimationFmt(reason: String) =
+        "File saved, but without animation: $reason"
+    override val bridgeExportBusy = "Too many exports at once — please wait a moment"
+    override val bridgeExportNotStarted = "The export could not be started"
+    override fun bridgeExportChunkFailedFmt(reason: String) =
+        "Transferring the export failed: $reason"
+    override val bridgeNoSceneFound =
+        "No exportable scene found. Reload the page or use the detected models list."
+
+    override val bridgeLostAnimationAndRigging =
+        "Animations and rigging are missing from the export"
+    override val bridgeLostAnimationsOnly =
+        "Animations are missing from the export (rigging is kept)"
+    override val bridgeLostRiggingOnly =
+        "Rigging is missing from the export (animations are kept)"
 }

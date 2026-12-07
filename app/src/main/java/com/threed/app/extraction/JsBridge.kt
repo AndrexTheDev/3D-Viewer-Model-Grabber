@@ -122,20 +122,24 @@ class JsBridge(
                     format = verdict.format
                 )
                 if (outcome.packedSiblings > 0) {
-                    pushError(
-                        "glTF mit ${outcome.packedSiblings} Begleitdatei(en) als GLB gespeichert"
+                    // Hinweis, kein Fehler: Der Text existiert schon in
+                    // beiden Sprachen (Strings.gltfPackedFmt) — er wird hier
+                    // nur ueber die Kennung angefordert.
+                    pushMessage(
+                        BridgeMessages.Kind.GLTF_PACKED,
+                        "${outcome.packedSiblings}"
                     )
                 }
                 _savedCount.value = _savedCount.value + 1
             } catch (e: ModelRepository.DownloadException) {
                 // Ehrlich benennen, was fehlt, statt "Speichern fehlgeschlagen".
                 if (e.reason == ModelRepository.DownloadException.Reason.MISSING_SIBLINGS) {
-                    pushError("glTF braucht Begleitdateien: ${e.detail.joinToString(", ")}")
+                    pushError(BridgeMessages.Kind.GLTF_MISSING_SIBLINGS, e.detail.joinToString(", "))
                 } else {
-                    pushError("Speichern fehlgeschlagen: ${e.message}")
+                    pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
                 }
             } catch (e: Exception) {
-                pushError("Speichern fehlgeschlagen: ${e.message}")
+                pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
             }
         }
     }
@@ -195,7 +199,7 @@ class JsBridge(
                 )
                 _savedCount.value = _savedCount.value + 1
             } catch (e: Exception) {
-                pushError("Szene-Export speichern fehlgeschlagen: ${e.message}")
+                pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
             }
         }
     }
@@ -240,7 +244,7 @@ class JsBridge(
             try {
                 val glb = GlbBuilder.fromHookPayload(payloadJson, currentPageUrl)
                 if (glb == null) {
-                    pushError("WebGL-Puffer konnten nicht in ein GLB umgewandelt werden")
+                    pushError(BridgeMessages.Kind.WEBGL_BUILD_FAILED)
                     return@launch
                 }
                 repository.saveFromBytes(
@@ -257,7 +261,7 @@ class JsBridge(
                 )
                 _savedCount.value = _savedCount.value + 1
             } catch (e: Exception) {
-                pushError("WebGL-Export fehlgeschlagen: ${e.message}")
+                pushError(BridgeMessages.Kind.WEBGL_FAILED, e.message.orEmpty())
             }
         }
     }
@@ -433,7 +437,11 @@ class JsBridge(
             )
         )
         if (outcome is ExportFidelity.Outcome.Lost) {
-            pushError("${outcome.message} — Datei wurde gespeichert, aber ohne Animation")
+            pushError(
+                BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION,
+                // Kennung, nicht Satz: Der Text entsteht in der Oberflaeche.
+                outcome.what.name
+            )
         }
     }
 
@@ -468,8 +476,8 @@ class JsBridge(
         if (job == null) {
             when (exportStore.lastRefusal) {
                 SceneExportStore.Failure.TOO_MANY ->
-                    pushError("Zu viele gleichzeitige Exporte — bitte kurz warten")
-                else -> pushError("Export konnte nicht gestartet werden")
+                    pushError(BridgeMessages.Kind.EXPORT_BUSY)
+                else -> pushError(BridgeMessages.Kind.EXPORT_NOT_STARTED)
             }
         }
     }
@@ -479,7 +487,7 @@ class JsBridge(
         val bytes = try {
             android.util.Base64.decode(base64Chunk, android.util.Base64.DEFAULT)
         } catch (e: Exception) {
-            pushError("Chunk-Transfer fehlgeschlagen: ${e.message}")
+            pushError(BridgeMessages.Kind.EXPORT_CHUNK_FAILED, e.message.orEmpty())
             exportStore.abort(jobId)
             return
         }
@@ -563,7 +571,7 @@ class JsBridge(
                     _savedCount.value = _savedCount.value + 1
                 }
             } catch (e: Exception) {
-                pushError("Szene-Export speichern fehlgeschlagen: ${e.message}")
+                pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
                 job.file.delete()
                 signalDecode(jobId, false)
             }

@@ -540,4 +540,26 @@ object StringsDe : Strings {
     override val resetFailedBody =
         "Zurücksetzen hat nicht geklappt — die Datenbank ist noch geöffnet. " +
             "Beende die App und starte sie neu."
+
+    override fun bridgeGltfMissingSiblingsFmt(files: String) =
+        "glTF braucht Begleitdateien, die nicht geladen werden konnten: $files"
+    override fun bridgeSaveFailedFmt(reason: String) = "Speichern fehlgeschlagen: $reason"
+    override val bridgeWebglBuildFailed =
+        "Aus den WebGL-Puffern ließ sich kein gültiges GLB bauen"
+    override fun bridgeWebglFailedFmt(reason: String) = "WebGL-Export fehlgeschlagen: $reason"
+    override fun bridgeSavedWithoutAnimationFmt(reason: String) =
+        "Datei gespeichert, aber ohne Animation: $reason"
+    override val bridgeExportBusy = "Zu viele gleichzeitige Exporte — bitte kurz warten"
+    override val bridgeExportNotStarted = "Export konnte nicht gestartet werden"
+    override fun bridgeExportChunkFailedFmt(reason: String) =
+        "Übertragung des Exports fehlgeschlagen: $reason"
+    override val bridgeNoSceneFound =
+        "Keine exportierbare Szene gefunden. Lade die Seite neu oder nutze die Liste " +
+            "der erkannten Modelle."
+
+    override val bridgeLostAnimationAndRigging = "Animationen und Rigging fehlen im Export"
+    override val bridgeLostAnimationsOnly =
+        "Animationen fehlen im Export (Rigging ist erhalten)"
+    override val bridgeLostRiggingOnly =
+        "Rigging fehlt im Export (Animationen sind erhalten)"
 }

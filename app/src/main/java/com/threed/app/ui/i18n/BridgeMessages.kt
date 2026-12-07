@@ -61,7 +61,37 @@ object BridgeMessages {
         EMPTY_ANIMATION_CHANNELS,
 
         /** Ungueltige Geometrie im Hook-Payload. */
-        INVALID_GEOMETRY
+        INVALID_GEOMETRY,
+
+        /** glTF braucht Begleitdateien (.bin, Texturen), die nicht kamen. */
+        GLTF_MISSING_SIBLINGS,
+
+        /** Speichern ist gescheitert (mit Ursache). */
+        SAVE_FAILED,
+
+        /** WebGL-Puffer ergaben kein gueltiges GLB. */
+        WEBGL_BUILD_FAILED,
+
+        /** WebGL-Export ist gescheitert (mit Ursache). */
+        WEBGL_FAILED,
+
+        /** Datei gespeichert, aber Animationen fehlen. */
+        SAVED_WITHOUT_ANIMATION,
+
+        /** Zu viele gleichzeitige Szene-Exporte. */
+        EXPORT_BUSY,
+
+        /** Export konnte nicht begonnen werden. */
+        EXPORT_NOT_STARTED,
+
+        /** Uebertragung eines Export-Chunks ist gescheitert. */
+        EXPORT_CHUNK_FAILED,
+
+        /** Keine exportierbare Szene auf der Seite. */
+        NO_SCENE_FOUND,
+
+        /** glTF mit Begleitdateien wurde zu einem GLB gepackt. */
+        GLTF_PACKED
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -107,6 +137,19 @@ object BridgeMessages {
     fun encodePageLoadFailed(detail: String): String = "$PAGE_LOAD_FAILED_PREFIX$detail"
 
     /**
+     * Was beim Export verloren ging, in Worten.
+     *
+     * [ExportFidelity] liefert nur die Kennung — es weiss nicht, in welcher
+     * Sprache die Oberflaeche steht.
+     */
+    fun lostText(what: String, t: Strings): String = when (what) {
+        "ANIMATIONS_AND_RIGGING" -> t.bridgeLostAnimationAndRigging
+        "ANIMATIONS_ONLY" -> t.bridgeLostAnimationsOnly
+        "RIGGING_ONLY" -> t.bridgeLostRiggingOnly
+        else -> what
+    }
+
+    /**
      * Uebersetzte Meldung.
      *
      * @param kind was passiert ist
@@ -129,5 +172,16 @@ object BridgeMessages {
             Kind.NEEDS_DECODER -> t.bridgeNeedsDecoder
             Kind.EMPTY_ANIMATION_CHANNELS -> t.bridgeEmptyAnimationChannelsFmt(value)
             Kind.INVALID_GEOMETRY -> t.bridgeInvalidGeometryFmt(value)
+            Kind.GLTF_MISSING_SIBLINGS -> t.bridgeGltfMissingSiblingsFmt(value)
+            Kind.SAVE_FAILED -> t.bridgeSaveFailedFmt(value)
+            Kind.WEBGL_BUILD_FAILED -> t.bridgeWebglBuildFailed
+            Kind.WEBGL_FAILED -> t.bridgeWebglFailedFmt(value)
+            Kind.SAVED_WITHOUT_ANIMATION ->
+                t.bridgeSavedWithoutAnimationFmt(lostText(value, t))
+            Kind.EXPORT_BUSY -> t.bridgeExportBusy
+            Kind.EXPORT_NOT_STARTED -> t.bridgeExportNotStarted
+            Kind.EXPORT_CHUNK_FAILED -> t.bridgeExportChunkFailedFmt(value)
+            Kind.NO_SCENE_FOUND -> t.bridgeNoSceneFound
+            Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)
         }
 }

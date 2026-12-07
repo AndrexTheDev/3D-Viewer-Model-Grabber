@@ -378,4 +378,18 @@ interface Strings {
 
     /** Zuruecksetzen der Bibliothek ist fehlgeschlagen. */
     val resetFailedBody: String
+
+    fun bridgeGltfMissingSiblingsFmt(files: String): String
+    fun bridgeSaveFailedFmt(reason: String): String
+    val bridgeWebglBuildFailed: String
+    fun bridgeWebglFailedFmt(reason: String): String
+    fun bridgeSavedWithoutAnimationFmt(reason: String): String
+    val bridgeExportBusy: String
+    val bridgeExportNotStarted: String
+    fun bridgeExportChunkFailedFmt(reason: String): String
+    val bridgeNoSceneFound: String
+
+    val bridgeLostAnimationAndRigging: String
+    val bridgeLostAnimationsOnly: String
+    val bridgeLostRiggingOnly: String
 }

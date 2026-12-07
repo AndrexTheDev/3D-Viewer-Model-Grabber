@@ -377,7 +377,10 @@ class AcceptanceTest {
             actual = ExportFidelity.Actual(animationCount = 0, skinCount = 1)
         )
         assertTrue(lost is ExportFidelity.Outcome.Lost)
-        assertTrue((lost as ExportFidelity.Outcome.Lost).message.contains("Animation"))
+        assertEquals(
+            ExportFidelity.Outcome.Lost.What.ANIMATIONS_ONLY,
+            (lost as ExportFidelity.Outcome.Lost).what
+        )
 
         val kept = ExportFidelity.check(
             expected = ExportFidelity.Expected(hadAnimations = true, hadSkins = true),
