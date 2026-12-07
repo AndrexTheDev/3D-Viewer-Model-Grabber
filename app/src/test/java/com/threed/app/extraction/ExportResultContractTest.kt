@@ -55,8 +55,8 @@ class ExportResultContractTest {
     @Test
     fun `Draco wird als zu entpacken erkannt`() {
         val result = CompressedModelReader.analyze(
-            used = listOf("KHR_draco_mesh_compression"),
-            required = listOf("KHR_draco_mesh_compression")
+            extensionsUsed = listOf("KHR_draco_mesh_compression"),
+            extensionsRequired = listOf("KHR_draco_mesh_compression")
         )
         assertTrue(result.needsDecoding)
         assertEquals(CompressedModelReader.Compression.DRACO, result.compression)
@@ -79,8 +79,8 @@ class ExportResultContractTest {
     @Test
     fun `gemischte Kompression wird erkannt`() {
         val result = CompressedModelReader.analyze(
-            used = listOf("KHR_draco_mesh_compression", "KHR_texture_basisu"),
-            required = listOf("KHR_draco_mesh_compression", "KHR_texture_basisu")
+            extensionsUsed = listOf("KHR_draco_mesh_compression", "KHR_texture_basisu"),
+            extensionsRequired = listOf("KHR_draco_mesh_compression", "KHR_texture_basisu")
         )
         assertTrue(result.needsDecoding)
     }
@@ -93,8 +93,8 @@ class ExportResultContractTest {
     @Test
     fun `nur extensionsUsed genuegt fuer die Entscheidung`() {
         val result = CompressedModelReader.analyze(
-            used = listOf("KHR_draco_mesh_compression"),
-            required = emptyList()
+            extensionsUsed = listOf("KHR_draco_mesh_compression"),
+            extensionsRequired = emptyList()
         )
         assertTrue(result.needsDecoding)
     }
