@@ -635,9 +635,10 @@ private suspend fun saveDetectedModel(
 
     // Analyse: ist das gespeicherte Modell komprimiert?
     val analysis = try {
-        val file = java.io.File(saved.filePath)
-        val bytes = file.readBytes()
-        val stats = com.threed.app.extraction.GlbParser.parse(bytes)
+        // parse(File) liest nur Header und JSON-Chunk. Vorher wurde hier
+        // die ganze Datei gelesen — bei einer 96-MB-GLB der Weg in einen
+        // OutOfMemoryError, und zwar nach dem erfolgreichen Download.
+        val stats = com.threed.app.extraction.GlbParser.parse(java.io.File(saved.filePath))
         com.threed.app.extraction.CompressedModelReader.analyze(
             stats.extensionsUsed ?: emptyList(),
             stats.extensionsRequired ?: emptyList()
