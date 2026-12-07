@@ -144,34 +144,67 @@ class ExtractorWebViewClient(
     }
 
     /**
-     * Löst den Szene-Re-Export aus (FAB "Extrahieren" in der UI).
-     * Versucht Three.js, dann Babylon.js. Das Ergebnis kommt über
-     * JsBridge.onSceneExported() zurück.
+     * Löst die Extraktion aus (FAB „Extrahieren").
+     *
+     * Reihenfolge nach Detailtreue:
+     *  1. Three.js-Szene über GLTFExporter
+     *  2. Babylon.js-Szene über GLBAsync
+     *  3. Rekonstruktion aus aufgezeichneten WebGL-Puffern
+     *
+     * Jede Stufe meldet zurück, ob sie einen Export gestartet hat
+     * ("exporting"). Die erste erfolgreiche Stufe gewinnt; danach wird
+     * nichts weiter versucht. [onFinished] wird in jedem Fall aufgerufen,
+     * damit die UI ihren Fortschritt zurücksetzen kann.
      */
     fun exportCurrentScene(view: WebView, onFinished: (() -> Unit)? = null) {
         val config = settings.current
-        if (!config.sceneExport && !config.webGlBuffers) {
+
+        // Stufenliste abhängig von den Einstellungen
+        val stages = buildList {
+            if (config.sceneExport) {
+                add("__THREED_exportThreeScene")
+                add("__THREED_exportBabylonScene")
+            }
+            if (config.webGlBuffers) {
+                add("__THREED_exportWebGLBuffers")
+            }
+        }
+
+        if (stages.isEmpty()) {
             onFinished?.invoke()
             return
         }
-        // 1) Three.js-Szene (höchste Fidelity)
-        view.evaluateJavascript(
-            "(function(){try{return (window.__THREED_exportThreeScene && __THREED_exportThreeScene()) || 'unavailable';}catch(e){return 'error: '+e.message;}})()"
-        ) { threeResult ->
-            // 2) Nur wenn Three.js nichts liefern konnte: Babylon.js versuchen
-            if (threeResult == null || !threeResult.contains("exporting")) {
-                view.evaluateJavascript(
-                    "(function(){try{return (window.__THREED_exportBabylonScene && __THREED_exportBabylonScene()) || 'unavailable';}catch(e){return 'error: '+e.message;}})()"
-                ) { babylonResult ->
-                    // 3) Fallback: aus aufgezeichneten WebGL-Puffern rekonstruieren
-                    if (babylonResult == null || !babylonResult.contains("exporting")) {
-                        view.evaluateJavascript(
-                            "(function(){try{return (window.__THREED_exportWebGLBuffers && __THREED_exportWebGLBuffers()) || 'unavailable';}catch(e){return 'error: '+e.message;}})()"
-                        ) { _ -> onFinished?.invoke() }
-                    } else {
-                        onFinished?.invoke()
-                    }
-                }
+
+        runStage(view, stages, 0, onFinished)
+    }
+
+    private fun runStage(
+        view: WebView,
+        stages: List<String>,
+        index: Int,
+        onFinished: (() -> Unit)?
+    ) {
+        if (index >= stages.size) {
+            onFinished?.invoke()
+            return
+        }
+
+        val fn = stages[index]
+        val script = "(function(){try{" +
+            "var f = window.$fn;" +
+            "if (typeof f !== 'function') return 'unavailable';" +
+            "return String(f());" +
+            "}catch(e){return 'error: ' + e.message;}})()"
+
+        view.evaluateJavascript(script) { raw ->
+            // evaluateJavascript liefert den String JSON-kodiert (mit Anführungszeichen)
+            val result = raw?.trim()?.trim('"') ?: ""
+            if (result.startsWith("exporting")) {
+                // Stufe läuft asynchron weiter (Ergebnis kommt über die Brücke)
+                onFinished?.invoke()
+            } else {
+                // Nächste Stufe versuchen
+                runStage(view, stages, index + 1, onFinished)
             }
         }
     }
