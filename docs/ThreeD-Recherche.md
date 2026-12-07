@@ -41,6 +41,7 @@
 20. [Achte Prüfrunde: Stille Wartezeit](#20-achte-prüfrunde-stille-wartezeit)
 21. [Neunte Prüfrunde: Meldungen, die niemand sieht](#21-neunte-prüfrunde-meldungen-die-niemand-sieht)
 22. [Zehnte Prüfrunde: Adressen, die falsch zusammengesetzt wurden](#22-zehnte-prüfrunde-adressen-die-falsch-zusammengesetzt-wurden)
+23. [Elfte Prüfrunde: Exporte, die sich gegenseitig löschten](#23-elfte-prüfrunde-exporte-die-sich-gegenseitig-löschten)
 
 ---
 
@@ -1603,6 +1604,78 @@ normalisierten Adresse steht genau ein Schema.
    gemeldet; eine falsche Adresse nicht.
 4. **Eigenschaften testen statt Beispiele.** „Genau ein Schema" deckt jede
    Eingabeform ab, die man sonst einzeln aufzählen müsste.
+
+---
+
+## 23. Elfte Prüfrunde: Exporte, die sich gegenseitig löschten
+
+### 23.1 Ein Schlüssel, der nichts unterscheidet
+
+Die Bibliothek erkennt Dubletten an der Quell-URL:
+
+```kotlin
+val existing = dao.getByUrl(sourceUrl)
+if (existing != null && !replaceExisting) {
+    fileStore.delete(file.absolutePath)   // neue Datei verwerfen
+    return existing
+}
+```
+
+Das ist für Netzwerk-Downloads richtig — dieselbe Datei zweimal zu speichern
+hilft niemandem. Für Modelle, die die App **selbst erzeugt**, war der Schlüssel
+aber nicht eindeutig:
+
+| Quelle | Quell-URL vorher | eindeutig? |
+|---|---|---|
+| Szene-Export | `scene-export://three` | **nein** — für jede Seite gleich |
+| WebGL-Puffer | `webgl-buffer://<seite>` | **nein** — pro Seite einmal |
+| Entpackt | `decoded://<dekoder>` | **nein** — für alle Seiten gleich |
+
+Der Engine-Name (`three`, `babylon`) ist eine Konstante, keine Identität.
+Folge, in einem Ablauf, den jeder Nutzer so erlebt:
+
+1. Seite A öffnen, Szene exportieren → gespeichert.
+2. Seite B öffnen, Szene exportieren → **„schon in der Bibliothek"**, und die
+   Datei von Seite B wird gelöscht.
+
+Dasselbe bei mehreren WebGL-Exporten derselben Seite und bei zwei entpackten
+Modellen mit demselben Dekoder. Der Nutzer sieht eine Meldung, die wie eine
+Höflichkeit klingt, und bekommt stillschweigend nichts.
+
+Schlimmer als der sichtbare Fall ist der unsichtbare: Beim Szene-Export über
+die Brücke gibt es keine Meldung. Das Modell verschwindet, ohne dass jemand
+etwas sagt.
+
+### 23.2 Was eine Quell-URL leisten muss
+
+Eine Quell-URL ist gleichzeitig Anzeige und Identität. Beides muss stimmen:
+
+- **Identität:** Sie muss jeden Vorgang unterscheiden. Also gehört die Seite
+  und eine laufende Nummer hinein.
+- **Anzeige:** Sie steht im Detailbildschirm. `#7ff3a91c` wäre eindeutig,
+  aber unlesbar.
+
+`SourceUrl.build()` macht daraus `schema://<engine>#<seite>#<nummer>`:
+
+```
+scene-export://three#https://sketchfab.com/models/abc#3
+```
+
+Lesbar bleibt, was zählt (Engine und Seite), und die Nummer macht den
+Unterschied. Rauten in der Seiten-URL werden ersetzt, damit die Struktur nicht
+zerfällt — eine URL mit `#anker` hätte sonst plötzlich vier Segmente.
+
+### Was daraus für die Architektur folgt
+
+1. **Ein Dublettenschlüssel muss die Identität abbilden, nicht die Art.**
+   „Woher" (Engine) ist keine Identität, „welcher Vorgang" ist eine.
+2. **Konstanten als Schlüssel sind ein Datenverlust mit Ansage.** Wenn zwei
+   verschiedene Dinge denselben Schlüssel bekommen, gewinnt das erste.
+3. **Deduplizierung braucht ein Gegenstück: eine eindeutige Quelle.** Wer
+   Dubletten erkennt, muss vorher sicherstellen, dass echte Vorgänge
+   unterscheidbar sind.
+4. **Eine Meldung „schon vorhanden" ist eine Behauptung.** Sie muss stimmen,
+   sonst ist sie eine stille Ablehnung.
 
 ---
 

@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-311 Unit-Tests laufen ohne Emulator in der CI:
+322 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -183,6 +183,9 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
   gezeigt wird (vorher blieb er unsichtbar)
 - `SearchTemplateTest` — Suchvorlage normalisieren: jedes Schema bleibt
   stehen (auch `file://`), kein doppelter `q`-Parameter
+- `SourceUrlTest` — Herkunfts-URL selbst erzeugter Modelle: verschiedene
+  Seiten und wiederholte Exporte müssen unterscheidbar sein (vorher wurden
+  spätere Exporte als Dubletten verworfen)
 
 ## Bedienung in Kurzform
 
