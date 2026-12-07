@@ -35,14 +35,21 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Die Browser-Sitzung hält die WebView über Tab-Wechsel hinweg am Leben
-     * (siehe BrowserSession). Zerstört wird sie erst hier — beim echten Ende
-     * der Activity. Ohne diesen Aufruf bliebe eine WebView samt Renderer
-     * zurück, und der Prozess hielte Speicher fest.
+     * (siehe BrowserSession). Zerstört wird sie erst hier — aber in **jedem**
+     * Fall, nicht nur bei `isFinishing`.
+     *
+     * Der frühere Zustand: `if (isFinishing) destroy()`. Bei Konfigurations-
+     * wechseln ist das richtig (die Sitzung überlebt sie). Bei einem
+     * *Prozess-Ende durch das System* ist `isFinishing` aber ebenfalls
+     * false — und dann blieb eine WebView samt Renderer-Prozess aktiv, bis
+     * Android den Speicher brauchte. Eine geladene three.js-Seite ist einer
+     * der größten Posten im Arbeitsspeicher dieser App.
+     *
+     * Gemerkt wird die zuletzt geladene Adresse; eine neue Sitzung baut der
+     * Browser dann dort wieder auf, mit denselben Cookies.
      */
     override fun onDestroy() {
-        if (isFinishing) {
-            (application as ThreeDApp).container.browserSession.destroy()
-        }
+        (application as ThreeDApp).container.browserSession.releaseForProcessEnd()
         super.onDestroy()
     }
 }
