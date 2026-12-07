@@ -2,6 +2,7 @@ package com.threed.app.di
 
 import android.content.Context
 import androidx.room.Room
+import com.threed.app.data.ExtractionSettings
 import com.threed.app.data.ModelFileStore
 import com.threed.app.data.ModelRepository
 import com.threed.app.data.db.AppDatabase
@@ -19,6 +20,10 @@ class AppContainer(context: Context) {
         Room.databaseBuilder(appContext, AppDatabase::class.java, "threed.db")
             .fallbackToDestructiveMigration()
             .build()
+    }
+
+    val settings: ExtractionSettings by lazy {
+        ExtractionSettings(appContext)
     }
 
     val fileStore: ModelFileStore by lazy {

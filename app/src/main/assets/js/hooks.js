@@ -25,6 +25,12 @@
     return (typeof ThreeDBridge !== 'undefined') ? ThreeDBridge : null;
   };
 
+  // Von Android injizierte Konfiguration (Einstellungen der App)
+  var CFG = window.__THREED_CONFIG__ || {};
+  var JS_HOOK_ENABLED = CFG.jsHook !== false;
+  var DOM_SCAN_ENABLED = CFG.domScan !== false;
+  var WEBGL_ENABLED = CFG.webGlBuffers !== false;
+
   // ------------------------------------------------------------------
   // 1. Modell-Erkennung (URL-Endung / Query / Content-Type)
   // ------------------------------------------------------------------
@@ -98,7 +104,7 @@
   // 3. fetch() abfangen
   // ------------------------------------------------------------------
   var originalFetch = window.fetch.bind(window);
-  window.fetch = function (input, init) {
+  if (JS_HOOK_ENABLED) window.fetch = function (input, init) {
     var url = '';
     try {
       url = (typeof input === 'string') ? input : (input && input.url) || '';
@@ -128,13 +134,13 @@
   var originalXhrOpen = XMLHttpRequest.prototype.open;
   var originalXhrSend = XMLHttpRequest.prototype.send;
 
-  XMLHttpRequest.prototype.open = function (method, url) {
+  if (JS_HOOK_ENABLED) XMLHttpRequest.prototype.open = function (method, url) {
     this.__threedUrl = url;
     this.__threedMethod = method;
     return originalXhrOpen.apply(this, arguments);
   };
 
-  XMLHttpRequest.prototype.send = function (body) {
+  if (JS_HOOK_ENABLED) XMLHttpRequest.prototype.send = function (body) {
     var xhr = this;
     var url = xhr.__threedUrl || '';
 
@@ -161,7 +167,7 @@
   // 5. blob:-URLs auflösen (URL.createObjectURL überwachen)
   // ------------------------------------------------------------------
   var originalCreateObjectURL = URL.createObjectURL.bind(URL);
-  URL.createObjectURL = function (obj) {
+  if (JS_HOOK_ENABLED) URL.createObjectURL = function (obj) {
     var blobUrl = originalCreateObjectURL(obj);
     try {
       if (obj instanceof Blob && (isModelMime(obj.type) || obj.size > 1024 * 50)) {
@@ -177,6 +183,7 @@
   // 6. DOM-Scanning nach Modell-Referenzen
   // ------------------------------------------------------------------
   function scanDom() {
+    if (!DOM_SCAN_ENABLED) return;
     var bridge = BRIDGE();
     if (!bridge) return;
     var found = {};
@@ -224,11 +231,11 @@
     scanDom();
   }
   var scanTimer = null;
-  var observer = new MutationObserver(function () {
+  var observer = DOM_SCAN_ENABLED ? new MutationObserver(function () {
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(scanDom, 1500); // gedrosselt
-  });
-  if (document.documentElement) {
+  }) : null;
+  if (observer && document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });
   }
 })();
@@ -248,6 +255,7 @@
  *    die Originaldatei laden).
  * ---------------------------------------------------------------------- */
 (function installWebGLRecorder() {
+  if (window.__THREED_CONFIG__ && window.__THREED_CONFIG__.webGlBuffers === false) return;
   if (window.__THREED_GL_RECORDER_INSTALLED__) return;
   window.__THREED_GL_RECORDER_INSTALLED__ = true;
 

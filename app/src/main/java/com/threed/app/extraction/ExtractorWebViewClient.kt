@@ -24,7 +24,8 @@ import java.io.ByteArrayInputStream
  */
 class ExtractorWebViewClient(
     context: Context,
-    private val bridge: JsBridge
+    private val bridge: JsBridge,
+    private val settings: com.threed.app.data.ExtractionSettings
 ) : WebViewClient() {
 
     private val appContext: Context = context.applicationContext
@@ -53,8 +54,10 @@ class ExtractorWebViewClient(
     ): WebResourceResponse? {
         val url = request.url.toString()
 
+        val config = settings.current
+
         // --- Strategie B: Modell-URL im Netzwerkverkehr erkennen ---
-        if (ModelDetector.isModelUrl(url)) {
+        if (config.networkIntercept && ModelDetector.isModelUrl(url)) {
             bridge.onDetectedModel(
                 url = url,
                 format = ModelDetector.formatFromUrl(url),
@@ -65,8 +68,15 @@ class ExtractorWebViewClient(
         // --- Strategie C: Main-Frame-HTML abfangen + hooks.js injizieren ---
         // Das Hook-Script läuft dadurch VOR jedem Seitenskript.
         if (request.isForMainFrame && request.url.scheme in listOf("http", "https")) {
+            // Injektion nur, wenn mindestens eine JS-Strategie aktiv ist
+            if (!config.jsHook && !config.domScan && !config.webGlBuffers) return null
             val html = fetchHtml(url, request.requestHeaders) ?: return null
-            val injected = injectHooks(html)
+            val injected = injectHooks(
+                html,
+                jsHook = config.jsHook,
+                domScan = config.domScan,
+                webGl = config.webGlBuffers
+            )
             return WebResourceResponse(
                 "text/html",
                 "UTF-8",
@@ -96,8 +106,16 @@ class ExtractorWebViewClient(
         }
     }
 
-    private fun injectHooks(html: String): String {
-        val scriptTag = "<script>\n$hooksJs\n</script>"
+    private fun injectHooks(
+        html: String,
+        jsHook: Boolean,
+        domScan: Boolean,
+        webGl: Boolean
+    ): String {
+        // Konfiguration an das Hook-Skript übergeben (vor dem Skript gesetzt)
+        val configScript = "<script>window.__THREED_CONFIG__=" +
+            "{jsHook:$jsHook,domScan:$domScan,webGlBuffers:$webGl};</script>\n"
+        val scriptTag = "$configScript<script>\n$hooksJs\n</script>"
         return when {
             html.contains("<head>", ignoreCase = true) ->
                 html.replaceFirst("<head>", "<head>\n$scriptTag")
@@ -113,8 +131,11 @@ class ExtractorWebViewClient(
 
         // Export-Helfer laden (Szene-Re-Export, Strategie A).
         // evaluateJavascript läuft außerhalb der CSP und ist daher zuverlässig.
-        view.evaluateJavascript(threeExportJs, null)
-        view.evaluateJavascript(babylonExportJs, null)
+        val config = settings.current
+        if (config.sceneExport) {
+            view.evaluateJavascript(threeExportJs, null)
+            view.evaluateJavascript(babylonExportJs, null)
+        }
     }
 
     override fun onPageFinished(view: WebView, url: String) {
@@ -128,6 +149,11 @@ class ExtractorWebViewClient(
      * JsBridge.onSceneExported() zurück.
      */
     fun exportCurrentScene(view: WebView, onFinished: (() -> Unit)? = null) {
+        val config = settings.current
+        if (!config.sceneExport && !config.webGlBuffers) {
+            onFinished?.invoke()
+            return
+        }
         // 1) Three.js-Szene (höchste Fidelity)
         view.evaluateJavascript(
             "(function(){try{return (window.__THREED_exportThreeScene && __THREED_exportThreeScene()) || 'unavailable';}catch(e){return 'error: '+e.message;}})()"

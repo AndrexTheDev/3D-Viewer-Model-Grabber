@@ -97,7 +97,7 @@ fun BrowserScreen(container: AppContainer) {
     var savedBefore by remember { mutableStateOf(0) }
 
     val webViewClient = remember {
-        ExtractorWebViewClient(context, bridge)
+        ExtractorWebViewClient(context, bridge, container.settings)
     }
 
     val webView = remember {

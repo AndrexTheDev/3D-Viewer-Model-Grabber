@@ -3,6 +3,7 @@ package com.threed.app.ui.settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -13,11 +14,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.threed.app.di.AppContainer
@@ -35,11 +38,9 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(container: AppContainer) {
     val scope = rememberCoroutineScope()
 
-    var sceneExport by remember { mutableStateOf(true) }
-    var networkIntercept by remember { mutableStateOf(true) }
-    var jsHook by remember { mutableStateOf(true) }
-    var domScan by remember { mutableStateOf(true) }
-    var optimizeModels by remember { mutableStateOf(false) }
+    // Persistente Einstellungen (SharedPreferences) — wirken sofort
+    val settings = container.settings
+    val values by settings.values.collectAsState()
 
     var storageInfo by remember { mutableStateOf("…") }
 
@@ -48,19 +49,40 @@ fun SettingsScreen(container: AppContainer) {
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
             Text("Extraktions-Strategien", style = MaterialTheme.typography.titleMedium)
-            SettingSwitch("Szene-Re-Export (Three.js/Babylon)", sceneExport) { sceneExport = it }
-            SettingSwitch("Netzwerk-Interception", networkIntercept) { networkIntercept = it }
-            SettingSwitch("JS-Hooking (fetch/XHR/blob)", jsHook) { jsHook = it }
-            SettingSwitch("DOM-Scanning", domScan) { domScan = it }
-
-            Text(
-                "Optimierung",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 16.dp)
+            SettingSwitch(
+                label = "Szene-Re-Export (Three.js/Babylon)",
+                description = "Höchste Qualität: exportiert die komplette Szene " +
+                    "inklusive Materialien, Animationen und Texturen.",
+                checked = values.sceneExport,
+                onChange = settings::setSceneExport
             )
-            SettingSwitch("Modelle optimieren (Draco/meshopt entpacken)", optimizeModels) {
-                optimizeModels = it
-            }
+            SettingSwitch(
+                label = "WebGL-Puffer aufzeichnen",
+                description = "Rekonstruiert Geometrie direkt aus dem Grafikkontext, " +
+                    "wenn die Seite keinen Exporter anbietet.",
+                checked = values.webGlBuffers,
+                onChange = settings::setWebGlBuffers
+            )
+            SettingSwitch(
+                label = "Netzwerk-Interception",
+                description = "Erkennt Modell-Dateien beim Laden der Seite " +
+                    "(.glb, .gltf, .fbx, .obj, .usdz, …).",
+                checked = values.networkIntercept,
+                onChange = settings::setNetworkIntercept
+            )
+            SettingSwitch(
+                label = "JS-Hooking (fetch/XHR/blob)",
+                description = "Fängt Modell-Daten ab, die per JavaScript nachgeladen werden.",
+                checked = values.jsHook,
+                onChange = settings::setJsHook
+            )
+            SettingSwitch(
+                label = "DOM-Scanning",
+                description = "Sucht Modell-Verweise im Seitenquelltext " +
+                    "(model-viewer, data-Attribute, Skript-JSON).",
+                checked = values.domScan,
+                onChange = settings::setDomScan
+            )
 
             Text(
                 "Speicher",
@@ -101,12 +123,26 @@ fun SettingsScreen(container: AppContainer) {
 }
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    androidx.compose.foundation.layout.Row(
+private fun SettingSwitch(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    description: String? = null
+) {
+    Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label)
+            if (description != null) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
