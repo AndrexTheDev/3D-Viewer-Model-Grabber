@@ -20,7 +20,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.threed.app.di.AppContainer
+import androidx.compose.material.icons.automirrored.filled.Help
 import com.threed.app.ui.browser.BrowserScreen
+import com.threed.app.ui.help.HelpScreen
+import com.threed.app.ui.help.rememberIntroState
+import com.threed.app.ui.help.SetupWizard
+import com.threed.app.ui.i18n.LanguageState
+import com.threed.app.ui.i18n.ProvideStrings
+import com.threed.app.ui.i18n.rememberLanguageState
 import com.threed.app.ui.detail.ModelDetailScreen
 import com.threed.app.ui.library.LibraryScreen
 import com.threed.app.ui.settings.SettingsScreen
@@ -30,31 +37,87 @@ object Routes {
     const val BROWSER = "browser"
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
+    const val HELP = "help"
     const val DETAIL = "detail/{modelId}"
     fun detail(modelId: Long) = "detail/$modelId"
 }
 
-private data class Tab(val route: String, val label: String, val icon: @Composable () -> Unit)
+private data class Tab(
+    val route: String,
+    val label: (Strings) -> String,
+    val icon: @Composable () -> Unit
+)
 
+/** Tabs; die Beschriftung kommt aus den Texten der aktuellen Sprache. */
 private val tabs = listOf(
-    Tab(Routes.BROWSER, "Browser") { Icon(Icons.Filled.Home, contentDescription = "Browser") },
-    Tab(Routes.LIBRARY, "Bibliothek") { Icon(Icons.Filled.List, contentDescription = "Bibliothek") },
-    Tab(Routes.SETTINGS, "Einstellungen") { Icon(Icons.Filled.Build, contentDescription = "Einstellungen") }
+    Tab(Routes.BROWSER, { it.tabBrowser }) {
+        Icon(Icons.Filled.Home, contentDescription = null)
+    },
+    Tab(Routes.LIBRARY, { it.tabLibrary }) {
+        Icon(Icons.Filled.List, contentDescription = null)
+    },
+    Tab(Routes.SETTINGS, { it.tabSettings }) {
+        Icon(Icons.Filled.Build, contentDescription = null)
+    },
+    Tab(Routes.HELP, { it.tabHelp }) {
+        Icon(Icons.AutoMirrored.Filled.Help, contentDescription = null)
+    }
 )
 
 /**
- * Haupt-Navigation: Bottom Navigation mit drei Tabs
- * (Browser / Bibliothek / Einstellungen) + Detail-Screen.
+ * Haupt-Navigation: Bottom Navigation mit vier Tabs
+ * (Browser / Bibliothek / Einstellungen / Hilfe) + Detail-Screen.
+ *
+ * Beim allerersten Start (oder auf Wunsch aus den Einstellungen bzw. aus der
+ * Hilfe) liegt die Einführung als eigene Fläche über allem. Sie ist
+ * überspringbar; der Verantwortungshinweis bleibt dabei gültig.
  */
 @Composable
 fun ThreeDNavHost(container: AppContainer) {
     val navController = rememberNavController()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // Sprache: Englisch ist die Hauptsprache, Deutsch ist umschaltbar.
+    // Der Zustand liegt über dem gesamten Baum, damit ein Wechsel sofort
+    // überall greift — ohne Neustart und ohne die WebView zu verlieren.
+    val languageState = rememberLanguageState(context)
+    ProvideStrings(languageState) {
+        NavHostContent(container, navController, languageState, context)
+    }
+}
+
+@Composable
+private fun NavHostContent(
+    container: AppContainer,
+    navController: androidx.navigation.NavHostController,
+    languageState: LanguageState,
+    context: android.content.Context
+) {
+    val texts = strings
+
+    // Einführung (optional, einmalig) — enthält den Verantwortungshinweis
+    // als eigenen Schritt.
+    val intro = rememberIntroState(context)
+    if (intro.visible) {
+        androidx.compose.material3.Surface(
+            color = androidx.compose.material3.MaterialTheme.colorScheme.background
+        ) {
+            SetupWizard(
+                language = languageState,
+                onLegalAccepted = { LegalNotice.accept(context) },
+                onFinish = { intro.finish() }
+            )
+        }
+        return
+    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
 
-    // Bottom Bar nur auf den drei Haupt-Tabs anzeigen
-    val showBottomBar = currentRoute in listOf(Routes.BROWSER, Routes.LIBRARY, Routes.SETTINGS)
+    // Bottom Bar nur auf den Haupt-Tabs anzeigen
+    val showBottomBar = currentRoute in listOf(
+        Routes.BROWSER, Routes.LIBRARY, Routes.SETTINGS, Routes.HELP
+    )
 
     Scaffold(
         bottomBar = {
@@ -71,7 +134,7 @@ fun ThreeDNavHost(container: AppContainer) {
                                 }
                             },
                             icon = tab.icon,
-                            label = { Text(tab.label) }
+                            label = { Text(tab.label(texts)) }
                         )
                     }
                 }
@@ -93,7 +156,13 @@ fun ThreeDNavHost(container: AppContainer) {
                 )
             }
             composable(Routes.SETTINGS) {
-                SettingsScreen(container = container)
+                SettingsScreen(
+                    container = container,
+                    onShowIntro = { intro.show() }
+                )
+            }
+            composable(Routes.HELP) {
+                HelpScreen(onStartWizard = { intro.show() })
             }
             composable(
                 route = Routes.DETAIL,

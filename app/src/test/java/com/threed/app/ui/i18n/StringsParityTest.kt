@@ -1,0 +1,127 @@
+package com.threed.app.ui.i18n
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.reflect.KProperty1
+import kotlin.reflect.full.memberProperties
+import kotlin.reflect.jvm.isAccessible
+
+/**
+ * Prüft, dass beide Sprachfassungen vollständig und brauchbar sind.
+ *
+ * Der Compiler erzwingt bereits, dass jede Property vorhanden ist. Nicht
+ * erzwingen kann er, dass die Werte gefüllt sind — ein leeres Feld wäre
+ * eine unsichtbare Schaltfläche. Zusätzlich wird geprüft, dass die
+ * englische und die deutsche Fassung nicht versehentlich identisch sind
+ * (Copy-and-paste-Reste aus der jeweils anderen Sprache).
+ */
+class StringsParityTest {
+
+    /** Absichtlich in beiden Sprachen gleich — Marken, Einheiten, Kürzel. */
+    private val allowedIdentical = setOf(
+        // Sprach- und Bildschirmnamen, Fachbegriffe, Eigennamen.
+        "tabBrowser", "sortName", "name", "format", "formatAlt",
+        "vertices", "meshes", "skins", "copyright", "extensions",
+        "generator", "gltfVersion", "downloads", "language"
+    )
+
+    private fun textValues(instance: Strings): Map<String, Any?> =
+        Strings::class.memberProperties.associate { prop ->
+            @Suppress("UNCHECKED_CAST")
+            val p = prop as KProperty1<Strings, Any?>
+            p.isAccessible = true
+            val value = try {
+                p.get(instance)
+            } catch (e: Exception) {
+                throw AssertionError("Property '${prop.name}' wirft: ${e.message}")
+            }
+            prop.name to value
+        }
+
+    @Test
+    fun `english texts are filled`() = assertFilled(StringsEn, "StringsEn")
+
+    @Test
+    fun `german texts are filled`() = assertFilled(StringsDe, "StringsDe")
+
+    private fun assertFilled(texts: Strings, name: String) {
+        textValues(texts).forEach { (key, value) ->
+            when (value) {
+                is String -> {
+                    assertTrue("$name.$key ist leer", value.isNotBlank())
+                    assertTrue(
+                        "$name.$key enthält noch einen Platzhalter: $value",
+                        !value.contains("TODO") && !value.contains("FIXME")
+                    )
+                }
+                is Function0<*> -> Unit
+                is Function1<*, *> -> Unit
+                is Function2<*, *, *> -> Unit
+                is Function3<*, *, *, *> -> Unit
+                else -> throw AssertionError(
+                    "$name.$key hat einen unerwarteten Typ: ${value?.javaClass?.name}"
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `german differs from english where it should`() {
+        val en = textValues(StringsEn)
+        val de = textValues(StringsDe)
+        assertEquals("Beide Fassungen müssen dieselben Felder haben", en.keys, de.keys)
+
+        val identical = en.filter { (key, value) ->
+            value is String && value == de[key] && key !in allowedIdentical
+        }.keys
+        assertEquals("Diese Texte sind in beiden Sprachen gleich: $identical", emptySet<String>(), identical)
+    }
+
+    @Test
+    fun `format lambdas exist in both languages`() {
+        // Jede Format-Funktion muss in beiden Fassungen einen Text liefern
+        // und die übergebenen Werte enthalten — sonst zeigt die Oberfläche
+        // einen Satz, der nicht zu den Daten passt.
+        assertEquals(StringsEn.modelsDetectedFmt(2), "2 models found")
+        assertEquals(StringsDe.modelsDetectedFmt(2), "2 Modelle gefunden")
+        assertTrue(StringsEn.storageLineFmt(2, "5 MB").contains("5 MB"))
+        assertTrue(StringsDe.storageLineFmt(1, "5 MB").contains("5 MB"))
+        assertTrue(StringsDe.renamedFmt("Würfel").contains("Würfel"))
+        assertTrue(StringsEn.cleanupResultFmt(3).contains("3"))
+    }
+
+    @Test
+    fun `format lambdas produce text`() {
+        // Stichprobe über alle Format-Funktionen mit Dummy-Werten.
+        val probes: List<Pair<String, Any?>> = listOf(
+            "modelsDetectedFmt" to StringsEn.modelsDetectedFmt(3),
+            "savingFmt" to StringsEn.savingFmt(1, 4),
+            "libraryTitleFmt" to StringsEn.libraryTitleFmt(7),
+            "storageLineFmt" to StringsEn.storageLineFmt(2, "1.5 MB"),
+            "renamedFmt" to StringsEn.renamedFmt("Cube"),
+            "maxSizeFmt" to StringsEn.maxSizeFmt(200),
+            "timeoutFmt" to StringsDe.timeoutFmt(30),
+            "badgeCompressedFmt" to StringsDe.badgeCompressedFmt("Draco")
+        )
+        probes.forEach { (name, value) ->
+            val text = value as String
+            assertTrue("$name liefert leeren Text", text.isNotBlank())
+
+            // Jede Format-Funktion muss den übergebenen Wert auch zeigen,
+            // sonst stimmt der Satz nicht mit den Daten überein.
+            val expected = when (name) {
+                "savingFmt" -> "1"
+                "storageLineFmt" -> "1.5 MB"
+                "renamedFmt" -> "Cube"
+                "maxSizeFmt" -> "200"
+                "timeoutFmt" -> "30"
+                "badgeCompressedFmt" -> "Draco"
+                "modelsDetectedFmt" -> "3"
+                "libraryTitleFmt" -> "7"
+                else -> ""
+            }
+            assertTrue("$name zeigt den Wert '$expected' nicht: $text", text.contains(expected))
+        }
+    }
+}

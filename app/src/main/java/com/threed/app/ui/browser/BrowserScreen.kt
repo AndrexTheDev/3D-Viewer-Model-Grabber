@@ -101,6 +101,8 @@ fun BrowserScreen(container: AppContainer) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
+    val t = com.threed.app.ui.i18n.strings
+
     val bridge = remember {
         JsBridge(container.repository, CoroutineScope(Dispatchers.Main), context.applicationContext)
     }
@@ -203,20 +205,41 @@ fun BrowserScreen(container: AppContainer) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("ThreeD — Browser") },
+                title = { Text(t.tabBrowser) },
                 actions = {
+                    // Sprachumschalter: englische und deutsche Fassung liegen
+                    // beide im Speicher, der Wechsel wirkt sofort — die
+                    // WebView samt Anmeldung bleibt dabei bestehen.
+                    val languageState = com.threed.app.ui.i18n.rememberLanguageState(context)
+                    TextButton(onClick = {
+                        languageState.set(
+                            if (languageState.language == com.threed.app.ui.i18n.Language.GERMAN) {
+                                com.threed.app.ui.i18n.Language.ENGLISH
+                            } else {
+                                com.threed.app.ui.i18n.Language.GERMAN
+                            }
+                        )
+                    }) {
+                        Text(
+                            if (languageState.language == com.threed.app.ui.i18n.Language.GERMAN) {
+                                "EN"
+                            } else {
+                                "DE"
+                            }
+                        )
+                    }
                     IconButton(onClick = { webView.reload() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Neu laden")
+                        Icon(Icons.Filled.Refresh, contentDescription = t.reload)
                     }
                     IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
+                        Icon(Icons.Filled.MoreVert, contentDescription = t.moreActions)
                     }
                     DropdownMenu(
                         expanded = showMenu,
                         onDismissRequest = { showMenu = false }
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Im Browser öffnen") },
+                            text = { Text(t.openInBrowser) },
                             leadingIcon = {
                                 Icon(Icons.Filled.OpenInBrowser, contentDescription = null)
                             },
@@ -226,19 +249,18 @@ fun BrowserScreen(container: AppContainer) {
                                 if (LoginBrowser.open(context, target)) {
                                     scope.launch {
                                         snackbar.showSnackbar(
-                                            "Im Browser geöffnet — nach der Anmeldung " +
-                                                "zurückkehren und neu laden"
+                                            t.openedInBrowser
                                         )
                                     }
                                 } else {
                                     scope.launch {
-                                        snackbar.showSnackbar("Kein Browser gefunden")
+                                        snackbar.showSnackbar(t.noBrowserFound)
                                     }
                                 }
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Cookies löschen (abmelden)") },
+                            text = { Text(t.clearCookiesSignOut) },
                             leadingIcon = {
                                 Icon(Icons.Filled.DeleteOutline, contentDescription = null)
                             },
@@ -249,12 +271,12 @@ fun BrowserScreen(container: AppContainer) {
                                 android.webkit.CookieManager.getInstance().flush()
                                 webView.reload()
                                 scope.launch {
-                                    snackbar.showSnackbar("Abgemeldet und Cookies gelöscht")
+                                    snackbar.showSnackbar(t.signedOut)
                                 }
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Startseite") },
+                            text = { Text(t.goHome) },
                             leadingIcon = {
                                 Icon(Icons.Filled.Home, contentDescription = null)
                             },
@@ -286,7 +308,7 @@ fun BrowserScreen(container: AppContainer) {
                         Icon(Icons.Filled.AutoFixHigh, contentDescription = null)
                     }
                 },
-                text = { Text(if (isExtracting) "Extrahiere …" else "Extrahieren") }
+                text = { Text(if (isExtracting) t.extracting else t.extract) }
             )
         }
     ) { padding ->
@@ -302,12 +324,12 @@ fun BrowserScreen(container: AppContainer) {
                     onClick = { if (webView.canGoBack()) webView.goBack() },
                     enabled = canGoBack
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t.back)
                 }
                 OutlinedTextField(
                     value = urlText,
                     onValueChange = { urlText = it },
-                    label = { Text("Adresse") },
+                    label = { Text(t.addressLabel) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
@@ -320,7 +342,7 @@ fun BrowserScreen(container: AppContainer) {
                 )
                 Spacer(Modifier.width(4.dp))
                 IconButton(onClick = { navigateTo(webView, urlText) }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Los")
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = t.forward)
                 }
             }
 
@@ -335,7 +357,7 @@ fun BrowserScreen(container: AppContainer) {
                 if (detected.isNotEmpty()) {
                     AssistChip(
                         onClick = { showSheet = true },
-                        label = { Text("${detected.size} Modell(e) erkannt") },
+                        label = { Text(t.modelsDetectedFmt(detected.size)) },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(8.dp)
@@ -353,9 +375,9 @@ fun BrowserScreen(container: AppContainer) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Erkannte Modelle", style = MaterialTheme.typography.titleMedium)
+                    Text(t.detectedModelsTitle, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "${detected.size} Fund(e) auf dieser Seite",
+                        t.detectedOnPageFmt(detected.size),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -376,7 +398,7 @@ fun BrowserScreen(container: AppContainer) {
                                         // Modelle brauchen einige Sekunden.
                                         withContext(Dispatchers.Main) {
                                             snackbar.showSnackbar(
-                                                "Speichere ${index + 1}/${all.size} …"
+                                                t.savingFmt(index + 1, all.size)
                                             )
                                         }
                                         val outcome = container.repository.downloadIfNew(
@@ -394,17 +416,17 @@ fun BrowserScreen(container: AppContainer) {
                                 }
                                 withContext(Dispatchers.Main) {
                                     val parts = mutableListOf<String>()
-                                    if (ok > 0) parts += "$ok gespeichert"
-                                    if (skipped > 0) parts += "$skipped bereits vorhanden"
-                                    if (failed > 0) parts += "$failed fehlgeschlagen"
-                                    if (parts.isEmpty()) parts += "Nichts zu speichern"
+                                    if (ok > 0) parts += t.savedCountFmt(ok)
+                                    if (skipped > 0) parts += t.alreadyPresentCountFmt(skipped)
+                                    if (failed > 0) parts += t.failedCountFmt(failed)
+                                    if (parts.isEmpty()) parts += t.nothingToSave
                                     snackbar.showSnackbar(parts.joinToString(", "))
                                     isSaving = false
                                 }
                             }
                         }
                     ) {
-                        Text("Alle speichern")
+                        Text(t.saveAll)
                     }
                 }
             }
@@ -424,6 +446,7 @@ fun BrowserScreen(container: AppContainer) {
                                         webView = webView,
                                         webViewClient = webViewClient,
                                         bridge = bridge,
+                                        t = t,
                                         onMessage = { msg -> withContext(Dispatchers.Main) { snackbar.showSnackbar(msg) } }
                                     )
                                 } catch (e: Exception) {
@@ -444,7 +467,7 @@ fun BrowserScreen(container: AppContainer) {
     LaunchedEffect(savedCount) {
         if (savedCount > savedBefore) {
             savedBefore = savedCount
-            snackbar.showSnackbar("Modell extrahiert und in der Bibliothek gespeichert ✓")
+            snackbar.showSnackbar(t.sceneSaved)
             captureThumbnail(webView, container, scope)
         } else if (savedCount < savedBefore) {
             savedBefore = savedCount
@@ -523,7 +546,7 @@ private fun DetectedModelRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(model.url.substringAfterLast('/').take(40))
             Text(
-                "Format: ${model.format} · Quelle: ${model.source}",
+                t.formatAndSourceFmt(model.format, model.source),
                 style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -531,7 +554,7 @@ private fun DetectedModelRow(
         when {
             alreadySaved -> Icon(
                 Icons.Filled.Check,
-                contentDescription = "Bereits gespeichert",
+                contentDescription = t.alreadySaved,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(12.dp)
             )
@@ -540,7 +563,7 @@ private fun DetectedModelRow(
                 strokeWidth = 2.dp
             )
             else -> IconButton(onClick = onSave) {
-                Icon(Icons.Filled.Download, contentDescription = "Speichern")
+                Icon(Icons.Filled.Download, contentDescription = t.save)
             }
         }
     }
@@ -567,10 +590,11 @@ private suspend fun saveDetectedModel(
     webView: WebView,
     webViewClient: ExtractorWebViewClient,
     bridge: com.threed.app.extraction.JsBridge,
+    t: com.threed.app.ui.i18n.Strings,
     onMessage: suspend (String) -> Unit
 ) {
     if (container.repository.existsForUrl(model.url)) {
-        onMessage("Bereits in der Bibliothek vorhanden")
+        onMessage(t.alreadyInLibrary)
         return
     }
 
@@ -594,19 +618,16 @@ private suspend fun saveDetectedModel(
     }
 
     if (analysis == null || !analysis.needsDecoding) {
-        onMessage("Modell gespeichert ✓")
+        onMessage(t.modelSaved)
         return
     }
 
     if (!container.settings.current.decodeCompressed) {
-        onMessage(
-            "Gespeichert (${analysis.summary}). Entpacken ist deaktiviert — " +
-                "die Datei braucht einen Decoder zum Anzeigen."
-        )
+        onMessage(t.compressedNeedsDecoderFmt(analysis.summary))
         return
     }
 
-    onMessage("Gespeichert ✓ — ${analysis.summary}, wird entpackt …")
+    onMessage(t.unpackingFmt(analysis.summary))
 
     // Entpacken im WebView: Datei als Base64 übergeben, das Ergebnis kommt
     // gechunkt über die Brücke zurück und wird dort gespeichert. Erst wenn
@@ -636,18 +657,12 @@ private suspend fun saveDetectedModel(
         }
 
         when (result) {
-            true -> onMessage("Modell entpackt und zusätzlich gespeichert ✓")
-            false -> onMessage(
-                "Original gespeichert, das Entpacken hat nicht geklappt. " +
-                    "Die Originaldatei bleibt nutzbar."
-            )
-            null -> onMessage(
-                "Original gespeichert. Das Entpacken dauert ungewöhnlich lange — " +
-                    "prüfe später die Bibliothek."
-            )
+            true -> onMessage(t.unpackedOk)
+            false -> onMessage(t.unpackFailed)
+            null -> onMessage(t.unpackTimeout)
         }
     } catch (e: Exception) {
-        onMessage("Original gespeichert, Entpacken fehlgeschlagen: ${e.message}")
+        onMessage(t.savedOriginalFailedFmt(e.message ?: ""))
     }
 }
 

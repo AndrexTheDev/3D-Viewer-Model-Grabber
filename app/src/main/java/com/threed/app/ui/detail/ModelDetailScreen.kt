@@ -72,6 +72,7 @@ import java.io.File
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit) {
+    val t = com.threed.app.ui.i18n.strings
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -87,12 +88,12 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            title = { Text("Modell umbenennen") },
+            title = { Text(t.renameTitle) },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it },
-                    label = { Text("Name") },
+                    label = { Text(t.name) },
                     singleLine = true
                 )
             },
@@ -106,16 +107,16 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                                 val saved = container.repository.rename(m, renameText)
                                 model = container.repository.getModel(m.id)
                                 showRenameDialog = false
-                                snackbar.showSnackbar("Umbenannt in $saved")
+                                snackbar.showSnackbar(t.renamedFmt(saved))
                             }
                         } else {
                             showRenameDialog = false
                         }
                     }
-                ) { Text("Speichern") }
+                ) { Text(t.save_) }
             },
             dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showRenameDialog = false }) { Text(t.cancel) }
             }
         )
     }
@@ -125,11 +126,10 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
         val m = model
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Modell löschen?") },
+            title = { Text(t.deleteQuestion) },
             text = {
                 Text(
-                    "Das Modell wird mit allen Metadaten dauerhaft " +
-                        "entfernt. Das lässt sich nicht rückgängig machen."
+                    t.deleteBody
                 )
             },
             confirmButton = {
@@ -141,10 +141,10 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                             onBack()
                         }
                     }
-                }) { Text("Löschen") }
+                }) { Text(t.delete) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Abbrechen") }
+                TextButton(onClick = { showDeleteDialog = false }) { Text(t.cancel) }
             }
         )
     }
@@ -152,10 +152,10 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(model?.name ?: "Modell") },
+                title = { Text(model?.name ?: t.model) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t.back)
                     }
                 },
                 actions = {
@@ -169,22 +169,22 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                             )
                             if (intent == null) {
                                 scope.launch {
-                                    snackbar.showSnackbar("Datei nicht mehr vorhanden")
+                                    snackbar.showSnackbar(t.fileGone)
                                 }
                             } else {
                                 context.startActivity(
-                                    Intent.createChooser(intent, "Modell teilen")
+                                    Intent.createChooser(intent, t.share)
                                 )
                             }
                         }
                     }) {
-                        Icon(Icons.Filled.Share, contentDescription = "Teilen")
+                        Icon(Icons.Filled.Share, contentDescription = t.share)
                     }
                     IconButton(onClick = { renameText = model?.name ?: ""; showRenameDialog = true }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Umbenennen")
+                        Icon(Icons.Filled.Edit, contentDescription = t.rename)
                     }
                     IconButton(onClick = { showDeleteDialog = true }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Löschen")
+                        Icon(Icons.Filled.Delete, contentDescription = t.delete)
                     }
                 }
             )
@@ -193,7 +193,7 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     ) { padding ->
         val m = model
         if (m == null) {
-            Text("Modell wird geladen…", modifier = Modifier.padding(padding))
+            Text(t.loadingModel, modifier = Modifier.padding(padding))
             return@Scaffold
         }
 
@@ -212,36 +212,36 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                         val uri = container.repository.export(m)
                         snackbar.showSnackbar(
                             if (uri != null) {
-                                "In Download/ThreeD gespeichert ✓"
+                                t.exportedOk
                             } else {
-                                "Export fehlgeschlagen — prüfe den freien Speicherplatz"
+                                t.exportFailed
                             }
                         )
                     }
                 }) {
                     Icon(Icons.Filled.Download, contentDescription = null)
                     Spacer(Modifier.padding(horizontal = 4.dp))
-                    Text("Exportieren")
+                    Text(t.export)
                 }
                 Spacer(Modifier.padding(horizontal = 4.dp))
                 OutlinedButton(onClick = {
                     val file = File(m.filePath)
                     if (!file.exists()) {
-                        scope.launch { snackbar.showSnackbar("Datei ist nicht mehr vorhanden") }
+                        scope.launch { snackbar.showSnackbar(t.fileGone) }
                         return@OutlinedButton
                     }
                     val intent = container.fileStore.openIntent(file)
                     if (intent == null) {
                         scope.launch {
-                            snackbar.showSnackbar("Keine App zum Öffnen dieses Formats gefunden")
+                            snackbar.showSnackbar(t.noAppToOpen)
                         }
                     } else {
-                        context.startActivity(Intent.createChooser(intent, "Öffnen mit"))
+                        context.startActivity(Intent.createChooser(intent, t.openWith))
                     }
                 }) {
                     Icon(Icons.Filled.OpenInNew, contentDescription = null)
                     Spacer(Modifier.padding(horizontal = 4.dp))
-                    Text("Öffnen")
+                    Text(t.open)
                 }
             }
 
@@ -272,6 +272,7 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
  */
 @Composable
 private fun ModelPreview(filePath: String) {
+    val t = com.threed.app.ui.i18n.strings
     val file = remember(filePath) { File(filePath) }
     val exists = remember(filePath, file) { file.exists() && file.length() > 0 }
     var retryKey by remember(filePath) { mutableIntStateOf(0) }
@@ -310,27 +311,25 @@ private fun ModelPreview(filePath: String) {
                 ) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(8.dp))
-                    Text("Modell wird geladen …", style = MaterialTheme.typography.bodySmall)
+                    Text(t.loadingModelFmt, style = MaterialTheme.typography.bodySmall)
                 }
                 is ModelLoadState.Failed -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.padding(16.dp)
                 ) {
                     Text(
-                        "Vorschau nicht möglich",
+                        t.previewUnavailable,
                         style = MaterialTheme.typography.titleSmall
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Das Modell ist gespeichert und lässt sich exportieren, " +
-                            "kann aber nicht angezeigt werden — meist liegt es an " +
-                            "einem nicht unterstützten Format oder fehlenden Decodern.",
+                        t.previewUnavailableBody,
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { retryKey++ }) { Text("Erneut versuchen") }
+                    OutlinedButton(onClick = { retryKey++ }) { Text(t.tryAgain) }
                 }
                 is ModelLoadState.Ready -> Unit
             }
@@ -341,11 +340,12 @@ private fun ModelPreview(filePath: String) {
 /** Hinweis, wenn die Datei fehlt (z. B. nachdem Android den Speicher geleert hat). */
 @Composable
 private fun MissingFileNotice(filePath: String) {
+    val t = com.threed.app.ui.i18n.strings
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.padding(16.dp)
     ) {
-        Text("Datei nicht mehr vorhanden", style = MaterialTheme.typography.titleSmall)
+        Text(t.fileMissing, style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(4.dp))
         Text(
             filePath,
@@ -354,7 +354,7 @@ private fun MissingFileNotice(filePath: String) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "Der Eintrag kann entfernt werden.",
+            t.fileMissingBody,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -363,44 +363,42 @@ private fun MissingFileNotice(filePath: String) {
 
 @Composable
 private fun MetadataSection(model: ExtractedModelEntity) {
+    val t = com.threed.app.ui.i18n.strings
     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-        Text("Metadaten", style = MaterialTheme.typography.titleMedium)
+        Text(t.metadata, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
 
-        MetadataRow("Format", model.format.uppercase())
-        MetadataRow("Größe", formatSize(model.sizeBytes))
-        MetadataRow("Quelle", model.sourceUrl)
-        MetadataRow("Seite", model.sourcePage)
-        MetadataRow("Extraktion", model.extractionSource)
-        model.vertexCount?.let { MetadataRow("Vertices", formatNumber(it)) }
-        model.triangleCount?.let { MetadataRow("Triangles", formatNumber(it)) }
-        model.meshCount?.let { MetadataRow("Meshes", it.toString()) }
-        model.nodeCount?.let { MetadataRow("Nodes", it.toString()) }
-        model.materialCount?.let { MetadataRow("Materialien", it.toString()) }
-        model.textureCount?.let { MetadataRow("Texturen", it.toString()) }
-        model.imageCount?.let { MetadataRow("Eingebettete Bilder", it.toString()) }
-        model.animationCount?.let { MetadataRow("Animationen", it.toString()) }
-        MetadataRow("Skins", if (model.hasSkins) "Ja" else "Nein")
-        MetadataRow("Morph Targets", if (model.hasMorphTargets) "Ja" else "Nein")
+        MetadataRow(t.format, model.format.uppercase())
+        MetadataRow(t.size, com.threed.app.ui.library.formatSizeLocalized(model.sizeBytes))
+        MetadataRow(t.source, model.sourceUrl)
+        MetadataRow(t.page, model.sourcePage)
+        MetadataRow(t.extraction, model.extractionSource)
+        model.vertexCount?.let { MetadataRow(t.vertices, formatNumber(it)) }
+        model.triangleCount?.let { MetadataRow(t.triangles, formatNumber(it)) }
+        model.meshCount?.let { MetadataRow(t.meshes, it.toString()) }
+        model.nodeCount?.let { MetadataRow(t.nodes, it.toString()) }
+        model.materialCount?.let { MetadataRow(t.materials, it.toString()) }
+        model.textureCount?.let { MetadataRow(t.textures, it.toString()) }
+        model.imageCount?.let { MetadataRow(t.embeddedImages, it.toString()) }
+        model.animationCount?.let { MetadataRow(t.animations, it.toString()) }
+        MetadataRow(t.skins, if (model.hasSkins) t.yes else t.no)
+        MetadataRow(t.morphTargets, if (model.hasMorphTargets) t.yes else t.no)
         MetadataRow(
-            "Kompression",
+            t.compression,
             when {
-                model.extractionSource == "decoded" -> "entpackt (unkomprimiert)"
-                model.compression == "none" -> "keine"
-                else -> "${model.compression} — Original, braucht Decoder"
+                model.extractionSource == "decoded" -> t.compressionUnpacked
+                model.compression == "none" -> t.compressionNone
+                else -> t.compressionOriginalFmt(model.compression)
             }
         )
-        MetadataRow("Lichter", if (model.hasLights) "Ja" else "Nein")
-        MetadataRow("Kameras", if ((model.cameraCount ?: 0) > 0) "Ja" else "Nein")
-        model.gltfVersion?.let { MetadataRow("glTF-Version", it) }
-        model.generator?.let { MetadataRow("Generator", it) }
-        model.copyright?.let { MetadataRow("Copyright", it) }
+        MetadataRow(t.lights, if (model.hasLights) t.yes else t.no)
+        MetadataRow(t.cameras, if ((model.cameraCount ?: 0) > 0) t.yes else t.no)
+        model.gltfVersion?.let { MetadataRow(t.gltfVersion, it) }
+        model.generator?.let { MetadataRow(t.generator, it) }
+        model.copyright?.let { MetadataRow(t.copyright, it) }
         model.extensionsUsed?.takeIf { it.isNotBlank() }?.let {
-            MetadataRow("Extensions", it.replace(",", ", "))
+            MetadataRow(t.extensions, it.replace(",", ", "))
         }
-        model.generator?.let { MetadataRow("Generator", it) }
-        model.copyright?.let { MetadataRow("Copyright", it) }
-        model.extensionsUsed?.let { MetadataRow("Extensions", it) }
 
         Spacer(Modifier.height(24.dp))
     }
@@ -422,5 +420,13 @@ private fun MetadataRow(label: String, value: String) {
     }
 }
 
-private fun formatNumber(n: Long): String =
-    "%,d".format(java.util.Locale.GERMANY, n)
+/** Tausendertrennung passend zur App-Sprache (1.234 vs 1,234). */
+@Composable
+private fun formatNumber(n: Long): String {
+    val locale = if (com.threed.app.ui.i18n.LocalLanguage.current == com.threed.app.ui.i18n.Language.GERMAN) {
+        java.util.Locale.GERMANY
+    } else {
+        java.util.Locale.US
+    }
+    return "%,d".format(locale, n)
+}

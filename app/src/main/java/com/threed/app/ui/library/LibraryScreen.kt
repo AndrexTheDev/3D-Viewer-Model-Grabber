@@ -58,12 +58,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Sortierung der Bibliothek. */
-enum class SortMode(val label: String) {
-    NEWEST("Neueste zuerst"),
-    OLDEST("Älteste zuerst"),
-    LARGEST("Größte zuerst"),
-    NAME("Name (A–Z)")
+/** Sortierung der Bibliothek. Die Beschriftung liefert [com.threed.app.ui.i18n.Strings]. */
+enum class SortMode {
+    NEWEST, OLDEST, LARGEST, NAME
 }
 
 /**
@@ -74,6 +71,7 @@ enum class SortMode(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
+    val t = com.threed.app.ui.i18n.strings
     var search by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(SortMode.NEWEST) }
@@ -134,16 +132,12 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Bibliothek (${models.size})") },
+                title = { Text(t.libraryTitleFmt(models.size)) },
                 actions = {
                     IconButton(onClick = { favoritesOnly = !favoritesOnly }) {
                         Icon(
                             if (favoritesOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = if (favoritesOnly) {
-                                "Alle anzeigen"
-                            } else {
-                                "Nur Favoriten"
-                            },
+                            contentDescription = if (favoritesOnly) t.allModels else t.favoritesOnly,
                             tint = if (favoritesOnly) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -153,7 +147,7 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
                     }
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sortieren")
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = t.sort)
                         }
                         DropdownMenu(
                             expanded = showSortMenu,
@@ -161,7 +155,7 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
                         ) {
                             SortMode.entries.forEach { mode ->
                                 DropdownMenuItem(
-                                    text = { Text(mode.label) },
+                                    text = { Text(sortLabel(mode, t)) },
                                     onClick = {
                                         sortMode = mode
                                         showSortMenu = false
@@ -183,7 +177,7 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                label = { Text("Suchen") },
+                label = { Text(t.search) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(8.dp)
             )
@@ -192,7 +186,7 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
             if (models.isNotEmpty()) {
                 val total = remember(models) { models.sumOf { it.sizeBytes } }
                 Text(
-                    "${models.size} Modell(e) · ${formatSize(total)} belegt",
+                    t.storageLineFmt(models.size, formatSizeLocalized(total)),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 12.dp)
@@ -204,10 +198,10 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
                     Text(
                         when {
                             models.isEmpty() ->
-                                "Noch keine Modelle.\nÖffne den Browser und extrahiere dein erstes Modell."
+                                t.emptyLibrary
                             favoritesOnly && search.isBlank() ->
-                                "Keine Favoriten vorhanden.\nTippe auf das Herz, um Modelle zu markieren."
-                            else -> "Keine Treffer für diesen Suchbegriff."
+                                t.emptyFavorites
+                            else -> t.noSearchResults
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         textAlign = TextAlign.Center
@@ -238,8 +232,17 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     }
 }
 
+/** Beschriftung einer Sortierart in der aktuellen Sprache. */
+private fun sortLabel(mode: SortMode, t: com.threed.app.ui.i18n.Strings): String = when (mode) {
+    SortMode.NEWEST -> t.sortNewest
+    SortMode.OLDEST -> t.sortOldest
+    SortMode.LARGEST -> t.sortLargest
+    SortMode.NAME -> t.sortName
+}
+
 @Composable
 private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavorite: () -> Unit) {
+    val t = com.threed.app.ui.i18n.strings
     Card(modifier = Modifier.clickable(onClick = onClick)) {
         Column {
             Box(
@@ -268,7 +271,7 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
                 ) {
                     Icon(
                         if (model.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = "Favorit"
+                        contentDescription = t.favoritesOnly
                     )
                 }
             }
@@ -276,8 +279,8 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
                 Text(model.name, maxLines = 1, style = MaterialTheme.typography.titleSmall)
                 // Zustand: entpackt (unkomprimiert) oder noch komprimiert
                 val badge = when {
-                    model.extractionSource == "decoded" -> "entpackt"
-                    model.compression != "none" -> "komprimiert (${model.compression})"
+                    model.extractionSource == "decoded" -> t.badgeUnpacked
+                    model.compression != "none" -> t.badgeCompressedFmt(model.compression)
                     else -> null
                 }
                 if (badge != null) {
@@ -292,7 +295,7 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
                     )
                 }
                 Text(
-                    "${model.format.uppercase()} · ${formatSize(model.sizeBytes)}",
+                    "${model.format.uppercase()} · ${formatSizeLocalized(model.sizeBytes)}",
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
@@ -306,13 +309,25 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
     }
 }
 
-fun formatSize(bytes: Long): String {
+fun formatSize(bytes: Long, locale: java.util.Locale = java.util.Locale.US): String {
     return when {
         bytes < 1024 -> "$bytes B"
-        bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
-        bytes < 1024 * 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
-        else -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
+        bytes < 1024 * 1024 -> "%.1f KB".format(locale, bytes / 1024.0)
+        bytes < 1024 * 1024 * 1024 -> "%.1f MB".format(locale, bytes / (1024.0 * 1024))
+        else -> "%.2f GB".format(locale, bytes / (1024.0 * 1024 * 1024))
     }
+}
+
+/** Passende Schreibweise (1.5 MB vs 1,5 MB) für die aktuelle App-Sprache. */
+@Composable
+fun formatSizeLocalized(bytes: Long): String {
+    val locale =
+        if (com.threed.app.ui.i18n.LocalLanguage.current == com.threed.app.ui.i18n.Language.GERMAN) {
+            java.util.Locale.GERMANY
+        } else {
+            java.util.Locale.US
+        }
+    return formatSize(bytes, locale)
 }
 
 /**
@@ -322,28 +337,27 @@ fun formatSize(bytes: Long): String {
  */
 @Composable
 private fun DatabaseErrorView(onRetry: () -> Unit, onReset: () -> Unit) {
+    val t = com.threed.app.ui.i18n.strings
     var confirmReset by remember { mutableStateOf(false) }
 
     if (confirmReset) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmReset = false },
-            title = { Text("Bibliothek zurücksetzen?") },
+            title = { Text(t.resetLibraryQuestion) },
             text = {
                 Text(
-                    "Alle Bibliothekseinträge werden entfernt. Die Modelldateien " +
-                        "bleiben auf dem Gerät gespeichert, erscheinen aber nicht " +
-                        "mehr in der App."
+                    t.resetLibraryBody
                 )
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmReset = false
                     onReset()
-                }) { Text("Zurücksetzen") }
+                }) { Text(t.reset) }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { confirmReset = false }) {
-                    Text("Abbrechen")
+                    Text(t.cancel)
                 }
             }
         )
@@ -354,19 +368,18 @@ private fun DatabaseErrorView(onRetry: () -> Unit, onReset: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("Bibliothek nicht lesbar", style = MaterialTheme.typography.titleLarge)
+        Text(t.libraryUnreadable, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Die Datenbank lässt sich nicht öffnen — meist ist die Datei " +
-                "beschädigt. Ein neuer Versuch hilft oft.",
+            t.libraryUnreadableBody,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(16.dp))
-        androidx.compose.material3.Button(onClick = onRetry) { Text("Erneut versuchen") }
+        androidx.compose.material3.Button(onClick = onRetry) { Text(t.retry) }
         Spacer(Modifier.height(4.dp))
         androidx.compose.material3.TextButton(onClick = { confirmReset = true }) {
-            Text("Bibliothek zurücksetzen")
+            Text(t.resetLibrary)
         }
     }
 }

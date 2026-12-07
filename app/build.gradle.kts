@@ -104,4 +104,6 @@ dependencies {
 
     // --- Unit-Tests (JUnit 4, EPL 1.0) ---
     testImplementation("junit:junit:4.13.2")
+    // Vollständigkeitstest der Sprachfassungen prüft Properties per Reflection.
+    testImplementation("org.jetbrains.kotlin:kotlin-reflect:2.4.21")
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -19,6 +20,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.threed.app.di.AppContainer
-import com.threed.app.ui.library.formatSize
 import kotlinx.coroutines.launch
 
 /**
@@ -38,17 +39,29 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(container: AppContainer) {
+fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
+    val t = com.threed.app.ui.i18n.strings
+    val languageState = com.threed.app.ui.i18n.rememberLanguageState()
     val scope = rememberCoroutineScope()
 
     // Persistente Einstellungen (SharedPreferences) — wirken sofort
     val settings = container.settings
     val values by settings.values.collectAsState()
 
-    var storageInfo by remember { mutableStateOf("…") }
+    // Belegter Speicher: erst beim Öffnen ermitteln, nicht beim Aufbau der
+    // Ansicht — sonst steht dort kurz ein Platzhalter.
+    var storageInfo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        storageInfo = runCatching {
+            "${container.repository.count()} · " +
+                com.threed.app.ui.library.formatSizeLocalized(
+                    container.repository.totalSizeBytes()
+                )
+        }.getOrNull()
+    }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Einstellungen") }) }
+        topBar = { TopAppBar(title = { Text(t.settingsTitle) }) }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -57,62 +70,56 @@ fun SettingsScreen(container: AppContainer) {
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            Text("Extraktions-Strategien", style = MaterialTheme.typography.titleMedium)
+            Text(t.strategies, style = MaterialTheme.typography.titleMedium)
             SettingSwitch(
-                label = "Szene-Re-Export (Three.js/Babylon)",
-                description = "Höchste Qualität: exportiert die komplette Szene " +
-                    "inklusive Materialien, Animationen und Texturen.",
+                label = t.sceneExportLabel,
+                description = t.sceneExportDesc,
                 checked = values.sceneExport,
                 onChange = settings::setSceneExport
             )
             SettingSwitch(
-                label = "WebGL-Puffer aufzeichnen",
-                description = "Rekonstruiert Geometrie direkt aus dem Grafikkontext, " +
-                    "wenn die Seite keinen Exporter anbietet.",
+                label = t.webGlLabel,
+                description = t.webGlDesc,
                 checked = values.webGlBuffers,
                 onChange = settings::setWebGlBuffers
             )
             SettingSwitch(
-                label = "Netzwerk-Interception",
-                description = "Erkennt Modell-Dateien beim Laden der Seite " +
-                    "(.glb, .gltf, .fbx, .obj, .usdz, …).",
+                label = t.networkLabel,
+                description = t.networkDesc,
                 checked = values.networkIntercept,
                 onChange = settings::setNetworkIntercept
             )
             SettingSwitch(
-                label = "JS-Hooking (fetch/XHR/blob)",
-                description = "Fängt Modell-Daten ab, die per JavaScript nachgeladen werden.",
+                label = t.jsHookLabel,
+                description = t.jsHookDesc,
                 checked = values.jsHook,
                 onChange = settings::setJsHook
             )
             SettingSwitch(
-                label = "Komprimierte Modelle entpacken",
-                description = "Draco, meshopt und KTX2 werden beim Speichern " +
-                    "aufgelöst (Three.js-Decoder sind in der App enthalten). " +
-                    "Das Ergebnis lädt in jedem 3D-Programm.",
+                label = t.decodeLabel,
+                description = t.decodeDesc,
                 checked = values.decodeCompressed,
                 onChange = settings::setDecodeCompressed
             )
             SettingSwitch(
-                label = "DOM-Scanning",
-                description = "Sucht Modell-Verweise im Seitenquelltext " +
-                    "(model-viewer, data-Attribute, Skript-JSON).",
+                label = t.domScanLabel,
+                description = t.domScanDesc,
                 checked = values.domScan,
                 onChange = settings::setDomScan
             )
 
             Text(
-                "Downloads",
+                t.downloads,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 16.dp)
             )
             // Grenzen wirken sofort beim nächsten Download
             SettingSlider(
-                label = "Zeitlimit pro Download",
+                label = t.timeoutLabel,
                 valueLabel = if (values.downloadTimeoutSeconds <= 0) {
-                    "unbegrenzt"
+                    t.timeoutUnlimited
                 } else {
-                    "${values.downloadTimeoutSeconds} s"
+                    t.timeoutFmt(values.downloadTimeoutSeconds)
                 },
                 value = values.downloadTimeoutSeconds.toFloat(),
                 range = 30f..600f,
@@ -120,11 +127,11 @@ fun SettingsScreen(container: AppContainer) {
                 onChange = { settings.setTimeoutSeconds(it.toInt()) }
             )
             SettingSlider(
-                label = "Maximale Modellgröße",
+                label = t.maxSizeLabel,
                 valueLabel = if (values.maxModelSizeMb <= 0) {
-                    "unbegrenzt"
+                    t.maxSizeUnlimited
                 } else {
-                    "${values.maxModelSizeMb} MB"
+                    t.maxSizeFmt(values.maxModelSizeMb)
                 },
                 value = values.maxModelSizeMb.toFloat(),
                 range = 0f..500f,
@@ -132,28 +139,55 @@ fun SettingsScreen(container: AppContainer) {
                 onChange = { settings.setMaxModelSizeMb(it.toInt()) }
             )
             Text(
-                "0 MB bedeutet unbegrenzt. Sehr große Modelle können den " +
-                    "Gerätespeicher füllen — ein Limit schützt davor.",
+                t.maxSizeHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // Sprache: Englisch ist die Hauptsprache, Deutsch umschaltbar
             Text(
-                "Speicher",
+                t.language,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 16.dp)
             )
-            Text("Gespeichert: $storageInfo")
+            Text(
+                t.languageDesc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(modifier = Modifier.padding(top = 4.dp)) {
+                com.threed.app.ui.i18n.Language.entries.forEach { option ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 12.dp)
+                    ) {
+                        RadioButton(
+                            selected = languageState.language == option,
+                            onClick = { languageState.set(option) }
+                        )
+                        Text(option.label)
+                    }
+                }
+            }
+
+            Text(
+                t.storage,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+            Text(t.storedFmt(storageInfo ?: "…"))
             Row(modifier = Modifier.padding(top = 8.dp)) {
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            storageInfo = "${container.repository.count()} Modelle · " +
-                                formatSize(container.repository.totalSizeBytes())
+                            storageInfo = "${container.repository.count()} · " +
+                                com.threed.app.ui.library.formatSizeLocalized(
+                                    container.repository.totalSizeBytes()
+                                )
                         }
                     }
                 ) {
-                    Text("Aktualisieren")
+                    Text(t.refresh)
                 }
                 OutlinedButton(
                     onClick = {
@@ -161,50 +195,47 @@ fun SettingsScreen(container: AppContainer) {
                             // Verweise auf gelöschte Dateien entfernen
                             val removed = container.repository.pruneMissingFiles()
                             storageInfo = if (removed > 0) {
-                                "$removed fehlende Datei(en) entfernt"
+                                t.cleanupResultFmt(removed)
                             } else {
-                                "Alles in Ordnung — keine fehlenden Dateien"
+                                t.cleanupNothing
                             }
                         }
                     },
                     modifier = Modifier.padding(start = 8.dp)
                 ) {
-                    Text("Aufräumen")
+                    Text(t.cleanup)
                 }
             }
 
             Text(
-                "Browser & Anmeldung",
+                t.browserAndLogin,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 16.dp)
             )
             Text(
-                "ThreeD meldet sich als normaler Chrome (ohne den WebView-Zusatz " +
-                    "\"; wv\"), damit Seiten keine Versions- oder Browserfehler melden. " +
-                    "Anmeldeschaltflächen, die in eingebetteten Browsern grundsätzlich " +
-                    "blockiert werden (z. B. Google), öffnet die App in deinem echten " +
-                    "Browser; danach zurückkehren und die Seite neu laden — die " +
-                    "Anmeldung bleibt erhalten.",
+                t.browserAndLoginBody,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text(
-                "Über ThreeD",
+                t.about,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 16.dp)
             )
             Text(
-                "ThreeD 1.0.0\n" +
-                    "3D-Modelle aus Online-Viewern extrahieren.\n" +
-                    "Nur freie/Open-Source-Komponenten:\n" +
-                    "Kotlin, Jetpack Compose, Material 3, Room, Coil, HttpURLConnection,\n" +
-                    "SceneView/Filament, Three.js, Babylon.js, Draco,\n" +
-                    "meshoptimizer, KTX-Software, gltf-transform.\n\n" +
-                    "Bitte nur Modelle extrahieren, an denen du Nutzungsrechte hast. " +
-                    "Keine Umgehung von DRM oder Paywalls.",
+                t.aboutBody,
                 style = MaterialTheme.typography.bodySmall
             )
+
+            // Einführung erneut anzeigen — sonst kommt man nie wieder an die
+            // Einweisung, wenn man sie beim ersten Start übersprungen hat.
+            OutlinedButton(
+                onClick = onShowIntro,
+                modifier = Modifier.padding(top = 8.dp)
+            ) {
+                Text(t.showIntroAgain)
+            }
         }
     }
 }
