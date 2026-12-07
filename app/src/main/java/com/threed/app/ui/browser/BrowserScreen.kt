@@ -422,7 +422,7 @@ private suspend fun saveDetectedModel(
     container: AppContainer,
     webView: WebView,
     webViewClient: ExtractorWebViewClient,
-    onMessage: (String) -> Unit
+    onMessage: suspend (String) -> Unit
 ) {
     val saved = container.repository.downloadFromUrl(
         url = model.url,
