@@ -131,7 +131,24 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-451 Unit-Tests laufen ohne Emulator in der CI:
+451 Unit-Tests laufen ohne Emulator in der CI.
+
+Dazu kommen zwei Ebenen, die nicht in der Testzahl stecken:
+
+- **`AcceptanceTest`** — ganze Nutzerabläufe statt einzelner Funktionen:
+  Seite öffnen → Modelle erkennen → speichern → Bibliothek → Detail →
+  Export, und die Fehlerfälle dazwischen. Jeder Teil der App war für sich
+  geprüft; genau in der Kette lagen die Fehler der letzten Runden.
+- **`ReleaseArtifactsTest`** — prüft die ausgelieferten Artefakte:
+  ProGuard-Regeln für die JS-Brücke, Manifest/FileProvider/Backup-Regeln,
+  Berechtigungen, vorhandene Assets, Klammerbilanz der JS-Dateien, minSdk
+  gegen die tatsächlich benutzten APIs. Fehler dort sind im Debug-Build
+  unsichtbar und im Release-Build tödlich.
+
+Was nur ein Mensch mit Gerät prüfen kann, steht als Ablauf in
+**[docs/Betatest.md](docs/Betatest.md)** — 60 Punkte mit erwartetem Ergebnis.
+
+Die Unit-Tests im Einzelnen:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)

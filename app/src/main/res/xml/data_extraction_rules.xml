@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Backup-Regeln fuer Android 12+ (android:dataExtractionRules).
+  Gleicher Grund wie in backup_rules.xml: Die extrahierten Modelldateien
+  gehoeren nicht in ein Cloud-Backup oder auf ein neues Geraet.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="models/" />
+        <exclude domain="cache" path="thumbs/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="models/" />
+        <exclude domain="cache" path="thumbs/" />
+    </device-transfer>
+</data-extraction-rules>

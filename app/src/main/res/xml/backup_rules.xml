@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Backup-Regeln fuer Android 11 und aelter (android:fullBackupContent).
+
+  Warum das noetig ist: Die Bibliothek liegt unter files/models und kann
+  hunderte Megabyte enthalten. Mit allowBackup="true" und ohne Regeln laedt
+  Android sie beim naechsten Geraet in die Cloud — ohne dass der Nutzer das
+  sieht oder gefragt wird. Gesichert werden soll nur, was klein und
+  tatsaechlich nuetzlich ist: die Einstellungen und die Datenbank (die
+  Eintraege ohne Dateien sind wertlos, aber klein; die Dateien selbst
+  bewusst nicht).
+
+  Die Modelle sind jederzeit neu extrahierbar — sie mitzuschleppen waere
+  teuer und rechtlich heikel (es sind fremde Inhalte).
+-->
+<full-backup-content>
+    <exclude domain="file" path="models/" />
+    <exclude domain="cache" path="thumbs/" />
+</full-backup-content>
