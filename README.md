@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-292 Unit-Tests laufen ohne Emulator in der CI:
+301 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -179,6 +179,8 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
   unbekannter Länge (chunked)
 - `BusyStatusTest` — Rückmeldung bei langen Vorgängen: ab wann „dauert
   länger", was abbrechbar sein soll, Zeitangabe
+- `MessageDeliveryTest` — dass ein zweiter gleicher Fehler ebenfalls
+  gezeigt wird (vorher blieb er unsichtbar)
 
 ## Bedienung in Kurzform
 

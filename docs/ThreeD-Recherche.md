@@ -39,6 +39,7 @@
 18. [Sechste Prüfrunde: Export, Öffnen und Dateizugriffe](#18-sechste-prüfrunde-export-öffnen-und-dateizugriffe)
 19. [Siebte Prüfrunde: Speicher bei großen Dateien](#19-siebte-prüfrunde-speicher-bei-großen-dateien)
 20. [Achte Prüfrunde: Stille Wartezeit](#20-achte-prüfrunde-stille-wartezeit)
+21. [Neunte Prüfrunde: Meldungen, die niemand sieht](#21-neunte-prüfrunde-meldungen-die-niemand-sieht)
 
 ---
 
@@ -1447,6 +1448,73 @@ halbe Datei.
    Oberfläche dauerhaft — schlimmer als gar keine Anzeige.
 4. **Abbrechen gehört zum langen Vorgang.** Wer drei Minuten wartet, soll
    aufhören dürfen.
+
+---
+
+## 21. Neunte Prüfrunde: Meldungen, die niemand sieht
+
+### 21.1 Der zweite gleiche Fehler war unsichtbar
+
+Fehler und Hinweise liegen in der Brücke als Liste vor, gekürzt auf die
+letzten fünf. Die Oberfläche zeigte sie so:
+
+```kotlin
+errors.lastOrNull()?.let { error ->
+    LaunchedEffect(error) { snackbar.showSnackbar(error) }
+}
+```
+
+Der Schlüssel des Effekts ist der **Text**. Bei zwei gleichen Meldungen
+nacheinander — der Normalfall, wenn zwei Modelle aus demselben Grund scheitern
+— bleibt der Text gleich, also läuft der Effekt nicht, und die zweite Meldung
+erscheint nie. Für den Nutzer sieht das so aus:
+
+| Vorgang | Meldung an den Nutzer |
+|---|---|
+| Modell 1 scheitert | „Entpacken fehlgeschlagen" |
+| Modell 2 scheitert, gleicher Grund | **nichts** |
+| Modell 3 scheitert, gleicher Grund | **nichts** |
+
+Das ist eine stille Falschaussage über die Menge: Man sieht einen Fehler und
+glaubt, es sei einer. Wer danach zehn Modelle speichert und neun scheitern
+lautlos, hält die App für zuverlässiger als sie ist.
+
+Ein Zustand, der nur „welcher Text steht da" abbildet, kann zwei Ereignisse
+mit gleichem Inhalt nicht unterscheiden. Deshalb gibt es jetzt einen Zähler:
+`messageCount` und `errorCount` steigen bei jeder Meldung, und der Effekt
+hängt am Zähler, nicht am Text.
+
+Wichtig dabei: **Der Zähler muss außerhalb der gekürzten Liste liegen.** Die
+Liste behält nur fünf Einträge; nach dem sechsten gleichen Fehler wäre nicht
+mehr unterscheidbar, ob die Änderung neu ist. Der Zähler kennt nur die
+Richtung: eins mehr heißt „es ist etwas passiert".
+
+### 21.2 Eine Liste, die niemand liest
+
+`JsBridge` führte `decodeResults` — eine Liste von Entpack-Ergebnissen, die
+bei jedem Versuch wuchs und von keiner Stelle in der App gelesen wurde. Zwei
+Probleme auf einmal:
+
+- **Speicher:** Die Liste hatte keine Obergrenze. Wiederholte Fehlversuche
+  (ein kaputtes Modell, immer wieder angetippt) sammelten Einträge ohne Ende.
+- **Doppelte Meldung:** Ein Fehlschlag landete sowohl in dieser Liste als auch
+  über `pushError` in der Fehlerliste. Sichtbar war er einmal, gespeichert
+  zweimal.
+
+Was zählt, ist die Meldung an den Nutzer und der Wartende (`awaitDecodeResult`).
+Die Liste ist entfallen.
+
+### Was daraus für die Architektur folgt
+
+1. **Ein `LaunchedEffect` auf einem String unterscheidet keine zwei Ereignisse
+   mit gleichem Inhalt.** Für Ereignisse gehört ein Zähler oder ein Objekt
+   mit eigener Identität her.
+2. **Das Kürzen einer Liste löscht die Information „etwas Neues".** Der
+   Zähler muss getrennt geführt werden, sonst ist sie nach dem Kürzen weg.
+3. **Zustand, den niemand liest, ist kein Zustand — er ist ein Leck.**
+   Entweder anzeigen oder weglassen.
+4. **Eine Meldung, die zwei Wege geht, kommt zweimal an.** Bei Fehlern muss
+   es genau einen Weg zum Nutzer geben.
 
 ---
 
