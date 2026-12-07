@@ -88,7 +88,7 @@ dependencies {
     implementation("androidx.browser:browser:1.10.0")
 
     // --- WebViewCompat: Feature-Erkennung, WebAuthn (Apache 2.0) ---
-    implementation("androidx.webkit:webkit:1.19.0")
+    implementation("androidx.webkit:webkit:1.18.0")
 
     // --- Bilder / Thumbnails (Apache 2.0) ---
     implementation("io.coil-kt:coil-compose:2.7.0")
