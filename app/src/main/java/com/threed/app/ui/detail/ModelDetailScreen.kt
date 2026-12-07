@@ -182,10 +182,19 @@ private fun MetadataSection(model: ExtractedModelEntity) {
         model.nodeCount?.let { MetadataRow("Nodes", it.toString()) }
         model.materialCount?.let { MetadataRow("Materialien", it.toString()) }
         model.textureCount?.let { MetadataRow("Texturen", it.toString()) }
+        model.imageCount?.let { MetadataRow("Eingebettete Bilder", it.toString()) }
         model.animationCount?.let { MetadataRow("Animationen", it.toString()) }
         MetadataRow("Skins", if (model.hasSkins) "Ja" else "Nein")
         MetadataRow("Morph Targets", if (model.hasMorphTargets) "Ja" else "Nein")
         MetadataRow("Kompression", model.compression)
+        MetadataRow("Lichter", if (model.hasLights) "Ja" else "Nein")
+        MetadataRow("Kameras", if ((model.cameraCount ?: 0) > 0) "Ja" else "Nein")
+        model.gltfVersion?.let { MetadataRow("glTF-Version", it) }
+        model.generator?.let { MetadataRow("Generator", it) }
+        model.copyright?.let { MetadataRow("Copyright", it) }
+        model.extensionsUsed?.takeIf { it.isNotBlank() }?.let {
+            MetadataRow("Extensions", it.replace(",", ", "))
+        }
         model.generator?.let { MetadataRow("Generator", it) }
         model.copyright?.let { MetadataRow("Copyright", it) }
         model.extensionsUsed?.let { MetadataRow("Extensions", it) }

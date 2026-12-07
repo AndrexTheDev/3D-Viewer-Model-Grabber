@@ -57,6 +57,18 @@ data class ExtractedModelEntity(
     /** asset.copyright aus dem GLB-JSON */
     val copyright: String? = null,
 
+    /** Anzahl eingebetteter Bilder */
+    val imageCount: Int? = null,
+
+    /** Anzahl Kameras */
+    val cameraCount: Int? = null,
+
+    /** Punctual Lights vorhanden */
+    val hasLights: Boolean = false,
+
+    /** glTF-Generatorversion (asset.version) */
+    val gltfVersion: String? = null,
+
     /** Verwendete glTF-Extensions (kommagetrennt) */
     val extensionsUsed: String? = null,
 
