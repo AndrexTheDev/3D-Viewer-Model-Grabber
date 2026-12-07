@@ -87,7 +87,7 @@ class ReleaseMessagesTest {
         // erkennen — sonst ist der Test oben wertlos.
         val umlauts = Regex("[äöüÄÖÜß]")
         assertTrue(umlauts.containsMatchIn("Export zu groß"))
-        assertTrue(umlauts.containsMatchIn("Keine exportierbare Szene gefunden"))
+        assertTrue(umlauts.containsMatchIn("Übertragung des Exports fehlgeschlagen"))
 
         // Die Grenze der Heuristik, ausdruecklich festgehalten: Ein deutscher
         // Satz ohne Umlaut wird hier NICHT erkannt. Genau daran ist der
