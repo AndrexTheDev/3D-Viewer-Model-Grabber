@@ -142,19 +142,8 @@ class ModelFileStore(context: Context) {
     }
 
     /** Passender MIME-Typ zur Endung — sonst zeigt Android ein falsches Symbol. */
-    private fun mimeFor(format: String): String = when (format.lowercase()) {
-        "glb" -> GLB_MIME
-        "gltf" -> "model/gltf+json"
-        "usdz" -> "model/vnd.usdz+zip"
-        "obj" -> "model/obj"
-        "stl" -> "model/stl"
-        "ply" -> "model/ply"
-        "fbx" -> "application/octet-stream"
-        "zip" -> "application/zip"
-        else -> "application/octet-stream"
-    }
+    private fun mimeFor(format: String): String = ModelMime.forFormat(format)
 
-    @RequiresApi(Build.VERSION_CODES.Q)
     private fun exportViaMediaStore(source: File, displayName: String, mime: String): Uri? {
         val resolver = appContext.contentResolver
         val values = android.content.ContentValues().apply {
