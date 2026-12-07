@@ -88,15 +88,30 @@
             var total = Math.ceil(bytes.length / CHUNK);
             var jobId = 'job' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
             bridge.beginSceneExport(jobId, 'babylonjs', bytes.length);
-            for (var c = 0; c < total; c++) {
-              var slice = bytes.subarray(c * CHUNK, Math.min((c + 1) * CHUNK, bytes.length));
-              var bin = '';
-              for (var j = 0; j < slice.length; j += 0x8000) {
-                bin += String.fromCharCode.apply(null, slice.subarray(j, j + 0x8000));
+
+            // Zeitversetzt senden: synchrone Brückenaufrufe in einer
+            // Schleife blockieren den Render-Thread (ANR bei großen Szenen).
+            var c = 0;
+            function pushNextChunk() {
+              if (c >= total) {
+                bridge.finishSceneExport(jobId);
+                return;
               }
-              bridge.appendSceneExportChunk(jobId, btoa(bin));
+              try {
+                var slice = bytes.subarray(c * CHUNK, Math.min((c + 1) * CHUNK, bytes.length));
+                var bin = '';
+                for (var j = 0; j < slice.length; j += 0x8000) {
+                  bin += String.fromCharCode.apply(null, slice.subarray(j, j + 0x8000));
+                }
+                bridge.appendSceneExportChunk(jobId, btoa(bin));
+              } catch (e) {
+                try { bridge.onExportError('babylon: Übertragung abgebrochen: ' + e.message); } catch (ignored) {}
+                return;
+              }
+              c++;
+              setTimeout(pushNextChunk, 0);
             }
-            bridge.finishSceneExport(jobId);
+            pushNextChunk();
             return;
           }
 

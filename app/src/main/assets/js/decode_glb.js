@@ -112,15 +112,32 @@
 
     if (typeof b.beginSceneExport === 'function') {
       b.beginSceneExport(jobId, engine, bytes.length);
-      for (var offset = 0; offset < bytes.length; offset += CHUNK) {
-        var slice = bytes.subarray(offset, Math.min(offset + CHUNK, bytes.length));
-        var bin = '';
-        for (var j = 0; j < slice.length; j += 0x8000) {
-          bin += String.fromCharCode.apply(null, slice.subarray(j, j + 0x8000));
+      // Chunks zeitversetzt senden — eine synchrone Schleife blockiert den
+      // Render-Thread und lässt Browser/Android die Seite als hängend
+      // einstufen (ANR). Ein entpacktes Modell kann mehrere hundert
+      // Chunks umfassen.
+      var offset = 0;
+      function pushNext() {
+        if (offset >= bytes.length) {
+          b.finishSceneExport(jobId);
+          return;
         }
-        b.appendSceneExportChunk(jobId, btoa(bin));
+        try {
+          var slice = bytes.subarray(offset, Math.min(offset + CHUNK, bytes.length));
+          var bin = '';
+          for (var j = 0; j < slice.length; j += 0x8000) {
+            bin += String.fromCharCode.apply(null, slice.subarray(j, j + 0x8000));
+          }
+          b.appendSceneExportChunk(jobId, btoa(bin));
+        } catch (e) {
+          try { b.onExportError('ThreeD: Übertragung abgebrochen: ' + e.message); } catch (ignored) {}
+          try { b.onDecodeFinished(jobId, false, 'Übertragung abgebrochen'); } catch (ignored) {}
+          return;
+        }
+        offset += CHUNK;
+        setTimeout(pushNext, 0);
       }
-      b.finishSceneExport(jobId);
+      pushNext();
       return true;
     }
 

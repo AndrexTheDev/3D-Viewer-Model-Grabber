@@ -44,6 +44,9 @@ data class SceneExportResult(
  * keine generischen Interfaces. Die WebView lädt ausschließlich
  * https-Seiten (cleartextTraffic=false im Manifest).
  */
+private const val MAX_PARALLEL_JOBS = 4
+private const val STALE_JOB_MS = 10 * 60 * 1000L
+
 class JsBridge(
     private val repository: ModelRepository,
     private val scope: CoroutineScope,
@@ -315,14 +318,43 @@ class JsBridge(
         val expectedBytes: Long,
         val jobId: String = ""
     ) {
+        val startedAt: Long = System.currentTimeMillis()
         val output = java.io.ByteArrayOutputStream()
         @Volatile var failed = false
     }
 
     private val exportJobs = java.util.concurrent.ConcurrentHashMap<String, ExportJob>()
 
+    /**
+     * Räumt verwaiste Export-Aufträge auf.
+     *
+     * Die Chunks kommen aus JavaScript. Bricht die Seite ab (Navigation,
+     * Tab geschlossen, Absturz des Renderers), ruft niemand mehr
+     * finishSceneExport — der ByteArrayOutputStream mit bis zu 512 MB
+     * bliebe für immer im Speicher. Diese Prüfung läuft bei jedem neuen
+     * Auftrag und entfernt alles, was älter als zehn Minuten ist.
+     */
+    private fun pruneStaleJobs() {
+        if (exportJobs.size <= MAX_PARALLEL_JOBS) return
+        val cutoff = System.currentTimeMillis() - STALE_JOB_MS
+        val it = exportJobs.entries.iterator()
+        while (it.hasNext()) {
+            val entry = it.next()
+            if (entry.value.startedAt < cutoff) {
+                it.remove()
+            }
+        }
+    }
+
     @JavascriptInterface
     fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
+        pruneStaleJobs()
+        // Schutz gegen einen bösartigen oder fehlerhaften Aufrufer, der
+        // beliebig viele Aufträge anlegt (Speicher erschöpfen).
+        if (exportJobs.size >= MAX_PARALLEL_JOBS) {
+            pushError("Zu viele gleichzeitige Exporte — bitte kurz warten")
+            return
+        }
         exportJobs[jobId] = ExportJob(engine, expectedBytes, jobId)
     }
 
