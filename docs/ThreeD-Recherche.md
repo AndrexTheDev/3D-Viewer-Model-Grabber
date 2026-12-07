@@ -44,6 +44,7 @@
 23. [Elfte Prüfrunde: Exporte, die sich gegenseitig löschten](#23-elfte-prüfrunde-exporte-die-sich-gegenseitig-löschten)
 24. [Animationen und Rigging](#24-animationen-und-rigging)
 25. [Dateien, die allein nicht funktionieren](#25-dateien-die-allein-nicht-funktionieren)
+26. [Prüfungen, die nur auf einem Weg liefen](#26-prüfungen-die-nur-auf-einem-weg-liefen)
 
 ---
 
@@ -1882,6 +1883,85 @@ Ergebnis und führt beim Export in die Irre.
    Behauptung über den Container, nicht über den Inhalt.
 5. **Ein Fehlschlag braucht einen Grund.** „Geht nicht" ist keine Auskunft,
    auf die man reagieren kann.
+
+---
+
+## 26. Prüfungen, die nur auf einem Weg liefen
+
+### Der Fall
+
+Runde 14 hat eine Prüfung eingebaut, die genau den Fehler finden sollte, um
+den es ging: Die Seite hatte Animationen, der Export hat keine — das muss
+gemeldet werden. Der Mechanismus heißt `ExportFidelity` und vergleicht
+„was war da" mit „was steht im GLB".
+
+In der Durchsicht der Export-Pfade zeigte sich, dass die Prüfung nur halb
+angeschlossen war:
+
+| Weg | Erwartung gemeldet? | jobId zurück? | Prüfung lief? |
+|-----|--------------------|---------------|---------------|
+| three.js, Chunk-Kanal | ja | ja | ja |
+| three.js, Ein-Aufruf | ja | **nein** | **nein** |
+| Babylon, Chunk-Kanal | **nein** | ja | **nein** |
+| Babylon, Ein-Aufruf | **nein** | **nein** | **nein** |
+
+Auf einer Babylon-Seite mit Animationen lief die Prüfung also nie. Und weil
+die Prüfung im Erfolgsfall schweigt, sah das aus wie „alles in Ordnung". Ein
+Verlust blieb genau dort unbemerkt, wo die Prüfung ihn finden sollte.
+
+### Die drei Ursachen
+
+**1. Zwei Export-Skripte, eine Änderung.** Die Erwartungsmeldung wurde in
+Runde 14 in `three_export.js` eingebaut. `babylon_export.js` ist eine eigene
+Datei und blieb unverändert — niemand hat sie beim Ändern mitgelesen. Ein
+Skript, das eine Pflicht hat, muss dort eine Pflicht sein, wo sie geprüft
+wird.
+
+**2. Die jobId war der Anker — und fehlte.** Die Erwartung wird unter einer
+Kennung abgelegt. Der Chunk-Kanal erzeugt sie ohnehin; der Ein-Aufruf-Pfad
+(`onSceneExported`) rief die Brücke ohne sie, also lief die Erwartung nie auf
+und wurde nie abgeholt.
+
+**3. Aufräumen fehlte.** Eine Erwartung, deren Export abbricht, blieb für
+immer in der Map. Über eine lange Sitzung sammelt sich ein Eintrag pro
+Fehlversuch — kein Absturz, aber ein Leck, das man erst bei der Suche nach
+etwas anderem findet.
+
+### Was jetzt gilt
+
+- `babylon_export.js` sammelt die Animationsgruppen **vor** dem Export und
+  meldet sie mit dem Skin-Befund an. Gezählt werden nur Gruppen mit
+  `targetedAnimations`: Eine Gruppe ohne Ziel bewegt nichts, und eine
+  Erwartung, die kein Export erfüllen kann, erzeugt eine falsche
+  Verlustmeldung — die falsche Richtung ist genauso schlecht wie keine.
+- Beide Skripte geben die `jobId` im Ein-Aufruf-Pfad mit
+  (`onSceneExportedWithJob`). Der alte Aufruf bleibt als Rückfall für eine
+  ältere Brücke.
+- `ExportExpectations` kapselt Anmelden / Abholen / Aufräumen und hat eine
+  Frist (10 Minuten, gemessen an der Chunk-Übertragung großer Szenen). Die
+  Uhr wird hereingereicht — die Tests schlafen nicht, sie rechnen.
+- Ein Vertragstest liest die JS-Dateien und verlangt, dass beide Engines ihre
+  Erwartung melden und die `jobId` zurückgeben. Damit fällt ein Skript, das
+  das wieder verliert, in der CI auf statt auf dem Gerät.
+
+### Nebenbei: doppelte Arbeit
+
+`finishSceneExport` parst die Datei für die Prüfung (Header + JSON-Chunk von
+der Platte). `insertRecord` parste sie unmittelbar danach noch einmal. Bei
+einem 96-MB-GLB ist das zweimal dieselbe Arbeit für dasselbe Ergebnis —
+jetzt wird die Auswertung durchgereicht (`saveFromBytes(knownStats = …)`).
+
+### Was daraus für die Architektur folgt
+
+1. **Eine eingebaute Prüfung ist nur so gut wie ihr Anschluss.** „Es gibt
+   einen Test dafür" heisst nicht „er läuft in jedem Pfad".
+2. **Prüfungen müssen schweigen können, dürfen aber nicht schweigen, weil
+   sie nichts wissen.** Der Unterschied zwischen „nichts zu prüfen" und
+   „nichts gefunden" gehört in den Code.
+3. **Zwei Implementierungen einer Aufgabe brauchen einen gemeinsamen
+   Vertrag** — und einen Test, der beide liest.
+4. **Zähler, die falsch zählen, sind schlimmer als keine.** Nicht jede
+   formal vorhandene Animationsgruppe ist eine Animation.
 
 ---
 

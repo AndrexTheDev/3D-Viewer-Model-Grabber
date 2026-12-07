@@ -235,7 +235,13 @@
             for (var i = 0; i < bytes.length; i += 0x8000) {
               binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
             }
-            bridge.onSceneExported(btoa(binary), 'threejs');
+            // Die jobId mitgeben, sonst findet die Treuepruefung die
+            // angemeldete Erwartung nicht (siehe ExportExpectations).
+            if (typeof bridge.onSceneExportedWithJob === 'function') {
+              bridge.onSceneExportedWithJob(btoa(binary), 'threejs', jobId);
+            } else {
+              bridge.onSceneExported(btoa(binary), 'threejs');
+            }
             return;
           }
 

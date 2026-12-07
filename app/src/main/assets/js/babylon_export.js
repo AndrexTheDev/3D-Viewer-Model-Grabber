@@ -49,6 +49,40 @@
   }
 
   // ------------------------------------------------------------------
+  // Was hat die Szene an Animation und Rigging?
+  //
+  // Die Treuepruefung auf der Android-Seite (ExportFidelity) kann nur
+  // vergleichen, wenn sie weiss, was zu erwarten war. Der three.js-Pfad
+  // meldet das seit Runde 14; der Babylon-Pfad nicht — Folge: Bei einer
+  // Babylon-Seite mit Animationen lief die Pruefung ins Leere
+  // (NothingToCheck), und ein Verlust blieb unbemerkt.
+  // ------------------------------------------------------------------
+  function collectClips(scene) {
+    var groups = [];
+    try {
+      var manager = scene.animationGroups || [];
+      for (var i = 0; i < manager.length; i++) {
+        var group = manager[i];
+        // Eine Gruppe ohne Ziel-Tracks bewegt nichts — zaehlt nicht.
+        if (group && group.targetedAnimations && group.targetedAnimations.length > 0) {
+          groups.push(group);
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return groups;
+  }
+
+  function hasSkins(scene) {
+    try {
+      var meshes = scene.meshes || [];
+      for (var i = 0; i < meshes.length; i++) {
+        if (meshes[i] && meshes[i].skeleton) return true;
+      }
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+
+  // ------------------------------------------------------------------
   // Export auslösen (wird von Android per evaluateJavascript aufgerufen)
   // ------------------------------------------------------------------
   window.__THREED_exportBabylonScene = function () {
@@ -63,6 +97,17 @@
 
     var exporter = BABYLON.GLTF2Export;
     if (!exporter || !exporter.GLBAsync) return 'no-exporter';
+
+    // Erwartung anmelden, bevor der Export startet. Dieselbe jobId wird
+    // unten fuer die Chunk-Uebertragung benutzt — sonst findet die Pruefung
+    // die Erwartung nicht.
+    var jobId = 'job' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
+    try {
+      if (typeof bridge.setExportExpectation === 'function') {
+        var clips = collectClips(scene);
+        bridge.setExportExpectation(jobId, clips.length > 0, hasSkins(scene));
+      }
+    } catch (e) { /* ignore */ }
 
     try {
       exporter.GLBAsync(scene, 'threed-model', {
@@ -86,7 +131,6 @@
           if (typeof bridge.beginSceneExport === 'function') {
             var CHUNK = 64 * 1024;
             var total = Math.ceil(bytes.length / CHUNK);
-            var jobId = 'job' + Date.now() + '_' + Math.floor(Math.random() * 1e6);
             bridge.beginSceneExport(jobId, 'babylonjs', bytes.length);
 
             // Zeitversetzt senden: synchrone Brückenaufrufe in einer
@@ -120,7 +164,12 @@
           for (var i = 0; i < bytes.length; i += chunkSize) {
             binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
           }
-          bridge.onSceneExported(btoa(binary), 'babylonjs');
+          // Mit jobId, damit die Treuepruefung die Erwartung findet.
+          if (typeof bridge.onSceneExportedWithJob === 'function') {
+            bridge.onSceneExportedWithJob(btoa(binary), 'babylonjs', jobId);
+          } else {
+            bridge.onSceneExported(btoa(binary), 'babylonjs');
+          }
         }).catch(function (e) {
           try { bridge.onExportError('babylon: ' + e.message); } catch (ignored) {}
         });

@@ -153,15 +153,39 @@ class JsBridge(
      */
     @JavascriptInterface
     fun onSceneExported(base64: String, engine: String) {
+        // Ohne jobId: kein Ausweg fuer die Treuepruefung. Der Weg ueber
+        // onSceneExported ist der Ein-Aufruf-Fall (kleine Szene, kein
+        // Chunk-Kanal) — dort wurde die Erwartung bisher nie abgeholt, ein
+        // Verlust blieb also unbemerkt.
+        onSceneExported(base64, engine, "")
+    }
+
+    /**
+     * Wie [onSceneExported], mit der jobId des Exports.
+     *
+     * @param jobId Kennung, unter der die Seite ihre Erwartung angemeldet hat
+     */
+    @JavascriptInterface
+    fun onSceneExportedWithJob(base64: String, engine: String, jobId: String) {
+        onSceneExported(base64, engine, jobId)
+    }
+
+    private fun onSceneExported(base64: String, engine: String, jobId: String) {
         _sceneExports.value = _sceneExports.value + SceneExportResult(base64, engine)
         scope.launch(Dispatchers.IO) {
             try {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
                 if (!ModelDetector.isGlb(bytes)) {
                     pushError("Export ist kein gültiges GLB")
+                    if (jobId.isNotEmpty()) exportExpectations.take(jobId)
                     return@launch
                 }
+                // Treuepruefung auch hier: Sonst gilt sie nur fuer Exporte
+                // ueber den Chunk-Kanal.
+                val stats = GlbParser.parse(bytes)
+                if (jobId.isNotEmpty()) reportFidelity(jobId = jobId, stats = stats)
                 repository.saveFromBytes(
+                    knownStats = stats,
                     bytes = bytes,
                     sourceUrl = SourceUrl.build(
                         kind = SourceUrl.SCENE_EXPORT,
@@ -391,23 +415,56 @@ class JsBridge(
      * der Export sie verloren hat — und genau diese Unterscheidung ist der
      * Unterschied zwischen "muss ich melden" und "ist in Ordnung".
      */
-    private val exportExpectations =
-        java.util.concurrent.ConcurrentHashMap<String, ExportFidelity.Expected>()
+    private val exportExpectations = ExportExpectations()
+
+    /**
+     * Vergleicht, was die Seite hatte, mit dem, was im Export steht.
+     *
+     * Bewusst als Fehlermeldung: Der Export ist dann nicht das, was die
+     * Seite gezeigt hat. Stillschweigend speichern hiesse, den Nutzer eine
+     * starre Pose fuer eine Animation halten zu lassen.
+     *
+     * [stats] wird hereingereicht, weil der Aufrufer die Datei fuer die
+     * Speicherung ohnehin parst — zweimal Header und JSON-Chunk von der
+     * Platte zu lesen waere unnoetige Arbeit bei einem grossen GLB.
+     */
+    private fun reportFidelity(jobId: String, stats: GlbParser.Stats) {
+        val expected = exportExpectations.take(jobId) ?: return
+        val outcome = ExportFidelity.check(
+            expected = expected,
+            actual = ExportFidelity.Actual(
+                animationCount = stats.animationCount ?: 0,
+                skinCount = stats.skinCount ?: 0
+            )
+        )
+        if (outcome is ExportFidelity.Outcome.Lost) {
+            pushError("${outcome.message} — Datei wurde gespeichert, aber ohne Animation")
+        }
+    }
 
     /**
      * Meldet, ob die Seite Animationen und Rigging hatte (kommt aus dem JS).
+     *
+     * Beide Export-Pfade muessen das aufrufen — three_export.js und
+     * babylon_export.js. Ohne Meldung kann die Treuepruefung nichts
+     * vergleichen und meldet auch einen echten Verlust nicht.
      */
     @JavascriptInterface
     fun setExportExpectation(jobId: String, hadAnimations: Boolean, hadSkins: Boolean) {
-        exportExpectations[jobId] = ExportFidelity.Expected(
+        exportExpectations.register(
+            jobId = jobId,
             hadAnimations = hadAnimations,
-            hadSkins = hadSkins
+            hadSkins = hadSkins,
+            now = System.currentTimeMillis()
         )
     }
 
     @JavascriptInterface
     fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
         exportStore.pruneStale(STALE_JOB_MS)
+        // Ein abgebrochener Export laesst seine Erwartung liegen; ohne diese
+        // Aufraeumung waechst die Map ueber eine Sitzung hinweg.
+        exportExpectations.prune(System.currentTimeMillis())
         val job = exportStore.begin(jobId, engine, expectedBytes, maxParallelExports)
         if (job == null) {
             when (exportStore.lastRefusal) {
@@ -459,24 +516,8 @@ class JsBridge(
                 // Treuepruefung: Hatte die Seite Animationen/Rigging, und
                 // steht davon etwas im Export? Die Auswertung liest nur den
                 // JSON-Chunk (siehe GlbParser.parse(File)).
-                val expected = exportExpectations.remove(jobId)
-                run {
-                    val stats = GlbParser.parse(job.file)
-                    val outcome = ExportFidelity.check(
-                        expected = expected,
-                        actual = ExportFidelity.Actual(
-                            animationCount = stats.animationCount ?: 0,
-                            skinCount = stats.skinCount ?: 0
-                        )
-                    )
-                    if (outcome is ExportFidelity.Outcome.Lost) {
-                        // Bewusst als Fehler: Der Export ist nicht das, was
-                        // die Seite hatte. Stillschweigend speichern hiesse,
-                        // den Nutzer eine starre Pose fuer eine Animation
-                        // halten zu lassen.
-                        pushError("${outcome.message} — Datei wurde gespeichert, aber ohne Animation")
-                    }
-                }
+                val stats = GlbParser.parse(job.file)
+                reportFidelity(jobId = jobId, stats = stats)
 
                 val isDecoded = job.engine.startsWith("decoded:")
                 val saved = repository.saveFromFile(

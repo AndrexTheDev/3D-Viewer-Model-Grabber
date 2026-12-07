@@ -84,7 +84,14 @@ class ModelRepository(
         format: String,
         extractionSource: String,
         name: String? = null,
-        replaceExisting: Boolean = false
+        replaceExisting: Boolean = false,
+        /**
+         * Bereits fertig geprüfte Statistik. Wird vom Szene-Export mitgegeben:
+         * `finishSceneExport` hat die Datei für die Treueprüfung schon
+         * geparst, und ein zweites Parsen direkt danach ist bei einem großen
+         * GLB unnötige Arbeit (zweimal Header + JSON-Chunk von der Platte).
+         */
+        knownStats: GlbParser.Stats? = null
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
         val file = fileStore.saveModel(bytes, format)
         insertRecord(
@@ -94,7 +101,8 @@ class ModelRepository(
             format = format,
             extractionSource = extractionSource,
             name = name,
-            replaceExisting = replaceExisting
+            replaceExisting = replaceExisting,
+            knownStats = knownStats
         )
     }
 
@@ -423,10 +431,12 @@ class ModelRepository(
         format: String,
         extractionSource: String,
         name: String?,
-        replaceExisting: Boolean = false
+        replaceExisting: Boolean = false,
+        knownStats: GlbParser.Stats? = null
     ): ExtractedModelEntity {
-        // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll)
-        val stats = if (format == "glb" || ModelDetector.isGlb(readHead(file, 12))) {
+        // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll). Liegt die
+        // Auswertung schon vor, wird sie übernommen statt neu gelesen.
+        val stats = knownStats ?: if (format == "glb" || ModelDetector.isGlb(readHead(file, 12))) {
             GlbParser.parse(file)
         } else {
             GlbParser.Stats()
