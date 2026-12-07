@@ -318,17 +318,18 @@ fun formatSize(bytes: Long, locale: java.util.Locale = java.util.Locale.US): Str
     }
 }
 
+/** Locale zur App-Sprache — bewusst ohne Compose, damit auch Coroutinen sie nutzen können. */
+fun localeFor(language: com.threed.app.ui.i18n.Language): java.util.Locale =
+    if (language == com.threed.app.ui.i18n.Language.GERMAN) {
+        java.util.Locale.GERMANY
+    } else {
+        java.util.Locale.US
+    }
+
 /** Passende Schreibweise (1.5 MB vs 1,5 MB) für die aktuelle App-Sprache. */
 @Composable
-fun formatSizeLocalized(bytes: Long): String {
-    val locale =
-        if (com.threed.app.ui.i18n.LocalLanguage.current == com.threed.app.ui.i18n.Language.GERMAN) {
-            java.util.Locale.GERMANY
-        } else {
-            java.util.Locale.US
-        }
-    return formatSize(bytes, locale)
-}
+fun formatSizeLocalized(bytes: Long): String =
+    formatSize(bytes, localeFor(com.threed.app.ui.i18n.LocalLanguage.current))
 
 /**
  * Hinweis, wenn die Bibliotheksdatenbank nicht lesbar ist.

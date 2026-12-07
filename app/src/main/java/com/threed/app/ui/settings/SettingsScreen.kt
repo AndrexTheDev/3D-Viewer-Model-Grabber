@@ -37,6 +37,14 @@ import kotlinx.coroutines.launch
  * - Speicherverwaltung.
  * - Über ThreeD (Version, Open-Source-Lizenzen).
  */
+/** „12 · 340.5 MB" — Anzahl und belegter Speicher in einer Zeile. */
+private suspend fun storageSummary(container: AppContainer, locale: java.util.Locale): String =
+    container.repository.count().toString() + " · " +
+        com.threed.app.ui.library.formatSize(
+            container.repository.totalSizeBytes(),
+            locale
+        )
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
@@ -51,13 +59,11 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
     // Belegter Speicher: erst beim Öffnen ermitteln, nicht beim Aufbau der
     // Ansicht — sonst steht dort kurz ein Platzhalter.
     var storageInfo by remember { mutableStateOf<String?>(null) }
+    val locale = com.threed.app.ui.library.localeFor(
+        com.threed.app.ui.i18n.LocalLanguage.current
+    )
     LaunchedEffect(Unit) {
-        storageInfo = runCatching {
-            "${container.repository.count()} · " +
-                com.threed.app.ui.library.formatSizeLocalized(
-                    container.repository.totalSizeBytes()
-                )
-        }.getOrNull()
+        storageInfo = runCatching { storageSummary(container, locale) }.getOrNull()
     }
 
     Scaffold(
@@ -180,10 +186,7 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            storageInfo = "${container.repository.count()} · " +
-                                com.threed.app.ui.library.formatSizeLocalized(
-                                    container.repository.totalSizeBytes()
-                                )
+                            storageInfo = storageSummary(container, locale)
                         }
                     }
                 ) {
