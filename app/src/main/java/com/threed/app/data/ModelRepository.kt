@@ -114,7 +114,7 @@ class ModelRepository(
             // Format an den echten Bytes nachbessern (Server liefern Modelle
             // oft ohne Endung aus; dann wäre "glb" geraten und falsch).
             val realFormat = ModelDetector.detectFormat(
-                bytes = file.readBytes(64),
+                bytes = readHead(file, 64),
                 url = url,
                 mimeType = connection.contentType
             )
@@ -122,6 +122,17 @@ class ModelRepository(
         } finally {
             connection.disconnect()
         }
+    }
+
+    /** Liest höchstens [count] Bytes vom Dateianfang (für die Formatprüfung). */
+    private fun readHead(file: File, count: Int): ByteArray = try {
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(count)
+            val read = stream.read(buffer)
+            if (read <= 0) ByteArray(0) else buffer.copyOf(read)
+        }
+    } catch (_: Exception) {
+        ByteArray(0)
     }
 
     private suspend fun insertRecord(
@@ -134,7 +145,7 @@ class ModelRepository(
         replaceExisting: Boolean = false
     ): ExtractedModelEntity {
         // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll)
-        val stats = if (format == "glb" || ModelDetector.isGlb(file.readBytes(12))) {
+        val stats = if (format == "glb" || ModelDetector.isGlb(readHead(file, 12))) {
             GlbParser.parse(file)
         } else {
             GlbParser.Stats()
