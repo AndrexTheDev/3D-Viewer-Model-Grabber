@@ -59,8 +59,16 @@ wirksam — inklusive der JS-Seite (`window.__THREED_CONFIG__`).
   (Vertices, Dreiecke, Meshes, Nodes, Materialien, Texturen, eingebettete
   Bilder, Animationen, Skins, Morph Targets, Lichter, Kameras, Kompression,
   Generator, Copyright, Extensions), Export nach `Downloads/ThreeD`
-- **Einstellungen:** Strategien ein/aus (persistiert), Speicherverwaltung,
-  Open-Source-Nachweise
+- **Hilfe:** eigener Tab mit Suche über Titel und Text, zehn ausklappbaren
+  Themen (Schnellstart, Extraktion, komprimierte Modelle, Anmeldung,
+  Bibliothek, Einstellungen, Tasten und Gesten, Probleme, Recht, Glossar)
+- **Einführung:** acht Schritte (Willkommen → Rechtliches → Sprache →
+  Browser → Extrahieren → Komprimierte Modelle → Anmeldung → Abschluss),
+  überspringbar und jederzeit erneut aufrufbar
+- **Sprache:** Englisch (Hauptsprache) und Deutsch, umschaltbar im
+  Browser-Kopf und in den Einstellungen — wirkt sofort, ohne Neustart
+- **Einstellungen:** Strategien ein/aus (persistiert), Sprache,
+  Speicherverwaltung, Einführung erneut zeigen, Open-Source-Nachweise
 
 ## Projektstruktur
 
@@ -84,6 +92,8 @@ wirksam — inklusive der JS-Seite (`window.__THREED_CONFIG__`).
         │       ├── extraction/        # WebViewClient, JsBridge, GlbParser,
         │       │                      # GlbBuilder, ModelDetector
         │       └── ui/                # Browser, Bibliothek, Detail, Einstellungen
+        │           ├── i18n/          # Textschicht: Strings, StringsEn, StringsDe
+        │           └── help/          # Hilfe-Katalog und Einführungs-Wizard
         └── test/java/com/threed/app/  # Unit-Tests (GLB-Parser/-Builder, Detector)
 ```
 
@@ -136,6 +146,12 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 - `FormatDetectionTest` — Formatbestimmung über Magic Bytes statt Endung raten
 - `UserAgentSanitizingTest` — WebView-Marker raus, echte Chrome-Version bleibt
 - `ExportResultContractTest` — der Vertrag zwischen JS-Helfern und App
+- `LanguageTest` — Sprachkürzel, Rückfall auf Englisch, Vorschlag aus der
+  Systemsprache
+- `StringsParityTest` — beide Sprachfassungen vollständig gefüllt, keine
+  vergessene Übersetzung, Format-Funktionen zeigen ihre Werte
+- `HelpTextTest` — `**fett**`-Auszeichnung inklusive fehlertoleranter
+  Behandlung eines vergessenen Sternchenpaars
 
 ## Bedienung in Kurzform
 
@@ -151,7 +167,12 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 - **Detailansicht**: 3D-Vorschau, Metadaten, Export, Öffnen, Teilen,
   Umbenennen, Löschen mit Rückfrage.
 - **Einstellungen**: Strategien ein/aus, Entpacken, Zeitlimit und
-  Größenlimit für Downloads, Speicher aufräumen.
+  Größenlimit für Downloads, Sprache, Speicher aufräumen, Einführung erneut
+  zeigen.
+- **Hilfe**: Suche oben eintippen (durchsucht Titel und Text) oder einen
+  Abschnitt antippen. Bei aktiver Suche sind alle Treffer aufgeklappt.
+- **Sprache wechseln**: `EN`/`DE` im Browser-Kopf oder unter Einstellungen →
+  Sprache. Die geöffnete Seite und eine laufende Anmeldung bleiben erhalten.
 
 ## Rechtlicher Hinweis — Verantwortung liegt beim Nutzer
 
@@ -166,5 +187,8 @@ dir:
 - Melde dich nur auf Seiten an, denen du vertraust; Zugangsdaten gehen
   ausschließlich an die von dir aufgerufene Seite.
 
-Die App weist beim ersten Start darauf hin. Alle Daten bleiben lokal auf dem
-Gerät — kein Tracking, keine Analyse, keine Werbung.
+Die App weist beim ersten Start im Schritt „Rechtliches" der Einführung
+darauf hin; die Bestätigung ist ein eigener Schritt und wird getrennt
+gespeichert. Wer die Einführung überspringt, bekommt den Hinweis weiterhin zu
+sehen. Alle Daten bleiben lokal auf dem Gerät — kein Tracking, keine Analyse,
+keine Werbung.

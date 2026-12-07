@@ -26,6 +26,7 @@ import com.threed.app.ui.help.HelpScreen
 import com.threed.app.ui.help.rememberIntroState
 import com.threed.app.ui.help.SetupWizard
 import com.threed.app.ui.i18n.LanguageState
+import com.threed.app.ui.i18n.Strings
 import com.threed.app.ui.i18n.ProvideStrings
 import com.threed.app.ui.i18n.rememberLanguageState
 import com.threed.app.ui.detail.ModelDetailScreen

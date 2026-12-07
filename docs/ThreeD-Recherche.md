@@ -33,6 +33,7 @@
 12. [Quellen](#12-quellen)
 13. [Fehleranalyse: was tatsächlich kaputt war](#13-fehleranalyse-was-beim-prüfen-der-app-tatsächlich-kaputt-war)
 14. [Zweite Prüfrunde: Fehler in der Extraktions-Engine](#14-zweite-prüfrunde-fehler-in-der-extraktions-engine)
+15. [Dritte Prüfrunde: Sprache, Hilfe und Einführung](#15-dritte-prüfrunde-sprache-hilfe-und-einführung)
 
 ---
 
@@ -903,6 +904,93 @@ Domain-Grenzen (`host == domain || host.endsWith(".$domain")`).
 5. **Domain-Prüfungen brauchen die Punkt-Grenze.** `endsWith` ohne Punkt
    ist eine Sicherheitslücke, keine Abkürzung.
 
+
+
+## 15. Dritte Prüfrunde: Sprache, Hilfe und Einführung
+
+Diese Runde beantwortet drei Fragen, die vorher offen waren: Wie wird die
+App mehrsprachig, ohne den Browser-Tab zu verlieren? Wo findet ein neuer
+Nutzer Antworten, ohne zu raten? Und wie erklären wir die Einwilligung,
+ohne sie zu verstecken?
+
+### Warum nicht `values-de/`
+
+Der naheliegende Weg — deutsche Texte in `res/values-de/strings.xml` — hat
+einen harten Nachteil: Android hält die Sprache einer Activity beim Start
+fest und **zerlegt die Activity, wenn die Sprache zur Laufzeit wechselt**
+(`configChanges` löst das nur teilweise; Prozesswechsel und
+Konfigurationsänderungen bleiben möglich). Genau das darf in dieser App
+nicht passieren: Die WebView hält die geöffnete Seite **und** die
+Anmeldungssitzung. Ein Neustart würde beides verlieren — die Umschaltung
+wäre in der Praxis unbrauchbar.
+
+Umgesetzt ist deshalb eine eigene Textschicht:
+
+- `Strings` ist ein Kotlin-Interface mit rund 200 Feldern und
+  Format-Funktionen; `StringsEn` und `StringsDe` implementieren es.
+- `LocalStrings` ist ein `staticCompositionLocalOf`; `ProvideStrings`
+  liefert es an den gesamten Baum. Ein Sprachwechsel ist damit ein
+  Zustandswechsel in Compose — **nur betroffene Texte werden neu gezeichnet**,
+  die WebView bleibt unberührt.
+- Fehlt ein Text, schlägt der **Compiler** fehl, nicht der Bildschirm. Das
+  ist der Grund für ein Interface statt einer `Map<String, String>`, wo ein
+  Tippfehler erst auf dem Gerät als leerer Text auffallen würde.
+
+Englisch ist die Hauptsprache. Deutsch wird nur dann vorgeschlagen, wenn
+die Systemsprache Deutsch ist **und** noch keine Wahl gespeichert wurde.
+Unbekannte gespeicherte Werte fallen auf Englisch zurück — nicht auf die
+Systemsprache, weil das Verhalten sonst unvorhersehbar wäre.
+
+### Veraltete Formatierung mitübersetzen
+
+Details, die man beim Übersetzen leicht übersieht und die die App dann
+„halb englisch" wirken lassen:
+
+- **Zahlen:** `%,d` mit deutscher Locale erzeugt `1.234`, mit
+  US-Locale `1,234`.
+- **Größen:** `formatSize` bekommt jetzt eine Locale — `1,5 MB` gegen
+  `1.5 MB`.
+- **Pluralformen:** Format-Funktionen statt Satz-Fragmente
+  (`"1 Modell gefunden"` / `"$n Modelle gefunden"`). Eine Sprache mit
+  anderen Pluralregeln lässt sich später ergänzen, ohne Aufrufstellen
+  anzufassen.
+
+### Hilfe als eigener Tab
+
+Die Hilfe ist kein Fließtext-Dialog, sondern ein durchsuchbarer Katalog mit
+zehn Themen. Warum so:
+
+- **Suche prüft Titel _und_ Text.** Wer „Draco" eingibt, findet den
+  Abschnitt zu komprimierten Modellen, auch wenn das Wort nur im Text steht.
+- **Bei aktiver Suche klappen alle Treffer auf.** Sonst sähe man
+  Überschriften, die den Suchbegriff gar nicht enthalten.
+- **`**fett**`-Auszeichnung mit Fehlertoleranz.** Ein vergessenes
+  Sternchenpaar darf niemals Text verschlucken; der Test prüft genau das.
+
+### Einführung: freiwillig, wiederholbar, nicht ersetzbar
+
+Der Wizard hat acht Schritte (Willkommen, Rechtliches, Sprache, Browser,
+Extrahieren, Komprimierte Modelle, Anmeldung, Abschluss). Drei
+Eigenschaften sind bewusst so entschieden:
+
+1. **Überspringbar** — ein Zwangsdialog beim Erststart ist der schnellste
+   Weg, dass niemand ihn liest.
+2. **Wiederholbar** — aus den Einstellungen und aus der Hilfe startbar.
+3. **Kein Ersatz für die Einwilligung.** Der Verantwortungshinweis bleibt
+   ein eigener Schritt; sein Häkchen wird beim Weitergehen gesetzt. Wer den
+   Wizard überspringt, hat ihn damit **nicht** angenommen — der Hinweis
+   erscheint weiterhin. Deshalb zwei getrennte Flags
+   (`legal_notice_accepted`, `intro_done`).
+
+### Was daraus für die Architektur folgt
+
+1. **Übersetzbare Oberfläche braucht eine Textschicht, keine XML-Dateien**,
+   wenn Zustand (hier: die WebView) einen Activity-Neustart verbietet.
+2. **Formatierung gehört zur Sprache.** Zahlen, Größen und Plurale ohne
+   Locale sind bei Mehrsprachigkeit falsch, auch wenn der Satz stimmt.
+3. **Sicherheitsrelevante Zustimmung darf nicht durch „Skip" verschwinden.**
+   Getrennte Flags sind kein Aufwand, sondern der Unterschied zwischen
+   Einwilligung und Klick.
 
 ---
 
