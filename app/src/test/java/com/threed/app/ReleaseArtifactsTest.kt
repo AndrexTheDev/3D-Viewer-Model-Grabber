@@ -116,9 +116,17 @@ class ReleaseArtifactsTest {
         // unbeschraenkte WRITE_EXTERNAL_STORAGE waere eine unnoetige
         // Berechtigung — und ein Grund, die App nicht zu installieren.
         val manifest = read("app/src/main/AndroidManifest.xml")
-        val line = manifest.lines().first { it.contains("WRITE_EXTERNAL_STORAGE") }
-        assertTrue("maxSdkVersion fehlt: $line", line.contains("maxSdkVersion"))
-        assertTrue("maxSdkVersion zu hoch: $line", line.contains("28"))
+        // Das Attribut steht im selben Element, aber nicht zwingend in
+        // derselben Zeile — das mehrzeilige <uses-permission> reicht vom
+        // Namen bis zum schliessenden "/>".
+        val start = manifest.indexOf("WRITE_EXTERNAL_STORAGE")
+        assertTrue("Berechtigung nicht gefunden", start >= 0)
+        // Grenze am naechsten schliessenden "/>" — nicht am ersten, das
+        // koennte in einem Kommentar davor stehen.
+        val rest = manifest.substring(maxOf(0, manifest.lastIndexOf('<', start)))
+        val element = rest.substringBefore("/>")
+        assertTrue("maxSdkVersion fehlt im Element: $element", element.contains("maxSdkVersion"))
+        assertTrue("maxSdkVersion zu hoch: $element", element.contains("28"))
     }
 
     @Test
@@ -346,7 +354,9 @@ class ReleaseArtifactsTest {
     fun `bracket check still finds real imbalance`() {
         assertEquals(1, bracketBalance("function f() {"))
         assertEquals(-1, bracketBalance("}"))
-        assertEquals(1, bracketBalance("if (a) { return [1, 2]; }"))
+        assertEquals(1, bracketBalance("if (a) { return [1, 2]; "))
+        // Vollstaendig geschlossener Code ist ausgeglichen — die Gegenprobe.
+        assertEquals(0, bracketBalance("if (a) { return [1, 2]; }"))
     }
 
     @Test
