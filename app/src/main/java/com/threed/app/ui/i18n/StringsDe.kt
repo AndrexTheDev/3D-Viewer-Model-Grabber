@@ -578,8 +578,8 @@ object StringsDe : Strings {
     override val bridgeLostMetadataOnly =
         "Metadaten (extras) fehlen im Export — Quellenangaben und Zusatzangaben gehen verloren"
     override fun bridgeWebglDroppedTrianglesFmt(count: Int) =
-        "${count} Dreiecke konnten nicht uebernommen werden (sie zeigten auf "
-            + "Vertices, die im Puffer nicht existieren). Der Rest ist vollstaendig."
+        "${count} Dreiecke fehlen: Sie zeigten auf Vertices, die im Puffer " +
+            "nicht existieren. Der Rest ist vollstaendig."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }
