@@ -40,6 +40,7 @@
 19. [Siebte Prüfrunde: Speicher bei großen Dateien](#19-siebte-prüfrunde-speicher-bei-großen-dateien)
 20. [Achte Prüfrunde: Stille Wartezeit](#20-achte-prüfrunde-stille-wartezeit)
 21. [Neunte Prüfrunde: Meldungen, die niemand sieht](#21-neunte-prüfrunde-meldungen-die-niemand-sieht)
+22. [Zehnte Prüfrunde: Adressen, die falsch zusammengesetzt wurden](#22-zehnte-prüfrunde-adressen-die-falsch-zusammengesetzt-wurden)
 
 ---
 
@@ -1515,6 +1516,93 @@ Die Liste ist entfallen.
    Entweder anzeigen oder weglassen.
 4. **Eine Meldung, die zwei Wege geht, kommt zweimal an.** Bei Fehlern muss
    es genau einen Weg zum Nutzer geben.
+
+---
+
+## 22. Zehnte Prüfrunde: Adressen, die falsch zusammengesetzt wurden
+
+### 22.1 „Hat ein Schema" ist nicht „beginnt mit http"
+
+```kotlin
+val withScheme = if (trimmed.startsWith("http")) trimmed else "https://$trimmed"
+```
+
+Die Absicht war: „Wenn kein Schema dran ist, ergänze https." Die Umsetzung
+prüft nur `http`. Eine Adresse wie
+
+```
+file:///sdcard/suche?q={q}
+```
+
+beginnt nicht mit `http`, also wurde daraus
+
+```
+https://file:///sdcard/suche?q={q}
+```
+
+— eine Adresse, die kein Browser laden kann. Wer seine Suchmaschine über eine
+lokale Datei oder eine eigene App-Adresse einrichtet, bekommt eine
+Fehlkonfiguration, die nicht nach Fehlkonfiguration aussieht: Der Eintrag ist
+gespeichert, die Suche geht nicht, und die Einstellung zeigt etwas Langes und
+Plausibles an.
+
+Ein Schema erkennt man an der Form `name://`, nicht an einem festen Präfix.
+Die Prüfung ist jetzt:
+
+```kotlin
+val hasScheme = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*://""").containsMatchIn(trimmed)
+```
+
+### 22.2 Der doppelte Suchparameter
+
+Die zweite Regel war „ohne `{q}` einen Parameter anhängen":
+
+```kotlin
+normalized + (if (normalized.contains('?')) "&q=" else "?q=") + "{q}"
+```
+
+Geprüft wurde also nur, ob überhaupt eine Query da ist — nicht, ob schon ein
+`q` darin steht. Aus
+
+```
+https://search.example/?q=
+```
+
+wurde damit
+
+```
+https://search.example/?q=&q={q}
+```
+
+Was passiert, hängt von der Suchseite ab: Manche nehmen den ersten Wert
+(leer, also eine leere Suche), manche den letzten. In beiden Fällen ist die
+Adresse nicht das, was der Nutzer eingetippt hat — und der Fehler ist unsichtbar,
+weil die Adresse ja „irgendwie" nach Suche aussieht.
+
+Jetzt wird die Query zerlegt: Existiert bereits ein `q`- oder `query`-Parameter,
+wird nur der Platzhalter ergänzt; sonst kommt `&q={q}` dazu.
+
+### 22.3 Was beide Fehler gemeinsam haben
+
+Beide sind Adress-Baufehler, und beide sind **still**: Es gibt keine Ausnahme,
+keine Fehlermeldung, keine leere Ansicht. Die Einstellung sieht gespeichert
+aus. Nur das Ergebnis stimmt nicht.
+
+Genau deshalb sind Tests hier so wertvoll — nicht weil die Logik kompliziert
+wäre, sondern weil man den Fehler ohne Test nie bemerkt. Der Test
+`result has no doubled scheme` prüft die Eigenschaft direkt: In einer
+normalisierten Adresse steht genau ein Schema.
+
+### Was daraus für die Architektur folgt
+
+1. **„Beginnt mit X" beantwortet selten „ist ein X".** Schemata, Endungen und
+   Protokolle prüft man an ihrer Form.
+2. **Eine Query ist kein Textrest.** Wer sie mit `contains('?')` behandelt,
+   übersieht vorhandene Parameter.
+3. **Stille Fehlkonfiguration ist die teuerste Sorte.** Ein Absturz wird
+   gemeldet; eine falsche Adresse nicht.
+4. **Eigenschaften testen statt Beispiele.** „Genau ein Schema" deckt jede
+   Eingabeform ab, die man sonst einzeln aufzählen müsste.
 
 ---
 
