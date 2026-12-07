@@ -28,6 +28,18 @@ class ModelRepository(
     private val limits: () -> Limits = { Limits() }
 ) {
 
+    /**
+     * Fehler beim Nachladen — mit unterscheidbarer Ursache, damit die
+     * Oberfläche „zu groß" von „kein Modell" und „Serverfehler" trennen
+     * kann, statt überall denselben Satz zu zeigen.
+     */
+    class DownloadException(
+        val reason: Reason,
+        message: String
+    ) : Exception(message) {
+        enum class Reason { HTTP_STATUS, TOO_LARGE, NOT_A_MODEL, NETWORK }
+    }
+
     /** Download-Grenzen aus den Einstellungen. */
     data class Limits(
         val timeoutSeconds: Int = 120,
@@ -59,6 +71,34 @@ class ModelRepository(
             extractionSource = extractionSource,
             name = name,
             replaceExisting = replaceExisting
+        )
+    }
+
+    /**
+     * Übernimmt eine bereits geschriebene Datei als Modell.
+     *
+     * Für Szene-Exporte: Die Chunks liegen schon als Datei vor (siehe
+     * [com.threed.app.extraction.SceneExportStore]). Ein `readBytes()` +
+     * `saveModel()` würde dieselben bis zu 512 MB ein zweites Mal in den
+     * Speicher laden und auf die Platte schreiben — bei großen Szenen der
+     * sichere Weg in einen OOM. Hier wird die Datei nur verschoben.
+     */
+    suspend fun saveFromFile(
+        file: File,
+        sourceUrl: String,
+        sourcePage: String,
+        format: String,
+        extractionSource: String,
+        name: String? = null
+    ): ExtractedModelEntity = withContext(Dispatchers.IO) {
+        val moved = fileStore.adoptFile(file)
+        insertRecord(
+            file = moved,
+            sourceUrl = sourceUrl,
+            sourcePage = sourcePage,
+            format = format,
+            extractionSource = extractionSource,
+            name = name
         )
     }
 
@@ -119,21 +159,55 @@ class ModelRepository(
         try {
             val code = connection.responseCode
             if (code !in 200..299) {
-                throw IllegalStateException("Download fehlgeschlagen: HTTP $code")
+                throw DownloadException(
+                    DownloadException.Reason.HTTP_STATUS,
+                    "Download fehlgeschlagen: HTTP $code"
+                )
             }
             val format = ModelDetector.formatFromUrl(url)
             val maxBytes = limits.maxModelSizeMb.toLong() * 1024 * 1024
+
+            // Größe vorab prüfen: Wenn der Server sie nennt, wird gar nicht
+            // erst übertragen. Behauptet er eine unrealistisch kleine Größe
+            // (oder schweigt er), greift die laufende Prüfung unten.
+            val declared = connection.contentLengthLong
+            if (maxBytes > 0 && declared > maxBytes) {
+                throw DownloadException(
+                    DownloadException.Reason.TOO_LARGE,
+                    "Modell ist größer als das Limit von ${maxBytes / (1024 * 1024)} MB"
+                )
+            }
+
+            // Inhaltstyp prüfen, BEVOR Bytes auf die Platte gehen: Eine
+            // Fehlerseite mit 200 OK ("weiche 404") ist kein Modell.
+            val mimeType = connection.contentType
+            val mime = mimeType?.lowercase()?.substringBefore(';')?.trim().orEmpty()
+            if (mime.startsWith("text/html") || mime.startsWith("application/xhtml")) {
+                throw DownloadException(
+                    DownloadException.Reason.NOT_A_MODEL,
+                    "Die Antwort ist eine Webseite, kein Modell"
+                )
+            }
+
             val file = connection.inputStream.use { stream ->
                 fileStore.saveModelStream(stream, format, maxBytes)
             }
+
             // Format an den echten Bytes nachbessern (Server liefern Modelle
-            // oft ohne Endung aus; dann wäre "glb" geraten und falsch).
-            val realFormat = ModelDetector.detectFormat(
-                bytes = readHead(file, 64),
-                url = url,
-                mimeType = connection.contentType
+            // oft ohne Endung aus; dann wäre "glb" geraten und falsch) und
+            // dabei prüfen, ob der Inhalt überhaupt ein Modell ist.
+            val head = readHead(file, 256)
+            val verdict = com.threed.app.extraction.ModelVerdict.check(head, url, mimeType)
+            if (!verdict.isAccepted) {
+                fileStore.delete(file.absolutePath)
+                throw DownloadException(
+                    DownloadException.Reason.NOT_A_MODEL,
+                    "Kein 3D-Modell: ${verdict.reason}"
+                )
+            }
+            insertRecord(
+                file, url, sourcePage, verdict.format, extractionSource, null, replaceExisting
             )
-            insertRecord(file, url, sourcePage, realFormat, extractionSource, null, replaceExisting)
         } finally {
             connection.disconnect()
         }

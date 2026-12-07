@@ -86,7 +86,9 @@ class ExtractorWebViewClient(
         val config = settings.current
 
         // --- Strategie B: Modell-URL im Netzwerkverkehr erkennen ---
-        if (config.networkIntercept && ModelDetector.isModelUrl(url)) {
+        // Nur echte Modellkandidaten melden. Die reine Pfad-Heuristik würde
+        // jede Datei unter /assets/ und jedes model-viewer.js einsammeln.
+        if (config.networkIntercept && NetworkModelFilter.shouldReport(url)) {
             bridge.onDetectedModel(
                 url = url,
                 format = ModelDetector.formatFromUrl(url),

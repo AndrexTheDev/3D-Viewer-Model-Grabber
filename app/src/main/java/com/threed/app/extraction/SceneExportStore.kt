@@ -1,0 +1,180 @@
+package com.threed.app.extraction
+
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Sammelt Chunks eines Szene-Exports **auf der Platte** statt im Speicher.
+ *
+ * Vorher lagen die Chunks in einem `ByteArrayOutputStream`. Das hatte zwei
+ * Folgen, die auf echten Geräten zum Absturz führen:
+ *
+ *  1. Die Prüfung „> 512 MB" konnte nie greifen — Android beendet den
+ *     Prozess lange vorher (Heap-Limit liegt je nach Gerät bei 128–512 MB).
+ *     Der Kommentar im Code versprach eine Grenze, die es nicht gab.
+ *  2. Für die Übergabe an das Repository wurde zusätzlich
+ *     `toByteArray()` aufgerufen, also der **doppelte** Speicher belegt.
+ *
+ * Jetzt schreibt jeder Chunk sofort in eine temporäre Datei; beim
+ * Abschluss wird die Datei an das Repository übergeben und bleibt danach
+ * als Modelldatei bestehen (kein Kopieren). Die Obergrenze ist eine
+ * echte, vorab geprüfte Grenze — überschritten wird abgebrochen, nicht
+ * „später aufgeräumt".
+ *
+ * Threads: `append` läuft auf dem WebView-Thread, `finish`/`abort` können
+ * von überall kommen — daher synchronized je Auftrag.
+ */
+class SceneExportStore(
+    private val dir: File,
+    /** Gesamtobergrenze über alle laufenden Aufträge (Bytes, 0 = unbegrenzt). */
+    @Volatile var totalLimitBytes: Long = 0L,
+    /** Obergrenze je Auftrag (Bytes, 0 = unbegrenzt). */
+    @Volatile var jobLimitBytes: Long = 0L
+) {
+
+    /** Ein laufender Export. */
+    class Job internal constructor(
+        val jobId: String,
+        val engine: String,
+        val expectedBytes: Long,
+        val file: File
+    ) {
+        val startedAt: Long = System.currentTimeMillis()
+        internal val out = FileOutputStream(file)
+        internal var written: Long = 0L
+
+        @Volatile
+        var failed: Boolean = false
+
+        @Volatile
+        var failureReason: Failure? = null
+    }
+
+    /** Warum ein Export abgebrochen wurde. */
+    enum class Failure { TOO_LARGE, WRITE_ERROR, TOO_MANY }
+
+    private val jobs = ConcurrentHashMap<String, Job>()
+
+    val activeCount: Int get() = jobs.size
+
+    /** Summe der bereits geschriebenen Bytes aller Aufträge. */
+    fun totalWrittenBytes(): Long = jobs.values.sumOf { it.written }
+
+    /**
+     * Beginnt einen Auftrag.
+     * @return der Auftrag oder null, wenn abgelehnt (siehe [lastRefusal])
+     */
+    fun begin(jobId: String, engine: String, expectedBytes: Long, maxParallel: Int): Job? {
+        if (!dir.exists()) dir.mkdirs()
+        // Nie mehr als maxParallel gleichzeitig — jeder Auftrag hält eine Datei offen.
+        if (jobs.size >= maxParallel) {
+            lastRefusal = Failure.TOO_MANY
+            return null
+        }
+        val file = File(dir, "export_${System.currentTimeMillis()}_$jobId.part")
+        val job = Job(jobId, engine, expectedBytes, file)
+        jobs[jobId] = job
+        return job
+    }
+
+    /** Grund der letzten Ablehnung (für die Meldung an den Nutzer). */
+    @Volatile
+    var lastRefusal: Failure? = null
+
+    /**
+     * Hängt dekodierte Bytes an einen Auftrag.
+     * @return false, wenn der Auftrag nicht (mehr) existiert
+     */
+    fun append(jobId: String, bytes: ByteArray): Boolean {
+        val job = jobs[jobId] ?: return false
+        synchronized(job) {
+            if (job.failed) return true // bereits abgebrochen, nichts mehr tun
+            val next = job.written + bytes.size
+            val jobLimitHit = jobLimitBytes > 0 && next > jobLimitBytes
+            val totalLimitHit = totalLimitBytes > 0 && totalWrittenBytes() > totalLimitBytes
+            if (jobLimitHit || totalLimitHit) {
+                job.failed = true
+                job.failureReason = Failure.TOO_LARGE
+                return true
+            }
+            try {
+                job.out.write(bytes)
+                job.written = next
+            } catch (_: Exception) {
+                job.failed = true
+                job.failureReason = Failure.WRITE_ERROR
+            }
+        }
+        return true
+    }
+
+    /**
+     * Schließt die Datei und gibt sie zurück. Der Auftrag ist danach
+     * entfernt; der Aufrufer übernimmt die Datei.
+     * @return Datei oder null, wenn der Auftrag fehlte/abgebrochen wurde
+     */
+    fun finish(jobId: String): Job? {
+        val job = jobs.remove(jobId) ?: return null
+        synchronized(job) {
+            try {
+                job.out.close()
+            } catch (_: Exception) {
+                job.failed = true
+                job.failureReason = Failure.WRITE_ERROR
+            }
+        }
+        if (job.failed) {
+            job.file.delete()
+            return null
+        }
+        return job
+    }
+
+    /** Prüft ohne zu beenden, ob ein Auftrag abgebrochen wurde. */
+    fun isFailed(jobId: String): Boolean = jobs[jobId]?.failed ?: false
+
+    /** Bricht einen Auftrag ab und löscht seine Datei. */
+    fun abort(jobId: String) {
+        val job = jobs.remove(jobId) ?: return
+        synchronized(job) {
+            try {
+                job.out.close()
+            } catch (_: Exception) {
+                // Datei wird ohnehin gelöscht
+            }
+        }
+        job.file.delete()
+    }
+
+    /**
+     * Räumt Aufträge auf, die älter als [staleMs] sind. Ohne das bleibt
+     * eine abgebrochene Seite eine offene Datei plus Speicherverbrauch
+     * zurück — niemand ruft mehr `finish`.
+     */
+    fun pruneStale(staleMs: Long): Int {
+        val cutoff = System.currentTimeMillis() - staleMs
+        var removed = 0
+        jobs.entries.removeIf { entry ->
+            val stale = entry.value.startedAt < cutoff
+            if (stale) {
+                synchronized(entry.value) {
+                    try {
+                        entry.value.out.close()
+                    } catch (_: Exception) {
+                        // Datei wird gelöscht
+                    }
+                }
+                entry.value.file.delete()
+                removed++
+            }
+            stale
+        }
+        return removed
+    }
+
+    /** Bricht alles ab (z. B. beim Verlassen der Seite). */
+    fun abortAll() {
+        jobs.keys.toList().forEach { abort(it) }
+    }
+}

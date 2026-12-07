@@ -41,6 +41,9 @@ object StringsDe : Strings {
         "Original gespeichert, das Entpacken hat nicht geklappt. Das Original bleibt nutzbar."
     override val unpackTimeout =
         "Original gespeichert. Das Entpacken dauert ungewöhnlich lange — schau später in die Bibliothek."
+    override fun tooLargeToUnpackFmt(mb: Long) =
+        "Gespeichert. Mit $mb MB ist das Modell zu groß zum Entpacken auf dem Gerät — " +
+            "das Original bleibt nutzbar und braucht im 3D-Programm einen Decoder."
     override fun savedOriginalFailedFmt(error: String) =
         "Original gespeichert, Entpacken fehlgeschlagen: $error"
     override val sceneSaved = "Modell extrahiert und in der Bibliothek gespeichert ✓"

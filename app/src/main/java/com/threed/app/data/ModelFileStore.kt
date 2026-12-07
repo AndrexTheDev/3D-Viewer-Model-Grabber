@@ -46,6 +46,24 @@ class ModelFileStore(context: Context) {
         }
     }
 
+    /**
+     * Übernimmt eine fertige Datei in den Modellordner — per `renameTo`,
+     * also ohne die Bytes durch den Heap zu schicken.
+     *
+     * Liegt die Quelle auf einem anderen Dateisystem (oder schlägt das
+     * Umbenennen fehl), wird gestreamt kopiert und die Quelle erst nach
+     * erfolgreichem Kopieren gelöscht.
+     */
+    fun adoptFile(source: File): File {
+        val target = uniqueFile(modelsDir, source.extension.ifBlank { "glb" })
+        if (source.renameTo(target)) return target
+        source.inputStream().use { input ->
+            FileOutputStream(target).use { out -> input.copyTo(out, 256 * 1024) }
+        }
+        source.delete()
+        return target
+    }
+
     /** Schreibt Modell-Bytes in eine Datei und gibt den Pfad zurück. */
     fun saveModel(bytes: ByteArray, extension: String = "glb"): File {
         val file = uniqueFile(modelsDir, extension)

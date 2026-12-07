@@ -638,37 +638,59 @@ private suspend fun saveDetectedModel(
     // das Speichern fertig ist, meldet die Brücke das Ergebnis — so enthält
     // die Rückmeldung den echten Ausgang statt „gestartet".
     try {
-        val bytes = java.io.File(saved.filePath).readBytes()
+        val file = java.io.File(saved.filePath)
+        // Größe prüfen, bevor die Datei komplett in den Speicher gelesen
+        // wird: base64 belegt das 1,33-Fache, plus der String selbst. Ein
+        // 300-MB-GLB sprengt sonst den Heap des WebView-Prozesses.
+        if (file.length() > MAX_INLINE_DECODE_BYTES) {
+            onMessage(t.tooLargeToUnpackFmt(file.length() / (1024 * 1024)))
+            return
+        }
+        val bytes = file.readBytes()
         val base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
         val jobId = "decode-${System.currentTimeMillis()}"
 
-        // Auf das Ergebnis warten (mit Zeitlimit), parallel zum Start im WebView
-        val result = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
-            kotlinx.coroutines.coroutineScope {
-                val started = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                launch(kotlinx.coroutines.Dispatchers.Main) {
-                    val ok = webViewClient.decodeCompressedGlbAsync(
-                        view = webView,
-                        base64Glb = base64,
-                        jobId = jobId,
-                        name = saved.name
-                    )
-                    started.complete(ok)
+        // Nur für die Dauer dieses Auftrags dürfen die Dekoder-Dateien der
+        // App in die Seite — eine fremde Seite bekommt sie nie zu sehen.
+        bridge.openAppAssetGrant()
+        try {
+            // Auf das Ergebnis warten (mit Zeitlimit), parallel zum Start im WebView
+            val result = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
+                kotlinx.coroutines.coroutineScope {
+                    val started = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    launch(kotlinx.coroutines.Dispatchers.Main) {
+                        val ok = webViewClient.decodeCompressedGlbAsync(
+                            view = webView,
+                            base64Glb = base64,
+                            jobId = jobId,
+                            name = saved.name
+                        )
+                        started.complete(ok)
+                    }
+                    if (!started.await()) return@coroutineScope false
+                    bridge.awaitDecodeResult(jobId)
                 }
-                if (!started.await()) return@coroutineScope false
-                bridge.awaitDecodeResult(jobId)
             }
-        }
 
-        when (result) {
-            true -> onMessage(t.unpackedOk)
-            false -> onMessage(t.unpackFailed)
-            null -> onMessage(t.unpackTimeout)
+            when (result) {
+                true -> onMessage(t.unpackedOk)
+                false -> onMessage(t.unpackFailed)
+                null -> onMessage(t.unpackTimeout)
+            }
+        } finally {
+            bridge.closeAppAssetGrant()
         }
     } catch (e: Exception) {
         onMessage(t.savedOriginalFailedFmt(e.message ?: ""))
     }
 }
+
+/**
+ * Obergrenze für das Entpacken über die JS-Brücke. Darüber wird nicht
+ * entpackt: Die Datei müsste als Base64-String (1,33-fach) durch die
+ * Brücke gehen, was den Prozess beenden würde. Das Original bleibt nutzbar.
+ */
+private const val MAX_INLINE_DECODE_BYTES = 96L * 1024 * 1024
 
 /**
  * Zeitlimit für das Entpacken. Das Auflösen von Draco-Geometrie und

@@ -47,6 +47,14 @@ data class SceneExportResult(
 private const val MAX_PARALLEL_JOBS = 4
 private const val STALE_JOB_MS = 10 * 60 * 1000L
 
+/**
+ * Obergrenzen für Szene-Exporte. Bewusst als echte Grenzen formuliert:
+ * Der Speicherplatz wird überprüft, bevor geschrieben wird — nicht erst,
+ * wenn der Prozess am Heap-Limit scheitert.
+ */
+private const val TOTAL_EXPORT_LIMIT_BYTES = 1_000L * 1024 * 1024      // 1 GB gesamt
+private const val JOB_EXPORT_LIMIT_BYTES = 512L * 1024 * 1024          // 512 MB je Export
+
 class JsBridge(
     private val repository: ModelRepository,
     private val scope: CoroutineScope,
@@ -96,7 +104,19 @@ class JsBridge(
         scope.launch(Dispatchers.IO) {
             try {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
-                val format = ModelDetector.detectFormat(bytes, url, mimeType)
+                // Inhalt prüfen, bevor gespeichert wird. Ohne diese Prüfung
+                // landete jede als Modell erkannte Antwort in der Bibliothek —
+                // auch Fehlerseiten und Skripte.
+                val verdict = ModelVerdict.check(
+                    head = bytes.copyOf(minOf(bytes.size, 256)),
+                    url = url,
+                    mimeType = mimeType
+                )
+                if (!verdict.isAccepted) {
+                    pushError("Übersprungen (${verdict.reason.name.lowercase()}): kein 3D-Modell")
+                    return@launch
+                }
+                val format = verdict.format
                 repository.saveFromBytes(
                     bytes = bytes,
                     sourceUrl = url,
@@ -311,88 +331,75 @@ class JsBridge(
 
     // ------------------------------------------------------------------
     // Chunked-Szene-Export (für große GLBs)
-    // Vermeidet eine riesige Base64-Zeichenkette im WebView-Speicher.
+    //
+    // Die Chunks gehen in eine temporäre Datei, nicht in den Heap — siehe
+    // SceneExportStore. Vorher sammelte ein ByteArrayOutputStream bis zu
+    // 512 MB, was auf jedem Gerät vorher zum Prozess-Abbruch führte.
     // ------------------------------------------------------------------
-    private class ExportJob(
-        val engine: String,
-        val expectedBytes: Long,
-        val jobId: String = ""
-    ) {
-        val startedAt: Long = System.currentTimeMillis()
-        val output = java.io.ByteArrayOutputStream()
-        @Volatile var failed = false
-    }
 
-    private val exportJobs = java.util.concurrent.ConcurrentHashMap<String, ExportJob>()
+    private val exportStore = SceneExportStore(
+        dir = java.io.File(context.cacheDir, "export"),
+        totalLimitBytes = TOTAL_EXPORT_LIMIT_BYTES,
+        jobLimitBytes = JOB_EXPORT_LIMIT_BYTES
+    )
 
-    /**
-     * Räumt verwaiste Export-Aufträge auf.
-     *
-     * Die Chunks kommen aus JavaScript. Bricht die Seite ab (Navigation,
-     * Tab geschlossen, Absturz des Renderers), ruft niemand mehr
-     * finishSceneExport — der ByteArrayOutputStream mit bis zu 512 MB
-     * bliebe für immer im Speicher. Diese Prüfung läuft bei jedem neuen
-     * Auftrag und entfernt alles, was älter als zehn Minuten ist.
-     */
-    private fun pruneStaleJobs() {
-        if (exportJobs.size <= MAX_PARALLEL_JOBS) return
-        val cutoff = System.currentTimeMillis() - STALE_JOB_MS
-        val it = exportJobs.entries.iterator()
-        while (it.hasNext()) {
-            val entry = it.next()
-            if (entry.value.startedAt < cutoff) {
-                it.remove()
+    /** Höchstens so viele gleichzeitige Exporte (jeder hält eine Datei offen). */
+    private val maxParallelExports = MAX_PARALLEL_JOBS
+
+    @JavascriptInterface
+    fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
+        exportStore.pruneStale(STALE_JOB_MS)
+        val job = exportStore.begin(jobId, engine, expectedBytes, maxParallelExports)
+        if (job == null) {
+            when (exportStore.lastRefusal) {
+                SceneExportStore.Failure.TOO_MANY ->
+                    pushError("Zu viele gleichzeitige Exporte — bitte kurz warten")
+                else -> pushError("Export konnte nicht gestartet werden")
             }
         }
     }
 
     @JavascriptInterface
-    fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
-        pruneStaleJobs()
-        // Schutz gegen einen bösartigen oder fehlerhaften Aufrufer, der
-        // beliebig viele Aufträge anlegt (Speicher erschöpfen).
-        if (exportJobs.size >= MAX_PARALLEL_JOBS) {
-            pushError("Zu viele gleichzeitige Exporte — bitte kurz warten")
+    fun appendSceneExportChunk(jobId: String, base64Chunk: String) {
+        val bytes = try {
+            android.util.Base64.decode(base64Chunk, android.util.Base64.DEFAULT)
+        } catch (e: Exception) {
+            pushError("Chunk-Transfer fehlgeschlagen: ${e.message}")
+            exportStore.abort(jobId)
             return
         }
-        exportJobs[jobId] = ExportJob(engine, expectedBytes, jobId)
-    }
-
-    @JavascriptInterface
-    fun appendSceneExportChunk(jobId: String, base64Chunk: String) {
-        val job = exportJobs[jobId] ?: return
-        try {
-            job.output.write(android.util.Base64.decode(base64Chunk, android.util.Base64.DEFAULT))
-        } catch (e: Exception) {
-            job.failed = true
-            pushError("Chunk-Transfer fehlgeschlagen: ${e.message}")
+        if (!exportStore.append(jobId, bytes)) {
+            // Unbekannter Auftrag (abgebrochen oder nie begonnen) — ignorieren
+            return
         }
-        // Schutz gegen unbegrenztes Wachstum (512 MB)
-        if (job.output.size() > 512L * 1024 * 1024) {
-            exportJobs.remove(jobId)
-            pushError("Export zu groß (>512 MB)")
+        if (exportStore.isFailed(jobId)) {
+            exportStore.abort(jobId)
+            pushError(
+                "Export zu groß (Grenze ${JOB_EXPORT_LIMIT_BYTES / (1024 * 1024)} MB)"
+            )
+            signalDecode(jobId, false)
         }
     }
 
     @JavascriptInterface
     fun finishSceneExport(jobId: String) {
-        val job = exportJobs.remove(jobId) ?: return
-        if (job.failed) {
+        val job = exportStore.finish(jobId) ?: run {
             pushError("Szene-Export unvollständig")
-            signalDecode(job.jobId, false)
+            signalDecode(jobId, false)
             return
         }
-        val bytes = job.output.toByteArray()
         scope.launch(Dispatchers.IO) {
             try {
-                if (!ModelDetector.isGlb(bytes)) {
+                val head = readHead(job.file, 12)
+                if (!ModelDetector.isGlb(head)) {
                     pushError("Export ist kein gültiges GLB")
-                    signalDecode(job.jobId, false)
+                    job.file.delete()
+                    signalDecode(jobId, false)
                     return@launch
                 }
                 val isDecoded = job.engine.startsWith("decoded:")
-                val saved = repository.saveFromBytes(
-                    bytes = bytes,
+                val saved = repository.saveFromFile(
+                    file = job.file,
                     sourceUrl = if (isDecoded) {
                         "decoded://${job.engine.removePrefix("decoded:")}"
                     } else {
@@ -418,21 +425,33 @@ class JsBridge(
                         message = "entpackt",
                         modelId = saved.id
                     )
-                    // Ein entpacktes Modell ist ebenfalls ein neues Modell in
-                    // der Bibliothek — es muss den Erfolgszähler erhöhen,
-                    // sonst bleibt die Rückmeldung in der Oberfläche aus.
                     _savedCount.value = _savedCount.value + 1
-                    // Wartende Coroutine im Browser auflösen: Erst hier ist
-                    // das Modell wirklich gespeichert.
-                    signalDecode(job.jobId, true)
+                    signalDecode(jobId, true)
                 } else {
                     _savedCount.value = _savedCount.value + 1
                 }
             } catch (e: Exception) {
                 pushError("Szene-Export speichern fehlgeschlagen: ${e.message}")
-                signalDecode(job.jobId, false)
+                job.file.delete()
+                signalDecode(jobId, false)
             }
         }
+    }
+
+    /** Liest die ersten [count] Bytes einer Datei (Format prüfen, ohne alles zu laden). */
+    private fun readHead(file: java.io.File, count: Int): ByteArray = try {
+        file.inputStream().use { stream ->
+            val buffer = ByteArray(count)
+            val read = stream.read(buffer)
+            if (read <= 0) ByteArray(0) else buffer.copyOf(read)
+        }
+    } catch (_: Exception) {
+        ByteArray(0)
+    }
+
+    /** Bricht alle laufenden Exporte ab (z. B. beim Verlassen der Seite). */
+    fun abortAllExports() {
+        exportStore.abortAll()
     }
 
     /** Informationsmeldung für die UI (kein Fehler, aber wichtig). */
@@ -455,6 +474,27 @@ class JsBridge(
     private val decoderAssetsGranted = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
+     * Läuft gerade ein von der App gestarteter Entpack-Job?
+     *
+     * Ohne dieses Flag gilt der Zugriff auf die App-Assets als gesperrt —
+     * siehe [BridgeTrust]. Setzt der Browser vor dem Start eines Entpack-
+     * Auftrags und löscht es nach Abschluss (oder Seitenwechsel).
+     */
+    @Volatile
+    private var appAssetGrantOpen: Boolean = false
+
+    /** Öffnet das Fenster für die Dekoder-Auslieferung (Entpack-Job läuft). */
+    fun openAppAssetGrant() {
+        decoderAssetsGranted.set(0)
+        appAssetGrantOpen = true
+    }
+
+    /** Schließt das Fenster wieder (Entpack fertig oder Seitenwechsel). */
+    fun closeAppAssetGrant() {
+        appAssetGrantOpen = false
+    }
+
+    /**
      * Höchstens so oft darf eine Seite die Dekoder-Dateien anfordern.
      * decode_glb.js fragt sie einmalig ab und merkt sich das Ergebnis;
      * das Kontingent deckt Sonderfälle (mehrere Versuche) ab, ohne einer
@@ -467,12 +507,14 @@ class JsBridge(
      */
     fun resetDecoderGrant() {
         decoderAssetsGranted.set(0)
+        appAssetGrantOpen = false
     }
 
     private fun mayAccessDecoderAssets(): Boolean {
-        val page = currentPageUrl
-        if (!page.startsWith("http")) return false
-        return decoderAssetsGranted.incrementAndGet() <= decoderGrantLimit
+        if (!BridgeTrust.mayAccessAppAssets(currentPageUrl, appAssetGrantOpen)) return false
+        if (!BridgeTrust.consumeGrant(decoderAssetsGranted.get(), decoderGrantLimit)) return false
+        decoderAssetsGranted.incrementAndGet()
+        return true
     }
 
     /** Aktuelle Seiten-URL (wird vom WebViewClient gesetzt). */

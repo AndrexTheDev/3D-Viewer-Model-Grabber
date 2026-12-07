@@ -53,6 +53,7 @@ interface Strings {
     val unpackFailed: String
     val unpackTimeout: String
     fun savedOriginalFailedFmt(error: String): String
+    fun tooLargeToUnpackFmt(mb: Long): String
     val sceneSaved: String
     val openedInBrowser: String
     val signedOut: String

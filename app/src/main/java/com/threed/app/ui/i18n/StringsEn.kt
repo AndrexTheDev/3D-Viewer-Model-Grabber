@@ -38,6 +38,9 @@ object StringsEn : Strings {
     override val unpackedOk = "Unpacked and saved as a second copy ✓"
     override val unpackFailed = "Original saved, but unpacking did not work. The original is still usable."
     override val unpackTimeout = "Original saved. Unpacking is taking unusually long — check the library later."
+    override fun tooLargeToUnpackFmt(mb: Long) =
+        "Saved. At $mb MB the model is too large to unpack on the device — " +
+            "the original stays usable and needs a decoder in your 3D program."
     override fun savedOriginalFailedFmt(error: String) = "Original saved, unpacking failed: $error"
     override val sceneSaved = "Model extracted and saved to your library ✓"
     override val openedInBrowser = "Opened in your browser — sign in, then come back and reload"
