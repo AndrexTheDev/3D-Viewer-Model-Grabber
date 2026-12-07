@@ -281,7 +281,13 @@ class ModelRepository(
             compression = stats.compression,
             generator = stats.generator,
             copyright = stats.copyright,
-            extensionsUsed = stats.extensionsUsed?.joinToString(",")
+            extensionsUsed = stats.extensionsUsed?.joinToString(","),
+            animationChannelCount = stats.animation.channelCount,
+            animationDurationSeconds = stats.animation.durationSeconds,
+            animationPaths = stats.animation.paths.takeIf { it.isNotEmpty() }?.joinToString(","),
+            jointCount = stats.animation.jointCount,
+            morphTargetCount = stats.animation.morphTargetCount,
+            animationKind = stats.animationStatus.kind.name
         )
         val id = dao.insert(entity)
         lastSavedModelId = id

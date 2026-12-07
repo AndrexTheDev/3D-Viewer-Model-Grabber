@@ -76,5 +76,31 @@ data class ExtractedModelEntity(
     val extractedAt: Long = System.currentTimeMillis(),
 
     /** Favorit */
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+
+    // --- Animation und Rigging ---
+    // Bewusst gespeichert und nicht bei jeder Anzeige neu geparst: Der
+    // Parser liest zwar nur den JSON-Chunk, aber bei einem 96-MB-Modell
+    // ist selbst das fuer eine Listenansicht zu viel.
+
+    /** Anzahl der Animationskanäle (nicht nur der Animationen). */
+    val animationChannelCount: Int = 0,
+
+    /** Längste Animationsdauer in Sekunden. */
+    val animationDurationSeconds: Double = 0.0,
+
+    /** Animierte Pfade, kommagetrennt: translation,rotation,scale,weights */
+    val animationPaths: String? = null,
+
+    /** Anzahl der Gelenke über alle Skins. */
+    val jointCount: Int = 0,
+
+    /** Anzahl der Morph-Targets. */
+    val morphTargetCount: Int = 0,
+
+    /**
+     * Abgeleiteter Zustand: STATIC, RIGGED_POSE_ONLY, BLENDSHAPES_ONLY,
+     * ANIMATED_RIG, ANIMATED_OBJECT (siehe AnimationStatus.Kind).
+     */
+    val animationKind: String = "STATIC"
 )

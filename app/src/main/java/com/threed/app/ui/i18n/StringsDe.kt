@@ -161,6 +161,26 @@ object StringsDe : Strings {
     override val textures = "Texturen"
     override val embeddedImages = "Eingebettete Bilder"
     override val animations = "Animationen"
+    override fun animationCountFmt(count: Int) =
+        if (count == 1) "1 Animation" else "$count Animationen"
+    override val animationRigging = "Rigging"
+    override val animationRiggedPoseOnly = "Geriggt, aber nicht animiert (starre Pose)"
+    override val animationBlendshapesOnly = "Blendshapes ohne Animation"
+    override val animationStatic = "Statisch"
+    override val animationPoseOnly = "Das Modell ist geriggt, enthaelt aber keine Animation."
+    override fun animationPoseOnlyJointsFmt(joints: Int) =
+        "Das Modell ist geriggt ($joints Gelenke), enthaelt aber keine Animation — " +
+            "die gezeigte Pose ist die Ruhepose."
+    override fun animationBlendshapesCountFmt(count: Int) =
+        if (count == 1) "1 Blendshape ist von Hand regelbar, aber nicht animiert."
+        else "$count Blendshapes sind von Hand regelbar, aber nicht animiert."
+    override val animationPathTranslation = "Position"
+    override val animationPathRotation = "Rotation"
+    override val animationPathScale = "Groesse"
+    override val animationPathWeights = "Gewichte"
+    override val animationDuration = "Animationsdauer"
+    override val animationPaths = "Animierte Eigenschaften"
+    override val animationChannels = "Animationskanaele"
     override val skins = "Skins"
     override val morphTargets = "Morph Targets"
     override val compression = "Kompression"
