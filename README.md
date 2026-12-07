@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-198 Unit-Tests laufen ohne Emulator in der CI:
+244 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -162,6 +162,12 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 - `AddressInputTest` — Adresse oder Suche in der Adressleiste
 - `SettingsNormalizeTest` — Startseite und Suchmaschine normalisieren
 - `ConsentFlowTest` — Überspringen der Einführung ist keine Einwilligung
+- `LibraryQueryTest` — Suche über Name, Quell-URL, Seite, Format und
+  Kompressionszustand, „unkomprimiert" vor „komprimiert", alle Sortierarten
+- `SelectionModelTest` — Mehrfachauswahl: umschalten, alle auswählen (auch
+  bei leerer Liste), gelöschte IDs aufräumen, Auswahlmodus endet von selbst
+- `ModelAnnouncementTest` — was Screenreader für eine Modellkarte vorlesen,
+  inklusive Auswahlzustand (der sonst nur über Farbe gezeigt würde)
 
 ## Bedienung in Kurzform
 
