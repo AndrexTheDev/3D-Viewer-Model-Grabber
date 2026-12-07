@@ -186,7 +186,14 @@ private fun MetadataSection(model: ExtractedModelEntity) {
         model.animationCount?.let { MetadataRow("Animationen", it.toString()) }
         MetadataRow("Skins", if (model.hasSkins) "Ja" else "Nein")
         MetadataRow("Morph Targets", if (model.hasMorphTargets) "Ja" else "Nein")
-        MetadataRow("Kompression", model.compression)
+        MetadataRow(
+            "Kompression",
+            when {
+                model.extractionSource == "decoded" -> "entpackt (unkomprimiert)"
+                model.compression == "none" -> "keine"
+                else -> "${model.compression} — Original, braucht Decoder"
+            }
+        )
         MetadataRow("Lichter", if (model.hasLights) "Ja" else "Nein")
         MetadataRow("Kameras", if ((model.cameraCount ?: 0) > 0) "Ja" else "Nein")
         model.gltfVersion?.let { MetadataRow("glTF-Version", it) }

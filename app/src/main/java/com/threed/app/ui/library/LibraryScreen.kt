@@ -143,6 +143,23 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
             }
             Column(modifier = Modifier.padding(8.dp)) {
                 Text(model.name, maxLines = 1, style = MaterialTheme.typography.titleSmall)
+                // Zustand: entpackt (unkomprimiert) oder noch komprimiert
+                val badge = when {
+                    model.extractionSource == "decoded" -> "entpackt"
+                    model.compression != "none" -> "komprimiert (${model.compression})"
+                    else -> null
+                }
+                if (badge != null) {
+                    Text(
+                        badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (model.extractionSource == "decoded") {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        }
+                    )
+                }
                 Text(
                     "${model.format.uppercase()} · ${formatSize(model.sizeBytes)}",
                     style = MaterialTheme.typography.bodySmall
