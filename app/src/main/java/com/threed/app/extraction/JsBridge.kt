@@ -146,7 +146,12 @@ class JsBridge(
                 }
                 repository.saveFromBytes(
                     bytes = bytes,
-                    sourceUrl = "scene-export://$engine",
+                    sourceUrl = SourceUrl.build(
+                        kind = SourceUrl.SCENE_EXPORT,
+                        engine = engine,
+                        pageUrl = currentPageUrl,
+                        sequence = exportSequence.incrementAndGet()
+                    ),
                     sourcePage = currentPageUrl,
                     format = "glb",
                     extractionSource = "scene-export"
@@ -200,7 +205,12 @@ class JsBridge(
                 }
                 repository.saveFromBytes(
                     bytes = glb,
-                    sourceUrl = "webgl-buffer://${currentPageUrl}",
+                    sourceUrl = SourceUrl.build(
+                        kind = SourceUrl.WEBGL_BUFFER,
+                        engine = "webgl",
+                        pageUrl = currentPageUrl,
+                        sequence = exportSequence.incrementAndGet()
+                    ),
                     sourcePage = currentPageUrl,
                     format = "glb",
                     extractionSource = "webgl-buffer"
@@ -212,9 +222,21 @@ class JsBridge(
         }
     }
 
+    /**
+     * Laufende Nummer je Export-Art.
+     *
+     * Grund: Die Quell-URL ist der Schluessel, an dem die Bibliothek
+     * Dubletten erkennt. Ein fester Wert (`scene-export://three`) ist fuer
+     * jede Seite gleich — der zweite Export wurde damit als Dublette
+     * verworfen, samt Datei. Jeder Export bekommt deshalb eine eigene
+     * Nummer.
+     */
+    private val exportSequence = java.util.concurrent.atomic.AtomicLong(0)
+
     /** Anzahl der per Szene-Export/WebGL erzeugten und gespeicherten Modelle. */
     fun resetCounters() {
         _savedCount.value = 0
+        exportSequence.set(0)
     }
 
     // ------------------------------------------------------------------
@@ -394,9 +416,19 @@ class JsBridge(
                 val saved = repository.saveFromFile(
                     file = job.file,
                     sourceUrl = if (isDecoded) {
-                        "decoded://${job.engine.removePrefix("decoded:")}"
+                        SourceUrl.build(
+                            kind = SourceUrl.DECODED,
+                            engine = job.engine.removePrefix("decoded:"),
+                            pageUrl = currentPageUrl,
+                            sequence = exportSequence.incrementAndGet()
+                        )
                     } else {
-                        "scene-export://${job.engine}"
+                        SourceUrl.build(
+                            kind = SourceUrl.SCENE_EXPORT,
+                            engine = job.engine,
+                            pageUrl = currentPageUrl,
+                            sequence = exportSequence.incrementAndGet()
+                        )
                     },
                     sourcePage = currentPageUrl,
                     format = "glb",
