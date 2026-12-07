@@ -142,17 +142,7 @@ class ModelFileStore(context: Context) {
     }
 
     /** Passender MIME-Typ zur Endung — sonst zeigt Android ein falsches Symbol. */
-    private fun mimeFor(format: String): String = when (format.lowercase()) {
-        "glb" -> GLB_MIME
-        "gltf" -> "model/gltf+json"
-        "usdz" -> "model/vnd.usdz+zip"
-        "obj" -> "model/obj"
-        "stl" -> "model/stl"
-        "ply" -> "model/ply"
-        "fbx" -> "application/octet-stream"
-        "zip" -> "application/zip"
-        else -> "application/octet-stream"
-    }
+    private fun mimeFor(format: String): String = ModelMime.forFormat(format)
 
     @RequiresApi(Build.VERSION_CODES.Q)
     private fun exportViaMediaStore(source: File, displayName: String, mime: String): Uri? {
@@ -164,12 +154,40 @@ class ModelFileStore(context: Context) {
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
-        resolver.openOutputStream(uri)?.use { out ->
-            source.inputStream().use { input -> input.copyTo(out) }
+
+        // Scheitert das Schreiben, ist der Eintrag in der Download-Liste
+        // angelegt und auf "ausstehend" — also unsichtbar, aber vorhanden,
+        // und der Platz bleibt belegt. Deshalb: aufräumen und Fehler melden.
+        // Vorher lief das durch: openOutputStream lieferte null (kein
+        // Fehler), die Datei blieb leer, und die App meldete trotzdem
+        // "gespeichert".
+        val written = try {
+            resolver.openOutputStream(uri)?.use { out ->
+                source.inputStream().use { input -> input.copyTo(out) }
+                true
+            } ?: false
+        } catch (_: Exception) {
+            false
         }
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
+
+        if (!written) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
+
+        // Auch das Freigeben kann scheitern — dann ist die Datei zwar
+        // geschrieben, aber für andere Apps nicht sichtbar. Als Erfolg
+        // melden wäre eine Lüge.
+        val published = runCatching {
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null) > 0
+        }.getOrDefault(false)
+
+        if (!published) {
+            runCatching { resolver.delete(uri, null, null) }
+            return null
+        }
         return uri
     }
 
@@ -180,8 +198,19 @@ class ModelFileStore(context: Context) {
             "ThreeD"
         ).apply { mkdirs() }
         val target = File(dir, displayName)
-        source.copyTo(target, overwrite = true)
-        return Uri.fromFile(target)
+        return try {
+            source.copyTo(target, overwrite = true)
+            // Auf API 26–28 gibt es kein IS_PENDING. Ein halb geschriebener
+            // Rest waere hier eine kaputte Datei im Download-Ordner —
+            // deshalb pruefen und aufraeumen statt melden.
+            if (target.length() == source.length()) Uri.fromFile(target) else {
+                target.delete()
+                null
+            }
+        } catch (_: Exception) {
+            target.delete()
+            null
+        }
     }
 
     /**
@@ -208,14 +237,22 @@ class ModelFileStore(context: Context) {
     }
 
     /** Intent zum Öffnen der Datei in einer anderen App. */
-    fun openIntent(file: File): Intent? {
+    /**
+     * Intent zum Oeffnen in einer anderen App.
+     *
+     * Der MIME-Typ muss zum gespeicherten Format passen, nicht fest GLB
+     * sein: Android waelt die Ziel-App anhand des Typs. Ein OBJ als
+     * "model/gltf-binary" angeboten landet entweder bei der falschen App
+     * oder bei gar keiner — obwohl ein OBJ-Betrachter installiert ist.
+     */
+    fun openIntent(file: File, format: String = "glb"): Intent? {
         return try {
             val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
             Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, GLB_MIME)
+                setDataAndType(uri, mimeFor(format))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }

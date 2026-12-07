@@ -55,10 +55,56 @@ object GlbParser {
         val isEmpty: Boolean get() = meshCount == null && nodeCount == null
     }
 
+    /**
+     * Liest nur, was der Parser braucht: 12 Byte Header, 8 Byte
+     * Chunk-Kopf, dann den JSON-Chunk.
+     *
+     * Vorher stand hier `parse(file.readBytes())` — das lud die ganze
+     * Datei in den Heap. Eine 96-MB-GLB (die Obergrenze des Downloads)
+     * belegt als ByteArray rund 96 MB, und der JSON-Chunk ist davon
+     * typischerweise nur ein Bruchteil. Auf einem Geraet mit wenig
+     * Speicher war das der Weg in einen OutOfMemoryError, direkt nach
+     * dem erfolgreichen Download.
+     */
     fun parse(file: File): Stats = try {
-        parse(file.readBytes())
+        parseHeaderAndJson(file)
     } catch (_: Exception) {
         Stats()
+    }
+
+    /** Liest Header und JSON-Chunk gezielt von der Platte statt alles. */
+    private fun parseHeaderAndJson(file: File): Stats {
+        if (file.length() < 20) return Stats()
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val header = ByteArray(12)
+            raf.readFully(header)
+            val headerBuffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+            if (headerBuffer.getInt(0) != GLB_MAGIC) return Stats()
+            if (headerBuffer.getInt(4) != 2) return Stats()
+
+            val chunkHeader = ByteArray(8)
+            raf.readFully(chunkHeader)
+            val chunkBuffer = ByteBuffer.wrap(chunkHeader).order(ByteOrder.LITTLE_ENDIAN)
+            val jsonChunkLength = chunkBuffer.getInt(0)
+            if (chunkBuffer.getInt(4) != CHUNK_TYPE_JSON) return Stats()
+            if (jsonChunkLength <= 0) return Stats()
+
+            // Der Chunk darf nicht über das Dateiende hinausreichen —
+            // sonst lesen wir Muell aus einem abgebrochenen Download.
+            val available = (file.length() - 20).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (jsonChunkLength > available) return Stats()
+
+            val jsonBytes = ByteArray(jsonChunkLength)
+            raf.readFully(jsonBytes)
+            return try {
+                val root = json.parseToJsonElement(
+                    String(jsonBytes, Charsets.UTF_8)
+                ).jsonObject
+                extractStats(root)
+            } catch (_: Exception) {
+                Stats()
+            }
+        }
     }
 
     fun parse(bytes: ByteArray): Stats {

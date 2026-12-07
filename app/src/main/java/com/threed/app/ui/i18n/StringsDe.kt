@@ -141,6 +141,8 @@ object StringsDe : Strings {
     override fun renamedFmt(name: String) = "Umbenannt in $name"
     override val exportedOk = "In Download/ThreeD gespeichert ✓"
     override val exportFailed = "Export fehlgeschlagen — prüf den freien Speicherplatz"
+    override val exportFailedHint =
+        "Kein freier Platz, oder Android hat das Schreiben abgelehnt. Speicher freigeben und erneut versuchen."
     override val fileGone = "Die Datei ist nicht mehr vorhanden"
     override val noAppToOpen = "Keine App gefunden, die dieses Format öffnen kann"
     override val metadata = "Metadaten"

@@ -126,6 +126,8 @@ interface Strings {
     fun renamedFmt(name: String): String
     val exportedOk: String
     val exportFailed: String
+    /** Konkreter Hinweis: was der Nutzer tun kann. */
+    val exportFailedHint: String
     val fileGone: String
     val noAppToOpen: String
     val metadata: String

@@ -60,6 +60,7 @@ class ExtractorWebViewClient(
     companion object {
         /** Gemeinsamer Asset-Cache über alle Instanzen (JS-Dateien, ~1,4 MB). */
         private val assetCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     }
 
     private fun readAsset(path: String): String {
@@ -186,8 +187,26 @@ class ExtractorWebViewClient(
                 return FetchedHtml(code, "", false)
             }
 
+            // Obergrenze: Eine HTML-Seite ohne Grenze landet komplett im
+            // Speicher. Schon eine Seite mit eingebetteten Daten-URIs kann
+            // hunderte MB haben. Ueberschritten -> WebView laedt selbst
+            // (dann ohne Hooks, aber ohne Absturz).
+            val declared = connection.contentLengthLong
+            if (HtmlLimit.exceedsDeclared(declared)) return FetchedHtml(code, "", false)
             val stream = connection.inputStream
-            val bytes = stream.use { it.readBytes() }
+            val bytes = stream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (HtmlLimit.overflows(total)) return FetchedHtml(code, "", false)
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
             val text = if (encoding.contains("gzip") || encoding.contains("br") ||
                 encoding.contains("deflate") || encoding.contains("zstd")
             ) {

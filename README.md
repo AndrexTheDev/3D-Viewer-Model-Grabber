@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-244 Unit-Tests laufen ohne Emulator in der CI:
+280 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -168,6 +168,15 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
   bei leerer Liste), gelöschte IDs aufräumen, Auswahlmodus endet von selbst
 - `ModelAnnouncementTest` — was Screenreader für eine Modellkarte vorlesen,
   inklusive Auswahlzustand (der sonst nur über Farbe gezeigt würde)
+- `ExportFileNameTest` — Dateiname beim Export: „Modell 2.0" bekommt eine
+  Endung, Kürzen verliert die Endung nicht, keine versteckten Dateien
+- `ModelMimeTest` — MIME-Typ je Format, und dass Erkennung und Zuordnung
+  nicht auseinanderdriften (sonst wird eine Datei geöffnet, aber keine App
+  findet sie)
+- `GlbParserFileTest` — Parser über den Dateipfad: große BIN-Chunks,
+  abgeschnittene Dateien, falsche Magic Bytes, Version 1
+- `HtmlLimitTest` — die 8-MB-Grenze für HTML im Injektionspfad, inklusive
+  unbekannter Länge (chunked)
 
 ## Bedienung in Kurzform
 

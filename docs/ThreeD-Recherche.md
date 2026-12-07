@@ -36,6 +36,8 @@
 15. [Dritte Prüfrunde: Sprache, Hilfe und Einführung](#15-dritte-prüfrunde-sprache-hilfe-und-einführung)
 16. [Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust](#16-vierte-prüfrunde-datenmüll-speicher-und-sitzungsverlust)
 17. [Fünfte Prüfrunde: Suche, Mehrfachauswahl und Bedienhilfe](#17-fünfte-prüfrunde-suche-mehrfachauswahl-und-bedienhilfe)
+18. [Sechste Prüfrunde: Export, Öffnen und Dateizugriffe](#18-sechste-prüfrunde-export-öffnen-und-dateizugriffe)
+19. [Siebte Prüfrunde: Speicher bei großen Dateien](#19-siebte-prüfrunde-speicher-bei-großen-dateien)
 
 ---
 
@@ -1195,6 +1197,186 @@ steckt — also IconButtons ohne Text und Zustände, die nur über Farbe laufen.
    existiert für einen Teil der Nutzer nicht.
 4. **Barrierefreiheit heißt nicht „überall eine Beschreibung".** Es heißt:
    an jeder Stelle, an der Information sonst verloren geht.
+
+---
+
+## 18. Sechste Prüfrunde: Export, Öffnen und Dateizugriffe
+
+### 18.1 Die Endung entschied ein Punkt
+
+Der Exportnamen-Code fragte `name.contains('.')`. Das klingt nach „hat schon
+eine Endung", ist aber nur „enthält irgendwo einen Punkt":
+
+| Modellname | `contains('.')` | angehängte Endung | Ergebnis |
+|---|---|---|---|
+| `Sportwagen` | nein | ja | `Sportwagen.glb` ✓ |
+| `Modell 2.0` | **ja** | nein | `Modell 2.0` ✗ |
+| `BMW M3 v1.5` | **ja** | nein | `BMW M3 v1.5` ✗ |
+| `szene.v2` | **ja** | nein | `szene.v2` ✗ |
+
+Versionsnummern in Modellnamen sind keine Seltenheit. Die Datei landete dann
+ohne Endung im Download-Ordner — und die Endung ist dort die einzige Auskunft
+über das Format. Android zeigt kein Modell-Symbol, die eigene „Öffnen"-Funktion
+erkennt nichts, und fremde Programme erst recht nicht.
+
+Richtig ist die Frage: Steht eine **bekannte** Modell-Endung am Ende? Dafür
+gibt es jetzt `ExportFileName.build()`, das dieselbe Endungsliste wie die
+Formaterkennung benutzt.
+
+Zweiter Fehler in derselben Funktion: Der Name wurde hart auf 80 Zeichen
+gekürzt. Ein 90 Zeichen langer Name mit `.glb` verlor dabei genau die Endung,
+die man gerade retten wollte. Jetzt wird der Rumpf gekürzt, die Endung bleibt.
+Und führende Punkte fliegen raus — unter Android sind das versteckte Dateien,
+und ein Export, den niemand im Download-Ordner sieht, ist kein Export.
+
+### 18.2 Erfolg gemeldet, nichts geschrieben
+
+`exportViaMediaStore` sah so aus:
+
+```kotlin
+val uri = resolver.insert(...) ?: return null
+resolver.openOutputStream(uri)?.use { out -> ... }   // nullptr? kein Fehler.
+resolver.update(uri, values, null, null)             // Ergebnis? egal.
+return uri                                           // → "gespeichert ✓"
+```
+
+Zwei stille Fehlerquellen:
+
+1. `openOutputStream` kann `null` liefern. Der `?.use`-Aufruf läuft dann
+   einfach nicht durch — ohne Ausnahme. Die Datei bleibt leer, der
+   MediaStore-Eintrag steht auf `IS_PENDING = 1` (also für andere Apps
+   unsichtbar) und der belegte Platz ist trotzdem weg.
+2. Scheitert das Freigeben per `update`, ist die Datei geschrieben, aber
+   unsichtbar. Die App meldete trotzdem Erfolg.
+
+Jetzt wird geprüft, ob wirklich geschrieben und freigegeben wurde. Wenn
+nicht: Eintrag löschen, `null` zurückgeben, Fehler zeigen. Der Legacy-Pfad
+für API 26–28 hat kein `IS_PENDING` und prüft deshalb nach dem Kopieren die
+Länge; unvollständige Reste werden gelöscht.
+
+Dazu passend die Fehlermeldung: „Export fehlgeschlagen — prüf den freien
+Speicherplatz" war eine Vermutung, die den Nutzer allein ließ. Jetzt steht
+dabei, was zu tun ist.
+
+### 18.3 Dateizugriffe auf dem Main-Thread
+
+`repository.delete()` lief ohne `withContext(Dispatchers.IO)`: Datei löschen,
+Vorschaubild löschen, Datenbankeintrag löschen — alles auf dem Main-Thread.
+Seit der Mehrfachauswahl löscht die Bibliothek mehrere Modelle nacheinander in
+einer Schleife. Bei 30 Modellen ist das eine echte ANR-Gefahr, und zwar genau
+dann, wenn der Nutzer am meisten löscht. `rename()` und `setFavorite()` hatten
+dasselbe Muster und sind mitkorrigiert.
+
+### 18.4 Jede Datei als GLB angeboten
+
+`openIntent()` deklarierte fest `model/gltf-binary`. Android wählt die
+Ziel-App beim `ACTION_VIEW` über den MIME-Typ. Ein OBJ oder FBX wurde damit
+der falschen App angeboten — oder keiner, obwohl ein passender Betrachter
+installiert war. Der Typ kommt jetzt aus dem gespeicherten Format.
+
+Dabei fiel auf, dass die Typ-Tabelle selbst Lücken hatte: `dae`, `3mf`, `mtl`
+und `bin` fielen auf `application/octet-stream`, obwohl es für COLLADA und 3MF
+echte Typen gibt. Die Zuordnung liegt jetzt in `ModelMime` — ohne `Context`,
+also testbar — und ein Test prüft, dass **jede** Endung, die die
+Formaterkennung kennt, auch einen Typ hat. Sonst driften beide Listen still
+auseinander, und das Format wird erkannt, aber nicht geöffnet.
+
+### Was daraus für die Architektur folgt
+
+1. **`contains('.')` beantwortet nicht die Frage „hat eine Endung".**
+   Endungen prüft man gegen die Liste der bekannten Endungen.
+2. **Ein `?.`-Aufruf auf einem nullable Rückgabewert ist keine
+   Fehlerbehandlung.** Er überspringt still — und das sah hier aus wie Erfolg.
+3. **Erfolg melden heißt prüfen, nicht annehmen.** Jeder Pfad, der `true`
+   zurückgibt, braucht eine Gegenprobe an den Daten.
+4. **Dateisystem und Datenbank gehören nicht auf den Main-Thread**, auch
+   wenn der einzelne Aufruf schnell aussieht. In der Schleife summiert es sich.
+5. **Zwei Listen, die zusammengehören, brauchen einen Test, der sie
+   vergleicht.** Erkennung und MIME-Zuordnung waren schon einmal auseinander.
+
+---
+
+## 19. Siebte Prüfrunde: Speicher bei großen Dateien
+
+### 19.1 Der Parser las die ganze Datei für ein paar Kilobyte
+
+`GlbParser.parse(file)` stand als
+
+```kotlin
+fun parse(file: File): Stats = try {
+    parse(file.readBytes())       // alles einlesen
+} catch …
+```
+
+Der Parser braucht aber nur den Header (12 Byte), den Chunk-Kopf (8 Byte) und
+den JSON-Chunk. Bei einer GLB mit 4 MB Texturen sind das 67 KB von 4 MB — bei
+einer 96-MB-Szene (der Obergrenze des Downloads) sind es 96 MB Heap für
+vielleicht 200 KB JSON.
+
+Das fällt genau an der unangenehmsten Stelle auf: nach einem erfolgreichen
+Download, wenn der Nutzer denkt, es hat geklappt. Die App stirbt dann an einem
+`OutOfMemoryError`, und auf Geräten mit knappem Speicher oder bei mehreren
+geöffneten Bibliotheksansichten ist das nicht theoretisch.
+
+Jetzt liest `RandomAccessFile` gezielt:
+
+```kotlin
+val chunkHeader = ByteArray(8)
+raf.readFully(chunkHeader)
+val jsonChunkLength = …getInt(0)
+if (jsonChunkLength > file.length() - 20) return Stats()   // abgebrochen
+val jsonBytes = ByteArray(jsonChunkLength)
+raf.readFully(jsonBytes)
+```
+
+Die Prüfung gegen das Dateiende ist dabei nicht Beiwerk: Ein abgebrochener
+Download hat einen JSON-Chunk-Kopf, der auf Daten zeigt, die nie geschrieben
+wurden. Ohne die Prüfung läse der Parser Nullen und würde daraus Metadaten
+erfinden — eine Bibliothek mit falschen Zahlen ist schlimmer als eine leere.
+
+Dieselbe Verschwendung stand in `BrowserScreen`: Für die Kompressionsanalyse
+wurde die Datei komplett gelesen, obwohl der Parser die Bytes gar nicht
+brauchte.
+
+### 19.2 HTML ohne Obergrenze
+
+Der Injektionspfad holte die Seite selbst:
+
+```kotlin
+val bytes = stream.use { it.readBytes() }
+val text = bytes.toString(charset)       // Bytes → String
+val injected = injectHooks(text, …)      // String → String
+ByteArrayInputStream(injected.toByteArray())  // String → Bytes
+```
+
+Drei Kopien derselben Daten, keine Grenze. Eine Seite mit eingebetteten
+Daten-URIs (Base64-Bilder, Webfonts) kommt schnell auf hunderte Megabyte —
+solche Seiten gibt es, und der Injektionspfad greift auf **jeder**
+Hauptseite.
+
+Jetzt 8 MB Obergrenze, geprüft an zwei Stellen:
+
+1. **`Content-Length`**, wenn der Server eine Länge nennt — dann wird gar nicht
+   erst gelesen.
+2. **Während des Lesens**, weil `chunked`-Antworten keine Länge haben.
+
+Ist die Grenze überschritten, gibt es keinen Hook und die WebView lädt die
+Seite selbst. Das ist der richtige Kompromiss: Strategien, die Injektion
+brauchen, greifen auf dieser Seite nicht — aber die App stürzt nicht ab, und
+der Nutzer kann die Seite weiter benutzen.
+
+### Was daraus für die Architektur folgt
+
+1. **Ein Parser braucht selten die ganze Datei.** Wer `readBytes()` schreibt,
+   sollte begründen können, warum es nicht anders geht.
+2. **Grenzen gehören an die Stelle des Lesens, nicht danach.** Eine Prüfung
+   nach dem Einlesen ist keine Grenze.
+3. **Unbekannte Länge ist kein Freibrief.** `Content-Length` fehlt bei
+   `chunked`, also muss die Leseschleife selbst zählen.
+4. **Abgebrochene Dateien brauchen eine Plausibilitätsprüfung.** Sonst
+   entstehen aus Nullen erfundene Messwerte.
+5. **Der Speicherfehler kommt nach dem Erfolg.** Deshalb ist er so teuer:
+   Der Nutzer hat schon bezahlt (Wartezeit, Datenvolumen) und verliert alles.
 
 ---
 

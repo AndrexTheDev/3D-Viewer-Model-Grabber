@@ -214,7 +214,9 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                             if (uri != null) {
                                 t.exportedOk
                             } else {
-                                t.exportFailed
+                                // "Export fehlgeschlagen" allein laesst den
+                                // Nutzer raten, was zu tun ist.
+                                "${t.exportFailed} ${t.exportFailedHint}"
                             }
                         )
                     }
@@ -230,7 +232,7 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
                         scope.launch { snackbar.showSnackbar(t.fileGone) }
                         return@OutlinedButton
                     }
-                    val intent = container.fileStore.openIntent(file)
+                    val intent = container.fileStore.openIntent(file, m.format)
                     if (intent == null) {
                         scope.launch {
                             snackbar.showSnackbar(t.noAppToOpen)

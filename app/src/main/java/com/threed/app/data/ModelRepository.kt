@@ -288,7 +288,8 @@ class ModelRepository(
         return entity.copy(id = id)
     }
 
-    suspend fun setFavorite(id: Long, favorite: Boolean) = dao.setFavorite(id, favorite)
+    suspend fun setFavorite(id: Long, favorite: Boolean) =
+        withContext(Dispatchers.IO) { dao.setFavorite(id, favorite) }
 
     /**
      * Benennt ein Modell um.
@@ -303,7 +304,7 @@ class ModelRepository(
     suspend fun rename(model: ExtractedModelEntity, newName: String): String {
         val cleaned = newName.trim().replace(Regex("""\s{2,}"""), " ").take(120)
         if (cleaned.isBlank()) return model.name
-        dao.setName(model.id, cleaned)
+        withContext(Dispatchers.IO) { dao.setName(model.id, cleaned) }
         return cleaned
     }
 
@@ -323,7 +324,14 @@ class ModelRepository(
     var lastSavedModelId: Long? = null
         private set
 
-    suspend fun delete(model: ExtractedModelEntity) {
+    /**
+     * Loescht Modell, Datei und Vorschaubild.
+     *
+     * Bewusst auf Dispatchers.IO: Hier wird das Dateisystem angefasst, und
+     * beim Loeschen mehrerer Modelle nacheinander summiert sich das. Vorher
+     * lief das auf dem Main-Thread — bei 30 Modellen eine echte ANR-Gefahr.
+     */
+    suspend fun delete(model: ExtractedModelEntity) = withContext(Dispatchers.IO) {
         fileStore.delete(model.filePath)
         model.thumbnailPath?.let { fileStore.delete(it) }
         dao.delete(model)
@@ -354,28 +362,12 @@ class ModelRepository(
      */
     suspend fun export(model: ExtractedModelEntity): android.net.Uri? =
         withContext(Dispatchers.IO) {
-            val baseName = sanitizeFileName(model.name)
-            val name = if (baseName.contains('.')) {
-                baseName
-            } else {
-                "$baseName.${model.format.ifBlank { "glb" }}"
-            }
+            // Namenslogik in ExportFileName: dort ist getestet, dass ein
+            // Punkt im Namen („Modell 2.0") nicht als Endung durchgeht und
+            // Kürzen die Endung nicht verschluckt.
+            val name = ExportFileName.build(model.name, model.format)
             fileStore.exportToDownloads(File(model.filePath), name, model.format)
         }
-
-    /**
-     * Entfernt Zeichen, die im Dateisystem unzulässig sind, und kürzt
-     * überlange Namen (MediaStore lehnt sie sonst ab).
-     */
-    private fun sanitizeFileName(raw: String): String {
-        val cleaned = raw
-            .replace(Regex("""[/\\:*?"<>|]"""), "_")
-            .replace(Regex("""[\x00-\x1F]"""), "")
-            .trim()
-            .trimEnd('.')
-        val safe = cleaned.ifBlank { "modell" }
-        return if (safe.length <= 80) safe else safe.substring(0, 80)
-    }
 
     suspend fun totalSizeBytes(): Long = dao.totalSizeBytes()
     suspend fun count(): Int = dao.count()
