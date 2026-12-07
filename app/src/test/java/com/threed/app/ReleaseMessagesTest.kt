@@ -83,12 +83,22 @@ class ReleaseMessagesTest {
 
     @Test
     fun `the rule finds what it is supposed to find`() {
-        // Selbsttest: Die Heuristik muss einen deutschen Satz erkennen —
-        // sonst ist der Test oben wertlos.
+        // Selbsttest: Die Heuristik muss einen deutschen Satz mit Umlaut
+        // erkennen — sonst ist der Test oben wertlos.
         val umlauts = Regex("[äöüÄÖÜß]")
-        assertTrue(umlauts.containsMatchIn("Seite konnte nicht geladen werden"))
         assertTrue(umlauts.containsMatchIn("Export zu groß"))
-        // Und englische Texte nicht.
+        assertTrue(umlauts.containsMatchIn("Keine exportierbare Szene gefunden"))
+
+        // Die Grenze der Heuristik, ausdruecklich festgehalten: Ein deutscher
+        // Satz ohne Umlaut wird hier NICHT erkannt. Genau daran ist der
+        // erste Anlauf gescheitert — "Seite konnte nicht geladen werden"
+        // haette ich sonst faelschlich als erkannt angenommen.
+        assertEquals(
+            false,
+            umlauts.containsMatchIn("Seite konnte nicht geladen werden")
+        )
+        // Die zweite Pruefung (Kennung statt Text in pushError/pushMessage)
+        // deckt diese Luecke ab.
         assertEquals(false, umlauts.containsMatchIn("Page could not be loaded"))
     }
 }
