@@ -40,7 +40,11 @@ class SelectionModel {
      */
     fun toggleAll(visible: Collection<Long>) {
         val target = visible.toSet()
-        ids = if (target.isNotEmpty() && ids.containsAll(target)) emptySet() else target
+        // Nichts sichtbar (z. B. leere Suche) → nichts tun. Ohne diese
+        // Prüfung würde ein Tipp auf „Alle auswählen" bei leerer Liste die
+        // bestehende Auswahl löschen.
+        if (target.isEmpty()) return
+        ids = if (ids.containsAll(target)) emptySet() else target
     }
 
     /** Entfernt eine ID (z. B. nach dem Löschen eines Modells). */
