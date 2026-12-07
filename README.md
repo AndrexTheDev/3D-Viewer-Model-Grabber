@@ -131,7 +131,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-110 Unit-Tests laufen ohne Emulator in der CI:
+198 Unit-Tests laufen ohne Emulator in der CI:
 
 - `GlbParserTest` — GLB-Header/Chunks, Accessor-Statistiken, Kompression
   (Draco/meshopt/KTX2), Metadaten, Fehlerfälle (Magic Bytes, Version, kaputtes JSON)
@@ -152,6 +152,16 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
   vergessene Übersetzung, Format-Funktionen zeigen ihre Werte
 - `HelpTextTest` — `**fett**`-Auszeichnung inklusive fehlertoleranter
   Behandlung eines vergessenen Sternchenpaars
+- `NetworkModelFilterTest` — was im Netzwerkverkehr als Modell gilt (und
+  was nicht: Skripte, Bilder, Fonts, Analytics)
+- `ModelVerdictTest` — Inhaltsprüfung vor dem Speichern: HTML-Fehlerseiten,
+  leere Antworten und Fremdtypen werden verworfen
+- `SceneExportStoreTest` — Chunk-Speicherung, Grenzen vor dem Schreiben,
+  Aufräumen abgebrochener Exporte
+- `BridgeTrustTest` — Herkunftsprüfung für die App-eigenen Dekoder-Dateien
+- `AddressInputTest` — Adresse oder Suche in der Adressleiste
+- `SettingsNormalizeTest` — Startseite und Suchmaschine normalisieren
+- `ConsentFlowTest` — Überspringen der Einführung ist keine Einwilligung
 
 ## Bedienung in Kurzform
 
@@ -173,6 +183,10 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
   Abschnitt antippen. Bei aktiver Suche sind alle Treffer aufgeklappt.
 - **Sprache wechseln**: `EN`/`DE` im Browser-Kopf oder unter Einstellungen →
   Sprache. Die geöffnete Seite und eine laufende Anmeldung bleiben erhalten.
+- **Tab-Wechsel unterbricht nichts**: Die WebView läuft weiter, erkannte
+  Modelle und die Anmeldung bleiben beim Wechsel in die Bibliothek erhalten.
+- **Startseite und Suchmaschine** sind in den Einstellungen frei wählbar
+  (jeder Viewer funktioniert als Startseite).
 
 ## Rechtlicher Hinweis — Verantwortung liegt beim Nutzer
 

@@ -34,6 +34,7 @@
 13. [Fehleranalyse: was tatsächlich kaputt war](#13-fehleranalyse-was-beim-prüfen-der-app-tatsächlich-kaputt-war)
 14. [Zweite Prüfrunde: Fehler in der Extraktions-Engine](#14-zweite-prüfrunde-fehler-in-der-extraktions-engine)
 15. [Dritte Prüfrunde: Sprache, Hilfe und Einführung](#15-dritte-prüfrunde-sprache-hilfe-und-einführung)
+16. [Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust](#16-vierte-prüfrunde-datenmüll-speicher-und-sitzungsverlust)
 
 ---
 
@@ -991,6 +992,105 @@ Eigenschaften sind bewusst so entschieden:
 3. **Sicherheitsrelevante Zustimmung darf nicht durch „Skip" verschwinden.**
    Getrennte Flags sind kein Aufwand, sondern der Unterschied zwischen
    Einwilligung und Klick.
+
+
+## 16. Vierte Prüfrunde: Datenmüll, Speicher und Sitzungsverlust
+
+Diesmal ging es nicht um neue Funktionen, sondern um Fehler, die im
+laufenden Betrieb Schaden anrichten — vier davon hätten Nutzer direkt
+getroffen.
+
+### „Alle speichern" füllte die Bibliothek mit JavaScript
+
+Die Erkennung im Netzwerkverkehr (`shouldInterceptRequest`) prüfte nur die
+Pfad-Heuristik: enthält `model`, `mesh`, `asset`, `3d` … Auf einer
+`model-viewer`-Seite trifft das auf `…/model-viewer.js`, auf jede Textur
+unter `/assets/` und auf jeden Analytics-Ping zu. Ein Klick auf „Alle
+speichern" lud dann dutzende Dateien, die als „Modelle" in der
+Bibliothek landeten.
+
+Zwei Änderungen:
+
+1. **[`NetworkModelFilter`]** meldet nur noch echte Kandidaten: bekannte
+   Modell-Endung am *Dateinamen*, oder eine endungslose Adresse mit
+   Modell-Hinweis. Code-, Bild-, Font- und Videotypen sind ausgeschlossen.
+2. **[`ModelVerdict`]** entscheidet **nach den Bytes**, nicht nach der
+   Endung. Eine „weiche 404" (HTML mit Status 200 auf einer `.glb`-URL)
+   und jedes Skript werden verworfen — vorher blieben sie dauerhaft
+   gespeichert.
+
+### Die 512-MB-Grenze beim Szene-Export gab es nicht
+
+Der Export sammelte Chunks in einem `ByteArrayOutputStream` und prüfte
+danach `size() > 512 MB`. Diese Bedingung konnte nie zutreffen: Android
+beendet den Prozess je nach Gerät bei 128–512 MB Heap. Für die Übergabe
+an das Repository kam zusätzlich `toByteArray()` — der doppelte Speicher.
+
+**[`SceneExportStore`]** schreibt jeden Chunk sofort in eine temporäre
+Datei. Die Grenzen (512 MB je Export, 1 GB gesamt) greifen **vor** dem
+Schreiben, und `ModelFileStore.adoptFile()` übernimmt die Datei per
+`renameTo` statt sie zu kopieren.
+
+Ein Test deckte dabei einen zweiten Fehler auf: Die Gesamtgrenze zählte
+den neuen Chunk nicht mit und ließ sich um genau einen Chunk
+überschreiten.
+
+### Jeder Tab-Wechsel warf die Arbeit weg
+
+WebView, `JsBridge` und `ExtractorWebViewClient` entstanden mit
+`remember` **im** Browser-Screen. Ein Wechsel auf „Bibliothek" verließ die
+Komposition — beim Zurückkehren lud eine neue WebView die Startseite. Die
+geöffnete Seite, eine laufende Anmeldung und alle erkannten Modelle waren
+weg. Das trifft genau den Ablauf, für den die App gedacht ist: erst
+stöbern, dann in der Bibliothek nachsehen.
+
+**[`BrowserSession`]** lebt jetzt im `AppContainer`. Der Screen hängt die
+Ansicht beim Verlassen nur ab (`release`); zerstört wird sie erst in
+`MainActivity.onDestroy`, wenn die Activity wirklich endet. Die JS-Brücke
+wird genau einmal angehängt — ein zweiter `addJavascriptInterface`-Aufruf
+hätte jede Meldung doppelt ausgelöst.
+
+### „Überspringen" wurde zur Einwilligung
+
+Seit der Wizard den Verantwortungstext zeigt, war der alte Dialog
+entfallen. Wer im Wizard „Überspringen" wählte, bekam den Hinweis nie zu
+sehen — der Knopf ersetzte faktisch die Zustimmung. Jetzt erscheint bei
+fehlender Einwilligung eine eigene Seite mit einer Bestätigung. Sie ist
+kein Dialog (der ließe sich mit „Zurück" schließen) und verschwindet erst
+mit dem Klick. Ein Test hält die Trennung fest: `Skip` setzt
+`intro_done`, aber nicht `legal_notice_accepted`.
+
+### Kleinere, aber reale Punkte
+
+- **Dekoder-Dateien für jede Seite.** `addJavascriptInterface` gilt für
+  *jede* Seite im WebView. Vorher konnte jede fremde Seite (auch per
+  iframe) die ~770 KB Dekoder auslesen, begrenzt nur durch ein Kontingent.
+  **[`BridgeTrust`]** liefert sie nur noch während eines von der App
+  gestarteten Entpack-Auftrags.
+- **Entpacken großer Modelle.** Der Base64-Weg durch die JS-Brücke belegt
+  das 1,33-Fache im Speicher. Über 96 MB wird nicht mehr entpackt; das
+  Original bleibt nutzbar, und der Nutzer erfährt warum.
+- **Adressleiste.** Die Entscheidung „Adresse oder Suche" lag als private
+  Funktion im Screen. **[`AddressInput`]** ist jetzt ein getestetes
+  Objekt — inklusive `localhost:3000`, IP mit Port und Suchbegriffen.
+- **Vorwärts-Navigation.** Der Vorwärts-Pfeil lud die Adresse aus dem Feld
+  erneut; der Verlauf war nicht erreichbar. Jetzt geht er vorwärts, „laden"
+  hat einen eigenen Knopf.
+- **Startseite und Suche** sind einstellbar (vorher fest verdrahtet),
+  inklusive Normalisierung von Schema und Platzhalter.
+- **Veralteter Code entfernt:** `LegalNoticeDialog` (der Wizard zeigt den
+  Text), doppelte Metadatenzeilen im Detail-Screen.
+
+### Was daraus für die Architektur folgt
+
+1. **Heuristiken brauchen eine Gegenprobe an den Daten.** Eine Pfad-Regel
+   allein ist keine Erkennung — die Bytes entscheiden.
+2. **Speichergrenzen müssen vor dem Schreiben greifen.** Eine Prüfung nach
+   dem Sammeln ist keine Grenze, sondern eine Behauptung.
+3. **Zustand, der Arbeit repräsentiert, gehört nicht in die Komposition.**
+   `remember` ist an die Ansicht gebunden, nicht an die Sitzung.
+4. **Sicherheitsrelevante Zustimmung braucht einen eigenen Weg.** Ein
+   „Skip"-Knopf in der Nähe einer Einwilligung ist ein umgangener Dialog.
 
 ---
 
