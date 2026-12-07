@@ -74,8 +74,6 @@ enum class SortMode(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
-    val modelsFlow = remember(retryDb) { container.repository.observeModels() }
-    val models by modelsFlow.collectAsState(initial = emptyList())
     var search by remember { mutableStateOf("") }
     var favoritesOnly by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(SortMode.NEWEST) }
@@ -87,6 +85,9 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     // Ansicht hinterlassen — ohne Hinweis, was zu tun ist.
     var dbError by remember { mutableStateOf(false) }
     var retryDb by remember { mutableIntStateOf(0) }
+
+    val modelsFlow = remember(retryDb) { container.repository.observeModels() }
+    val models by modelsFlow.collectAsState(initial = emptyList())
 
     LaunchedEffect(retryDb) {
         try {
