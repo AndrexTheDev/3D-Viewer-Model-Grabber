@@ -16,11 +16,31 @@ class AppContainer(context: Context) {
 
     private val appContext: Context = context.applicationContext
 
-    val database: AppDatabase by lazy {
-        Room.databaseBuilder(appContext, AppDatabase::class.java, "threed.db")
-            .fallbackToDestructiveMigration()
-            .build()
-    }
+    /**
+     * Die offene Datenbank.
+     *
+     * Bewusst **kein** `by lazy`: [resetDatabase] schliesst die Verbindung und
+     * loescht die Datei. Mit `by lazy` blieb danach dieselbe, bereits
+     * geschlossene Instanz im Container — und jeder Zugriff warf
+     * „attempt to re-open an already-closed object". Der Knopf
+     * „Bibliothek zuruecksetzen" machte die Bibliothek also dauerhaft
+     * unbrauchbar, bis die App neu startete. Das war genau das Gegenteil
+     * seiner Aufgabe.
+     */
+    @Volatile
+    private var databaseInstance: AppDatabase? = null
+
+    val database: AppDatabase
+        get() = databaseInstance ?: synchronized(this) {
+            databaseInstance ?: Room.databaseBuilder(
+                appContext,
+                AppDatabase::class.java,
+                "threed.db"
+            )
+                .fallbackToDestructiveMigration()
+                .build()
+                .also { databaseInstance = it }
+        }
 
     /**
      * Setzt die Datenbank zurück, wenn sie beschädigt ist.
@@ -34,7 +54,13 @@ class AppContainer(context: Context) {
      */
     fun resetDatabase(): Boolean {
         return try {
-            if (database.isOpen) database.close()
+            synchronized(this) {
+                databaseInstance?.let { if (it.isOpen) it.close() }
+                // Auch die Repository-Instanz verwerfen: Sie haelt den DAO
+                // der geschlossenen Datenbank.
+                databaseInstance = null
+                repositoryInstance = null
+            }
             appContext.deleteDatabase("threed.db")
             true
         } catch (_: Exception) {
@@ -50,20 +76,32 @@ class AppContainer(context: Context) {
         ModelFileStore(appContext)
     }
 
-    val repository: ModelRepository by lazy {
-        ModelRepository(
-            dao = database.extractedModelDao(),
-            fileStore = fileStore,
-            // Grenzen live aus den Einstellungen lesen (nicht beim Start kopieren)
-            limits = {
-                val current = settings.current
-                ModelRepository.Limits(
-                    timeoutSeconds = current.downloadTimeoutSeconds,
-                    maxModelSizeMb = current.maxModelSizeMb
-                )
-            }
-        )
-    }
+    @Volatile
+    private var repositoryInstance: ModelRepository? = null
+
+    /**
+     * Das Repository — nach einem [resetDatabase] ein neues.
+     *
+     * Wichtig fuer den Fehlerbildschirm der Bibliothek: Dort wird nach dem
+     * Zuruecksetzen sofort weitergearbeitet. Ein zwischengespeichertes
+     * Repository mit dem DAO der alten Datenbank wuerde beim naechsten
+     * Zugriff scheitern.
+     */
+    val repository: ModelRepository
+        get() = repositoryInstance ?: synchronized(this) {
+            repositoryInstance ?: ModelRepository(
+                dao = database.extractedModelDao(),
+                fileStore = fileStore,
+                // Grenzen live aus den Einstellungen lesen (nicht beim Start kopieren)
+                limits = {
+                    val current = settings.current
+                    ModelRepository.Limits(
+                        timeoutSeconds = current.downloadTimeoutSeconds,
+                        maxModelSizeMb = current.maxModelSizeMb
+                    )
+                }
+            ).also { repositoryInstance = it }
+        }
 
     /**
      * Die Browser-Sitzung (WebView + Bridge + Client).

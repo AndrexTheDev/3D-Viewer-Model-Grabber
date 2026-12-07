@@ -5,6 +5,11 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// Keystore nur, wenn er wirklich existiert — ein gesetzter, aber falscher
+// Pfad soll nicht in eine kryptische Fehlermeldung beim Signieren laufen.
+val releaseKeystore: java.io.File? =
+    System.getenv("THREED_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+
 android {
     namespace = "com.threed.app"
     compileSdk = 37
@@ -17,6 +22,22 @@ android {
         versionName = "1.0.0"
     }
 
+    // Signieren nur, wenn ein Keystore vorhanden ist. Der Weg ueber
+    // Umgebungsvariablen ist Absicht: Ein Keystore und seine Passwoerter
+    // gehoeren nicht ins Repository. Wer ihn hat, setzt die Variablen —
+    // alle anderen bauen eine unsignierte APK, und das ist ehrlicher als
+    // ein eingecheckter Schluessel.
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storePassword = System.getenv("THREED_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("THREED_KEY_ALIAS")
+                keyPassword = System.getenv("THREED_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -25,6 +46,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Nur wenn der Keystore da ist — sonst bleibt die APK unsigniert
+            // und ist damit als Entwickler-Artefakt erkennbar.
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             // WebView-Debugging (Chrome DevTools) NUR im Debug-Build (OWASP MASVS)

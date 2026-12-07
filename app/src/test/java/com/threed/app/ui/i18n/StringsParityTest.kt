@@ -100,6 +100,44 @@ class StringsParityTest {
     }
 
     @Test
+    fun `failure summary names the reason, not only the count`() {
+        // Der Befund: "3 fehlgeschlagen" ohne Grund zwang den Nutzer zu raten.
+        val de = StringsDe.saveFailedSummaryFmt(3, StringsDe.saveFailedTooLarge)
+        assertTrue("Anzahl fehlt: $de", de.contains("3"))
+        assertTrue("Grund fehlt: $de", de.contains("Limit"))
+
+        val en = StringsEn.saveFailedSummaryFmt(1, StringsEn.saveFailedTooLarge)
+        assertTrue("Anzahl fehlt: $en", en.contains("1"))
+        assertTrue("Grund fehlt: $en", en.contains("limit"))
+    }
+
+    @Test
+    fun `every failure cause has its own text`() {
+        // Fuenf verschiedene Texte — sonst waere die Zuordnung sinnlos.
+        val de = setOf(
+            StringsDe.saveFailedTooLarge,
+            StringsDe.saveFailedHttp,
+            StringsDe.saveFailedNotAModel,
+            StringsDe.saveFailedNetwork,
+            StringsDe.saveFailedMissingSiblings,
+            StringsDe.saveFailedRepack,
+            StringsDe.saveFailedUnknown
+        )
+        assertEquals("Zwei Ursachen teilen sich denselben Text", 7, de.size)
+    }
+
+    @Test
+    fun `preview reasons are distinguishable`() {
+        val de = setOf(
+            StringsDe.previewUnsupportedFmt("obj"),
+            StringsDe.previewExternalReferences,
+            StringsDe.previewEmptyFile,
+            StringsDe.previewUnavailableBody
+        )
+        assertEquals("Vorschau-Gruende nicht unterscheidbar", 4, de.size)
+    }
+
+    @Test
     fun `format lambdas produce text`() {
         // Stichprobe über alle Format-Funktionen mit Dummy-Werten.
         val probes: List<Pair<String, Any?>> = listOf(
@@ -110,7 +148,12 @@ class StringsParityTest {
             "renamedFmt" to StringsEn.renamedFmt("Cube"),
             "maxSizeFmt" to StringsEn.maxSizeFmt(200),
             "timeoutFmt" to StringsDe.timeoutFmt(30),
-            "badgeCompressedFmt" to StringsDe.badgeCompressedFmt("Draco")
+            "badgeCompressedFmt" to StringsDe.badgeCompressedFmt("Draco"),
+            "gltfSiblingsSavingFmt" to StringsDe.gltfSiblingsSavingFmt(3),
+            "gltfPackedFmt" to StringsDe.gltfPackedFmt(3),
+            "gltfMissingFmt" to StringsDe.gltfMissingFmt("scene.bin"),
+            "saveFailedSummaryFmt" to StringsDe.saveFailedSummaryFmt(2, "zu groß"),
+            "previewUnsupportedFmt" to StringsDe.previewUnsupportedFmt("obj")
         )
         probes.forEach { (name, value) ->
             val text = value as String

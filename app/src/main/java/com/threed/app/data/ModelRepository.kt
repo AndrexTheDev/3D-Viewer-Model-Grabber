@@ -154,13 +154,19 @@ class ModelRepository(
         val packedSiblings: Int = 0
     )
 
-    /** True, wenn für diese URL bereits ein Bibliothekseintrag existiert. */
+    /**
+     * True, wenn für diese URL bereits ein Bibliothekseintrag existiert.
+     *
+     * Verglichen wird über [UrlKey], nicht über die rohe URL: Sonst gilt
+     * dasselbe Modell mit Cache-Buster als neu. Ältere Einträge wurden mit
+     * einer anderen Regel gespeichert; deshalb werden beide Formen geprüft.
+     */
     suspend fun existsForUrl(url: String): Boolean = withContext(Dispatchers.IO) {
-        dao.getByUrl(url) != null || dao.getByUrl(normalize(url)) != null
+        if (dao.getByUrl(url) != null) return@withContext true
+        val key = UrlKey.of(url)
+        dao.getByUrl(key) != null ||
+            dao.allOnce().any { UrlKey.of(it.sourceUrl) == key }
     }
-
-    /** Entfernt Cache-Buster, damit identische Dateien erkannt werden. */
-    private fun normalize(url: String): String = url.substringBefore('#')
 
     /**
      * Lädt ein Modell per URL nach (Strategie B/D). Ist es bereits
@@ -172,7 +178,7 @@ class ModelRepository(
         extractionSource: String,
         onSiblingsFound: (suspend (Int) -> Unit)? = null
     ): SaveOutcome = withContext(Dispatchers.IO) {
-        dao.getByUrl(url)?.let { return@withContext SaveOutcome(it, false) }
+        findExisting(url)?.let { return@withContext SaveOutcome(it, false) }
         download(url, sourcePage, extractionSource, false, onSiblingsFound)
     }
 
@@ -424,6 +430,23 @@ class ModelRepository(
         ByteArray(0)
     }
 
+    /**
+     * Sucht einen vorhandenen Eintrag für diese URL — exakt oder über den
+     * gemeinsamen [UrlKey].
+     *
+     * Der exakte Treffer zuerst: Er ist der häufigste Fall und billig. Erst
+     * wenn er fehlt, wird der Schlüssel gebildet. Das [allOnce] ist der
+     * Preis dafür, dass alte Einträge (gespeichert mit der früheren,
+     * engeren Regel) weiterhin als Dubletten erkannt werden; bei ein paar
+     * hundert Einträgen ist das unmerklich.
+     */
+    private suspend fun findExisting(url: String): ExtractedModelEntity? {
+        dao.getByUrl(url)?.let { return it }
+        val key = UrlKey.of(url)
+        dao.getByUrl(key)?.let { return it }
+        return dao.allOnce().firstOrNull { UrlKey.of(it.sourceUrl) == key }
+    }
+
     private suspend fun insertRecord(
         file: File,
         sourceUrl: String,
@@ -446,7 +469,7 @@ class ModelRepository(
         // Ohne diese Prüfung entstehen bei jedem erneuten "Speichern" neue
         // Einträge, die auf dasselbe Modell zeigen — und die Datei des alten
         // Eintrags bleibt als Waisen-Datei liegen.
-        val existing = dao.getByUrl(sourceUrl)
+        val existing = findExisting(sourceUrl)
         if (existing != null && !replaceExisting) {
             // Neue Datei wieder verwerfen, den vorhandenen Eintrag behalten
             fileStore.delete(file.absolutePath)

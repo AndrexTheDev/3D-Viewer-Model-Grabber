@@ -442,6 +442,7 @@ fun BrowserScreen(container: AppContainer) {
                             scope.launch {
                                 var ok = 0
                                 var skipped = 0
+                                val failedBy = SaveFailure.Tally()
                                 var failed = 0
                                 val all = detected.toList()
                                 all.forEachIndexed { index, model ->
@@ -459,8 +460,12 @@ fun BrowserScreen(container: AppContainer) {
                                             extractionSource = model.source
                                         )
                                         if (outcome.wasNew) ok++ else skipped++
-                                    } catch (_: Exception) {
+                                    } catch (e: Exception) {
+                                        // Ursache behalten statt wegwerfen:
+                                        // "1 fehlgeschlagen" ohne Grund liess
+                                        // den Nutzer raten, was zu tun ist.
                                         failed++
+                                        failedBy.add(SaveFailure.classify(e).cause)
                                     }
                                     withContext(Dispatchers.Main) {
                                         bridge.markSaved(model.url)
@@ -470,7 +475,16 @@ fun BrowserScreen(container: AppContainer) {
                                     val parts = mutableListOf<String>()
                                     if (ok > 0) parts += t.savedCountFmt(ok)
                                     if (skipped > 0) parts += t.alreadyPresentCountFmt(skipped)
-                                    if (failed > 0) parts += t.failedCountFmt(failed)
+                                    if (failed > 0) {
+                                        // Statt "5 fehlgeschlagen" jetzt die
+                                        // haeufigste Ursache dazu — fuenf
+                                        // verschiedene Gruende als Liste
+                                        // waeren eine Wand aus Text.
+                                        parts += t.saveFailedSummaryFmt(
+                                            failed,
+                                            reasonText(t, failedBy.dominant)
+                                        )
+                                    }
                                     if (parts.isEmpty()) parts += t.nothingToSave
                                     snackbar.showSnackbar(parts.joinToString(", "))
                                     isSaving = false
@@ -812,3 +826,22 @@ private fun navigateTo(webView: WebView, input: String, searchTemplate: String) 
  * Testseite für die eigene Verbindung.
  */
 const val DEFAULT_START_URL = "https://threejs.org/examples/webgl_loader_gltf.html"
+
+/**
+ * Klartext zur haeufigsten Fehlerursache.
+ *
+ * Getrennt von [SaveFailure], weil dort keine Sprachressourcen hingehoeren:
+ * Die Zuordnung Ursache -> Meldung ist Logik, der Text ist Inhalt.
+ */
+private fun reasonText(
+    t: com.threed.app.ui.i18n.Strings,
+    cause: SaveFailure.Cause?
+): String = when (cause) {
+    SaveFailure.Cause.TOO_LARGE -> t.saveFailedTooLarge
+    SaveFailure.Cause.HTTP_STATUS -> t.saveFailedHttp
+    SaveFailure.Cause.NOT_A_MODEL -> t.saveFailedNotAModel
+    SaveFailure.Cause.NETWORK -> t.saveFailedNetwork
+    SaveFailure.Cause.MISSING_SIBLINGS -> t.saveFailedMissingSiblings
+    SaveFailure.Cause.REPACK_FAILED -> t.saveFailedRepack
+    SaveFailure.Cause.UNKNOWN, null -> t.saveFailedUnknown
+}

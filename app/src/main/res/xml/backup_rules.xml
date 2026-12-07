@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Backup-Regeln fuer Android 11 und aelter (android:fullBackupContent).
+
+  Warum das noetig ist: Die Bibliothek liegt unter files/models und kann
+  hunderte Megabyte enthalten. Mit allowBackup="true" und ohne Regeln laedt
+  Android sie beim naechsten Geraet in die Cloud — ohne dass der Nutzer das
+  sieht oder gefragt wird. Gesichert werden soll nur, was klein und
+  tatsaechlich nuetzlich ist: die Einstellungen und die Datenbank (die
+  Eintraege ohne Dateien sind wertlos, aber klein; die Dateien selbst
+  bewusst nicht).
+
+  Die Modelle sind jederzeit neu extrahierbar — sie mitzuschleppen waere
+  teuer und rechtlich heikel (es sind fremde Inhalte).
+
+  Die Vorschaubilder liegen im Cache; den sichert Android von sich aus
+  nicht. Sie hier zu nennen war ein Fehler (Lint: "Unexpected domain
+  cache") — und einer, der beim Bauen auffiel, nicht auf dem Geraet.
+-->
+<full-backup-content>
+    <exclude domain="file" path="models/" />
+</full-backup-content>
