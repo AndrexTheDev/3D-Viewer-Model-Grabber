@@ -34,35 +34,35 @@ interface Strings {
     val goHome: String
     val extract: String
     val extracting: String
-    val modelsDetectedFmt: (Int) -> String
+    fun modelsDetectedFmt(n: Int): String
     val detectedModelsTitle: String
-    val detectedOnPageFmt: (Int) -> String
+    fun detectedOnPageFmt(n: Int): String
     val saveAll: String
     val save: String
     val alreadySaved: String
-    val savingFmt: (Int, Int) -> String
-    val savedCountFmt: (Int) -> String
-    val alreadyPresentCountFmt: (Int) -> String
-    val failedCountFmt: (Int) -> String
+    fun savingFmt(index: Int, total: Int): String
+    fun savedCountFmt(n: Int): String
+    fun alreadyPresentCountFmt(n: Int): String
+    fun failedCountFmt(n: Int): String
     val nothingToSave: String
     val modelSaved: String
     val alreadyInLibrary: String
-    val compressedNeedsDecoderFmt: (String) -> String
-    val unpackingFmt: (String) -> String
+    fun compressedNeedsDecoderFmt(summary: String): String
+    fun unpackingFmt(summary: String): String
     val unpackedOk: String
     val unpackFailed: String
     val unpackTimeout: String
-    val savedOriginalFailedFmt: (String) -> String
+    fun savedOriginalFailedFmt(error: String): String
     val sceneSaved: String
     val openedInBrowser: String
     val signedOut: String
     val noBrowserFound: String
-    val loadFailedFmt: (String) -> String
+    fun loadFailedFmt(error: String): String
     val loginNeedsRealBrowser: String
-    val formatAndSourceFmt: (String, String) -> String
+    fun formatAndSourceFmt(format: String, source: String): String
 
     // --- Library ------------------------------------------------------
-    val libraryTitleFmt: (Int) -> String
+    fun libraryTitleFmt(n: Int): String
     val search: String
     val favoritesOnly: String
     val allModels: String
@@ -71,12 +71,12 @@ interface Strings {
     val sortOldest: String
     val sortLargest: String
     val sortName: String
-    val storageLineFmt: (Int, String) -> String
+    fun storageLineFmt(count: Int, size: String): String
     val emptyLibrary: String
     val emptyFavorites: String
     val noSearchResults: String
     val badgeUnpacked: String
-    val badgeCompressedFmt: (String) -> String
+    fun badgeCompressedFmt(name: String): String
     val libraryUnreadable: String
     val libraryUnreadableBody: String
     val retry: String
@@ -92,7 +92,7 @@ interface Strings {
     val previewUnavailable: String
     val previewUnavailableBody: String
     val tryAgain: String
-    val loadingModelFmt: String
+    val loadingModelText: String
     val fileMissing: String
     val fileMissingBody: String
     val export: String
@@ -106,7 +106,7 @@ interface Strings {
     val renameTitle: String
     val name: String
     val save_ : String
-    val renamedFmt: (String) -> String
+    fun renamedFmt(name: String): String
     val exportedOk: String
     val exportFailed: String
     val fileGone: String
@@ -130,7 +130,7 @@ interface Strings {
     val compression: String
     val compressionNone: String
     val compressionUnpacked: String
-    val compressionOriginalFmt: (String) -> String
+    fun compressionOriginalFmt(name: String): String
     val lights: String
     val cameras: String
     val gltfVersion: String
@@ -158,16 +158,16 @@ interface Strings {
     val downloads: String
     val timeoutLabel: String
     val timeoutUnlimited: String
-    val timeoutFmt: (Int) -> String
+    fun timeoutFmt(seconds: Int): String
     val maxSizeLabel: String
     val maxSizeUnlimited: String
-    val maxSizeFmt: (Int) -> String
+    fun maxSizeFmt(mb: Int): String
     val maxSizeHint: String
     val storage: String
-    val storedFmt: (String) -> String
+    fun storedFmt(info: String): String
     val refresh: String
     val cleanup: String
-    val cleanupResultFmt: (Int) -> String
+    fun cleanupResultFmt(n: Int): String
     val cleanupNothing: String
     val language: String
     val languageDesc: String
@@ -216,7 +216,7 @@ interface Strings {
     val wizardBack: String
     val wizardNext: String
     val wizardDone: String
-    val wizardStepFmt: (Int, Int) -> String
+    fun wizardStepFmt(step: Int, total: Int): String
     val wizardWelcomeTitle: String
     val wizardWelcomeBody: String
     val wizardLegalTitle: String

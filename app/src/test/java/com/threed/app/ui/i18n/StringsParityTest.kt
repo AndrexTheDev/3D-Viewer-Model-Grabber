@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.reflect.KProperty1
+import kotlin.reflect.full.memberFunctions
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.jvm.isAccessible
 
@@ -37,7 +38,13 @@ class StringsParityTest {
                 throw AssertionError("Property '${prop.name}' wirft: ${e.message}")
             }
             prop.name to value
-        }
+        } + formatMethodNames()
+
+    /** Namen aller Format-Methoden (`…Fmt`); sie gehören zur Textfläche dazu. */
+    private fun formatMethodNames(): Map<String, Any?> =
+        Strings::class.memberFunctions
+            .filter { it.name.endsWith("Fmt") && it.name != "formatMethodNames" }
+            .associate { it.name to null }
 
     @Test
     fun `english texts are filled`() = assertFilled(StringsEn, "StringsEn")
@@ -55,6 +62,7 @@ class StringsParityTest {
                         !value.contains("TODO") && !value.contains("FIXME")
                     )
                 }
+                null -> Unit // Format-Methode: konkret in `format lambdas exist` geprueft
                 is Function0<*> -> Unit
                 is Function1<*, *> -> Unit
                 is Function2<*, *, *> -> Unit

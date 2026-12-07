@@ -61,7 +61,7 @@ fun HelpScreen(onStartWizard: () -> Unit) {
 
     // Welche Abschnitte sind offen? Standardmäßig keiner — die Liste bleibt
     // so übersichtlich, und der erste Abschnitt ist einen Tipp entfernt.
-    val expanded = remember { mutableStateMapOf<HelpTopic, Boolean>() }
+    val expanded = remember { mutableStateMapOf<String, Boolean>() }
     var query by rememberSaveable { mutableStateOf("") }
 
     val topics = remember(t) { helpTopics(t) }
@@ -168,7 +168,7 @@ private fun HelpSection(topic: HelpTopic, expanded: Boolean, onToggle: () -> Uni
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    body = formatHelpText(topic.body),
+                    text = formatHelpText(topic.body),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }

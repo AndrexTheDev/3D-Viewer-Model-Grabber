@@ -29,6 +29,7 @@ import com.threed.app.ui.i18n.LanguageState
 import com.threed.app.ui.i18n.Strings
 import com.threed.app.ui.i18n.ProvideStrings
 import com.threed.app.ui.i18n.rememberLanguageState
+import com.threed.app.ui.i18n.strings
 import com.threed.app.ui.detail.ModelDetailScreen
 import com.threed.app.ui.library.LibraryScreen
 import com.threed.app.ui.settings.SettingsScreen

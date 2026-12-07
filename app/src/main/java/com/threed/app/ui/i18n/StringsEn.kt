@@ -38,13 +38,13 @@ object StringsEn : Strings {
     override val unpackedOk = "Unpacked and saved as a second copy ✓"
     override val unpackFailed = "Original saved, but unpacking did not work. The original is still usable."
     override val unpackTimeout = "Original saved. Unpacking is taking unusually long — check the library later."
-    override fun savedOriginalFailedFmt(msg: String) = "Original saved, unpacking failed: $msg"
+    override fun savedOriginalFailedFmt(error: String) = "Original saved, unpacking failed: $error"
     override val sceneSaved = "Model extracted and saved to your library ✓"
     override val openedInBrowser = "Opened in your browser — sign in, then come back and reload"
     override val signedOut = "Signed out, cookies cleared"
     override val noBrowserFound = "No browser found"
-    override fun loadFailedFmt(reason: String) =
-        if (reason.isBlank()) "Could not load the page. Check your connection." else "Could not load the page: $reason"
+    override fun loadFailedFmt(error: String) =
+        if (error.isBlank()) "Could not load the page. Check your connection." else "Could not load the page: $error"
     override val loginNeedsRealBrowser =
         "This page needs a real browser. Use \"Open in browser\" from the menu."
     override fun formatAndSourceFmt(format: String, source: String) = "$format · $source"
@@ -82,7 +82,7 @@ object StringsEn : Strings {
     override val previewUnavailableBody =
         "The model is saved and can be exported, but it can't be displayed — usually an unsupported format or missing decoder."
     override val tryAgain = "Try again"
-    override val loadingModelFmt = "Loading model…"
+    override val loadingModelText = "Loading model…"
     override val fileMissing = "File no longer there"
     override val fileMissingBody = "The entry can be removed."
     override val export = "Export"

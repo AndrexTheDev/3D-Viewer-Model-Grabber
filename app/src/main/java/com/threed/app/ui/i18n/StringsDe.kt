@@ -41,18 +41,18 @@ object StringsDe : Strings {
         "Original gespeichert, das Entpacken hat nicht geklappt. Das Original bleibt nutzbar."
     override val unpackTimeout =
         "Original gespeichert. Das Entpacken dauert ungewöhnlich lange — schau später in die Bibliothek."
-    override fun savedOriginalFailedFmt(msg: String) =
-        "Original gespeichert, Entpacken fehlgeschlagen: $msg"
+    override fun savedOriginalFailedFmt(error: String) =
+        "Original gespeichert, Entpacken fehlgeschlagen: $error"
     override val sceneSaved = "Modell extrahiert und in der Bibliothek gespeichert ✓"
     override val openedInBrowser =
         "Im Browser geöffnet — dort anmelden, zurückkehren und neu laden"
     override val signedOut = "Abgemeldet, Cookies gelöscht"
     override val noBrowserFound = "Kein Browser gefunden"
-    override fun loadFailedFmt(reason: String) =
-        if (reason.isBlank()) {
+    override fun loadFailedFmt(error: String) =
+        if (error.isBlank()) {
             "Seite konnte nicht geladen werden. Prüf deine Verbindung."
         } else {
-            "Seite konnte nicht geladen werden: $reason"
+            "Seite konnte nicht geladen werden: $error"
         }
     override val loginNeedsRealBrowser =
         "Diese Seite verlangt einen echten Browser. Nutze „Im Browser öffnen“ im Menü."
@@ -96,7 +96,7 @@ object StringsDe : Strings {
         "Das Modell ist gespeichert und lässt sich exportieren, kann aber nicht angezeigt " +
             "werden — meist ein nicht unterstütztes Format oder ein fehlender Decoder."
     override val tryAgain = "Erneut versuchen"
-    override val loadingModelFmt = "Modell wird geladen …"
+    override val loadingModelText = "Modell wird geladen …"
     override val fileMissing = "Datei nicht mehr vorhanden"
     override val fileMissingBody = "Der Eintrag kann entfernt werden."
     override val export = "Exportieren"

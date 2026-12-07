@@ -311,7 +311,7 @@ private fun ModelPreview(filePath: String) {
                 ) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(8.dp))
-                    Text(t.loadingModelFmt, style = MaterialTheme.typography.bodySmall)
+                    Text(t.loadingModelText, style = MaterialTheme.typography.bodySmall)
                 }
                 is ModelLoadState.Failed -> Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
