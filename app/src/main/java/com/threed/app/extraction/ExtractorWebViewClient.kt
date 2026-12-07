@@ -140,7 +140,7 @@ class ExtractorWebViewClient(
 
     /**
      * Liefert eine Decoder-Datei aus den App-Assets als HTTP-Antwort.
-     * Pfade: /decoders/draco/gltf/* und /decoders/basis/*
+     * Pfade: /decoders/draco/... und /decoders/basis/...
      */
     private fun serveDecoderAsset(url: String): WebResourceResponse? {
         val path = url.removePrefix(JsBridge.DECODER_BASE_URL).trimStart('/')
