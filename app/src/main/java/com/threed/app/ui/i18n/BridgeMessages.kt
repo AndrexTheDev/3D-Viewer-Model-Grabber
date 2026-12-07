@@ -149,6 +149,9 @@ object BridgeMessages {
         "MATERIALS_ONLY" -> t.bridgeLostMaterialsOnly
         "TEXTURES_ONLY" -> t.bridgeLostTexturesOnly
         "MORPHS_ONLY" -> t.bridgeLostMorphsOnly
+        "LIGHTS_ONLY" -> t.bridgeLostLightsOnly
+        "CAMERAS_ONLY" -> t.bridgeLostCamerasOnly
+        "METADATA_ONLY" -> t.bridgeLostMetadataOnly
         "ANIMATIONS_AND_MATERIALS" -> t.bridgeLostAnimationsAndMaterials
         else -> what
     }

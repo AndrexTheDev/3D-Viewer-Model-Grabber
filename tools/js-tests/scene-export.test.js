@@ -297,7 +297,11 @@ test('Export: Animationen werden mitgegeben', () => {
   assert.strictEqual(options.animations.length, 1, 'der Clip muss mitgehen');
   assert.strictEqual(options.animations[0].name, 'Drehen');
   assert.strictEqual(options.binary, true, 'GLB, nicht JSON');
-  assert.strictEqual(options.maxTextureSize, 4096);
+  // Hier stand `assert.strictEqual(options.maxTextureSize, 4096)`.
+  // Der Test war gruen — und schrieb damit den Datenverlust fest: Der
+  // Exporter zeichnet Texturen auf `Math.min(breite, maxTextureSize)`,
+  // eine 8K-Textur wurde also halbiert. Jetzt gilt: keine Grenze.
+  assert.strictEqual(options.maxTextureSize, Infinity, 'keine Texturgrenze');
 });
 
 test('Export: Erwartung wird vor dem Export angemeldet', () => {
@@ -402,4 +406,91 @@ test('Export: ohne Szene kommt no-scene, kein Absturz', () => {
     installFetch: false
   });
   assert.strictEqual(state.sandbox.__THREED_exportThreeScene(), 'no-scene');
+});
+
+/**
+ * Startet drei_export.js mit einer leeren Szene und gibt alles zurueck,
+ * was fuer einen Export gebraucht wird. Das Muster entspricht dem
+ * bestehenden Test "Animationen werden mitgegeben": Skript laufen lassen,
+ * Szene bauen, als `sandbox.scene` setzen (haeufiges Global).
+ */
+function sceneRig() {
+  const three = createThree({});
+  const { bridge, calls } = H.createBridge();
+  const state = H.runScript({
+    script: H.readScript('three_export.js'),
+    bridge,
+    window: { THREE: three.THREE },
+    domOptions: { title: 'Three-Seite' },
+    filename: 'three_export.js',
+    installFetch: false
+  });
+  const scene = three.THREE.Scene();
+  state.sandbox.scene = scene;
+  return { three, bridge, calls, state, scene };
+}
+
+test('Export: Texturen werden nicht verkleinert', () => {
+  // Befund: `maxTextureSize: 4096` stand hier mit dem Kommentar
+  // "Texturen auf 4K begrenzen". Der GLTFExporter zeichnet jede Textur
+  // auf Math.min(breite, maxTextureSize) — eine 8192er-Textur wurde
+  // halbiert, eine 16384er geviertelt, ohne jede Meldung. Ein Test, der
+  // 4096 erwartete, war gruen und schrieb den Verlust fest.
+  const { three, state } = sceneRig();
+  assert.strictEqual(state.sandbox.__THREED_exportThreeScene(), 'exporting');
+  const options = three.exported[0].options;
+  assert.strictEqual(options.maxTextureSize, Infinity,
+    'ohne Grenze; der Exporter nimmt dann die volle Groesse');
+});
+
+test('Export: eigene glTF-Erweiterungen werden uebernommen', () => {
+  // includeCustomExtensions: false (Vorgabe) schreibt userData.gltfExtensions
+  // als `extras` — die Erweiterung wirkt dann nicht mehr, und ein Viewer,
+  // der sie braucht, stellt das Modell falsch dar.
+  const { three, state } = sceneRig();
+  state.sandbox.__THREED_exportThreeScene();
+  assert.strictEqual(three.exported[0].options.includeCustomExtensions, true);
+});
+
+test('Export: Quellenangabe landet in asset.copyright', () => {
+  const { three, state, scene } = sceneRig();
+  // GLTFLoader legt sie dort ab.
+  scene.userData = { copyright: '(c) Beispiel' };
+  state.sandbox.__THREED_exportThreeScene();
+  assert.strictEqual(three.exported[0].options.copyright, '(c) Beispiel');
+});
+
+test('Export: Lichter, Kameras und Metadaten werden angemeldet', () => {
+  // Diese drei schreibt der Exporter, die Bestandsaufnahme erfasste sie
+  // aber nicht — ein Verlust waere unbemerkt geblieben.
+  const { state, calls, scene } = sceneRig();
+  scene.children.push({
+    name: 'Sonne', isLight: true, isDirectionalLight: true,
+    children: [], userData: {}, traverse(fn) { fn(this); }
+  });
+  scene.children.push({
+    name: 'Kamera', isCamera: true,
+    children: [], userData: {}, traverse(fn) { fn(this); }
+  });
+  scene.children.push({
+    name: 'Notiz', children: [], userData: { autor: 'Beispiel' },
+    traverse(fn) { fn(this); }
+  });
+  state.sandbox.__THREED_exportThreeScene();
+  const reported = calls.sceneContents[0];
+  assert.ok(reported, 'setExportSceneContent muss gerufen werden');
+  assert.strictEqual(reported.lights, true, 'Licht erkannt');
+  assert.strictEqual(reported.cameras, true, 'Kamera erkannt');
+  assert.strictEqual(reported.metadata, true, 'userData erkannt');
+});
+
+test('Export: ohne Licht/Kamera/Metadaten wird false gemeldet', () => {
+  // Gegenprobe: Die Meldung darf nicht immer true sein.
+  const { state, calls } = sceneRig();
+  state.sandbox.__THREED_exportThreeScene();
+  const reported = calls.sceneContents[0];
+  assert.ok(reported, 'auch die leere Szene meldet ihre Angaben');
+  assert.strictEqual(reported.lights, false);
+  assert.strictEqual(reported.cameras, false);
+  assert.strictEqual(reported.metadata, false);
 });

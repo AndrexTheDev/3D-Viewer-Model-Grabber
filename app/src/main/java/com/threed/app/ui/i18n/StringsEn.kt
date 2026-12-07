@@ -539,6 +539,12 @@ object StringsEn : Strings {
         "Textures are missing from the export — the model arrives colourless"
     override val bridgeLostMorphsOnly =
         "Blendshapes (morph targets) are missing from the export"
+    override val bridgeLostLightsOnly =
+        "Lights are missing from the export — the scene arrives unlit"
+    override val bridgeLostCamerasOnly =
+        "Cameras are missing from the export — fixed views are lost"
+    override val bridgeLostMetadataOnly =
+        "Metadata (extras) is missing from the export — credits and extra details are lost"
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
 }

@@ -93,4 +93,25 @@ class BridgeMessagesTest {
         assertTrue("Detail fehlt: $text", text.contains("ERR_INTERNET_DISCONNECTED"))
         assertTrue("Kein Satz: $text", text.contains(StringsEn.bridgeLoadFailed))
     }
+
+    /**
+     * Jede Verlustart muss uebersetzt sein.
+     *
+     * Der Befund: `lostText` faellt bei unbekannter Kennung auf `what`
+     * zurueck — also auf "LIGHTS_ONLY". Wer das in der Oberflaeche liest,
+     * sieht eine Kennung statt eines Satzes. Der Compiler kann das nicht
+     * verhindern (String-Vergleich), also muss es ein Test tun.
+     */
+    @Test
+    fun `every loss kind is translated`() {
+        com.threed.app.extraction.ExportFidelity.Outcome.Lost.What.entries.forEach { what ->
+            listOf(StringsDe, StringsEn).forEach { strings ->
+                val text = BridgeMessages.lostText(what.name, strings)
+                assertTrue(
+                    "${what.name} ist nicht uebersetzt (${strings::class.simpleName})",
+                    text != what.name && text.isNotBlank()
+                )
+            }
+        }
+    }
 }

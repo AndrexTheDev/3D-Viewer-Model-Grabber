@@ -92,6 +92,32 @@ class ExportExpectations {
         return true
     }
 
+    /**
+     * Ergaenzt Lichter, Kameras und Metadaten.
+     *
+     * Eigene Meldung (`setExportSceneContent`) aus demselben Grund wie
+     * [augment]: Eine aeltere Bruecke kennt die Methode nicht, und eine
+     * fehlende Selbstauskunft darf den Export nicht verhindern. Wie bei
+     * [augment] wird **keine** Erwartung angelegt, wenn keine existiert —
+     * sonst schluege die Pruefung bei jedem Export ohne Animationen an.
+     */
+    fun augmentScene(
+        jobId: String,
+        hadLights: Boolean,
+        hadCameras: Boolean,
+        hadMetadata: Boolean
+    ): Boolean {
+        val existing = entries[jobId] ?: return false
+        entries[jobId] = existing.copy(
+            expected = existing.expected.copy(
+                hadLights = hadLights,
+                hadCameras = hadCameras,
+                hadMetadata = hadMetadata
+            )
+        )
+        return true
+    }
+
     /** Holt und entfernt die Erwartung — ein Export wird nur einmal geprueft. */
     fun take(jobId: String): ExportFidelity.Expected? = entries.remove(jobId)?.expected
 

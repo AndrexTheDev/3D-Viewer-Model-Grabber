@@ -31,7 +31,20 @@ object ExportFidelity {
          */
         val hadMaterials: Boolean? = null,
         val hadTextures: Boolean? = null,
-        val hadMorphTargets: Boolean? = null
+        val hadMorphTargets: Boolean? = null,
+        /**
+         * Hatte die Szene Lichter, Kameras, Metadaten?
+         *
+         * Der Befund: Der three.js-Exporter schreibt `KHR_lights_punctual`
+         * (dafuer braucht er ein Plugin, das wir ihm nie gegeben haben),
+         * `cameras` und `userData` als `extras` — die Bestandsaufnahme der
+         * Seite erfasste aber nur Animationen, Skins, Materialien, Texturen
+         * und Morphs. Ein Licht, das im Export fehlt, blieb damit
+         * unbemerkt; das Modell kam in der Bibliothek ohne Beleuchtung an.
+         */
+        val hadLights: Boolean? = null,
+        val hadCameras: Boolean? = null,
+        val hadMetadata: Boolean? = null
     )
 
     /** Was im exportierten GLB tatsaechlich steht. */
@@ -40,7 +53,11 @@ object ExportFidelity {
         val skinCount: Int = 0,
         val materialCount: Int = 0,
         val textureCount: Int = 0,
-        val hasMorphTargets: Boolean = false
+        val hasMorphTargets: Boolean = false,
+        val hasLights: Boolean = false,
+        val hasCameras: Boolean = false,
+        /** Steht ein nicht-leerer `extras`-Block im GLB? */
+        val hasExtras: Boolean = false
     )
 
     sealed class Outcome {
@@ -69,6 +86,15 @@ object ExportFidelity {
 
                 /** Morph-Targets (Blendshapes) fehlen. */
                 MORPHS_ONLY,
+
+                /** Lichter fehlen (Szene kommt ohne Beleuchtung an). */
+                LIGHTS_ONLY,
+
+                /** Kameras fehlen (feste Ansichten gehen verloren). */
+                CAMERAS_ONLY,
+
+                /** Metadaten (`extras`) fehlen. */
+                METADATA_ONLY,
 
                 /** Mehreres gleichzeitig: Animationen und Materialien. */
                 ANIMATIONS_AND_MATERIALS
@@ -100,6 +126,9 @@ object ExportFidelity {
         val materialsLost = expected.hadMaterials == true && actual.materialCount == 0
         val texturesLost = expected.hadTextures == true && actual.textureCount == 0
         val morphsLost = expected.hadMorphTargets == true && !actual.hasMorphTargets
+        val lightsLost = expected.hadLights == true && !actual.hasLights
+        val camerasLost = expected.hadCameras == true && !actual.hasCameras
+        val metadataLost = expected.hadMetadata == true && !actual.hasExtras
 
         return when {
             // Animation und Rigging zuerst: Das ist der Verlust, der am
@@ -124,6 +153,15 @@ object ExportFidelity {
 
             morphsLost ->
                 Outcome.Lost(Outcome.Lost.What.MORPHS_ONLY)
+
+            lightsLost ->
+                Outcome.Lost(Outcome.Lost.What.LIGHTS_ONLY)
+
+            camerasLost ->
+                Outcome.Lost(Outcome.Lost.What.CAMERAS_ONLY)
+
+            metadataLost ->
+                Outcome.Lost(Outcome.Lost.What.METADATA_ONLY)
 
             else -> Outcome.Kept
         }

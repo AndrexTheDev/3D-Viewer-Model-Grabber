@@ -49,6 +49,7 @@ function createBridge() {
     geometry: [],
     expectations: [],
     contents: [],
+    sceneContents: [],
     exports: new Map(),
     decodes: []
   };
@@ -67,6 +68,8 @@ function createBridge() {
       calls.expectations.push({ jobId, animations, skins }),
     setExportContent: (jobId, materials, textures, morphs) =>
       calls.contents.push({ jobId, materials, textures, morphs }),
+    setExportSceneContent: (jobId, lights, cameras, metadata) =>
+      calls.sceneContents.push({ jobId, lights, cameras, metadata }),
 
     // chunked transfer
     beginSceneExport: (jobId, engine, bytes) => {

@@ -287,11 +287,31 @@
     var textureNames = {};
     var textureCount = 0;
     var sceneHasMorphs = false;
+    // Diese drei fehlten in der Bestandsaufnahme, obwohl der Exporter sie
+    // schreibt: Lichter (KHR_lights_punctual), Kameras (`cameras`) und
+    // Metadaten aus `userData` (→ `extras`). Die Treuepruefung konnte sie
+    // deshalb nicht bemerken.
+    var sceneHasLights = false;
+    var sceneHasCameras = false;
+    var sceneHasMetadata = false;
     try {
       if (scene && typeof scene.traverse === 'function') {
         scene.traverse(function (o) {
           if (!o) return;
           if (o.isSkinnedMesh) sceneHasSkins = true;
+          if (o.isLight) {
+            // Nur die drei Typen, die der Exporter kennt. Ein RectAreaLight
+            // kann nicht geschrieben werden — der Verlust wird gemeldet,
+            // statt still zu geschehen.
+            if (o.isDirectionalLight || o.isPointLight || o.isSpotLight) {
+              sceneHasLights = true;
+            }
+          }
+          if (o.isCamera) sceneHasCameras = true;
+          if (o.userData && typeof o.userData === 'object' &&
+              Object.keys(o.userData).length > 0) {
+            sceneHasMetadata = true;
+          }
           if (o.material) {
             var mats = Array.isArray(o.material) ? o.material : [o.material];
             for (var mi = 0; mi < mats.length; mi++) {
@@ -344,6 +364,38 @@
             textureCount > 0,
             sceneHasMorphs
           );
+        }
+        // Zweite Erweiterung, getrennt aus demselben Grund wie oben: Eine
+        // aeltere Bruecke kennt diese Methode nicht und darf den Export
+        // nicht verhindern.
+        if (typeof bridge.setExportSceneContent === 'function') {
+          bridge.setExportSceneContent(
+            window.__THREED_PENDING_JOB__,
+            sceneHasLights,
+            sceneHasCameras,
+            sceneHasMetadata
+          );
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    // Quellenangabe aus der Seite ziehen: `asset.copyright` gehoert zu den
+    // Informationen, die eine GLB aufnehmen kann. Woher? GLTFLoader legt
+    // sie in `scene.userData.copyright` bzw. `gltf.asset.copyright` ab;
+    // model-viewer bietet sie als Attribut an.
+    var sceneCopyright = null;
+    try {
+      if (scene && scene.userData && typeof scene.userData.copyright === 'string') {
+        sceneCopyright = scene.userData.copyright;
+      }
+      if (!sceneCopyright && scene && scene.parser && scene.parser.json &&
+          scene.parser.json.asset && typeof scene.parser.json.asset.copyright === 'string') {
+        sceneCopyright = scene.parser.json.asset.copyright;
+      }
+      if (!sceneCopyright && typeof document !== 'undefined' && document.querySelector) {
+        var mv = document.querySelector('model-viewer');
+        if (mv && typeof mv.getAttribute === 'function') {
+          sceneCopyright = mv.getAttribute('copyright') || null;
         }
       }
     } catch (e) { /* ignore */ }
@@ -420,8 +472,32 @@
           // häufig Teile aus (LOD-Stufen, künftige Bauteile) — sie gehören
           // zum Modell und sollen erhalten bleiben.
           onlyVisible: false,
-          trs: false,          // Matrix-Transformationen (exakt wie angezeigt)
-          maxTextureSize: 4096, // Texturen auf 4K begrenzen
+          // Matrix statt TRS. Der Grund ist nicht die Genauigkeit — beides
+          // ist exakt — sondern die Kompaktheit: eine Matrix je Knoten
+          // statt drei Feldern. Wird `animations` uebergeben, erzwingt der
+          // Exporter ohnehin `trs`, weil glTF ansonsten keine Animation
+          // eines Knotens mit Matrix zulaesst (Spec, § Animations).
+          trs: false,
+          // KEINE Texturgrenze.
+          //
+          // Hier stand `maxTextureSize: 4096` mit dem Kommentar „Texturen
+          // auf 4K begrenzen". Der Exporter zeichnet jede Textur in eine
+          // Leinwand mit `Math.min(width, maxTextureSize)` — eine
+          // 8192er-Textur wurde damit ohne Meldung halbiert, eine 16384er
+          // geviertelt. Genau das ist der stille Datenverlust, den diese
+          // App nicht machen darf. Ohne Angabe gilt `Infinity`: die
+          // Textur behaelt ihre Groesse. Eine GLB darf das; die Datei wird
+          // groesser, aber vollstaendig.
+          maxTextureSize: Infinity,
+          // Eigene glTF-Erweiterungen aus `userData.gltfExtensions`
+          // uebernehmen. Ohne das landete die Angabe als `extras` und
+          // verlor ihre Wirkung — manche Viewer schreiben dort aber genau
+          // die Erweiterungen, die das Modell erst richtig darstellen.
+          includeCustomExtensions: true,
+          // Quellenangabe, falls die Seite eine hat. Sie gehoert in
+          // `asset.copyright` (glTF-2.0-Feld) und ist bei CC-Modellen
+          // Lizenzpflicht.
+          copyright: sceneCopyright,
           // Ohne diese Zeile gingen ALLE Animationen verloren: der
           // GLTFExporter sammelt sie nicht selbst. Vorher war das der
           // Unterschied zwischen "rigging erkannt" und "rigging erhalten".
