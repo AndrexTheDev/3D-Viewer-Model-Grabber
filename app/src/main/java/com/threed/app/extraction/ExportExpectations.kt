@@ -24,19 +24,72 @@ class ExportExpectations {
     /** Erwartung plus Ablaufzeitpunkt (damit ein Abbruch nicht ewig bleibt). */
     private data class Entry(val expected: ExportFidelity.Expected, val expiresAt: Long)
 
-    /** Merkt die Erwartung fuer [jobId]. Ohne Animation und Rigging unnoetig. */
-    fun register(jobId: String, hadAnimations: Boolean, hadSkins: Boolean, now: Long) {
+    /**
+     * Merkt die Erwartung fuer [jobId].
+     *
+     * [hadMaterials], [hadTextures] und [hadMorphTargets] sind optional
+     * (`null` = die Seite hat es nicht gemeldet). Nur Three.js und Babylon
+     * koennen diese Angaben liefern; der PlayCanvas-Adapter nicht.
+     */
+    fun register(
+        jobId: String,
+        hadAnimations: Boolean,
+        hadSkins: Boolean,
+        now: Long,
+        hadMaterials: Boolean? = null,
+        hadTextures: Boolean? = null,
+        hadMorphTargets: Boolean? = null
+    ) {
         if (jobId.isBlank()) return
-        if (!hadAnimations && !hadSkins) {
+        val anything =
+            hadAnimations || hadSkins ||
+                hadMaterials == true || hadTextures == true || hadMorphTargets == true
+        if (!anything) {
             // Nichts zu erwarten — dann auch keine Erwartung. Sonst muesste
-            // jeder Export mit 0/0 durch die Pruefung.
+            // jeder Export durch die Pruefung.
             entries.remove(jobId)
             return
         }
         entries[jobId] = Entry(
-            ExportFidelity.Expected(hadAnimations = hadAnimations, hadSkins = hadSkins),
+            ExportFidelity.Expected(
+                hadAnimations = hadAnimations,
+                hadSkins = hadSkins,
+                hadMaterials = hadMaterials,
+                hadTextures = hadTextures,
+                hadMorphTargets = hadMorphTargets
+            ),
             expiresAt = now + TTL_MS
         )
+    }
+
+    /**
+     * Ergänzt eine bestehende Erwartung um Material, Texturen und Morphs.
+     *
+     * Wird als eigene Meldung geschickt (`setExportContent`), weil die
+     * Seite diese Angaben erst beim Durchlaufen der Szene kennt — die
+     * Erwartung fuer Animation und Rigging wird frueher angemeldet.
+     *
+     * Gibt es keine Erwartung (weil die Seite keine Animation und kein
+     * Rigging hatte), wird **keine** angelegt: Die Pruefung waere dann
+     * leer und wuerde bei jedem Export mit 0 Materialien anschlagen.
+     * Materialverlust ohne Animation ist der Fall, den die Oberflaeche
+     * spaeter an der Datei selbst erkennt (siehe PreviewDiagnosis).
+     */
+    fun augment(
+        jobId: String,
+        hadMaterials: Boolean,
+        hadTextures: Boolean,
+        hadMorphTargets: Boolean
+    ): Boolean {
+        val existing = entries[jobId] ?: return false
+        entries[jobId] = existing.copy(
+            expected = existing.expected.copy(
+                hadMaterials = hadMaterials,
+                hadTextures = hadTextures,
+                hadMorphTargets = hadMorphTargets
+            )
+        )
+        return true
     }
 
     /** Holt und entfernt die Erwartung — ein Export wird nur einmal geprueft. */

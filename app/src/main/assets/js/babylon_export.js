@@ -72,6 +72,53 @@
     return groups;
   }
 
+  /**
+   * Materialien, Texturen und Morph-Targets.
+   *
+   * Dieselbe Begruendung wie beim three.js-Pfad: Ohne diese Angaben kann
+   * die Treuepruefung nur Animation und Rigging vergleichen. Verliert der
+   * Export die Materialien, bleibt das unbemerkt.
+   */
+  function contentInfo(scene) {
+    var hasMaterials = false;
+    var textureKeys = {};
+    var textureCount = 0;
+    var hasMorphs = false;
+    try {
+      var meshes = scene.meshes || [];
+      for (var i = 0; i < meshes.length; i++) {
+        var mesh = meshes[i];
+        if (!mesh) continue;
+        var material = mesh.material;
+        if (material) {
+          hasMaterials = true;
+          // Babylon legt Texturen als Eigenschaften am Material ab
+          // (diffuseTexture, bumpTexture, …). Gezaehlt wird jedes
+          // eindeutige Textur-Objekt.
+          for (var key in material) {
+            if (!material.hasOwnProperty(key)) continue;
+            var value = material[key];
+            if (value && value.getInternalTexture && value.uniqueId != null) {
+              var id = String(value.uniqueId);
+              if (!textureKeys[id]) {
+                textureKeys[id] = true;
+                textureCount++;
+              }
+            }
+          }
+        }
+        if (mesh.morphTargetManager && mesh.morphTargetManager.numTargets > 0) {
+          hasMorphs = true;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return {
+      hasMaterials: hasMaterials,
+      hasTextures: textureCount > 0,
+      hasMorphs: hasMorphs
+    };
+  }
+
   function hasSkins(scene) {
     try {
       var meshes = scene.meshes || [];
@@ -106,6 +153,15 @@
       if (typeof bridge.setExportExpectation === 'function') {
         var clips = collectClips(scene);
         bridge.setExportExpectation(jobId, clips.length > 0, hasSkins(scene));
+        if (typeof bridge.setExportContent === 'function') {
+          var info = contentInfo(scene);
+          bridge.setExportContent(
+            jobId,
+            info.hasMaterials,
+            info.hasTextures,
+            info.hasMorphs
+          );
+        }
       }
     } catch (e) { /* ignore */ }
 

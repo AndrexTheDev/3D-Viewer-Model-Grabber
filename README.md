@@ -97,16 +97,23 @@ wirksam — inklusive der JS-Seite (`window.__THREED_CONFIG__`).
         └── test/java/com/threed/app/  # Unit-Tests (GLB-Parser/-Builder, Detector)
 ```
 
+Dazu `tools/js-tests/`: Tests für die JavaScript-Schicht. Sie führen
+`hooks.js`, `three_export.js`, `babylon_export.js` und `engine_export.js` in
+einer nachgebauten Seitenumgebung aus (window, document, fetch, Blob-URLs,
+Canvas, WebGL-Attrappe) — `node --check` allein findet die Fehler nicht, die
+dort auftreten.
+
 ## Bauen
 
 **Automatisch (empfohlen):** Jeder Push auf `main` oder einen `arena/**`-Branch
 löst die GitHub-Actions-Pipeline aus (`.github/workflows/android.yml`):
 
-1. Debug-APK (`assembleDebug`)
-2. Unit-Tests (`testDebugUnitTest`) mit Mindestanzahl als Qualitätsgate
-3. Lint (`lintDebug`, Fehler brechen den Build ab)
-4. Release-APK mit R8/ProGuard (`assembleRelease`)
-5. Upload aller Artefakte (Debug-APK, Release-APK, Lint- und Testberichte)
+1. JS-Tests der Extraktions-Skripte (`node tools/js-tests/run.js`)
+2. Debug-APK (`assembleDebug`)
+3. Unit-Tests (`testDebugUnitTest`) mit Mindestanzahl als Qualitätsgate
+4. Lint (`lintDebug`, Fehler brechen den Build ab)
+5. Release-APK mit R8/ProGuard (`assembleRelease`)
+6. Upload aller Artefakte (Debug-APK, Release-APK, Lint- und Testberichte)
 
 **Lokal:** JDK 21 + Android SDK (Plattform 37).
 
@@ -114,6 +121,7 @@ löst die GitHub-Actions-Pipeline aus (`.github/workflows/android.yml`):
 echo "sdk.dir=$ANDROID_HOME" > local.properties
 ./gradlew assembleDebug        # Debug-APK
 ./gradlew testDebugUnitTest    # Unit-Tests
+node tools/js-tests/run.js     # JS-Tests der Extraktions-Skripte
 ./gradlew lintDebug            # Lint
 ./gradlew assembleRelease      # Release (minifiziert)
 ./gradlew installDebug         # auf verbundenes Gerät
@@ -122,7 +130,7 @@ echo "sdk.dir=$ANDROID_HOME" > local.properties
 **CI-Gates:** Die Pipeline bricht ab bei einem roten Test, bei einem
 Lint-Fehler und bei weniger als 500 Tests. Die Testzahl ist bewusst ein
 Gate — sie soll verhindern, dass Testklassen stillschweigend verschwinden
-oder gar nicht erst kompilieren. Aktuell: 562.
+oder gar nicht erst kompilieren. Aktuell: 602.
 
 **Release bauen (zum Verteilen):**
 
@@ -156,15 +164,20 @@ Debug-Build und deshalb in `ReleaseArtifactsTest` abgesichert:
 Gradle 9.9.2, compileSdk 37 / targetSdk 36 / minSdk 26, Compose BOM 2026.09.00,
 Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
-> **Hinweis zum Szene-Re-Export:** Der `GLTFExporter` (Three.js, MIT) bzw. die
-> Babylon-Serializers (Apache 2.0) müssen auf der Seite verfügbar sein — viele
-> Viewer bringen sie mit. Fehlen sie, greift automatisch Strategie E
-> (WebGL-Puffer). Vendor-Dateien können unter
-> `app/src/main/assets/js/vendor/` abgelegt werden (siehe `.gitignore`).
+> **Hinweis zum Szene-Re-Export:** Für Three.js- und Babylon.js-Seiten wird der
+> Exporter der Seite benutzt. Fehlt er, springt `engine_export.js` ein: Es
+> erkennt die Engine (u. a. PlayCanvas), überträgt die Szene in Three.js und
+> schreibt das GLB mit dem mitgelieferten Exporter — inklusive
+> Knotenhierarchie, Normalen, UVs, Indizes und Material. Erst wenn auch das
+> nichts findet, greift Strategie E (WebGL-Puffer), die Geometrie,
+> Normalen, UVs und Farben rekonstruiert. Unity WebGL und Godot lassen sich
+> nicht auslesen; dort bleibt der Netzwerkpfad — die App meldet das, statt
+> einen Fehlschlag zu erzeugen.
 
 ## Tests
 
-562 Unit-Tests laufen ohne Emulator in der CI.
+602 Unit-Tests laufen ohne Emulator in der CI, dazu 41 JS-Tests der
+Extraktions-Skripte (`node tools/js-tests/run.js`, ohne Abhängigkeiten).
 
 Dazu kommen zwei Ebenen, die nicht in der Testzahl stecken:
 
@@ -172,6 +185,12 @@ Dazu kommen zwei Ebenen, die nicht in der Testzahl stecken:
   Seite öffnen → Modelle erkennen → speichern → Bibliothek → Detail →
   Export, und die Fehlerfälle dazwischen. Jeder Teil der App war für sich
   geprüft; genau in der Kette lagen die Fehler der letzten Runden.
+- **`tools/js-tests/`** — führen die vier Extraktions-Skripte in einer
+  nachgebauten Seite aus: Szenen-Erkennung über den DevTools-Hook,
+  PlayCanvas-Export, Rekonstruktion interleaved Puffer, Gleichlauf der
+  Erkennungslisten mit Kotlin. Ohne sie war die JS-Schicht nur auf Syntax
+  geprüft — dort lagen ein nie definierter Bezeichner und ein ungeschützter
+  `fetch`-Aufruf, die beide die gesamte Erkennung lahmlegten.
 - **`ReleaseArtifactsTest`** — prüft die ausgelieferten Artefakte:
   ProGuard-Regeln für die JS-Brücke, Manifest/FileProvider/Backup-Regeln,
   Berechtigungen, vorhandene Assets, Klammerbilanz der JS-Dateien, minSdk

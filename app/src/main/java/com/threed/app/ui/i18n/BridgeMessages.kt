@@ -146,6 +146,10 @@ object BridgeMessages {
         "ANIMATIONS_AND_RIGGING" -> t.bridgeLostAnimationAndRigging
         "ANIMATIONS_ONLY" -> t.bridgeLostAnimationsOnly
         "RIGGING_ONLY" -> t.bridgeLostRiggingOnly
+        "MATERIALS_ONLY" -> t.bridgeLostMaterialsOnly
+        "TEXTURES_ONLY" -> t.bridgeLostTexturesOnly
+        "MORPHS_ONLY" -> t.bridgeLostMorphsOnly
+        "ANIMATIONS_AND_MATERIALS" -> t.bridgeLostAnimationsAndMaterials
         else -> what
     }
 

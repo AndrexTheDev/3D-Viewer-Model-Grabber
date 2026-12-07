@@ -432,7 +432,10 @@ class ReleaseArtifactsTest {
         // Browser ueberspringt das Skript still. Die App sieht dann einfach
         // keine Modelle. Deshalb hier eine grobe Strukturpruefung, die ohne
         // JavaScript-Engine auskommt.
-        listOf("hooks.js", "three_export.js", "babylon_export.js", "decode_glb.js")
+        listOf(
+            "hooks.js", "three_export.js", "babylon_export.js",
+            "decode_glb.js", "engine_export.js"
+        )
             .forEach { name ->
                 val js = read("app/src/main/assets/js/$name")
                 assertTrue("$name ist leer", js.isNotBlank())

@@ -56,6 +56,17 @@ class ExtractorWebViewClient(
         assetCache.getOrPut("js/babylon_export.js") { readAsset("js/babylon_export.js") }
     private val decodeGlbJs: String get() =
         assetCache.getOrPut("js/decode_glb.js") { readAsset("js/decode_glb.js") }
+    /**
+     * Adapter fuer Engines ohne eigenen Export (PlayCanvas, modell-viewer).
+     *
+     * Der Befund: Die Exportkette kannte zwei Engines. PlayCanvas — die
+     * Engine hinter vielen Produktkonfiguratoren — fiel auf die
+     * Puffer-Rekonstruktion zurueck, also Dreiecke ohne Material und ohne
+     * Hierarchie. Der Adapter uebertraegt die fremde Szene in Three.js und
+     * laesst den mitgelieferten Exporter schreiben.
+     */
+    private val engineExportJs: String get() =
+        assetCache.getOrPut("js/engine_export.js") { readAsset("js/engine_export.js") }
     private val threeBundleJs: String get() =
         assetCache.getOrPut("js/vendor/three_bundle.js") { readAsset("js/vendor/three_bundle.js") }
 
@@ -354,6 +365,9 @@ class ExtractorWebViewClient(
         if (config.sceneExport) {
             view.evaluateJavascript(threeExportJs, null)
             view.evaluateJavascript(babylonExportJs, null)
+            // Eigenstaendig: braucht weder Three.js noch Babylon auf der
+            // Seite, nur das mitgelieferte Bundle.
+            if (engineExportJs.isNotBlank()) view.evaluateJavascript(engineExportJs, null)
         }
         // Entpack-Helfer (Three.js-Bundle + Decoder) bereitstellen
         if (config.decodeCompressed) {
@@ -437,6 +451,12 @@ class ExtractorWebViewClient(
             if (config.sceneExport) {
                 add("__THREED_exportThreeScene")
                 add("__THREED_exportBabylonScene")
+                // Fremde Engines (PlayCanvas u. a.). Steht nach den beiden
+                // bekannten Engines: Wenn eine Seite Three.js benutzt, ist
+                // dessen eigener Export der genauere Weg. Der Adapter
+                // meldet 'no-scene' bzw. 'no-geometry', wenn er nicht
+                // zustaendig ist, und die Kette laeuft weiter.
+                add("__THREED_exportPlayCanvasScene")
             }
             if (config.webGlBuffers) {
                 add("__THREED_exportWebGLBuffers")

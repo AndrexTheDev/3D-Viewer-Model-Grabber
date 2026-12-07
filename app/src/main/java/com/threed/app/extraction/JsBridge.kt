@@ -433,7 +433,10 @@ class JsBridge(
             expected = expected,
             actual = ExportFidelity.Actual(
                 animationCount = stats.animationCount ?: 0,
-                skinCount = stats.skinCount ?: 0
+                skinCount = stats.skinCount ?: 0,
+                materialCount = stats.materialCount ?: 0,
+                textureCount = stats.textureCount ?: 0,
+                hasMorphTargets = stats.hasMorphTargets
             )
         )
         if (outcome is ExportFidelity.Outcome.Lost) {
@@ -452,8 +455,34 @@ class JsBridge(
      * babylon_export.js. Ohne Meldung kann die Treuepruefung nichts
      * vergleichen und meldet auch einen echten Verlust nicht.
      */
+    /**
+     * Vollstaendige Selbstauskunft der Seite.
+     *
+     * Getrennte Methode statt mehr Argumente an der alten: @JavascriptInterface
+     * kann keine optionalen Parameter, und aeltere Skripte rufen weiter die
+     * Drei-Argumente-Fassung.
+     */
+    @JavascriptInterface
+    fun setExportContent(
+        jobId: String,
+        hadMaterials: Boolean,
+        hadTextures: Boolean,
+        hadMorphTargets: Boolean
+    ) {
+        exportExpectations.augment(
+            jobId = jobId,
+            hadMaterials = hadMaterials,
+            hadTextures = hadTextures,
+            hadMorphTargets = hadMorphTargets
+        )
+    }
+
     @JavascriptInterface
     fun setExportExpectation(jobId: String, hadAnimations: Boolean, hadSkins: Boolean) {
+        // Die alte Signatur bleibt: Aeltere Export-Skripte (und die
+        // Babylon-Seite) rufen sie mit drei Argumenten. Materialien und
+        // Texturen sind dann unbekannt (null) — das ist besser, als einen
+        // Verlust zu vermuten, der keiner ist.
         exportExpectations.register(
             jobId = jobId,
             hadAnimations = hadAnimations,

@@ -496,6 +496,9 @@ class ModelRepository(
             nodeCount = stats.nodeCount,
             materialCount = stats.materialCount,
             textureCount = stats.textureCount,
+            primitiveCount = stats.primitiveCount,
+            pointCount = stats.pointCount,
+            lineCount = stats.lineCount,
             animationCount = stats.animationCount,
             // Die Auswertung kennt die Kennungen; die Texte entstehen erst in
             // der Oberflaeche (Sprache).

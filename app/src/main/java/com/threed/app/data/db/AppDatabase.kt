@@ -9,7 +9,7 @@ import androidx.room.RoomDatabase
     // Migration: AppContainer nutzt fallbackToDestructiveMigration — die
     // Bibliothek ist neu aufbaubar, ein Migrationsskript fuer einen
     // Hinweistext waere unnoetiger Aufwand und Fehlerquelle.
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
