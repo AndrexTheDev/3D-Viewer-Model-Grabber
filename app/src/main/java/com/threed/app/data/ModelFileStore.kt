@@ -83,10 +83,11 @@ class ModelFileStore(context: Context) {
      * Gibt die content-URI zurück oder null bei Fehler.
      */
     @Suppress("DEPRECATION")
-    fun exportToDownloads(source: File, displayName: String): Uri? {
+    fun exportToDownloads(source: File, displayName: String, format: String = "glb"): Uri? {
+        if (!source.exists() || source.length() == 0L) return null
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                exportViaMediaStore(source, displayName)
+                exportViaMediaStore(source, displayName, mimeFor(format))
             } else {
                 exportLegacy(source, displayName)
             }
@@ -95,12 +96,25 @@ class ModelFileStore(context: Context) {
         }
     }
 
+    /** Passender MIME-Typ zur Endung — sonst zeigt Android ein falsches Symbol. */
+    private fun mimeFor(format: String): String = when (format.lowercase()) {
+        "glb" -> GLB_MIME
+        "gltf" -> "model/gltf+json"
+        "usdz" -> "model/vnd.usdz+zip"
+        "obj" -> "model/obj"
+        "stl" -> "model/stl"
+        "ply" -> "model/ply"
+        "fbx" -> "application/octet-stream"
+        "zip" -> "application/zip"
+        else -> "application/octet-stream"
+    }
+
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun exportViaMediaStore(source: File, displayName: String): Uri? {
+    private fun exportViaMediaStore(source: File, displayName: String, mime: String): Uri? {
         val resolver = appContext.contentResolver
         val values = android.content.ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
-            put(MediaStore.Downloads.MIME_TYPE, GLB_MIME)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ThreeD")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }

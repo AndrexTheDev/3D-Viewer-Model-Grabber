@@ -1,6 +1,16 @@
 package com.threed.app.ui.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.threed.app.data.db.ExtractedModelEntity
@@ -43,6 +54,14 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** Sortierung der Bibliothek. */
+enum class SortMode(val label: String) {
+    NEWEST("Neueste zuerst"),
+    OLDEST("Älteste zuerst"),
+    LARGEST("Größte zuerst"),
+    NAME("Name (A–Z)")
+}
 
 /**
  * Screen 2: Bibliothek.
@@ -54,19 +73,85 @@ import java.util.Locale
 fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     val models by container.repository.observeModels().collectAsState(initial = emptyList())
     var search by remember { mutableStateOf("") }
+    var favoritesOnly by remember { mutableStateOf(false) }
+    var sortMode by remember { mutableStateOf(SortMode.NEWEST) }
+    var showSortMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    val filtered = remember(models, search) {
-        if (search.isBlank()) models
-        else models.filter {
-            it.name.contains(search, ignoreCase = true) ||
-                it.sourceUrl.contains(search, ignoreCase = true) ||
-                it.format.contains(search, ignoreCase = true)
-        }
+    // Beim Öffnen der Bibliothek Verweise auf gelöschte Dateien entfernen.
+    // Ohne das zeigt die Liste Einträge, die sich nicht mehr öffnen lassen.
+    LaunchedEffect(Unit) {
+        container.repository.pruneMissingFiles()
+    }
+
+    val filtered = remember(models, search, favoritesOnly, sortMode) {
+        models.asSequence()
+            .filter { !favoritesOnly || it.isFavorite }
+            .filter {
+                search.isBlank() ||
+                    it.name.contains(search, ignoreCase = true) ||
+                    it.sourceUrl.contains(search, ignoreCase = true) ||
+                    it.format.contains(search, ignoreCase = true) ||
+                    (it.compression != "none" && "komprimiert".contains(search, ignoreCase = true))
+            }
+            .let { seq ->
+                when (sortMode) {
+                    SortMode.NEWEST -> seq.sortedByDescending { it.extractedAt }
+                    SortMode.OLDEST -> seq.sortedBy { it.extractedAt }
+                    SortMode.LARGEST -> seq.sortedByDescending { it.sizeBytes }
+                    SortMode.NAME -> seq.sortedBy { it.name.lowercase() }
+                }
+            }
+            .toList()
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Bibliothek (${models.size})") }) }
+        topBar = {
+            TopAppBar(
+                title = { Text("Bibliothek (${models.size})") },
+                actions = {
+                    IconButton(onClick = { favoritesOnly = !favoritesOnly }) {
+                        Icon(
+                            if (favoritesOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (favoritesOnly) {
+                                "Alle anzeigen"
+                            } else {
+                                "Nur Favoriten"
+                            },
+                            tint = if (favoritesOnly) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                LocalContentColor.current
+                            }
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showSortMenu = true }) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sortieren")
+                        }
+                        DropdownMenu(
+                            expanded = showSortMenu,
+                            onDismissRequest = { showSortMenu = false }
+                        ) {
+                            SortMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = { Text(mode.label) },
+                                    onClick = {
+                                        sortMode = mode
+                                        showSortMenu = false
+                                    },
+                                    trailingIcon = {
+                                        if (sortMode == mode) {
+                                            Icon(Icons.Filled.Check, contentDescription = null)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+        }
     ) { padding ->
         Column(modifier = Modifier.fillMaxSize().padding(padding)) {
             OutlinedTextField(
@@ -77,11 +162,29 @@ fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(8.dp)
             )
 
+            // Belegter Speicher — Modelle können groß sein, das ist relevant
+            if (models.isNotEmpty()) {
+                val total = remember(models) { models.sumOf { it.sizeBytes } }
+                Text(
+                    "${models.size} Modell(e) · ${formatSize(total)} belegt",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+            }
+
             if (filtered.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "Noch keine Modelle.\nÖffne den Browser und extrahiere dein erstes Modell.",
-                        style = MaterialTheme.typography.bodyLarge
+                        when {
+                            models.isEmpty() ->
+                                "Noch keine Modelle.\nÖffne den Browser und extrahiere dein erstes Modell."
+                            favoritesOnly && search.isBlank() ->
+                                "Keine Favoriten vorhanden.\nTippe auf das Herz, um Modelle zu markieren."
+                            else -> "Keine Treffer für diesen Suchbegriff."
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        textAlign = TextAlign.Center
                     )
                 }
             } else {
@@ -126,10 +229,12 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Text(
-                        model.format.uppercase(),
-                        style = MaterialTheme.typography.headlineMedium
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            model.format.uppercase(),
+                            style = MaterialTheme.typography.headlineMedium
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onFavorite,
@@ -167,7 +272,8 @@ private fun ModelCard(model: ExtractedModelEntity, onClick: () -> Unit, onFavori
                 Text(
                     SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY)
                         .format(Date(model.extractedAt)),
-                    style = MaterialTheme.typography.bodySmall
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

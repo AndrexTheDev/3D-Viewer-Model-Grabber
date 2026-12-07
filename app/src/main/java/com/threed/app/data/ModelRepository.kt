@@ -238,10 +238,38 @@ class ModelRepository(
         missing.size
     }
 
+    /**
+     * Exportiert das Modell in den Download-Ordner.
+     *
+     * Der Dateiname behält seine ursprüngliche Endung: Ein OBJ als „.glb"
+     * zu speichern macht die Datei für jedes Programm unbrauchbar, weil
+     * die Endung das Format bestimmt. Fehlt die Endung, wird sie aus dem
+     * gespeicherten Format ergänzt.
+     */
     suspend fun export(model: ExtractedModelEntity): android.net.Uri? =
         withContext(Dispatchers.IO) {
-            fileStore.exportToDownloads(File(model.filePath), "${model.name}.glb")
+            val baseName = sanitizeFileName(model.name)
+            val name = if (baseName.contains('.')) {
+                baseName
+            } else {
+                "$baseName.${model.format.ifBlank { "glb" }}"
+            }
+            fileStore.exportToDownloads(File(model.filePath), name, model.format)
         }
+
+    /**
+     * Entfernt Zeichen, die im Dateisystem unzulässig sind, und kürzt
+     * überlange Namen (MediaStore lehnt sie sonst ab).
+     */
+    private fun sanitizeFileName(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("""[/\\:*?"<>|]"""), "_")
+            .replace(Regex("""[\x00-\x1F]"""), "")
+            .trim()
+            .trimEnd('.')
+        val safe = cleaned.ifBlank { "modell" }
+        return if (safe.length <= 80) safe else safe.substring(0, 80)
+    }
 
     suspend fun totalSizeBytes(): Long = dao.totalSizeBytes()
     suspend fun count(): Int = dao.count()
