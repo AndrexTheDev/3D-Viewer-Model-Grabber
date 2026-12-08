@@ -560,8 +560,9 @@ object GlbBuilder {
          */
         val skinningDropped: Int = 0,
         /**
-         * Positionswerte, die als Zahl nicht lesbar waren (NaN, Infinity
-         * oder gar nichts) und durch 0 ersetzt werden mussten.
+         * Attributwerte (Positionen, Normalen, UVs, Tangenten, Farben), die
+         * als Zahl nicht lesbar waren (NaN, Infinity oder gar nichts) und
+         * durch 0 ersetzt werden mussten.
          *
          * Eigene Zahl, weil die Ursache eine andere ist als bei allen
          * Verlustfeldern davor: Hier ist nichts weggefallen, es war schon
@@ -571,8 +572,12 @@ object GlbBuilder {
          *
          * Der erste Anlauf vergass das `val` — Kotlin meldet das erst beim
          * Bauen, und der Klammerpruefer sieht es nicht (Kapitel 92).
+         *
+         * Der Name war zuerst `nonFinitePositions`, weil nur die Positionen
+         * gezaehlt wurden. Seit Kapitel 94 zaehlen alle Attribute mit — ein
+         * Feldname, der nur eines von fuenf nennt, ist irrefuehrend.
          */
-        val nonFinitePositions: Int = 0,
+        val nonFiniteValues: Int = 0,
         /**
          * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
          *
@@ -659,11 +664,17 @@ object GlbBuilder {
             parseFloatArray(root["positions"], unbrauchbar, 0)
             val geometry = Geometry(
                 positions = positions,
-                normals = parseFloatArray(root["normals"]),
-                uvs = parseFloatArray(root["uvs"]),
-                uvs2 = parseFloatArray(root["uvs2"]),
-                tangents = parseFloatArray(root["tangents"]),
-                colors = parseFloatArray(root["colors"]),
+                // Kapitel 94: Auch die uebrigen Attribute zaehlen mit. Ein
+                // NaN in einer Normale oder UV war im Parser genauso still
+                // wie in den Positionen — der Recorder verwirft solche
+                // Ebenen inzwischen (Kapitel 93), aber der Parser ist die
+                // zweite Tuer: Ein Payload aus einem aelteren Lauf oder von
+                // Hand kaeme sonst weiterhin als 0.0 durch.
+                normals = parseFloatArray(root["normals"], unbrauchbar, 0),
+                uvs = parseFloatArray(root["uvs"], unbrauchbar, 0),
+                uvs2 = parseFloatArray(root["uvs2"], unbrauchbar, 0),
+                tangents = parseFloatArray(root["tangents"], unbrauchbar, 0),
+                colors = parseFloatArray(root["colors"], unbrauchbar, 0),
                 indices = parseIntArray(root["indices"]),
                 lines = parseIntArray(root["lines"]),
                 name = name,
@@ -692,7 +703,7 @@ object GlbBuilder {
                     ?.toIntOrNull() ?: 0,
                 skinningDropped = (root["skinningDropped"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
-                nonFinitePositions = unbrauchbar[0],
+                nonFiniteValues = unbrauchbar[0],
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 filteredQuads = (root["filteredQuads"] as? JsonPrimitive)?.content

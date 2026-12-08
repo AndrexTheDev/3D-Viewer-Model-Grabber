@@ -559,13 +559,13 @@ object StringsEn : Strings {
             "model may be shown as a wireframe."
     override fun bridgeWebglNonFiniteFmt(count: Int) =
         if (count == 1) {
-            "One position value in the model was not a valid number " +
-                "(infinite or not representable) and was set to 0. The model " +
-                "may look bent or distorted as a result."
+            "One value in the model was not a valid number (infinite or not " +
+                "representable) and was set to 0. The model may look bent, " +
+                "wrongly lit or wrongly textured as a result."
         } else {
-            "$count position values in the model were not valid numbers " +
-                "(infinite or not representable) and were set to 0. The model " +
-                "may look bent or distorted at those points."
+            "$count values in the model were not valid numbers (infinite or " +
+                "not representable) and were set to 0. The model may look " +
+                "bent, wrongly lit or wrongly textured at those points."
         }
     override fun bridgeWebglSkinningDroppedFmt(count: Int) =
         if (count == 1) {

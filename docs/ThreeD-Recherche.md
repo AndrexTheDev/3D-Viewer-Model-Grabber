@@ -7099,4 +7099,86 @@ Schritt.
 
 ---
 
+## 94. Die zweite Tür
+
+### 94.1 Der Befund
+
+Kapitel 91 hat dem Kotlin-Parser einen Zähler für unbrauchbare
+Positionswerte gegeben. Kapitel 93 hat dasselbe Problem im Recorder für
+**alle** Attribute behoben. Zwischen beiden lag eine Lücke, die ich selbst
+in Kapitel 93.5 notiert hatte:
+
+```kotlin
+positions = …,                                        // zaehlt
+normals = parseFloatArray(root["normals"]),            // zaehlt nicht
+uvs = parseFloatArray(root["uvs"]),                    // zaehlt nicht
+colors = parseFloatArray(root["colors"]),              // zaehlt nicht
+```
+
+Der Recorder verwirft unbrauchbare Ebenen inzwischen, also kommt über ihn
+kein `NaN` mehr durch. Aber der Parser ist eine **zweite Tür**: Ein Payload
+aus einem älteren Extraktionslauf, ein nachgebauter Test, eine Datei von
+Hand — alles, was nicht durch den aktuellen Recorder lief, käme weiterhin
+als `0.0` an. Die Lücke war derzeit theoretisch; ein Zähler, der nur eine
+von fünf Quellen kennt, bleibt trotzdem falsch.
+
+### 94.2 Zwei Korrekturen, die zusammengehören
+
+**Der Zähler zählt jetzt alle Attribute.** `unbrauchbar[0]` wird an allen
+fünf `parseFloatArray`-Aufrufen mitgeführt:
+
+```kotlin
+normals = parseFloatArray(root["normals"], unbrauchbar, 0),
+uvs     = parseFloatArray(root["uvs"],     unbrauchbar, 0),
+…
+```
+
+**Der Name war danach falsch.** `nonFinitePositions` nannte eines von
+fünf Attributen. Ein Feldname, der weniger sagt als der Wert bedeutet,
+ist genau der Fehler aus Kapitel 92 in anderer Form — ein Text, der zu
+eng ist. Er heißt jetzt `nonFiniteValues`.
+
+### 94.3 Derselbe Fehler im Meldungstext
+
+Die Meldung sprach von „einem **Positionswert**". Nach der Erweiterung ist
+das wieder zu eng — sie sagt jetzt „ein **Wert**" und nennt die drei
+Folgen, die auftreten können:
+
+> „Ein Wert im Modell war keine gültige Zahl (unendlich oder nicht
+> darstellbar) und wurde auf 0 gesetzt. Das Modell kann dadurch verbogen,
+> falsch beleuchtet oder falsch texturiert aussehen."
+
+Die drei Folgen entsprechen den drei Attributgruppen: Positionen
+(verbogen), Normalen (Beleuchtung), UVs (Texturierung). Vorher stand nur
+„verbogen" da — richtig für Positionen, falsch für den Rest.
+
+### 94.4 Die Prüfkette in Kapitel 92 musste mitziehen
+
+Der Test aus Kapitel 92 verlangte, dass die Meldung **nicht** „Eckpunkt"
+enthält und **„Positionswert"** schon. Nach der Erweiterung ist die zweite
+Hälfte falsch geworden. Der Test prüft jetzt beides:
+
+```kotlin
+assertTrue (de1.contains("Wert"))            // nennt, was gezaehlt wird
+assertFalse(de1.contains("Positionswert"))   // aber nicht zu eng
+```
+
+Das ist die nützliche Eigenschaft dieser Testform: Sie hält eine Aussage
+**von zwei Seiten** fest, und wenn sich die Sache ändert, fällt eine der
+beiden Seiten um. Ein Test, der nur „enthält Wert" prüfte, wäre bei der
+alten Fassung ebenfalls grün gewesen.
+
+### 94.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `NaN` in Positionen | gezählt | gezählt |
+| `NaN` in Normalen/UVs/Tangenten/Farben | **still zu 0.0** | gezählt |
+| Feldname | `nonFinitePositions` | `nonFiniteValues` |
+| Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
+| Kotlin `GlbBuilderTest` | 27 | 29 |
+| Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

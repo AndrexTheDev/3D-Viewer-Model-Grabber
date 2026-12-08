@@ -593,14 +593,19 @@ object StringsDe : Strings {
             // "Eckpunkt" waere hier falsch: Der Zaehler zaehlt WERTE, und
             // ein Eckpunkt hat drei. Bei einem einzelnen Wert ist der
             // Eckpunkt nur in einer Achse verschoben (Kapitel 92).
-            "Ein Positionswert des Modells war keine gueltige Zahl " +
-                "(unendlich oder nicht darstellbar) und wurde auf 0 gesetzt. " +
-                "Das Modell kann dadurch verbogen oder verzerrt aussehen."
-        } else {
-            "$count Positionswerte im Modell waren keine gueltigen Zahlen " +
-                "(unendlich oder nicht darstellbar) und wurden auf 0 gesetzt. " +
-                "Das Modell kann an diesen Stellen verbogen oder verzerrt " +
+            // Seit Kapitel 94 zaehlen alle Attribute mit, nicht nur die
+            // Positionen. "Positionswert" waere damit wieder zu eng — und
+            // genau dieser Fehler (ein Text, der weniger sagt als der
+            // Zaehler) war das Thema von Kapitel 92.
+            "Ein Wert im Modell war keine gueltige Zahl (unendlich oder " +
+                "nicht darstellbar) und wurde auf 0 gesetzt. Das Modell kann " +
+                "dadurch verbogen, falsch beleuchtet oder falsch texturiert " +
                 "aussehen."
+        } else {
+            "$count Werte im Modell waren keine gueltigen Zahlen (unendlich " +
+                "oder nicht darstellbar) und wurden auf 0 gesetzt. Das Modell " +
+                "kann dadurch verbogen, falsch beleuchtet oder falsch " +
+                "texturiert aussehen."
         }
     override fun bridgeWebglSkinningDroppedFmt(count: Int) =
         if (count == 1) {

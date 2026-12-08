@@ -321,11 +321,19 @@ class BridgeMessagesTest {
             BridgeMessages.Kind.WEBGL_NON_FINITE, "1", StringsEn)
         assertTrue("deutsche Fassung spricht von einem Eckpunkt: $de1",
             !de1.contains("Eckpunkt"))
-        assertTrue("deutsche Fassung nennt den Wert nicht: $de1",
+        // Seit Kapitel 94 zaehlen alle Attribute mit — der Text nennt
+        // darum "Wert", nicht "Positionswert". Beides ist richtig: Er darf
+        // nicht von einem ECKPUNKT sprechen (zu stark) und nicht von
+        // POSITIONEN allein (zu eng).
+        assertTrue("deutsche Fassung nennt keinen Wert: $de1",
+            de1.contains("Wert"))
+        assertFalse("deutsche Fassung ist wieder zu eng: $de1",
             de1.contains("Positionswert"))
         assertTrue("englische Fassung spricht von einer Ecke: $en1",
             !en1.contains("corner"))
-        assertTrue("englische Fassung nennt den Wert nicht: $en1",
+        assertTrue("englische Fassung nennt keinen Wert: $en1",
+            en1.contains("value"))
+        assertFalse("englische Fassung ist wieder zu eng: $en1",
             en1.contains("position value"))
         // Und sie muss sagen, was getan wurde: auf 0 gesetzt.
         assertTrue("deutsche Fassung nennt das Ergebnis nicht: $de1",

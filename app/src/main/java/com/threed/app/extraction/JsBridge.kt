@@ -401,10 +401,10 @@ class JsBridge(
                 }
                 // Unendliche/nicht darstellbare Positionswerte: kein Verlust,
                 // sondern kaputte Daten (Kapitel 91).
-                if (result.nonFinitePositions > 0) {
+                if (result.nonFiniteValues > 0) {
                     pushMessage(
                         BridgeMessages.Kind.WEBGL_NON_FINITE,
-                        result.nonFinitePositions.toString()
+                        result.nonFiniteValues.toString()
                     )
                 }
                 // Anzahlgrenze: eigene Meldung, weil die Bytes allein die

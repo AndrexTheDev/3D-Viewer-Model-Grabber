@@ -350,7 +350,35 @@ class GlbBuilderTest {
         """.trimIndent()
         val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
         assertNotNull(result)
-        assertEquals("ein unbrauchbarer Wert", 1, result!!.nonFinitePositions)
+        assertEquals("ein unbrauchbarer Wert", 1, result!!.nonFiniteValues)
+    }
+
+    @Test
+    fun `auch ein unbrauchbarer Wert in einer Normale wird gezaehlt`() {
+        // Kapitel 94: Der Zaehler hing zuerst nur an den Positionen. Ein NaN
+        // in einer Normale kam im Parser genauso still als 0.0 durch — der
+        // Recorder verwirft solche Ebenen inzwischen, aber der Parser ist
+        // die zweite Tuer.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "normals":[0,0,1, null,0,1, 0,0,1], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals("ein unbrauchbarer Normale-Wert", 1, result!!.nonFiniteValues)
+    }
+
+    @Test
+    fun `unbrauchbare Werte in mehreren Attributen werden zusammen gezaehlt`() {
+        // Ein NaN in der Normale und zwei in den UVs: drei Werte.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "normals":[0,0,1, null,0,1, 0,0,1],
+              "uvs":[null,null, 1,0, 0,1], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(3, result!!.nonFiniteValues)
     }
 
     @Test
@@ -361,7 +389,7 @@ class GlbBuilderTest {
         """.trimIndent()
         val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
         assertNotNull(result)
-        assertEquals(0, result!!.nonFinitePositions)
+        assertEquals(0, result!!.nonFiniteValues)
     }
 
     @Test
