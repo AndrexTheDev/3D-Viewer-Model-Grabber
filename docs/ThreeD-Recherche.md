@@ -5774,4 +5774,82 @@ zurückkehren. Beide zusammen sind der Fall:
 
 ---
 
+## 78. Zwei Indexarten in einer Liste
+
+### 78.1 Der Befund
+
+Kapitel 77 machte sichtbar, dass `readUnit` mehrere `drawArrays`-Bereiche
+zusammenfassen muss. Dabei entstand ein Fehler, den es vorher nicht gab —
+weil vorher nur ein Bereich gelesen wurde:
+
+```js
+drawElements(4, 3, [0,1,2]);   // Indizes ABSOLUT: 0,1,2
+drawArrays(4, 3, 3);           // Vertices 3,4,5 — Indizes RELATIV zur Basis
+```
+
+Gemessen:
+
+```
+positions: [10,0,0, 11,0,0, 10,1,0]      ← nur die letzten drei
+indices:   [0,1,2, 0,1,2]                ← beide ab null
+```
+
+### 78.2 Warum
+
+Die beiden Indexarten haben verschiedene Bezugspunkte, und beides ist für
+sich richtig:
+
+* Ein **Element-Index** zeigt direkt in den Vertexpuffer. Er ist absolut;
+  er kann auf jeden Vertex zeigen, auch auf den letzten.
+* Ein **drawArrays-Index** ist eine Position innerhalb des Aufrufs. `first`
+  sagt, wo der Aufruf beginnt — der Index selbst zählt ab dort, also
+  relativ.
+
+In einer Einheit mit beiden Sorten gibt es keinen Versatz, der für beide
+stimmt. Wird die Basis aus den Arrays-Bereichen bestimmt, verschiebt sich
+die Vertexliste unter den Element-Indizes weg: Aus `[0,1,2]` auf die
+letzten drei Vertices wird `[0,1,2]` auf die falschen.
+
+### 78.3 Die Lösung
+
+**Sobald ein Element-Chunk in der Einheit ist, muss die Basis 0 sein.**
+
+Seine Indizes können auf jeden Vertex zeigen — also muss die Vertexliste
+bei 0 beginnen. Das kostet die Vertices vor dem ersten gezeichneten
+Bereich, wenn der Puffer am Anfang ungenutzt ist. In glTF ist ein
+Accessor mit unbenutzten Vertices erlaubt, und ein paar Kilobyte sind
+billiger als ein verschobenes Modell.
+
+Die Alternative — Element-Indizes um die Basis verschieben — wäre auch
+gegangen, aber sie ändert *absolute* Indizes, um sie an eine *relative*
+Konvention anzupassen. Die Basis auf 0 zu setzen lässt jede Indexart in
+ihrer eigenen Konvention und ist damit die kleinere Annahme.
+
+### 78.4 Eine Zeile, die nichts tat
+
+Der erste Anlauf enthielt zusätzlich:
+
+```js
+if (neededVertices < maxVertices) neededVertices = maxVertices;
+```
+
+Sie war wirkungslos. Die Zuweisung weiter unten (`maxVertices` gegen
+`vertexBase + maxIdx + 1`) setzt den Wert ohnehin — und mit `vertexBase = 0`
+liegt `maxIdx + 1` per Definition unter `maxVertices`, also wurde der
+frühere Wert überschrieben. Gemessen: entfernt, kein Test ändert sich.
+
+Das ist derselbe Typ wie Kapitel 72: eine Zeile mit plausiblem Kommentar,
+die nichts bewirkt. Der Unterschied ist, dass ich sie diesmal vor dem
+Commit gemessen habe statt danach.
+
+### 78.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| `drawElements` + `drawArrays`, gleicher Puffer | 3 von 6 Vertices, `[0,1,2,0,1,2]` | 6 Vertices, `[0,1,2,3,4,5]` |
+| nur `drawArrays` ab Vertex 3 | Basis = 3 | Basis = 3 (gegengeprüft) |
+| JS-Tests | 146 | 148 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

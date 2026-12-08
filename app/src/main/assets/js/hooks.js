@@ -2145,6 +2145,36 @@
         spanNothingUsable = true;
       }
     }
+
+    // Gemischte Einheit: Element-Indizes und drawArrays-Bereiche im
+    // SELBEN Puffer.
+    //
+    // Der Befund: Element-Indizes sind ABSOLUT (sie zeigen direkt in den
+    // Puffer), drawArrays-Indizes sind RELATIV zur gemeinsamen Basis. Wird
+    // die Basis aus den Arrays-Bereichen bestimmt, verschiebt sich die
+    // Vertexliste unter den Element-Indizes weg. Gemessen:
+    //   drawElements(4,3,[0,1,2]) + drawArrays(4,3,3) auf 6 Vertices
+    //   -> positions [10,0,0, 11,0,0, 10,1,0]   (nur die letzten drei)
+    //      indices   [0,1,2, 0,1,2]
+    // Erwartet: alle sechs Vertices und [0,1,2, 3,4,5].
+    //
+    // Sobald ein Element-Chunk dabei ist, MUSS die Basis 0 sein: Seine
+    // Indizes koennen auf jeden Vertex zeigen, also muss die Vertexliste
+    // bei 0 beginnen. Das kostet ein paar unbenutzte Vertices am Anfang —
+    // in glTF erlaubt und billiger als ein verschobenes Modell.
+    var hasElementChunk = false;
+    for (var eh = 0; eh < unit.chunks.length; eh++) {
+      if (unit.chunks[eh].kind === 'elements') { hasElementChunk = true; break; }
+    }
+    if (hasElementChunk && hasArrays) {
+      // Nur die Basis. Eine zusaetzliche Anhebung von `neededVertices` auf
+      // `maxVertices` stand hier kurz und war wirkungslos: Die Zuweisung
+      // weiter unten (`maxVertices` gegen `vertexBase + maxIdx + 1`) setzt
+      // den Wert ohnehin, und mit `vertexBase = 0` liegt sie per
+      // Definition darunter. Gemessen: entfernt, kein Test aendert sich.
+      vertexBase = 0;
+    }
+
     // Zwei Regeln, die zusammengehoeren:
     //
     //   1. Ein zu kurzer Bereich wird uebersprungen, nicht die Einheit.

@@ -2192,3 +2192,52 @@ test('ein zu kurzes Stueck verwirft die anderen nicht', () => {
   assert.deepStrictEqual(p.indices, [0, 1, 2]);
   assert.strictEqual(p.positions.length, 9, 'kein ungezeichneter Vertex');
 });
+
+test('drawElements und drawArrays im selben Puffer vertragen sich', () => {
+  // Der Befund: Element-Indizes sind ABSOLUT, drawArrays-Indizes RELATIV
+  // zur gemeinsamen Basis. Wurde die Basis aus den Arrays-Bereichen
+  // bestimmt, verschob sich die Vertexliste unter den Element-Indizes weg.
+  // Gemessen: drawElements(4,3,[0,1,2]) + drawArrays(4,3,3) auf sechs
+  // Vertices ergab positions [10,0,0, 11,0,0, 10,1,0] (nur die letzten
+  // drei) und indices [0,1,2,0,1,2].
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const vb = gl.createBuffer();
+  gl.bindBuffer(34962, vb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5123, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.positions.length, 18, 'alle sechs Vertices');
+  assert.deepStrictEqual(p.positions.slice(0, 3), [0, 0, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5]);
+});
+
+test('ohne Element-Chunk bleibt die Basis der drawArrays-Versatz', () => {
+  // Gegenprobe: Die Basis-0-Regel gilt NUR bei gemischten Einheiten. Ein
+  // reiner drawArrays-Bereich ab Vertex 3 darf nicht die ersten drei
+  // Vertices mitschleppen — das war Kapitel 70 (gemessen: drawArrays
+  // (LINES,2,2) lieferte (0,0,0),(1,0,0) statt (50,0,0),(51,0,0)).
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    9, 9, 9, 8, 8, 8,
+    50, 0, 0, 51, 0, 0, 50, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 2, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [50, 0, 0, 51, 0, 0, 50, 1, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+});
