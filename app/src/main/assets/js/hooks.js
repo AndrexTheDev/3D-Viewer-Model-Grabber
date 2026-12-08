@@ -700,7 +700,18 @@
       buffer.__threedBytes = size;
     }
 
-    if (recorded.length >= MAX_BUFFERS) return;
+    if (recorded.length >= MAX_BUFFERS) {
+      // Der Befund: Hier stand nur `return;`. Ein Puffer jenseits der
+      // Grenze (64) verschwand ohne jede Spur — `droppedBytes` blieb 0,
+      // `oversize` false. Gemessen: 70 Puffer angelegt, der gezeichnete
+      // war der 70. und am Ende fehlte er, ohne dass irgendwo eine Zahl
+      // stand. Nach der Maximalfidelity-Vorgabe darf kein Verlust still
+      // sein; die Bytes gehoeren in dieselbe Meldung wie der Fall darunter.
+      recorder.oversize = true;
+      recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
+      recorder.droppedBuffers = (recorder.droppedBuffers || 0) + 1;
+      return;
+    }
     if (totalRecordedBytes() + size > MAX_PAYLOAD_BYTES) {
       recorder.oversize = true;
       recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
@@ -2545,6 +2556,10 @@
       // Bytes, die die Groessengrenze nicht mehr durchgelassen hat. Jeder
       // fehlende Puffer ist ein Bauteil, das im Export fehlt.
       droppedBytes: recorder.droppedBytes || 0,
+      // Puffer jenseits der Anzahlgrenze (MAX_BUFFERS): eigenes Feld, weil
+      // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
+      // Rundungsfehler aus, 6 fehlende Puffer nicht.
+      droppedBuffers: recorder.droppedBuffers || 0,
       // Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
       //
       // Der Befund: Der Filter lief (recorder.filteredQuads), aber der
@@ -2788,6 +2803,10 @@
       skippedDraws: recorder.skippedDraws || 0,
       skippedPrimitives: recorder.skippedPrimitives || 0,
       droppedBytes: recorder.droppedBytes || 0,
+      // Puffer jenseits der Anzahlgrenze (MAX_BUFFERS): eigenes Feld, weil
+      // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
+      // Rundungsfehler aus, 6 fehlende Puffer nicht.
+      droppedBuffers: recorder.droppedBuffers || 0,
       filteredQuads: recorder.filteredQuads || 0,
       textureBlocked: !!recorder.textureBlocked,
       compressedTextures: recorder.compressedTextures || 0

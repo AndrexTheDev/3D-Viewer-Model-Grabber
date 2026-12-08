@@ -156,7 +156,10 @@ object BridgeMessages {
          * Der Befund: `compressedTexImage2D` war nicht angehaengt, die
          * Dokumentation behauptete eine Meldung, die es nicht gab.
          */
-        WEBGL_COMPRESSED_TEXTURES
+        WEBGL_COMPRESSED_TEXTURES,
+
+        /** Anzahlgrenze: Puffer, die nicht mehr aufgezeichnet wurden. */
+        WEBGL_DROPPED_BUFFERS
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -268,6 +271,8 @@ object BridgeMessages {
             Kind.WEBGL_FILTERED_QUADS ->
                 t.bridgeWebglFilteredQuadsFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_TEXTURE_BLOCKED -> t.bridgeWebglTextureBlocked
+            Kind.WEBGL_DROPPED_BUFFERS ->
+                t.bridgeWebglDroppedBuffersFmt(value)
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }

@@ -227,4 +227,26 @@ class BridgeMessagesTest {
         assertTrue("englische Fassung nennt das Format nicht: $en",
             en.contains("ASTC"))
     }
+
+    @Test
+    fun `fehlende Puffer nennen ihre Anzahl und nicht Megabytes`() {
+        // Der Befund: Ein Puffer jenseits der Anzahlgrenze (64) fiel still
+        // weg. Nach dem Fix zaehlte das Skript die Bytes - und die Meldung
+        // sagte bei 216 Byte "Rund 1 MB Geometrie passten nicht (Grenze
+        // 24 MB)". Eine Aussage ueber die Bytegrenze, die hier gar nicht
+        // gegriffen hatte. Jetzt nennt sie die Zahl der Puffer und die
+        // richtige Grenze.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS, "6", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS, "6", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("6"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("6"))
+        assertTrue("deutsche Fassung nennt die Anzahlgrenze nicht: $de",
+            de.contains("64"))
+        assertTrue("englische Fassung nennt die Anzahlgrenze nicht: $en",
+            en.contains("64"))
+        assertFalse("deutsche Fassung spricht von MB: $de", de.contains("MB"))
+        assertFalse("englische Fassung spricht von MB: $en", en.contains("MB"))
+    }
 }

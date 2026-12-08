@@ -588,6 +588,9 @@ object StringsDe : Strings {
         "${count} Linien oder Punkte fehlen: Diese Ansicht zeichnet keine " +
             "Flaechen, sondern Striche. Als Dreiecksnetz lassen sie sich nicht " +
             "abbilden. Moeglicherweise ist das Modell als Drahtgitter dargestellt."
+    override fun bridgeWebglDroppedBuffersFmt(count: Int) =
+        "Das Modell ist unvollstaendig: ${count} Puffer wurden nicht mehr " +
+            "aufgezeichnet (Grenze 64 je Durchgang). Das Uebrige ist gespeichert."
     override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
         "Das Modell ist unvollstaendig: Rund ${megabytes} MB Geometrie passten " +
             "nicht in einen Durchgang (Grenze 24 MB). Das Uebrige ist gespeichert."

@@ -5551,4 +5551,76 @@ Puffer vollständig ist, und ein geratener Rest wäre schlimmer als nichts.
 
 ---
 
+## 75. Der stille `return`
+
+### 75.1 Der Befund
+
+`remember()` hütet drei Grenzen. Zwei davon meldeten ihren Verlust:
+
+```js
+if (recorded.length >= MAX_BUFFERS) return;              // 64 — keine Meldung
+if (totalRecordedBytes() + size > MAX_PAYLOAD_BYTES) {   // 24 MB
+  recorder.oversize = true;
+  recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
+  return;
+}
+```
+
+Die erste Zeile war ein nacktes `return`. Ein Puffer jenseits der
+Anzahlgrenze verschwand ohne Spur. Gemessen:
+
+```
+70 Puffer angelegt, der gezeichnete war der 70.
+  -> payload-sent, droppedBytes: 0, oversize: false
+```
+
+Ein Modell mit sieben Bauteilen erscheint mit einem — und keine Zahl im
+gesamten Export nennt die anderen sechs.
+
+### 75.2 Warum die Anzahlgrenze überhaupt existiert
+
+`MAX_BUFFERS = 64` ist eine Gedächtnisgrenze: Jeder Puffer liegt als Kopie
+im Speicher der WebView, und eine Szene mit hunderten kleinen Puffern
+(Partikel, Instanz-Attribute, Debug-Daten) würde den Export zum Stehen
+bringen. Die Grenze ist berechtigt — ihr **Schweigen** war es nicht.
+
+### 75.3 Der Fix und seine Folge
+
+Der Zweig zählt jetzt wie der darunter: Bytes, `oversize` und zusätzlich die
+Zahl der Puffer. Damit war der Verlust sichtbar — und sofort zeigte sich der
+nächste Fehler:
+
+```
+216 Byte verloren  ->  "Rund 1 MB Geometrie passten nicht in einen
+                       Durchgang (Grenze 24 MB)"
+```
+
+`megabytes = (droppedBytes / (1024*1024)).coerceAtLeast(1)` — die 1 war
+freundlich gemeint und machte aus 216 Byte eine Aussage über die
+**Bytegrenze**, die hier gar nicht gegriffen hatte. Sechs fehlende Puffer
+und zu wenig Bytes für einen einzigen sind zwei verschiedene Ursachen; sie
+in eine Meldung zu zwingen erzeugt eine Zahl, die falsch ist.
+
+Das Feld `droppedBuffers` trennt sie. Die neue Meldung nennt die Zahl der
+Puffer und die richtige Grenze (64). Die Byte-Meldung bleibt für den Fall,
+den sie beschreibt.
+
+### 75.4 Die Lehre
+
+Ein `return` ohne Zähler ist die kompakteste Form von stillem Verlust. Beim
+Durchgehen der 29 `catch (e) { /* ignore */ }`-Stellen war keine dabei, die
+etwas verschluckte — der Fehler stand in einem `if`, das gar keinen Fehler
+sah. **Stille ist nicht an `catch` gebunden.**
+
+### 75.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 70 Puffer, 64 erlaubt | `droppedBytes: 0`, keine Meldung | `droppedBuffers: 6`, Meldung |
+| Meldungstext | „Rund 1 MB (Grenze 24 MB)" bei 216 Byte | „6 Puffer (Grenze 64)" |
+| Export unter der Grenze | 0 | 0 (Gegenprobe) |
+| JS-Tests | 141 | 143 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

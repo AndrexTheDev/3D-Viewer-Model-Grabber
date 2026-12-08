@@ -557,6 +557,9 @@ object StringsEn : Strings {
         "$count lines or points are missing: this view draws strokes, not " +
             "surfaces, so they cannot be represented as a triangle mesh. The " +
             "model may be shown as a wireframe."
+    override fun bridgeWebglDroppedBuffersFmt(count: Int) =
+        "The model is incomplete: $count buffers were not recorded " +
+            "(limit 64 per pass). The rest is saved."
     override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
         "The model is incomplete: about $megabytes MB of geometry did not fit " +
             "into one pass (limit 24 MB). The rest is saved."

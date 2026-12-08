@@ -2080,3 +2080,44 @@ test('Indexpuffer per bufferData(size) allokiert und gefuellt', () => {
   assert.deepStrictEqual(p.indices, [0, 1, 2]);
   assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
 });
+
+test('Puffer jenseits der Anzahlgrenze werden gezaehlt', () => {
+  // Der Befund: Bei `recorded.length >= MAX_BUFFERS` (64) machte das Skript
+  // nur `return`. Gemessen: 70 Puffer angelegt, der gezeichnete war der
+  // 70.; er fehlte im Export, `droppedBytes` blieb 0. Ein Verlust ohne
+  // jede Zahl.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  let last = null;
+  for (let i = 0; i < 70; i++) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(34962, b);
+    gl.bufferData(34962, new Float32Array([i, i, i, i + 1, i, i, i, i + 1, i]));
+    last = b;
+  }
+  gl.bindBuffer(34962, last);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedBuffers, 6, 'sechs Puffer fehlen');
+  assert.ok(p.droppedBytes > 0, 'die Bytes muessen mitgezaehlt werden');
+  assert.strictEqual(p.droppedBytes, 6 * 36);
+});
+
+test('ohne Grenzverlust bleibt der Puffer-Zaehler null', () => {
+  // Gegenprobe: Drei Puffer sind weit unter der Grenze. Das Feld darf
+  // nicht aus Gewohnheit gesetzt sein — sonst meldet jeder Export einen
+  // Verlust, und die Meldung wird ignoriert.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedBuffers, 0);
+  assert.strictEqual(p.droppedBytes, 0);
+});

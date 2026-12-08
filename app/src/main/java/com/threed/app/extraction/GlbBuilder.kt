@@ -510,6 +510,18 @@ object GlbBuilder {
          */
         val droppedBytes: Long = 0L,
         /**
+         * Puffer, die die Anzahlgrenze (64) nicht mehr durchgelassen hat.
+         *
+         * Der Befund: Bei `recorded.length >= MAX_BUFFERS` machte das Skript
+         * nur `return` — der Puffer verschwand ohne Spur, `droppedBytes`
+         * blieb 0. Gemessen: 70 Puffer angelegt, der gezeichnete war der
+         * 70.; er fehlte im Export, und keine Zahl nannte ihn. Seit dem Fix
+         * zaehlt das Skript die Bytes — aber 216 Byte in einer MB-Meldung
+         * ("Rund 1 MB, Grenze 24 MB") beschreiben den Fall falsch. Die Zahl
+         * der fehlenden Puffer ist die Aussage.
+         */
+        val droppedBuffers: Int = 0,
+        /**
          * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
          *
          * Der Befund: Das Skript zaehlte `instanceDraws` und
@@ -608,6 +620,8 @@ object GlbBuilder {
                     ?.toIntOrNull() ?: 0,
                 droppedBytes = (root["droppedBytes"] as? JsonPrimitive)?.content
                     ?.toLongOrNull() ?: 0L,
+                droppedBuffers = (root["droppedBuffers"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 filteredQuads = (root["filteredQuads"] as? JsonPrimitive)?.content

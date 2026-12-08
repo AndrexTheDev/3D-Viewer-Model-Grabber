@@ -384,6 +384,14 @@ class JsBridge(
                         result.compressedTextures.toString()
                     )
                 }
+                // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
+                // Ursache verschweigen (siehe HookResult.droppedBuffers).
+                if (result.droppedBuffers > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS,
+                        result.droppedBuffers.toString()
+                    )
+                }
                 if (result.droppedBytes > 0) {
                     val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
                     pushMessage(

@@ -451,6 +451,16 @@ interface Strings {
     fun bridgeWebglPayloadTruncatedFmt(megabytes: Int): String
 
     /**
+     * Anzahlgrenze statt Bytegrenze.
+     *
+     * Der Befund: Ein Puffer jenseits von 64 Stueck fiel still weg. Seit dem
+     * Fix zaehlt das Skript ihn, aber die MB-Meldung war die falsche Form:
+     * 216 Byte wurden zu "Rund 1 MB ... (Grenze 24 MB)" — eine Aussage ueber
+     * die Bytegrenze, die hier gar nicht gegriffen hatte.
+     */
+    fun bridgeWebglDroppedBuffersFmt(count: Int): String
+
+    /**
      * Die Szene zeichnet Kopien per Instanzierung, der Export enthaelt die
      * Form nur einmal. Platzhalter: Anzahl der Instanzen.
      */
