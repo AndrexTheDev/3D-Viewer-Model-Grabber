@@ -66,6 +66,7 @@
 45. [Melden ist kein Ersatz für Übertragen](#45-melden-ist-kein-ersatz-für-übertragen)
 46. [Die zweite UV-Ebene](#46-die-zweite-uv-ebene)
 47. [VEC4 ist nicht eindeutig](#47-vec4-ist-nicht-eindeutig)
+48. [VEC3 ist auch nicht eindeutig](#48-vec3-ist-auch-nicht-eindeutig)
 
 ---
 
@@ -3692,6 +3693,54 @@ Lesen. Jetzt wird die Zahl als Parameter hereingereicht.
 | `TANGENT` in der GLB | fehlte | vorhanden |
 | Modell mit Tangente | rosa, flache Beleuchtung | richtig |
 | Tests | 0 | 5 (3 Kotlin, 2 JS) |
+
+## 48. VEC3 ist auch nicht eindeutig
+
+### 48.1 Derselbe Fehler, eine Stufe tiefer
+
+Kapitel 47 hat VEC4 aufgelöst: Tangente oder Farbe. Ein Blick tiefer liegt
+dasselbe Problem — VEC3 ist Normale **oder** RGB-Farbe. glTF erlaubt
+`COLOR_0` in beiden Formen.
+
+Der Code nahm jedes freie VEC3 als Normale. Ein unbeleuchtetes Modell mit
+Vertexfarben und ohne Normalen — bei flächig gezeichneten Szenen häufig —
+bekam damit seine Farben **als Normalen**: Die Beleuchtung rechnete mit
+Rot/Grün/Blau als Richtung, und die Farben fehlten. Das Modell ist dann
+falsch beleuchtet und farblos, und beide Fehler stammen aus einer
+Zuordnung.
+
+### 48.2 Woran man sie unterscheidet
+
+Eine Normale ist ein Einheitsvektor: `|v| ≈ 1`. Eine Farbe liegt in [0,1],
+aber ihre Länge ist beliebig — `(1,0,0)` hat 1, `(1,1,1)` hat 1,73,
+`(0.5,0.2,0.1)` hat 0,55.
+
+Das starke Merkmal ist also die Länge, nicht das Vorzeichen. Ein
+zusätzliches Merkmal sind negative Anteile: Flächen zeigen in alle
+Richtungen, Farben nie ins Negative. Aber eine flache Szene hat oft nur
+Normalen nach oben `(0,0,1)`, und die ist trotzdem eine Normale — deshalb
+ist „Einheitsvektor" das Hauptkriterium und „negative Anteile" nur die
+Rückfallebene.
+
+Im Zweifel gewinnt die Normale. Fehlende Normalen sehen schlimmer aus als
+fehlende Farben: Sie machen jede Fläche flach und falsch beleuchtet, und
+ein Betrachter kann sie nicht ableiten.
+
+### 48.3 Was mit der Farbe passiert
+
+Eine gefundene RGB-Farbe wird auf RGBA erweitert (Alpha 1) und als
+`COLOR_0` geschrieben. `GlbBuilder` kennt `COLOR_0` nur als VEC4; ohne die
+Erweiterung wäre der Puffer zu kurz, und `isValid()` hätte die Geometrie
+abgelehnt — ein stiller Totalverlust statt eines Farbverlusts.
+
+### 48.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| VEC3 als Normale | immer | nur bei Normalenform |
+| VEC3 als RGB-Farbe | nie | erkannt, zu RGBA erweitert |
+| Modell mit Farben ohne Normalen | Farben wurden zu Richtungen | Farben bleiben Farben |
+| JS-Tests | 66 | 68 |
 
 ---
 

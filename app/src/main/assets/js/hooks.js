@@ -841,6 +841,48 @@
    * Geprueft wird an einer Stichprobe der gelesenen Werte, nicht an allen —
    * die Entscheidung soll billig bleiben.
    */
+  /**
+   * Sieht das VEC3 wie Normalen aus?
+   *
+   * Der Befund: Ein VEC3 galt immer als Normale. glTF erlaubt COLOR_0 aber
+   * auch als VEC3 (RGB). Ein unbeleuchtetes Modell mit Vertexfarben und
+   * ohne Normalen — bei flaechig gezeichneten Szenen haeufig — bekam damit
+   * seine Farben als Normalen: Die Beleuchtung rechnete mit Rot/Gruen/Blau
+   * als Richtung, und die Farben fehlten.
+   *
+   * Eine Normale ist ein Einheitsvektor (|v| ~ 1) MIT negativen Anteilen —
+   * Flaechen zeigen in alle Richtungen. Eine Farbe liegt in [0,1] und ist
+   * nicht normiert. Beides zusammen ist die Unterscheidung; im Zweifel
+   * gewinnt die Normale, weil fehlende Normalen schlimmer aussehen als
+   * fehlende Farben.
+   */
+  function hasNormalShape(layout, vertexCount) {
+    try {
+      var values = readAttribute(layout, 3, Math.min(vertexCount, 64));
+      if (!values || values.length < 9) return false;
+      var total = values.length / 3;
+      var unitCount = 0;
+      var negCount = 0;
+      for (var i = 0; i < total; i++) {
+        var x = values[i * 3], y = values[i * 3 + 1], z = values[i * 3 + 2];
+        var len = Math.sqrt(x * x + y * y + z * z);
+        if (Math.abs(len - 1) < 0.05) unitCount++;
+        if (x < 0 || y < 0 || z < 0) negCount++;
+      }
+      // Ein Einheitsvektor fast immer — das ist das starke Merkmal.
+      // Negative Anteile sind ein Zusatz: Eine flache Szene hat oft nur
+      // Normalen nach oben (0,0,1), und die ist trotzdem eine Normale.
+      if (unitCount > total * 0.8) return true;
+      // Kein Einheitsvektor UND keine negativen Anteile: Das ist eine
+      // Farbe in [0,1]. Im Zweifel (beides teils/teils) gewinnt die
+      // Normale — fehlende Normalen sehen schlimmer aus als fehlende
+      // Farben.
+      return negCount > total * 0.2;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function hasTangentShape(layout, vertexCount) {
     try {
       // `vertexCount` wird hereingereicht, nicht aus `unit` gelesen: Die
@@ -1067,14 +1109,19 @@
     used[0] = true;
 
     var normalLayout = null, uvLayout = null, uv2Layout = null, colorLayout = null;
-    var tangentLayout = null;
+    var color3Layout = null, tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
       if (used[cand.index] || cand.type !== GL_FLOAT) continue;
       // Zwei VEC2-Attribute sind zwei UV-Ebenen, keine Doppelung: Modelle
       // mit Lightmap oder Detailtextur tragen beide. Vorher wurde die
       // zweite stillschweigend verworfen.
-      if (cand.size === 3 && !normalLayout && cand.index !== 0) normalLayout = cand;
+      if (cand.size === 3 && cand.index !== 0) {
+        // VEC3 ist Normale ODER RGB-Farbe. Unterschieden an der Lage und
+        // den Werten (siehe hasNormalShape).
+        if (!normalLayout && hasNormalShape(cand, vertexCount)) normalLayout = cand;
+        else if (!color3Layout) color3Layout = cand;
+      }
       else if (cand.size === 2 && !uvLayout) uvLayout = cand;
       else if (cand.size === 2 && !uv2Layout) uv2Layout = cand;
       // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen)
@@ -1110,6 +1157,20 @@
     if (colors && colors.length !== vertexCount * 4) colors = null;
     var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
     if (tangents && tangents.length !== vertexCount * 4) tangents = null;
+    // RGB-Farbe auf RGBA erweitern: glTF erlaubt beides, der Builder
+    // schreibt COLOR_0 als VEC4. Ohne Alpha waere der Puffer zu kurz.
+    if (!colors && color3Layout) {
+      var rgb = readAttribute(color3Layout, 3, vertexCount);
+      if (rgb && rgb.length === vertexCount * 3) {
+        colors = new Float32Array(vertexCount * 4);
+        for (var ci = 0; ci < vertexCount; ci++) {
+          colors[ci * 4] = rgb[ci * 3];
+          colors[ci * 4 + 1] = rgb[ci * 3 + 1];
+          colors[ci * 4 + 2] = rgb[ci * 3 + 2];
+          colors[ci * 4 + 3] = 1;
+        }
+      }
+    }
 
     return {
       positions: positions,

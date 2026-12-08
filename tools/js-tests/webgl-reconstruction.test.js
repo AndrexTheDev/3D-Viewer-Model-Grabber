@@ -481,3 +481,59 @@ test('Rekonstruktion: echte Vertexfarben bleiben Farben', () => {
   assert.strictEqual(payload.colors[3], 0.5, 'Alpha der Farbe');
   assert.strictEqual(payload.tangents, undefined, 'keine erfundene Tangente');
 });
+
+test('Rekonstruktion: eine RGB-Farbe (VEC3) wird nicht zur Normale', () => {
+  // Der Befund: Ein VEC3 galt immer als Normale. glTF erlaubt COLOR_0 aber
+  // auch als VEC3. Ein unbeleuchtetes Modell mit Vertexfarben und ohne
+  // Normalen bekam seine Farben als Normalen — die Beleuchtung rechnete mit
+  // Rot/Grün/Blau als Richtung, und die Farben fehlten.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const vertexCount = 4;
+  // Layout: 0 = Position (3), 1 = RGB-Farbe (3), 2 = UV (2)
+  const stride = 8 * 4;
+  const data = new Float32Array(vertexCount * 8);
+  for (let i = 0; i < vertexCount; i++) {
+    const o = i * 8;
+    data[o + 0] = i; data[o + 1] = i * 2; data[o + 2] = 0;
+    // Farben in [0,1], nicht normiert, keine negativen Anteile
+    data[o + 3] = i % 2 === 0 ? 1 : 0;
+    data[o + 4] = 0.25;
+    data[o + 5] = 0.5;
+    data[o + 6] = i / vertexCount; data[o + 7] = 1;
+  }
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  gl.vertexAttribPointer(2, 2, 5126, false, stride, 24);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 1, 3, 2]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  assert.strictEqual(state.sandbox.__THREED_exportWebGLBuffers(), 'payload-sent');
+  const payload = JSON.parse(calls.geometry[0]);
+
+  assert.strictEqual(payload.normals, undefined,
+    'eine Farbe darf nicht als Normale erscheinen');
+  assert.ok(payload.colors, 'die Farbe muss als Farbe ankommen');
+  assert.strictEqual(payload.colors.length, 16, 'auf RGBA erweitert: 4 × 4');
+  assert.strictEqual(payload.colors[0], 1, 'Rot des ersten Vertex');
+  assert.strictEqual(payload.colors[3], 1, 'Alpha ergänzt als 1');
+});
+
+test('Rekonstruktion: echte Normalen bleiben Normalen', () => {
+  // Gegenprobe: Ein Einheitsvektor darf nicht als Farbe durchgehen — sonst
+  // fehlten die Normalen und die Beleuchtung wäre flach.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const { data, stride } = interleavedPage(4);   // Normale (0,0,1) je Vertex
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  gl.vertexAttribPointer(2, 2, 5126, false, stride, 24);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 1, 3, 2]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const payload = JSON.parse(calls.geometry[0]);
+  assert.ok(payload.normals, 'Normalen müssen erhalten bleiben');
+  assert.strictEqual(payload.normals[2], 1, 'z-Anteil der Normale');
+  assert.strictEqual(payload.colors, undefined, 'keine erfundene Farbe');
+});
