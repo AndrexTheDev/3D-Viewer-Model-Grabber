@@ -119,6 +119,58 @@
     };
   }
 
+  /**
+   * Lichter, Kameras und Metadaten.
+   *
+   * Der Befund: Der Babylon-Pfad meldete nur Animation, Rigging, Material,
+   * Texturen und Morphs. Lichter, Kameras und `extras` kennt
+   * ExportFidelity aber auch — und zwar als eigenes Ergebnis. Meldete die
+   * Seite sie nicht, blieb `hadLights` usw. `null`, und die Pruefung
+   * schwieg: Eine Babylon-Szene, die alle Materialien und alle Lichter
+   * verliert, wurde als "Kept" gemeldet. Derselbe Verlust waere im
+   * three.js-Pfad aufgeschrieben worden.
+   *
+   * Gezaehlt wird, was der Exporter auch schreiben kann: `Light`-Instanzen
+   * (Babylon schreibt sie als KHR_lights_punctual) und `Camera`-Instanzen.
+   * Metadaten sind alles, was am Knoten in `metadata` oder in einem
+   * nicht-leeren `extras`-Feld steht.
+   */
+  function sceneContentInfo(scene) {
+    var hasLights = false;
+    var hasCameras = false;
+    var hasMetadata = false;
+    try {
+      // Lichter und Kameras haengen als eigene Listen an der Szene.
+      if (scene.lights && scene.lights.length > 0) {
+        for (var i = 0; i < scene.lights.length; i++) {
+          if (scene.lights[i]) hasLights = true;
+        }
+      }
+      if (scene.cameras && scene.cameras.length > 0) {
+        for (var c = 0; c < scene.cameras.length; c++) {
+          if (scene.cameras[c]) hasCameras = true;
+        }
+      }
+      // Knoten-Metadaten: Babylon schreibt `metadata` je Knoten nach
+      // `extras`. Ein leeres Objekt zaehlt nicht — sonst meldete jeder
+      // Viewer mit Standardknoten Metadaten, die keine sind.
+      var nodes = scene.transformNodes || [];
+      var all = (scene.meshes || []).concat(nodes);
+      for (var n = 0; n < all.length && !hasMetadata; n++) {
+        var o = all[n];
+        if (!o) continue;
+        if (o.metadata && typeof o.metadata === 'object' &&
+            Object.keys(o.metadata).length > 0) {
+          hasMetadata = true;
+        } else if (o.extras && typeof o.extras === 'object' &&
+            Object.keys(o.extras).length > 0) {
+          hasMetadata = true;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return { hasLights: hasLights, hasCameras: hasCameras, hasMetadata: hasMetadata };
+  }
+
   function hasSkins(scene) {
     try {
       var meshes = scene.meshes || [];
@@ -160,6 +212,18 @@
             info.hasMaterials,
             info.hasTextures,
             info.hasMorphs
+          );
+        }
+        // Lichter, Kameras, Metadaten: eigene Meldung, eigene Methode —
+        // genau wie im three.js-Pfad, damit eine aeltere Bruecke den Export
+        // nicht verhindert.
+        if (typeof bridge.setExportSceneContent === 'function') {
+          var sceneInfo = sceneContentInfo(scene);
+          bridge.setExportSceneContent(
+            jobId,
+            sceneInfo.hasLights,
+            sceneInfo.hasCameras,
+            sceneInfo.hasMetadata
           );
         }
       }

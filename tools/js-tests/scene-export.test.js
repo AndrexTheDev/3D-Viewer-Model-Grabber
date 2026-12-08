@@ -494,3 +494,106 @@ test('Export: ohne Licht/Kamera/Metadaten wird false gemeldet', () => {
   assert.strictEqual(reported.cameras, false);
   assert.strictEqual(reported.metadata, false);
 });
+
+// ---------------------------------------------------------------------
+// Babylon-Pfad: Lichter, Kameras und Metadaten
+//
+// Der Befund: Der Babylon-Export meldete nur Animation, Rigging, Material,
+// Texturen und Morphs. Lichter, Kameras und `extras` kennt ExportFidelity
+// aber als eigenes Ergebnis — meldete die Seite sie nicht, blieb
+// `hadLights` null und die Prüfung schwieg. Eine Babylon-Szene, die alle
+// Materialien und alle Lichter verliert, wurde als „Kept" gemeldet;
+// derselbe Verlust im three.js-Pfad wäre aufgeschrieben worden.
+// ---------------------------------------------------------------------
+
+/**
+ * Babylon-Attrappe: nur so viel, wie `babylon_export.js` anfasst.
+ * Bewusst kein echtes Babylon.js — geprüft wird, was *unsere* Bestands-
+ * aufnahme meldet, nicht ob Babylon exportiert.
+ */
+function babylonRig(sceneOverrides) {
+  const H = require('./harness');
+  const { bridge, calls } = H.createBridge();
+
+  const scene = Object.assign({
+    meshes: [],
+    transformNodes: [],
+    lights: [],
+    cameras: [],
+    animationGroups: [],
+    materials: []
+  }, sceneOverrides || {});
+
+  const exported = [];
+  const BABYLON = {
+    Engine: { LastCreatedScene: scene },
+    GLTF2Export: {
+      GLBAsync: (s, name, options) => {
+        exported.push({ scene: s, name, options });
+        // Ein winziges GLB, damit der Chunk-Pfad durchläuft.
+        const bytes = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0]);
+        return Promise.resolve({
+          files: { 'threed-model.glb': { arrayBuffer: () => Promise.resolve(bytes.buffer) } }
+        });
+      }
+    }
+  };
+
+  const state = H.runScript({
+    script: H.readScript('babylon_export.js'),
+    bridge,
+    window: { BABYLON }
+  });
+
+  return { state, calls, scene, exported };
+}
+
+test('Babylon: Lichter werden als Erwartung angemeldet', () => {
+  const rig = babylonRig({
+    lights: [{ name: 'Sonne' }],
+    meshes: [{ name: 'Wuerfel', material: null }]
+  });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  const reported = rig.calls.sceneContents[0];
+  assert.ok(reported, 'setExportSceneContent muss auch im Babylon-Pfad gerufen werden');
+  assert.strictEqual(reported.lights, true, 'Licht erkannt');
+});
+
+test('Babylon: Kameras werden als Erwartung angemeldet', () => {
+  const rig = babylonRig({
+    cameras: [{ name: 'Kamera' }],
+    meshes: [{ name: 'Wuerfel', material: null }]
+  });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  const reported = rig.calls.sceneContents[0];
+  assert.ok(reported);
+  assert.strictEqual(reported.cameras, true, 'Kamera erkannt');
+});
+
+test('Babylon: Knoten-Metadaten werden als Erwartung angemeldet', () => {
+  const rig = babylonRig({
+    meshes: [{ name: 'Wuerfel', material: null, metadata: { autor: 'Beispiel' } }]
+  });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  const reported = rig.calls.sceneContents[0];
+  assert.ok(reported);
+  assert.strictEqual(reported.metadata, true, 'metadata erkannt');
+});
+
+test('Babylon: leere Szene meldet false statt nichts', () => {
+  // Gegenprobe: Die Meldung darf nicht immer true sein.
+  const rig = babylonRig({ meshes: [{ name: 'Wuerfel', material: null }] });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  const reported = rig.calls.sceneContents[0];
+  assert.ok(reported, 'auch die leere Szene meldet ihre Angaben');
+  assert.strictEqual(reported.lights, false);
+  assert.strictEqual(reported.cameras, false);
+  assert.strictEqual(reported.metadata, false);
+});
+
+test('Babylon: leeres metadata-Objekt zaehlt nicht als Metadaten', () => {
+  // Jeder Viewer hat Knoten; ein leeres Objekt ist keine Angabe.
+  const rig = babylonRig({ meshes: [{ name: 'Wuerfel', material: null, metadata: {} }] });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  assert.strictEqual(rig.calls.sceneContents[0].metadata, false);
+});

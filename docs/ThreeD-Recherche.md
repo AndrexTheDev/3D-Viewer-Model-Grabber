@@ -59,6 +59,7 @@
 38. [Wer zuhört, muss vorher da sein](#38-wer-zuhört-muss-vorher-da-sein)
 39. [Auch eine Obergrenze braucht ein Schloss](#39-auch-eine-obergrenze-braucht-ein-schloss)
 40. [Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung“](#40-ergebnis-der-achse-nebenläufigkeit-und-ablaufsteuerung)
+41. [Eine Prüfung, die nur eine Engine kennt](#41-eine-prüfung-die-nur-eine-engine-kennt)
 
 ---
 
@@ -3282,6 +3283,69 @@ Behauptungen** (die Datei sagt, was sie ist; der Content-Type nicht).
 das Setzen eines vollständigen Objekts — kein Befund. `totalWrittenBytes`
 liest ohne globalen Lock; das ist dokumentiert und für eine Grenzprüfung
 ausreichend. Beides ist geprüft und so gelassen worden.
+
+## 41. Eine Prüfung, die nur eine Engine kennt
+
+### 41.1 Zwei Wege, ein Export
+
+ThreeD exportiert eine Szene auf zwei Wegen: über den three.js-`GLTFExporter`
+und über `BABYLON.GLTF2Export`. Beide schreiben GLB, beide werden von
+derselben `ExportFidelity`-Prüfung begutachtet.
+
+Was die Prüfung vergleichen kann, weiß sie nur, weil die Seite es **vor**
+dem Export meldet: `setExportExpectation` (Animation, Rigging),
+`setExportContent` (Material, Texturen, Morphs) und
+`setExportSceneContent` (Lichter, Kameras, Metadaten).
+
+### 41.2 Die Lücke
+
+Der three.js-Pfad meldet alle drei. Der Babylon-Pfad meldete die ersten
+beiden — `setExportSceneContent` rief er nie.
+
+Die Folge ist nicht „weniger Prüfung", sondern **keine**: `hadLights`,
+`hadCameras` und `hadMetadata` blieben `null`, und `ExportFidelity` wertet
+nur `== true` als Erwartung. Eine Babylon-Szene, die sämtliche Materialien
+und sämtliche Lichter verliert, wird als `Kept` gemeldet. Nachgestellt:
+
+```
+three.js meldet -> [Material, Texturen, Lichter, Kameras, Metadaten]
+babylon  meldet -> KEIN BEFUND (NothingToCheck)
+```
+
+Derselbe Verlust, zwei Aussagen. Das ist der Fall, den diese App am
+wenigsten machen darf: Sie behauptet Vollständigkeit und hat nicht
+hingesehen.
+
+### 41.3 Was Babylon zählt
+
+- **Lichter**: `scene.lights` — Babylon schreibt sie als
+  `KHR_lights_punctual`.
+- **Kameras**: `scene.cameras`.
+- **Metadaten**: `metadata` oder `extras` an einem Knoten, und nur wenn das
+  Objekt **nicht leer** ist. Ein leeres `metadata`-Objekt ist keine Angabe —
+  sonst meldete jeder Viewer Metadaten, die keine sind, und die Prüfung
+  schlüge bei jedem Export an.
+
+Geprüft wird an Meshes **und** `transformNodes`: Eine leere Gruppe mit
+Metadaten ist ein Knoten, den der Exporter mitschreibt.
+
+### 41.4 Stand
+
+| Prüfung | three.js | Babylon (vorher) | Babylon (jetzt) |
+|---|---|---|---|
+| Animation, Rigging | ja | ja | ja |
+| Material, Texturen, Morphs | ja | ja | ja |
+| Lichter, Kameras, Metadaten | ja | **nein** | ja |
+| Verlust wird gemeldet | ja | **nein** | ja |
+
+Fünf JS-Tests, davon einer als Gegenprobe (leere Szene meldet `false`, nicht
+`true`) und einer für den Randfall „leeres `metadata`-Objekt".
+
+### 41.5 Die Regel
+
+Eine Prüfung ist nur so gut wie die Auskunft, die sie bekommt. Wenn zwei
+Pfade dieselbe Prüfung füttern, müssen beide dasselbe melden — sonst prüft
+der eine und der andere schweigt, und von außen sieht beides gleich aus.
 
 ---
 
