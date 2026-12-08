@@ -1,6 +1,7 @@
 package com.threed.app.extraction
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -101,6 +102,44 @@ class GlbBuilderTest {
         assertTrue(jsonText.contains("\"indices\""))
         assertTrue(jsonText.contains("\"TEXCOORD_0\""))
         assertTrue(jsonText.contains("\"NORMAL\""))
+    }
+
+    @Test
+    fun `zweite UV-Ebene landet als TEXCOORD_1`() {
+        // Der Befund: Der Rekonstruktionspfad las aus den Zeichenpuffern nur
+        // eine UV-Ebene. Modelle mit Lightmap oder Detailtextur tragen zwei;
+        // die zweite ging verloren, und die Lightmap landete auf der falschen
+        // Ebene — das Modell ist dann falsch beleuchtet.
+        val glb = GlbBuilder.build(
+            quad().copy(
+                uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+                uvs2 = floatArrayOf(0.5f, 0.5f, 0.6f, 0.5f, 0.6f, 0.6f, 0.5f, 0.6f)
+            )
+        )
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonLength = buffer.getInt(12)
+        val jsonText = String(glb, 20, jsonLength, Charsets.UTF_8)
+        assertTrue("TEXCOORD_0 muss da sein", jsonText.contains("\"TEXCOORD_0\""))
+        assertTrue("TEXCOORD_1 fehlt", jsonText.contains("\"TEXCOORD_1\""))
+    }
+
+    @Test
+    fun `ohne zweite UV-Ebene entsteht kein TEXCOORD_1`() {
+        // Gegenprobe: Ein leeres Attribut waere schlimmer als keins.
+        val glb = GlbBuilder.build(quad())
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonLength = buffer.getInt(12)
+        val jsonText = String(glb, 20, jsonLength, Charsets.UTF_8)
+        assertFalse(jsonText.contains("\"TEXCOORD_1\""))
+        assertEquals(4, quad().vertexCount)
+    }
+
+    @Test
+    fun `eine zweite UV-Ebene falscher Laenge macht die Geometrie ungueltig`() {
+        // isValid() prueft die Laenge — sonst wuerde ein zu kurzes Array
+        // beim Schreiben eine Zugriffsverletzung ausloesen.
+        val kaputt = quad().copy(uvs2 = floatArrayOf(0f, 0f))
+        assertFalse(kaputt.isValid())
     }
 
     @Test

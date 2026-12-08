@@ -64,6 +64,7 @@
 43. [Eine Deklaration ist keine Beobachtung](#43-eine-deklaration-ist-keine-beobachtung)
 44. [Metadaten stehen an jeder Stelle](#44-metadaten-stehen-an-jeder-stelle)
 45. [Melden ist kein Ersatz für Übertragen](#45-melden-ist-kein-ersatz-für-übertragen)
+46. [Die zweite UV-Ebene](#46-die-zweite-uv-ebene)
 
 ---
 
@@ -3570,6 +3571,68 @@ und nur bei Inhalt angelegt.
 | Knoten ohne Daten | leeres `userData` | kein `userData` |
 | Metadatenverlust bei PlayCanvas | gemeldet | behoben |
 | JS-Tests | 60 | 62 |
+
+## 46. Die zweite UV-Ebene
+
+### 46.1 Was in den Puffern liegt
+
+Der Rekonstruktionspfad (Strategie E) liest die Attribut-Puffer, aus denen
+eine Seite zeichnet. Er ordnet jedem Attribut eine Bedeutung zu — über die
+Kombination aus Index, Komponentenzahl und Typ:
+
+```
+index 0 → POSITION (VEC3)
+index 1 → NORMAL   (VEC3)
+index 2 → TEXCOORD_0 (VEC2)
+index 3 → COLOR_0  (VEC4)
+```
+
+### 46.2 Zwei VEC2 sind zwei Ebenen
+
+Die Schleife nahm **ein** VEC2 als UV und ignorierte jedes weitere:
+
+```
+else if (cand.size === 2 && !uvLayout) uvLayout = cand;
+```
+
+Modelle mit Lightmap oder Detailtextur tragen zwei UV-Ebenen — eine für die
+Basisfarbe, eine für die Lightmap. Die zweite wurde verworfen. Der Schaden
+ist nicht „etwas fehlt", sondern **etwas ist falsch**: Die Lightmap-Textur
+liegt in der Datei, wird aber auf Ebene 0 angewendet, also mit den falschen
+Koordinaten. Das Modell ist falsch beleuchtet, und die Treueprüfung kann es
+nicht bemerken — sie kennt keine UV-Ebenen.
+
+### 46.3 Von der Lesestelle bis zur Datei
+
+Die Änderung geht durch drei Stellen:
+
+1. `hooks.js` — ein zweites VEC2 wird als `uvs2` gelesen. Nur wenn **jede**
+   Einheit eine zweite Ebene hat; eine teilweise gefüllte wäre schlechter
+   als keine (die fehlenden Einheiten bekämen UV 0,0 und damit die falsche
+   Texturstelle).
+2. `GlbBuilder.Geometry` — Feld `uvs2`, Längenprüfung in `isValid()` wie
+   bei den anderen Attributen.
+3. `GlbBuilder.build` — eigenes `bufferView`, eigener Accessor, und
+   `TEXCOORD_1` nur wenn es Daten gibt.
+
+`GlbBuilder` konnte `VEC2` schon (für `TEXCOORD_0`); es fehlte nur das
+zweite Feld.
+
+### 46.4 Was bewusst nicht geht
+
+`TANGENT`, `JOINTS_0` und `WEIGHTS_0` liegen nicht in den Zeichenpuffern.
+Tangents ließen sich aus Normalen und UVs berechnen, sind aber für die
+meisten Betrachter ableitbar; Skinning-Daten sind schlicht nicht da, weil
+die GPU nur die fertige Pose sieht. Beides wird nicht vorgetäuscht.
+
+### 46.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Zweite UV-Ebene lesen | verworfen | `uvs2` |
+| `TEXCOORD_1` in der GLB | fehlte | vorhanden |
+| Teilweise zweite Ebene | — | keine (bewusst) |
+| Tests | 0 | 5 (3 Kotlin, 2 JS) |
 
 ---
 

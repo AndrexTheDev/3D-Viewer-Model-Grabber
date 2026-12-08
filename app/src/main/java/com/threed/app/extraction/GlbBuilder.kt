@@ -61,6 +61,16 @@ object GlbBuilder {
         val normals: FloatArray? = null,
         /** UV-Koordinaten, optional (Länge = 2 * Vertexanzahl) */
         val uvs: FloatArray? = null,
+        /**
+         * Zweite UV-Ebene, optional (Länge = 2 * Vertexanzahl).
+         *
+         * Der Befund: Der Rekonstruktionspfad las aus den Zeichenpuffern
+         * nur EINE UV-Ebene. Modelle mit Lightmaps oder Detailtexturen
+         * tragen zwei; die zweite ging verloren, ohne dass es auffiel —
+         * eine Lightmap-Textur landet dann auf der falschen Ebene und das
+         * Modell ist falsch beleuchtet.
+         */
+        val uvs2: FloatArray? = null,
         /** Vertex-Farben RGBA, optional (Länge = 4 * Vertexanzahl) */
         val colors: FloatArray? = null,
         /** Dreiecksindizes, optional; ohne Indizes wird 0..n-1 verwendet */
@@ -80,6 +90,7 @@ object GlbBuilder {
                 vertexCount >= 3 &&
                 (normals == null || normals.size == positions.size) &&
                 (uvs == null || uvs.size == vertexCount * 2) &&
+                (uvs2 == null || uvs2.size == vertexCount * 2) &&
                 (colors == null || colors.size == vertexCount * 4)
     }
 
@@ -132,6 +143,7 @@ object GlbBuilder {
         val (positionOffset, positionLength) = append(floatsToBytes(geometry.positions))
         val normalView = geometry.normals?.let { append(floatsToBytes(it)) }
         val uvView = geometry.uvs?.let { append(floatsToBytes(it)) }
+        val uv2View = geometry.uvs2?.let { append(floatsToBytes(it)) }
         val colorView = geometry.colors?.let { append(floatsToBytes(it)) }
         val (indexOffset, indexLength) = append(intsToBytes(indices))
         val imageView = geometry.imageBytes?.let { append(it) }
@@ -200,6 +212,9 @@ object GlbBuilder {
         val uvAccessor = uvView?.let {
             addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC2", componentCount = 2)
         }
+        val uv2Accessor = uv2View?.let {
+            addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC2", componentCount = 2)
+        }
         val colorAccessor = colorView?.let {
             addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC4", componentCount = 4)
         }
@@ -245,6 +260,7 @@ object GlbBuilder {
             put("POSITION", positionAccessor)
             normalAccessor?.let { put("NORMAL", it) }
             uvAccessor?.let { put("TEXCOORD_0", it) }
+            uv2Accessor?.let { put("TEXCOORD_1", it) }
             colorAccessor?.let { put("COLOR_0", it) }
         }
 
@@ -413,6 +429,7 @@ object GlbBuilder {
                 positions = positions,
                 normals = parseFloatArray(root["normals"]),
                 uvs = parseFloatArray(root["uvs"]),
+                uvs2 = parseFloatArray(root["uvs2"]),
                 colors = parseFloatArray(root["colors"]),
                 indices = parseIntArray(root["indices"]),
                 name = name,

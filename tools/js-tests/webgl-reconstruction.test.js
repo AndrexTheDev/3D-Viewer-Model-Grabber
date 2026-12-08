@@ -356,3 +356,56 @@ test('Rekonstruktion: ein kaputtes Dreieck am Ende verfaelscht die davor nicht',
   assert.deepStrictEqual(p.indices, [0, 1, 2, 0, 2, 3],
     'die zwei gueltigen Dreiecke bleiben unveraendert');
 });
+
+test('Rekonstruktion: zwei UV-Ebenen werden beide gelesen', () => {
+  // Der Befund: Die Attribut-Zuordnung nahm nur EIN VEC2 als UV. Modelle
+  // mit Lightmap oder Detailtextur tragen zwei; die zweite wurde
+  // stillschweigend verworfen, und die Lightmap landete auf Ebene 0 —
+  // falsche Beleuchtung, ohne dass es jemand merkt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const vertexCount = 4;
+  // Layout: 0 = Position (3), 1 = Normale (3), 2 = UV0 (2), 3 = UV1 (2)
+  const stride = 10 * 4;
+  const data = new Float32Array(vertexCount * 10);
+  for (let i = 0; i < vertexCount; i++) {
+    const o = i * 10;
+    data[o + 0] = i; data[o + 1] = i * 2; data[o + 2] = 0;
+    data[o + 3] = 0; data[o + 4] = 0; data[o + 5] = 1;
+    data[o + 6] = i / vertexCount; data[o + 7] = 1;      // UV0
+    data[o + 8] = 0.5; data[o + 9] = 0.25;               // UV1 (Lightmap)
+  }
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  gl.vertexAttribPointer(2, 2, 5126, false, stride, 24);
+  gl.vertexAttribPointer(3, 2, 5126, false, stride, 32);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 1, 3, 2]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  assert.strictEqual(state.sandbox.__THREED_exportWebGLBuffers(), 'payload-sent');
+  const payload = JSON.parse(calls.geometry[0]);
+
+  assert.ok(payload.uvs, 'erste UV-Ebene');
+  assert.strictEqual(payload.uvs.length, 8);
+  assert.ok(payload.uvs2, 'zweite UV-Ebene muss im Payload stehen');
+  assert.strictEqual(payload.uvs2.length, 8, '4 Vertices × 2');
+  assert.strictEqual(payload.uvs2[0], 0.5, 'Lightmap-U');
+  assert.strictEqual(payload.uvs2[1], 0.25, 'Lightmap-V');
+});
+
+test('Rekonstruktion: eine einzige UV-Ebene bleibt eine', () => {
+  // Gegenprobe: uvs2 darf nicht entstehen, wenn es nur ein VEC2 gibt —
+  // sonst bekaeme TEXCOORD_1 lauter Nullen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const { data, stride } = interleavedPage(4);
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  gl.vertexAttribPointer(2, 2, 5126, false, stride, 24);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 1, 3, 2]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const payload = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(payload.uvs2, undefined, 'ohne zweite Ebene kein uvs2');
+});

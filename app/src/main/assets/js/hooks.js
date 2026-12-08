@@ -1033,12 +1033,16 @@
     var used = {};
     used[0] = true;
 
-    var normalLayout = null, uvLayout = null, colorLayout = null;
+    var normalLayout = null, uvLayout = null, uv2Layout = null, colorLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
       if (used[cand.index] || cand.type !== GL_FLOAT) continue;
+      // Zwei VEC2-Attribute sind zwei UV-Ebenen, keine Doppelung: Modelle
+      // mit Lightmap oder Detailtextur tragen beide. Vorher wurde die
+      // zweite stillschweigend verworfen.
       if (cand.size === 3 && !normalLayout && cand.index !== 0) normalLayout = cand;
       else if (cand.size === 2 && !uvLayout) uvLayout = cand;
+      else if (cand.size === 2 && !uv2Layout) uv2Layout = cand;
       else if (cand.size === 4 && !colorLayout) colorLayout = cand;
     }
 
@@ -1046,6 +1050,8 @@
     if (normals && normals.length !== vertexCount * 3) normals = null;
     var uvs = uvLayout ? readAttribute(uvLayout, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
+    var uvs2 = uv2Layout ? readAttribute(uv2Layout, 2, vertexCount) : null;
+    if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
 
@@ -1053,6 +1059,7 @@
       positions: positions,
       normals: normals,
       uvs: uvs,
+      uvs2: uvs2,
       colors: colors,
       indices: indices,
       vertexCount: vertexCount
@@ -1087,14 +1094,19 @@
     if (totalVertices < 3) return null;
 
     var positions = new Float32Array(totalVertices * 3);
-    var allNormals = true, allUvs = true, allColors = true;
+    var allNormals = true, allUvs = true, allUvs2 = true, allColors = true;
     for (var k = 0; k < read.length; k++) {
       if (!read[k].normals) allNormals = false;
       if (!read[k].uvs) allUvs = false;
+      if (!read[k].uvs2) allUvs2 = false;
       if (!read[k].colors) allColors = false;
     }
     var normals = allNormals ? new Float32Array(totalVertices * 3) : null;
     var uvs = allUvs ? new Float32Array(totalVertices * 2) : null;
+    // Zweite UV-Ebene nur, wenn JEDE Einheit eine hat — eine teilweise
+    // gefuellte Ebene waere schlimmer als keine (die fehlenden Einheiten
+    // bekaemen UV 0,0 und damit die falsche Texturstelle).
+    var uvs2 = allUvs2 ? new Float32Array(totalVertices * 2) : null;
     var colors = allColors ? new Float32Array(totalVertices * 4) : null;
     var indices = [];
     var dropped = 0;
@@ -1105,6 +1117,7 @@
       positions.set(unit.positions, vertexBase * 3);
       if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);
       if (uvs && unit.uvs) uvs.set(unit.uvs, vertexBase * 2);
+      if (uvs2 && unit.uvs2) uvs2.set(unit.uvs2, vertexBase * 2);
       if (colors && unit.colors) colors.set(unit.colors, vertexBase * 4);
 
       if (unit.indices) {
@@ -1135,6 +1148,7 @@
       positions: Array.prototype.slice.call(positions),
       normals: normals ? Array.prototype.slice.call(normals) : undefined,
       uvs: uvs ? Array.prototype.slice.call(uvs) : undefined,
+      uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
       indices: indices,
       doubleSided: true,
