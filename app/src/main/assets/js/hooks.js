@@ -40,7 +40,7 @@
   // oeffnen waren.
   var MODEL_EXTENSIONS = [
     '.glb', '.gltf', '.obj', '.fbx', '.usdz', '.usd',
-    '.stl', '.ply', '.dae', '.3mf', '.splat', '.spz', '.zip'
+    '.stl', '.ply', '.dae', '.3mf', '.splat', '.spz', '.ksplat', '.zip'
   ];
 
   // Begleitdateien: kein eigenes Modell, auch wenn der Netzwerkfilter sie

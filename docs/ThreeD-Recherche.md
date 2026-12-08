@@ -69,6 +69,7 @@
 48. [VEC3 ist auch nicht eindeutig](#48-vec3-ist-auch-nicht-eindeutig)
 49. [Ergebnis der Achse „Vollständigkeit des Exports“](#49-ergebnis-der-achse-vollständigkeit-des-exports)
 50. [Splat-Modelle ohne Endung](#50-splat-modelle-ohne-endung)
+51. [Ein Format, das niemand kannte](#51-ein-format-das-niemand-kannte)
 
 ---
 
@@ -3857,6 +3858,59 @@ gewertet — die Funktion läuft für jede Antwort im Netzwerkverkehr.
 | gewöhnliches gzip | — | kein Splat |
 | `.splat` ohne Endung | verworfen | verworfen (kein Kopf, ehrlich) |
 | Tests | 0 | 3 |
+
+## 51. Ein Format, das niemand kannte
+
+### 51.1 Der fehlende Eintrag
+
+`MODEL_EXTENSIONS` enthielt `splat` und `spz`, aber nicht `ksplat` — das
+Container-Format des verbreitetsten three.js-Splat-Viewers
+(mkkellogg/GaussianSplats3D, Basis von SuperSplat und vielen Eigenbauten).
+
+Was dann passiert, ist schlimmer als „nicht erkannt":
+
+```
+formatFromUrl("…/szene.ksplat")
+  -> keine Endung passt
+  -> return "glb"      // der Rückfallwert
+```
+
+Das Format fällt auf `glb` zurück. Die Datei wird mit der Endung `.glb`
+gespeichert, die Vorschau versucht sie als GLB zu laden, scheitert — und der
+Nutzer sieht „Datei defekt" statt „Format nicht unterstützt". Der Rückfall
+ist für den Fall gedacht, dass die Bytes die Wahrheit sagen (dann hat
+`sniffFormat` schon gegriffen); hier sagt er etwas Falsches.
+
+### 51.2 Was jetzt passiert
+
+`.ksplat` steht in beiden Listen. `formatFromUrl` liefert `ksplat`, die
+Datei wird als `.ksplat` gespeichert, und `PreviewDiagnosis` meldet
+„Format nicht unterstützt" — das ist die ehrliche Auskunft.
+
+### 51.3 Warum nur die Endung
+
+`.ksplat` beginnt mit einer `Uint32`-Länge gefolgt von JSON, hat also keinen
+ASCII-Kopf, den man in den ersten Bytes prüfen könnte. Ohne Endung ist es
+nicht erkennbar — wie `.splat`. Beides wird nicht vorgetäuscht.
+
+### 51.4 Die Listen bleiben zusammen
+
+Die JS- und die Kotlin-Liste werden von `tools/js-tests/url-detection.test.js`
+gegeneinander geprüft: Jede Endung, die Kotlin kennt, muss `hooks.js` auch
+kennen. Der Test hat den fehlenden Eintrag nicht gefunden — weil er in
+**beiden** Listen fehlte. Gegen diesen Fall hilft nur, die Liste an einem
+Ort zu führen oder sie gegen eine externe Quelle zu prüfen; bis dahin bleibt
+es bei der Sorgfalt beim Hinzufügen eines Formats.
+
+### 51.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `.ksplat` erkannt | nein (fiel auf `glb`) | ja |
+| Endung beim Speichern | `.glb` (falsch) | `.ksplat` |
+| Meldung bei nicht unterstütztem Format | „Datei defekt" | „Format nicht unterstützt" |
+| Listen Kotlin/JS | 13 / 13 | 14 / 14 |
+| Tests | 0 | 2 |
 
 ---
 

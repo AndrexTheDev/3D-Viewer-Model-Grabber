@@ -17,7 +17,7 @@ object ModelDetector {
      */
     private val MODEL_EXTENSIONS = listOf(
         "glb", "gltf", "obj", "fbx", "usdz", "usd",
-        "stl", "ply", "dae", "3mf", "splat", "spz", "zip"
+        "stl", "ply", "dae", "3mf", "splat", "spz", "ksplat", "zip"
     )
 
     /**

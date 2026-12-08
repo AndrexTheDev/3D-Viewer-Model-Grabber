@@ -108,4 +108,22 @@ class ModelDetectorTest {
         val kaputt = byteArrayOf(0x1F, 0x8B.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         assertNull(ModelDetector.sniffFormat(kaputt))
     }
+    @Test
+    fun `Splat-Formate kommen ueber die Endung an`() {
+        // Der Befund: .ksplat fehlte in MODEL_EXTENSIONS - das Format des
+        // verbreitetsten three.js-Splat-Viewers (mkkellogg). Es hat keinen
+        // ASCII-Kopf, also kann nur die Endung entscheiden.
+        for (endung in listOf("splat", "spz", "ksplat")) {
+            assertEquals(
+                endung,
+                ModelDetector.formatFromUrl("https://cdn.example.com/szene.$endung")
+            )
+        }
+    }
+
+    @Test
+    fun `Splat-Format wird als Modell erkannt`() {
+        assertTrue(ModelDetector.hasModelExtension("https://cdn.example.com/szene.ksplat"))
+        assertTrue(ModelDetector.hasModelExtension("https://cdn.example.com/szene.spz?v=2"))
+    }
 }
