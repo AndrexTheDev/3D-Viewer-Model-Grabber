@@ -2555,3 +2555,45 @@ test('Normale und VEC3-Farbe nebeneinander kommen beide an', () => {
     assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${reihenfolge}: Farbe falsch`);
   }
 });
+
+test('eine unlesbare VEC3-Farbe wird gezaehlt, nicht verschwiegen', () => {
+  // Der Befund: Ein VEC3-Layout, das als Farbe erkannt wurde, aber nicht
+  // vollstaendig lesbar ist, verschwand ohne Meldung. Gemessen: VEC3-Farbe
+  // mit Werten fuer zwei von drei Vertices -> colors fehlt,
+  // droppedAttributes 0.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([0.2, 0.4, 0.6, 0.2, 0.4, 0.6]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.colors, undefined);
+  assert.strictEqual(p.droppedAttributes, 1, 'Verlust muss gemeldet werden');
+});
+
+test('eine lesbare VEC3-Farbe meldet keinen Verlust', () => {
+  // Gegenprobe: Sonst zaehlt der neue Zaehler jeden gelungenen Fall mit,
+  // und die Meldung waere dauerhaft falsch.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 0.2, 0.4, 0.6, 0.2, 0.4, 0.6
+  ]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.ok(!p.droppedAttributes, 'kein Verlust gemeldet');
+});

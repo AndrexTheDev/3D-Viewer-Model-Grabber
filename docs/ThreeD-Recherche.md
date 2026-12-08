@@ -6218,4 +6218,84 @@ Gegenproben: alte Logik (jedes VEC3 ist Normale) ⇒ 2 rot; Form immer
 
 ---
 
+## 84. Die Farbe, die dieses Mal wirklich verschwand
+
+### 84.1 Der Befund
+
+Kapitel 83 hat dem Rückfallweg die VEC3-Farbe beigebracht — samt
+Umwandlung auf RGBA. Was das neue Stück **nicht** hatte, war ein Zähler
+für den Fall, dass es nicht funktioniert:
+
+```js
+if (!colors && color3Binding) {
+  var rgb3 = readAttribute(color3Binding, 3, vertexCount);
+  if (rgb3 && rgb3.length === vertexCount * 3) {   // stiller Ausgang
+    ...
+  }
+}
+```
+
+Gemessen mit einer VEC3-Farbe, die nur Werte für **zwei von drei**
+Vertices hat:
+
+```
+Status: payload-sent
+colors: (fehlt)
+droppedAttributes: 0
+```
+
+Die Farbe fehlt, und niemand erfährt es. Genau derselbe Fehler wie in
+Kapitel 60 und 80, ein Kapitel später als der Fix, der ihn hätte
+verhindern sollen. Das ist die wiederkehrende Eigenheit dieser
+Untersuchung: **Jedes neue Lesestück bringt seinen eigenen stillen
+Ausgang mit**, wenn man nicht sofort einen Zähler danebenstellt.
+
+### 84.2 Warum der vorhandene Zähler nicht greift
+
+Drei Zeilen weiter oben steht bereits:
+
+```js
+if (colorBinding && !colors) recorder.droppedAttributes = ... + 1;
+```
+
+Das half hier nicht, und zwar aus einem nachvollziehbaren Grund:
+`colorBinding` zeigt auf die **VEC4**-Farbe. Ist eine VEC3-Farbe im
+Spiel, ist `colorBinding` `null` — der Zweig wird nie betreten. Der neue
+Lesezugriff braucht seinen eigenen Zähler, direkt an seinem eigenen
+Ausgang:
+
+```js
+if (!rgb3 || rgb3.length !== vertexCount * 3) {
+  recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+}
+```
+
+### 84.3 Die Meldung ist vollständig
+
+Der Weg zum Nutzer war bereits gebaut (Kapitel 60):
+
+| Stufe | Feld | Zustand |
+|---|---|---|
+| Recorder (JS) | `droppedAttributes` | jetzt auch für VEC3-Farben |
+| Parser (Kotlin) | `HookResult.droppedAttributes` | liest das Feld (Zeile 639) |
+| Bridge (Kotlin) | `WEBGL_DROPPED_ATTRIBUTES` | `> 0` ⇒ Meldung (Zeile 389) |
+| Text (i18n) | DE/EN | seit Kapitel 79/60 vorhanden |
+
+Ein neuer Zähler ohne Leser wäre keine Information — hier ist der Leser
+schon da, es fehlte nur die Zahl.
+
+### 84.4 Stand
+
+| Aufbau (v1) | vorher | jetzt |
+|---|---|---|
+| VEC3-Farbe, 2 von 3 Vertices | `colors` fehlt, `droppedAttributes` 0 | `droppedAttributes` 1 |
+| VEC3-Farbe, vollständig | `colors` da, 0 | `colors` da, 0 (Gegenprobe) |
+| JS-Tests | 160 | 162 |
+
+Gegenproben: Zähler entfernt ⇒ 1 rot; Zähler immer ⇒ 1 rot (der
+Gegenproben-Test schlägt an, weil eine gelungene Farbe als Verlust
+gemeldet würde).
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

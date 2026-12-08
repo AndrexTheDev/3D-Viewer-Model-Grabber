@@ -2962,6 +2962,15 @@
     // schreibt COLOR_0 als VEC4).
     if (!colors && color3Binding) {
       var rgb3 = readAttribute(color3Binding, 3, vertexCount);
+      if (!rgb3 || rgb3.length !== vertexCount * 3) {
+        // Der Befund: Ein VEC3-Layout, das als Farbe erkannt wurde, aber
+        // nicht (vollstaendig) lesbar ist, verschwand ohne Meldung —
+        // `droppedAttributes` blieb 0. Gemessen: VEC3-Farbe mit Werten fuer
+        // zwei von drei Vertices -> colors fehlt, droppedAttributes 0.
+        // Gemeldet wird hier, nicht am VEC4-Zaehler oben: Dort haette
+        // colorBinding auf ein VEC4 gezeigt, das es nicht gibt.
+        recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      }
       if (rgb3 && rgb3.length === vertexCount * 3) {
         colors = new Float32Array(vertexCount * 4);
         for (var ci = 0; ci < vertexCount; ci++) {
