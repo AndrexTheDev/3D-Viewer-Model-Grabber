@@ -6046,4 +6046,86 @@ nichts aus.
 
 ---
 
+## 82. Die Tangente, die auf dem anderen Weg wieder Farbe wurde
+
+### 82.1 Der Befund
+
+Kapitel 73 hat für den Hauptweg geklärt, dass ein VEC4 eine Farbe **oder**
+eine Tangente sein kann. Der Rückfallweg hatte diese Unterscheidung nicht:
+
+```js
+var colorBinding = findBinding(3, 4, used);
+var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
+```
+
+Gemessen mit einer Tangente `(-0.7, 0, 0.7, -1)` an Attribut 6:
+
+```
+Status: payload-sent, v: 1
+colors: [-0.7, 0, 0.7, -1]      ← eine Richtung als Farbe
+tangents: (fehlt)
+```
+
+Negative Farbkomponenten sind in glTF nicht verboten, aber sie sind ein
+sicheres Zeichen: Eine Vertexfarbe liegt in `[0,1]`. Eine **negative**
+Farbe kommt praktisch nicht vor — eine Tangente mit `w = -1` schon.
+
+### 82.2 Der zweite, schwierigere Teil
+
+Der naheliegende Fix — „wenn es wie eine Tangente aussieht, ist es eine" —
+reicht nicht, denn eine Szene kann **beide** haben. Der erste Anlauf sah
+so aus:
+
+```js
+var colorBinding = findBinding(3, 4, used);
+if (colorBinding && hasTangentShape(colorBinding, vertexCount)) {
+  tangentBinding = colorBinding;
+  colorBinding = null;
+  var freiesVEC4 = findBinding(3, 4, used);   // sucht ERNEUT ab Index 3
+  ...
+}
+```
+
+`findBinding` liefert genau **ein** Layout — und das ist das erste
+passende. Lag die Farbe an Index 3 und die Tangente an 6, wurde das
+Farb-Layout als Tangente erkannt, und die erneute Suche begann wieder bei
+Index 3, wo die Farbe schon „verbraucht" war. Gemessen: `colors da,
+tangents FEHLT`.
+
+### 82.3 Die Lösung: erst sammeln, dann verteilen
+
+```js
+var vec4Kandidaten = [];         // ALLE freien VEC4-Layouts
+for (...) { if (size === 4 && frei) vec4Kandidaten.push(...); }
+vec4Kandidaten.sort(...)         // Farbe zuerst, dann nach Index
+for (jeder Kandidat) {
+  if (hasTangentShape(...)) tangentBinding = ...;
+  else                      colorBinding = ...;
+}
+```
+
+Der Sortierschlüssel ist die Form, nicht die Lage: Was wie eine Farbe
+aussieht, zuerst. Die Lage ordnet nur innerhalb der gleichen Form. Damit
+ist auch der vertauschte Fall abgedeckt — Tangente an Index 3, Farbe an
+6 —, gemessen und in Test 157 gehalten.
+
+### 82.4 Dieselbe Klasse, drittes Mal
+
+Kapitel 73 (Hauptweg), dieses Kapitel (Rückfallweg) und Kapitel 81 (zweite
+UV-Ebene) sind derselbe Fehlertyp: **eine Regel, die auf einem Pfad gilt
+und auf dem anderen fehlt.** Die drei Kapitel sind der Preis dafür, dass
+die beiden Programme getrennt gewachsen sind.
+
+### 82.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| v1: nur Tangente | `colors` = Richtung, `tangents` fehlt | `tangents` da, keine Farbe |
+| v1: nur Farbe | `colors` da | `colors` da (Gegenprobe) |
+| v1: Farbe@3 + Tangente@6 | nur Farbe | beide |
+| v1: Tangente@3 + Farbe@6 | nur Farbe | beide |
+| JS-Tests | 154 | 157 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

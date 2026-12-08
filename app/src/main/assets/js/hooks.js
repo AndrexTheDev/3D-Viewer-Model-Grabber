@@ -2860,10 +2860,67 @@
     if (uv2Binding && !uvs2) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (uv2Binding) used[uv2Binding.index] = true;
 
-    var colorBinding = findBinding(3, 4, used);
+    // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen
+    // in w) haben dieselbe Form.
+    //
+    // Der Befund: Dieser Weg nahm das erste VEC4 als Farbe — war es eine
+    // Tangente, wurde eine Richtung als Farbe geschrieben (das Modell wird
+    // rosa) und die Tangente fehlte. Genau der Fehler aus Kapitel 73, nur
+    // auf dem anderen Pfad. Gemessen: VEC4 (-0.7, 0, 0.7, -1) an Index 6
+    // ergab colors [-0.7, 0, 0.7, -1] und tangents undefined.
+    //
+    // Unterschieden wird wie im Hauptweg an der Werteverteilung
+    // (hasTangentShape): w fast immer ±1 und die Richtung auch negativ.
+    // Ein VEC4 mit negativen Komponenten kann keine Farbe sein — glTF
+    // erlaubt Farben ausserhalb [0,1] zwar, aber nicht als Regelfall.
+    // ERST suchen, DANN zuordnen.
+    //
+    // Der erste Anlauf nahm `findBinding(3, 4, used)` und fragte danach, ob
+    // es eine Tangente ist. Lag ausserdem eine echte Farbe vor, war sie an
+    // dieser Stelle schon uebersprungen — `findBinding` liefert nur EIN
+    // Layout, und `used` markiert es erst danach. Gemessen: Farbe an Index
+    // 3, Tangente an Index 6 -> colors da, tangents FEHLT.
+    //
+    // Jetzt werden alle freien VEC4-Layouts durchgesehen und nach Form
+    // verteilt: was wie eine Tangente aussieht (w fast immer ±1, Richtung
+    // auch negativ), wird Tangente; der Rest ist Farbe.
+    var vec4Kandidaten = [];
+    for (var v4 = 0; v4 < attribBindings.length; v4++) {
+      var cand4 = attribBindings[v4];
+      if (!cand4 || cand4.size !== 4 || !isFloatBinding(cand4)) continue;
+      if (!cand4.buffer || used[v4] || cand4.divisor > 0) continue;
+      vec4Kandidaten.push(cand4);
+    }
+    // Ein VEC4 an Index 3 ist konventionsgemaess COLOR_0; eine Tangente
+    // steht bei Engines hinter den UV-Ebenen. Die Form entscheidet, die
+    // Lage ordnet nur.
+    vec4Kandidaten.sort(function (a, b) {
+      var at = hasTangentShape(a, vertexCount) ? 1 : 0;
+      var bt = hasTangentShape(b, vertexCount) ? 1 : 0;
+      if (at !== bt) return at - bt;      // Farbe zuerst
+      return a.index - b.index;
+    });
+    var colorBinding = null;
+    var tangentBinding = null;
+    for (var vk = 0; vk < vec4Kandidaten.length; vk++) {
+      var kandidat = vec4Kandidaten[vk];
+      if (hasTangentShape(kandidat, vertexCount)) {
+        if (!tangentBinding) tangentBinding = kandidat;
+      } else if (!colorBinding) {
+        colorBinding = kandidat;
+      }
+    }
+    // Nichts passt auf „Farbe" (etwa zwei Tangenten): das erste bleibt
+    // Farbe, damit kein Layout ungenutzt liegen bleibt.
+    if (!colorBinding && !tangentBinding && vec4Kandidaten.length > 0) {
+      colorBinding = vec4Kandidaten[0];
+    }
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    var tangents = tangentBinding ? readAttribute(tangentBinding, 4, vertexCount) : null;
+    if (tangents && tangents.length !== vertexCount * 4) tangents = null;
+    if (tangentBinding) used[tangentBinding.index] = true;
 
     // --- Indizes ---
     var indices = null;
@@ -2914,6 +2971,9 @@
       // vollstaendig, ohne Meldung.
       uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
+      // Tangente: VEC4 wie eine Farbe, aber andere Bedeutung — ohne
+      // diese Unterscheidung wurde eine Richtung als Farbe geschrieben.
+      tangents: tangents ? Array.prototype.slice.call(tangents) : undefined,
       indices: indices,
       doubleSided: true,
       source: 'webgl-buffer',

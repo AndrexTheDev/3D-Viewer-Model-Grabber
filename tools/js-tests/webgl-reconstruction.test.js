@@ -2404,3 +2404,78 @@ test('mit nur einer UV-Ebene bleibt uvs2 weg', () => {
   assert.deepStrictEqual(p.uvs, [0, 0, 1, 0, 0, 1]);
   assert.strictEqual(p.uvs2, undefined);
 });
+
+test('der Rueckfallweg unterscheidet Tangente und Farbe', () => {
+  // Der Befund: Dieser Weg nahm das erste VEC4 als Farbe — war es eine
+  // Tangente, wurde eine Richtung als Farbe geschrieben (das Modell wird
+  // rosa) und die Tangente fehlte. Gemessen: VEC4 (-0.7,0,0.7,-1) an
+  // Index 6 ergab colors [-0.7,0,0.7,-1], tangents undefined.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const t = gl.createBuffer();
+  gl.bindBuffer(34962, t);
+  gl.bufferData(34962, new Float32Array([
+    -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1
+  ]));
+  gl.vertexAttribPointer(6, 4, 5126, false, 16, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente muss ankommen');
+  assert.strictEqual(p.colors, undefined, 'keine erfundene Vertexfarbe');
+});
+
+test('der Rueckfallweg behaelt eine echte Farbe', () => {
+  // Gegenprobe: Ein VEC4 in [0,1] bleibt Farbe. Sonst wuerde die neue
+  // Unterscheidung jede Vertexfarbe zur Tangente machen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+  ]));
+  gl.vertexAttribPointer(6, 4, 5126, false, 16, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.strictEqual(p.tangents, undefined);
+});
+
+test('Tangente und Farbe nebeneinander kommen beide an', () => {
+  // Der schwierigste Fall: zwei VEC4-Layouts in derselben Szene. Der erste
+  // Anlauf des Fixes lieferte nur die Farbe — `findBinding` gibt ein
+  // Layout zurueck, und die Tangente war damit uebersprungen. Gemessen:
+  // Farbe@3, Tangente@6 -> colors da, tangents FEHLT.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+  ]));
+  gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+  const t = gl.createBuffer();
+  gl.bindBuffer(34962, t);
+  gl.bufferData(34962, new Float32Array([
+    -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1
+  ]));
+  gl.vertexAttribPointer(6, 4, 5126, false, 16, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.ok(p.tangents, 'Tangente muss ankommen');
+  assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, 'Farbe hat die Farbwerte');
+  assert.ok(Math.abs(p.tangents[3] + 1) < 1e-6, 'Tangente hat w = -1');
+});
