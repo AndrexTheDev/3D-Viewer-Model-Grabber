@@ -59,6 +59,15 @@
 38. [Wer zuhört, muss vorher da sein](#38-wer-zuhört-muss-vorher-da-sein)
 39. [Auch eine Obergrenze braucht ein Schloss](#39-auch-eine-obergrenze-braucht-ein-schloss)
 40. [Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung“](#40-ergebnis-der-achse-nebenläufigkeit-und-ablaufsteuerung)
+41. [Eine Prüfung, die nur eine Engine kennt](#41-eine-prüfung-die-nur-eine-engine-kennt)
+42. [Der Adapter verschwieg, was er nicht überträgt](#42-der-adapter-verschwieg-was-er-nicht-überträgt)
+43. [Eine Deklaration ist keine Beobachtung](#43-eine-deklaration-ist-keine-beobachtung)
+44. [Metadaten stehen an jeder Stelle](#44-metadaten-stehen-an-jeder-stelle)
+45. [Melden ist kein Ersatz für Übertragen](#45-melden-ist-kein-ersatz-für-übertragen)
+46. [Die zweite UV-Ebene](#46-die-zweite-uv-ebene)
+47. [VEC4 ist nicht eindeutig](#47-vec4-ist-nicht-eindeutig)
+48. [VEC3 ist auch nicht eindeutig](#48-vec3-ist-auch-nicht-eindeutig)
+49. [Ergebnis der Achse „Vollständigkeit des Exports“](#49-ergebnis-der-achse-vollständigkeit-des-exports)
 
 ---
 
@@ -3282,6 +3291,514 @@ Behauptungen** (die Datei sagt, was sie ist; der Content-Type nicht).
 das Setzen eines vollständigen Objekts — kein Befund. `totalWrittenBytes`
 liest ohne globalen Lock; das ist dokumentiert und für eine Grenzprüfung
 ausreichend. Beides ist geprüft und so gelassen worden.
+
+## 41. Eine Prüfung, die nur eine Engine kennt
+
+### 41.1 Zwei Wege, ein Export
+
+ThreeD exportiert eine Szene auf zwei Wegen: über den three.js-`GLTFExporter`
+und über `BABYLON.GLTF2Export`. Beide schreiben GLB, beide werden von
+derselben `ExportFidelity`-Prüfung begutachtet.
+
+Was die Prüfung vergleichen kann, weiß sie nur, weil die Seite es **vor**
+dem Export meldet: `setExportExpectation` (Animation, Rigging),
+`setExportContent` (Material, Texturen, Morphs) und
+`setExportSceneContent` (Lichter, Kameras, Metadaten).
+
+### 41.2 Die Lücke
+
+Der three.js-Pfad meldet alle drei. Der Babylon-Pfad meldete die ersten
+beiden — `setExportSceneContent` rief er nie.
+
+Die Folge ist nicht „weniger Prüfung", sondern **keine**: `hadLights`,
+`hadCameras` und `hadMetadata` blieben `null`, und `ExportFidelity` wertet
+nur `== true` als Erwartung. Eine Babylon-Szene, die sämtliche Materialien
+und sämtliche Lichter verliert, wird als `Kept` gemeldet. Nachgestellt:
+
+```
+three.js meldet -> [Material, Texturen, Lichter, Kameras, Metadaten]
+babylon  meldet -> KEIN BEFUND (NothingToCheck)
+```
+
+Derselbe Verlust, zwei Aussagen. Das ist der Fall, den diese App am
+wenigsten machen darf: Sie behauptet Vollständigkeit und hat nicht
+hingesehen.
+
+### 41.3 Was Babylon zählt
+
+- **Lichter**: `scene.lights` — Babylon schreibt sie als
+  `KHR_lights_punctual`.
+- **Kameras**: `scene.cameras`.
+- **Metadaten**: `metadata` oder `extras` an einem Knoten, und nur wenn das
+  Objekt **nicht leer** ist. Ein leeres `metadata`-Objekt ist keine Angabe —
+  sonst meldete jeder Viewer Metadaten, die keine sind, und die Prüfung
+  schlüge bei jedem Export an.
+
+Geprüft wird an Meshes **und** `transformNodes`: Eine leere Gruppe mit
+Metadaten ist ein Knoten, den der Exporter mitschreibt.
+
+### 41.4 Stand
+
+| Prüfung | three.js | Babylon (vorher) | Babylon (jetzt) |
+|---|---|---|---|
+| Animation, Rigging | ja | ja | ja |
+| Material, Texturen, Morphs | ja | ja | ja |
+| Lichter, Kameras, Metadaten | ja | **nein** | ja |
+| Verlust wird gemeldet | ja | **nein** | ja |
+
+Fünf JS-Tests, davon einer als Gegenprobe (leere Szene meldet `false`, nicht
+`true`) und einer für den Randfall „leeres `metadata`-Objekt".
+
+### 41.5 Die Regel
+
+Eine Prüfung ist nur so gut wie die Auskunft, die sie bekommt. Wenn zwei
+Pfade dieselbe Prüfung füttern, müssen beide dasselbe melden — sonst prüft
+der eine und der andere schweigt, und von außen sieht beides gleich aus.
+
+## 42. Der Adapter verschwieg, was er nicht überträgt
+
+### 42.1 PlayCanvas übersetzt, nicht kopiert
+
+PlayCanvas hat keinen glTF-Exporter, der eine Szene direkt schreiben kann.
+ThreeD baut deshalb jedes Mesh in ein Three.js-Objekt um und lässt den
+three.js-Exporter schreiben. Diese Übersetzung ist bewusst schmal:
+Positionen, Normalen, UVs, Indizes, die Diffusfarbe, Deckkraft, unbeleuchtet
+— mehr nicht.
+
+Das ist in Ordnung, solange es **gesagt** wird. Eine Übersetzung, die
+schweigt, ist ein stiller Verlust.
+
+### 42.2 Zwei Befunde in derselben Funktion
+
+`playCanvasContent` zählte Material und Textur. Der Rest der Meldung war
+fest verdrahtet:
+
+```
+hadMaterials: content.hasMaterials,
+hadTextures: content.hasTextures,
+hadMorphTargets: false        // fest
+```
+
+Der erste Teil ist der bekannte Fall aus Kapitel 41: Lichter, Kameras und
+Metadaten wurden gar nicht gemeldet. Der zweite ist schlimmer, weil er
+**aktiv etwas Falsches behauptet**: `hadMorphTargets: false` heißt für
+`ExportFidelity` „die Szene hatte keine Morph Targets". Ein Konfigurator mit
+Gesichtern, Kleidungsvarianten oder Zustandsformen verliert alle Formen —
+und die Prüfung meldet `Kept`, weil sie nie erfahren hat, dass es Formen
+gab.
+
+Nachgestellt mit einer Szene aus 12 Meshes, 9 Texturen, 3 Morph Targets,
+2 Lichtern und einer Kamera: drei Verluste bleiben unbemerkt (Lichter,
+Kameras, Metadaten), ein vierter wird falsch als „hatte nichts" gemeldet
+(Morphs).
+
+### 42.3 Ehrlich melden statt bequem
+
+`hadMorphTargets` meldet jetzt, was die Szene **hatte** — nicht, was der
+Adapter überträgt. Damit sagt die Prüfung bei einem PlayCanvas-Modell mit
+Morph Targets: „Formen verloren". Das ist unangenehm und richtig. Die
+Alternative wäre, den Verlust zu verschweigen, damit die Anzeige grün
+bleibt.
+
+Dasselbe gilt für den bekannten Texturverlust: Der Adapter überträgt keine
+Texturen, `hadTextures` meldet sie trotzdem — seit Runde 30. Dieselbe Regel,
+hier zu Ende geführt.
+
+### 42.4 Was gezählt wird
+
+- **Morph Targets**: `mesh.morph.targets` (PlayCanvas hält sie am Mesh).
+- **Lichter/Kameras**: `app.root.lights`/`cameras`, `app.lights`/`cameras`
+  und die Systeme — PlayCanvas-Versionen legen sie unterschiedlich ab.
+- **Metadaten**: `node.tags` (PlayCanvas' eigener Ort für Knotendaten); der
+  Exporter schreibt sie als `extras`.
+
+### 42.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Lichter, Kameras, Metadaten | nicht gemeldet | gemeldet |
+| Morph Targets | fest `false` | gezählt |
+| Verlust bei PlayCanvas mit Morphs | „Kept" | „Formen verloren" |
+| JS-Tests | 56 | 60 |
+
+## 43. Eine Deklaration ist keine Beobachtung
+
+### 43.1 Woher der Parser weiß, dass Lichter da sind
+
+`KHR_lights_punctual` legt Lichter in zwei Objekten ab: global unter
+`extensions.KHR_lights_punctual.lights` und je Knoten unter
+`extensions.KHR_lights_punctual.light` (ein Index). Zusätzlich soll die
+Datei die Erweiterung in `extensionsUsed` nennen — **soll**.
+
+Geprüft wurde ausschließlich `extensionsUsed`:
+
+```
+val hasLights = usedList.any { it.contains("lights", ignoreCase = true) }
+```
+
+### 43.2 Zwei Richtungen des Irrtums
+
+Eine Datei, die Lichter enthält, sie aber nicht deklariert, gilt als „ohne
+Lichter". Das passiert bei älteren Exporten, bei handgebauten Dateien und
+bei Konvertern, die `extensionsUsed` nicht nachziehen. Die Folge ist eine
+**falsche Verlustmeldung**: Die Treueprüfung sieht `hadLights = true` von
+der Seite, `hasLights = false` aus der Datei und meldet „Lichter verloren",
+obwohl sie da sind.
+
+Umgekehrt ist die Deklaration ohne Licht nur eine Behauptung des
+Exporters. Beide Quellen zählen deshalb — nicht eine statt der anderen.
+
+### 43.3 Was jetzt geprüft wird
+
+`hasLights` ist wahr, wenn **eine** der drei Stellen es sagt:
+`extensionsUsed`, das globale Erweiterungsobjekt oder ein Knoten mit
+`KHR_lights_punctual`. Belegt mit vier Fällen (deklariert, nur im Knoten,
+nur global, gar nicht) — der letzte als Gegenprobe, damit die Erkennung
+nicht immer `true` sagt.
+
+### 43.4 Warum das zählt
+
+Eine falsche Verlustmeldung ist nicht harmlos: Sie schickt den Nutzer auf
+die Suche nach einem Fehler, den es nicht gibt, und sie macht die
+Verlustmeldung insgesamt unglaubwürdig. Wenn die App bei Lichtern schon
+irrt, warum sollte sie bei Animationen recht haben?
+
+Die Regel aus Kapitel 33 gilt hier noch einmal, nur andersherum: **Die
+Bytes vor der Behauptung** — damals beim Content-Type, hier bei
+`extensionsUsed`.
+
+### 43.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Lichter erkannt aus `extensionsUsed` | ja | ja |
+| Lichter erkannt aus Erweiterungsobjekt | nein | ja |
+| Lichter erkannt aus Knoten | nein | ja |
+| falsche Verlustmeldung | möglich | ausgeschlossen |
+| Tests | 1 | 4 |
+
+## 44. Metadaten stehen an jeder Stelle
+
+### 44.1 `extras` ist kein Feld, es ist ein Muster
+
+glTF erlaubt an fast jedem Objekt ein Feld `extras` für beliebige Daten.
+Der three.js-Exporter benutzt es, um `userData` zu schreiben — und zwar an
+**jedem** Objekt, an dem `userData` hängt: Knoten, Mesh, Material, Textur,
+Animation, Accessor, Szene.
+
+### 44.2 Was geprüft wurde
+
+Der Parser kannte drei Stellen: `asset`, `nodes`, `meshes`.
+
+Eine Szene, deren einzige Metadaten an der Szene selbst stehen, hat
+`scenes[0].extras` — und wurde als „ohne Metadaten" gelesen. Genau dieser
+Fall ist bei three.js häufig: `scene.userData = { copyright: … }` ist die
+naheliegende Stelle für Herkunft, Autor und Lizenz, und `setExportSceneContent`
+meldet sie korrekt (der Traverse besucht die Szene mit). Der Parser war die
+Lücke, nicht die Meldung.
+
+Die Folge ist wieder eine **falsche Verlustmeldung**: „Metadaten
+verloren", obwohl sie in der Datei stehen.
+
+### 44.3 Alle Stellen
+
+Geprüft werden jetzt `asset`, `scenes`, `nodes`, `meshes`, `materials`,
+`textures`, `images`, `animations`, `skins` und `accessors` — jede über
+dieselbe Funktion, die eine fehlende Liste als „nichts" liest.
+
+Ein **leerer** Block zählt weiterhin nicht. `{"extras":{}}` entsteht bei
+jedem Objekt, das kein `userData` hat, sobald der Exporter einmal läuft;
+wertete man es als Metadatum, meldete die Treueprüfung bei jedem Export
+Metadaten und schlüge nie mehr an.
+
+### 44.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `extras` an asset/nodes/meshes | ja | ja |
+| `extras` an scenes | nein | ja |
+| `extras` an materials/textures/images | nein | ja |
+| `extras` an animations/skins/accessors | nein | ja |
+| leere `extras` | zählen nicht | zählen nicht |
+| Tests | 1 | 4 |
+
+## 45. Melden ist kein Ersatz für Übertragen
+
+### 45.1 Die Falle, die ich selbst gestellt habe
+
+Kapitel 42 hat `hadMetadata` für den PlayCanvas-Pfad ehrlich gemacht: Was
+die Szene an Knotendaten hatte, wird gemeldet. Der Konverter übertrug aber
+nur Name und Matrix. Ergebnis: Bei **jedem** PlayCanvas-Modell mit
+`tags` meldet die Prüfung seitdem „Metadaten verloren".
+
+Das ist auf seine Weise richtig — der Verlust ist echt. Aber es ist die
+falsche Reihenfolge: Erst ehrlich melden, was fehlt, ohne es zu versuchen,
+heißt den Nutzer mit einer Warnung abspeisen, wo ein paar Zeilen Arbeit
+genügt hätten.
+
+### 45.2 Was übertragen wird
+
+PlayCanvas legt Knotendaten an drei Stellen ab: `tags` (eine Liste von
+Kennungen), `resourceId`/`templateId` (Herkunft aus dem Editor) und ein
+optionales `label`. Der three.js-Exporter schreibt `userData` nach
+`extras`. `copyNodeData` überträgt genau diese Felder und setzt
+`source: "playcanvas"` dazu — eine Angabe, die beim späteren Öffnen sagt,
+woher der Knoten kommt.
+
+### 45.3 Der Fehler im ersten Anlauf
+
+Der erste Versuch legte `obj.userData` an, **bevor** geprüft war, ob es
+etwas zu kopieren gibt. Damit hatte jeder Knoten ein leeres `userData` —
+und der Exporter schreibt daraus `extras: {}`. Ein leerer Block ist kein
+Metadatum; die Treueprüfung hätte bei jedem PlayCanvas-Export Metadaten
+gesehen, die keine sind.
+
+Der Test hat es gefunden, nicht das Nachdenken. Jetzt wird erst gesammelt
+und nur bei Inhalt angelegt.
+
+### 45.4 Zwei Regeln
+
+1. **Melden ist kein Ersatz für Übertragen.** Wenn ein Feld übertragbar
+   ist, wird es übertragen; gemeldet wird nur, was wirklich nicht geht.
+2. **Ein leerer Block ist kein Inhalt.** `extras: {}` sieht aus wie
+   Metadaten und ist keins — an derselben Stelle, an der Kapitel 44 leere
+   `extras` beim Lesen ausschließt, dürfen sie beim Schreiben nicht
+   entstehen.
+
+### 45.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `tags` am Knoten | nicht übertragen | in `extras` |
+| `resourceId`/`templateId`/`label` | nicht übertragen | in `extras` |
+| Knoten ohne Daten | leeres `userData` | kein `userData` |
+| Metadatenverlust bei PlayCanvas | gemeldet | behoben |
+| JS-Tests | 60 | 62 |
+
+## 46. Die zweite UV-Ebene
+
+### 46.1 Was in den Puffern liegt
+
+Der Rekonstruktionspfad (Strategie E) liest die Attribut-Puffer, aus denen
+eine Seite zeichnet. Er ordnet jedem Attribut eine Bedeutung zu — über die
+Kombination aus Index, Komponentenzahl und Typ:
+
+```
+index 0 → POSITION (VEC3)
+index 1 → NORMAL   (VEC3)
+index 2 → TEXCOORD_0 (VEC2)
+index 3 → COLOR_0  (VEC4)
+```
+
+### 46.2 Zwei VEC2 sind zwei Ebenen
+
+Die Schleife nahm **ein** VEC2 als UV und ignorierte jedes weitere:
+
+```
+else if (cand.size === 2 && !uvLayout) uvLayout = cand;
+```
+
+Modelle mit Lightmap oder Detailtextur tragen zwei UV-Ebenen — eine für die
+Basisfarbe, eine für die Lightmap. Die zweite wurde verworfen. Der Schaden
+ist nicht „etwas fehlt", sondern **etwas ist falsch**: Die Lightmap-Textur
+liegt in der Datei, wird aber auf Ebene 0 angewendet, also mit den falschen
+Koordinaten. Das Modell ist falsch beleuchtet, und die Treueprüfung kann es
+nicht bemerken — sie kennt keine UV-Ebenen.
+
+### 46.3 Von der Lesestelle bis zur Datei
+
+Die Änderung geht durch drei Stellen:
+
+1. `hooks.js` — ein zweites VEC2 wird als `uvs2` gelesen. Nur wenn **jede**
+   Einheit eine zweite Ebene hat; eine teilweise gefüllte wäre schlechter
+   als keine (die fehlenden Einheiten bekämen UV 0,0 und damit die falsche
+   Texturstelle).
+2. `GlbBuilder.Geometry` — Feld `uvs2`, Längenprüfung in `isValid()` wie
+   bei den anderen Attributen.
+3. `GlbBuilder.build` — eigenes `bufferView`, eigener Accessor, und
+   `TEXCOORD_1` nur wenn es Daten gibt.
+
+`GlbBuilder` konnte `VEC2` schon (für `TEXCOORD_0`); es fehlte nur das
+zweite Feld.
+
+### 46.4 Was bewusst nicht geht
+
+`TANGENT`, `JOINTS_0` und `WEIGHTS_0` liegen nicht in den Zeichenpuffern.
+Tangents ließen sich aus Normalen und UVs berechnen, sind aber für die
+meisten Betrachter ableitbar; Skinning-Daten sind schlicht nicht da, weil
+die GPU nur die fertige Pose sieht. Beides wird nicht vorgetäuscht.
+
+### 46.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Zweite UV-Ebene lesen | verworfen | `uvs2` |
+| `TEXCOORD_1` in der GLB | fehlte | vorhanden |
+| Teilweise zweite Ebene | — | keine (bewusst) |
+| Tests | 0 | 5 (3 Kotlin, 2 JS) |
+
+## 47. VEC4 ist nicht eindeutig
+
+### 47.1 Der Kommentar wusste es, der Code nicht
+
+Über der Attribut-Zuordnung stand seit Runde 20:
+
+```
+index 3 → COLOR_0 (VEC4/VEC3) oder TANGENT
+```
+
+Der Code darunter nahm das erste VEC4 als Farbe. Ein Kommentar ist keine
+Prüfung.
+
+### 47.2 Was dann passiert
+
+Eine Tangente ist eine Richtung plus Handedness: `(0.71, 0, 0.71, 1)` für
+eine Fläche, die schräg steht. Als Vertexfarbe geschrieben bedeutet das
+RGB `(0.71, 0, 0.71)` — hellviolett. Vertexfarben **multiplizieren** die
+Basisfarbe eines Materials; das ganze Modell wird rosa.
+
+Gleichzeitig fehlt die Tangente. Ohne sie kann der Betrachter die Normal
+Map nicht korrekt anwenden und muss sie ableiten oder weglassen. Zwei
+Schäden aus einer falschen Zuordnung, und keiner davon wird gemeldet.
+
+### 47.3 Wie unterschieden wird
+
+Form allein reicht nicht — beide sind VEC4. Unterschieden wird an zwei
+Merkmalen:
+
+1. **Lage**: Engines legen TANGENT direkt hinter TEXCOORD_0, COLOR_0
+   dagegen davor oder ganz hinten. Die Ebene muss also *nach* der UV-Ebene
+   liegen.
+2. **Werte**: Eine Tangente hat ein `w` fast immer nahe ±1 und negative
+   Anteile in xyz (die Richtung zeigt in alle Vorzeichen). Eine Vertexfarbe
+   liegt in [0,1] und hat kein so ausgeprägtes viertes Feld.
+
+Beide zusammen sind eine Heuristik, keine Bestimmung — deshalb wird im
+Zweifel die Farbe angenommen. Eine falsche Farbe ist sichtbar und
+korrigierbar; eine falsche Tangente ist es auch, aber seltener bemerkt.
+
+### 47.4 Der Fehler auf dem Weg dahin
+
+Beim ersten Anlauf stand in `hasTangentShape` `unit.vertexCount`. Dieses
+Feld gibt es nicht — die Zahl entsteht erst in `readUnit` und wird dort als
+lokale Variable geführt. Die Funktion bekam `undefined`, `Math.min` ergab
+`NaN`, und die Erkennung lief nie. Der Test hat es gezeigt, nicht das
+Lesen. Jetzt wird die Zahl als Parameter hereingereicht.
+
+### 47.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| TANGENT erkannt | nein (als Farbe gelesen) | ja |
+| COLOR_0 erkannt | ja | ja |
+| `TANGENT` in der GLB | fehlte | vorhanden |
+| Modell mit Tangente | rosa, flache Beleuchtung | richtig |
+| Tests | 0 | 5 (3 Kotlin, 2 JS) |
+
+## 48. VEC3 ist auch nicht eindeutig
+
+### 48.1 Derselbe Fehler, eine Stufe tiefer
+
+Kapitel 47 hat VEC4 aufgelöst: Tangente oder Farbe. Ein Blick tiefer liegt
+dasselbe Problem — VEC3 ist Normale **oder** RGB-Farbe. glTF erlaubt
+`COLOR_0` in beiden Formen.
+
+Der Code nahm jedes freie VEC3 als Normale. Ein unbeleuchtetes Modell mit
+Vertexfarben und ohne Normalen — bei flächig gezeichneten Szenen häufig —
+bekam damit seine Farben **als Normalen**: Die Beleuchtung rechnete mit
+Rot/Grün/Blau als Richtung, und die Farben fehlten. Das Modell ist dann
+falsch beleuchtet und farblos, und beide Fehler stammen aus einer
+Zuordnung.
+
+### 48.2 Woran man sie unterscheidet
+
+Eine Normale ist ein Einheitsvektor: `|v| ≈ 1`. Eine Farbe liegt in [0,1],
+aber ihre Länge ist beliebig — `(1,0,0)` hat 1, `(1,1,1)` hat 1,73,
+`(0.5,0.2,0.1)` hat 0,55.
+
+Das starke Merkmal ist also die Länge, nicht das Vorzeichen. Ein
+zusätzliches Merkmal sind negative Anteile: Flächen zeigen in alle
+Richtungen, Farben nie ins Negative. Aber eine flache Szene hat oft nur
+Normalen nach oben `(0,0,1)`, und die ist trotzdem eine Normale — deshalb
+ist „Einheitsvektor" das Hauptkriterium und „negative Anteile" nur die
+Rückfallebene.
+
+Im Zweifel gewinnt die Normale. Fehlende Normalen sehen schlimmer aus als
+fehlende Farben: Sie machen jede Fläche flach und falsch beleuchtet, und
+ein Betrachter kann sie nicht ableiten.
+
+### 48.3 Was mit der Farbe passiert
+
+Eine gefundene RGB-Farbe wird auf RGBA erweitert (Alpha 1) und als
+`COLOR_0` geschrieben. `GlbBuilder` kennt `COLOR_0` nur als VEC4; ohne die
+Erweiterung wäre der Puffer zu kurz, und `isValid()` hätte die Geometrie
+abgelehnt — ein stiller Totalverlust statt eines Farbverlusts.
+
+### 48.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| VEC3 als Normale | immer | nur bei Normalenform |
+| VEC3 als RGB-Farbe | nie | erkannt, zu RGBA erweitert |
+| Modell mit Farben ohne Normalen | Farben wurden zu Richtungen | Farben bleiben Farben |
+| JS-Tests | 66 | 68 |
+
+## 49. Ergebnis der Achse „Vollständigkeit des Exports"
+
+Acht Befunde. Sie haben nicht dieselbe Ursache, aber dasselbe Ergebnis: Die
+Datei war unvollständiger als die Szene, und die App sagte nichts.
+
+| Kapitel | Stelle | Folge im Betrieb |
+|---|---|---|
+| 41 | `babylon_export.js` | Lichter, Kameras, Metadaten wurden nicht gemeldet — Verlust blieb unbemerkt |
+| 42 | `engine_export.js` | dasselbe, plus: Morph Targets wurden als „hatte keine" gemeldet, obwohl der Adapter sie nicht überträgt |
+| 43 | `GlbParser` | Lichter nur an der Deklaration erkannt → falsche Verlustmeldung |
+| 44 | `GlbParser` | `extras` an Szene, Material, Accessor nicht gesehen → falsche Verlustmeldung |
+| 45 | `engine_export.js` | Knoten-`tags` nicht übertragen, obwohl sie gemeldet wurden |
+| 46 | `hooks.js` + `GlbBuilder` | zweite UV-Ebene verworfen → falsche Texturkoordinaten |
+| 47 | `hooks.js` + `GlbBuilder` | TANGENT als Vertexfarbe → rosa Modell, keine Normal Map |
+| 48 | `hooks.js` | VEC3-Farbe als Normale → flache, falsche Beleuchtung |
+
+### 49.1 Zwei Arten von Fehlern
+
+Vier Befunde (41–44) sind Fehler im **Messen**: Die Treueprüfung wusste
+nicht, was die Szene hatte, oder fand in der Datei nicht, was da war. Folge:
+ein Verlust wird verschwiegen oder einer erfunden.
+
+Vier Befunde (45–48) sind Fehler im **Übertragen**: Die Daten lagen vor und
+wurden nicht geschrieben. Folge: Das Modell ist in der Datei falsch — falsch
+beleuchtet, falsch texturiert, farblos.
+
+Beide sind gleich teuer. Ein verschwiegener Verlust lässt den Nutzer ein
+unvollständiges Modell für vollständig halten; ein falsch übertragenes
+Attribut lässt ihn ein kaputtes Modell für in Ordnung halten.
+
+### 49.2 Die Regel, die sich wiederholt hat
+
+Dreimal in dieser Achse war die Ursache ein **Kommentar, der eine
+Unterscheidung behauptete, die der Code nicht traf**:
+
+- „index 3 → COLOR_0 **oder** TANGENT" (Kapitel 47)
+- „VEC3 kann Position oder Normale sein" — aber auch Farbe (Kapitel 48)
+- „`extras` kann an drei Stellen stehen" (Kapitel 44) — es sind zehn
+
+Ein Kommentar ist keine Prüfung. Wo eine Form mehrdeutig ist, muss der Code
+die Mehrdeutigkeit auflösen und nicht nur beschreiben.
+
+### 49.3 Was bewusst nicht übertragen wird
+
+`JOINTS_0` und `WEIGHTS_0` liegen nicht in den Zeichenpuffern — die GPU
+sieht nur die fertige Pose. Der Rekonstruktionspfad täuscht sie nicht vor.
+Der Engine-Pfad überträgt sie, weil dort die Szene vorliegt.
+
+### 49.4 Stand
+
+| Größe | vorher | jetzt |
+|---|---|---|
+| JS-Tests | 56 | 68 |
+| Kapitel | 40 | 49 |
+| Engine-Pfade, die Lichter melden | 1 von 3 | 3 von 3 |
+| Attribute im Puffer-Pfad | POSITION, NORMAL, TEXCOORD_0, COLOR_0 | + TEXCOORD_1, TANGENT |
 
 ---
 

@@ -131,6 +131,79 @@ class GlbParserTest {
     }
 
     @Test
+    fun `erkennt Punctual Lights auch ohne Deklaration`() {
+        // Der Befund: Geprueft wurde nur `extensionsUsed`. Eine Datei, die
+        // die Erweiterung nicht deklariert (aeltere Exporte, handgebaute
+        // Dateien, manche Konverter), galt als "ohne Lichter" — und die
+        // Treuepruefung meldete einen Verlust, der keiner war.
+        val json = """
+            { "asset": { "version": "2.0" },
+              "extensions": { "KHR_lights_punctual": { "lights": [{ "type": "point" }] } },
+              "nodes": [{ "name": "Licht", "extensions": { "KHR_lights_punctual": { "light": 0 } } }] }
+        """.trimIndent()
+        assertTrue(
+            "Licht steht im Knoten — die fehlende Deklaration aendert nichts",
+            GlbParser.parse(glb(json)).hasLights
+        )
+    }
+
+    @Test
+    fun `ein deklariertes Licht ohne Objekt zaehlt ebenfalls`() {
+        // Die Deklaration allein ist eine Behauptung des Exporters. Sie
+        // wird nicht bestritten — beide Quellen zaehlen.
+        val json = """{ "asset": {"version":"2.0"}, "extensionsUsed": ["KHR_lights_punctual"] }"""
+        assertTrue(GlbParser.parse(glb(json)).hasLights)
+    }
+
+    @Test
+    fun `eine Szene ohne Lichter meldet keine`() {
+        // Gegenprobe: Die Erkennung darf nicht immer true sein.
+        val json = """
+            { "asset": { "version": "2.0" },
+              "nodes": [{ "name": "Wuerfel" }] }
+        """.trimIndent()
+        assertFalse(GlbParser.parse(glb(json)).hasLights)
+    }
+
+    @Test
+    fun `Metadaten an der Szene werden erkannt`() {
+        // Der Befund: Geprueft wurden nur asset, nodes und meshes. Der
+        // three.js-Exporter schreibt `userData` an jedes Objekt, an dem es
+        // haengt — bei einer Szene also nach scenes[0].extras. Ein Modell,
+        // dessen einzige Metadaten an der Szene stehen, galt als "ohne".
+        val json = """
+            { "asset": { "version": "2.0" },
+              "scenes": [{ "nodes": [], "extras": { "copyright": "(c) Beispiel" } }] }
+        """.trimIndent()
+        assertTrue(
+            "Szenen-extras sind Metadaten",
+            GlbParser.parse(glb(json)).hasExtras
+        )
+    }
+
+    @Test
+    fun `Metadaten am Material werden erkannt`() {
+        val json = """
+            { "asset": { "version": "2.0" },
+              "materials": [{ "name": "Lack", "extras": { "hersteller": "Beispiel" } }] }
+        """.trimIndent()
+        assertTrue(GlbParser.parse(glb(json)).hasExtras)
+    }
+
+    @Test
+    fun `leere extras zaehlen nicht als Metadaten`() {
+        // Gegenprobe: `{"extras":{}}` entsteht schnell (jedes Objekt ohne
+        // userData) und sagt nichts aus.
+        val json = """
+            { "asset": { "version": "2.0" },
+              "scenes": [{ "extras": {} }],
+              "materials": [{ "extras": {} }],
+              "nodes": [{ "extras": {} }] }
+        """.trimIndent()
+        assertFalse(GlbParser.parse(glb(json)).hasExtras)
+    }
+
+    @Test
     fun `nicht-indizierte Meshes werden korrekt gezaehlt`() {
         val json = """
             { "asset": { "version": "2.0" },

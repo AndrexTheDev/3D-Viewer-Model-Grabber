@@ -267,18 +267,57 @@ object GlbParser {
             else -> "none"
         }
 
-        val hasLights = usedList.any { it.contains("lights", ignoreCase = true) }
+        // Lichter: `extensionsUsed` ist die erste Quelle, aber nicht die
+        // einzige. Der Befund: Geprueft wurde NUR die Deklaration. Eine
+        // Datei, die `KHR_lights_punctual` nicht in `extensionsUsed`
+        // auffuehrt (aeltere Exporte, handgebaute Dateien, manche
+        // Konverter), galt damit als "ohne Lichter" — die Treuepruefung
+        // meldete dann einen Verlust, der keiner war. Umgekehrt ist die
+        // Deklaration ohne Licht auch nur eine Behauptung. Gezaehlt wird
+        // deshalb auch, was tatsaechlich in den Knoten steht.
+        val declaredLights = usedList.any { it.contains("lights", ignoreCase = true) }
+        val hasLightObjects = (root["extensions"] as? JsonObject)
+            ?.get("KHR_lights_punctual") != null ||
+            (nodes?.any { node ->
+                val ext = (node as? JsonObject)?.get("extensions") as? JsonObject
+                ext?.get("KHR_lights_punctual") != null
+            } == true)
+        val hasLights = declaredLights || hasLightObjects
 
-        // `extras` kann an drei Stellen stehen; alle drei zaehlen.
+        // `extras` ist das Feld, in das glTF beliebige Metadaten legt, und es
+        // steht nicht an drei Stellen, sondern an fast jeder.
+        //
+        // Der Befund: Geprueft wurden asset, nodes und meshes. Der
+        // three.js-Exporter schreibt `userData` aber an **jedes** Objekt,
+        // an dem es haengt — bei einer Szene also nach `scenes[0].extras`.
+        // Ein Modell, dessen einzige Metadaten an der Szene stehen
+        // (Herkuft, Autor, Lizenz), galt damit als "ohne Metadaten", und
+        // die Treuepruefung meldete einen Verlust, der keiner war.
+        //
         // Ein leerer Block ist kein Metadatum — `{"extras":{}}` entsteht
         // schnell und sagt nichts aus.
         val nonEmptyExtras: (kotlinx.serialization.json.JsonElement?) -> Boolean = { el ->
             el is JsonObject && el.keys.isNotEmpty()
         }
 
+        /**
+         * Steht in einer der Listen ein Objekt mit nicht-leerem `extras`?
+         * Eine Liste fehlt einfach, wenn es sie nicht gibt.
+         */
+        val anyExtras: (kotlinx.serialization.json.JsonArray?) -> Boolean = { list ->
+            list?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true
+        }
+
         val hasExtras = nonEmptyExtras(asset?.get("extras")) ||
-            (nodes?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true) ||
-            (meshes?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true)
+            anyExtras(root.arrayOrNull("scenes")) ||
+            anyExtras(nodes) ||
+            anyExtras(meshes) ||
+            anyExtras(root.arrayOrNull("materials")) ||
+            anyExtras(root.arrayOrNull("textures")) ||
+            anyExtras(root.arrayOrNull("images")) ||
+            anyExtras(root.arrayOrNull("animations")) ||
+            anyExtras(skins) ||
+            anyExtras(root.arrayOrNull("accessors"))
 
         // Animationen/Skins/Morphs im Detail auswerten. Der reine Zaehler
         // unten bleibt fuer die Anzeige, die Bewertung entscheidet, ob die

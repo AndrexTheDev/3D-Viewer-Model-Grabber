@@ -232,6 +232,20 @@ function start(options) {
   return { three, canvas, bridge, calls, state };
 }
 
+/**
+ * Durchläuft einen Baum aus der Attrappe.
+ *
+ * Die Three.js-Attrappe hat kein `traverse` — sie soll nur festhalten, was
+ * `parse` bekommt. Für die Prüfung der Knotendaten genügt ein eigener
+ * Durchlauf über `children`.
+ */
+function walkAll(node, fn) {
+  if (!node) return;
+  fn(node);
+  const children = node.children || [];
+  for (let i = 0; i < children.length; i++) walkAll(children[i], fn);
+}
+
 test('Engine-Erkennung: PlayCanvas', () => {
   const { state } = start({ engine: 'playcanvas' });
   assert.strictEqual(state.sandbox.__THREED_detectEngine(), 'playcanvas');
@@ -418,4 +432,109 @@ test('PlayCanvas: Texturen werden erkannt', () => {
   instance.material.diffuseMap = { getSource: () => ({}) };
   state.sandbox.__THREED_exportPlayCanvasScene();
   assert.strictEqual(calls.contents[0].textures, true, 'Textur muss erkannt werden');
+});
+
+// ---------------------------------------------------------------------
+// PlayCanvas: Lichter, Kameras, Metadaten — und Morph Targets, die der
+// Adapter NICHT überträgt.
+//
+// Der Befund: `playCanvasContent` zählte nur Material und Textur, und die
+// Erwartung setzte `hadMorphTargets: false` fest. Damit blieb ein Modell
+// mit Gesichtern oder Kleidungsvarianten ohne seine Formen, und die
+// Prüfung meldete „Kept" — weil sie nie erfuhr, dass es Formen gab.
+// ---------------------------------------------------------------------
+
+test('PlayCanvas: Lichter und Kameras werden gemeldet', () => {
+  const { state, calls } = start({ engine: 'playcanvas' });
+  const app = state.sandbox.pc.Application.getApplication();
+  app.root.lights = [{ name: 'Sonne' }];
+  app.root.cameras = [{ name: 'Kamera' }];
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  const scene = calls.sceneContents[0];
+  assert.ok(scene, 'setExportSceneContent muss gerufen werden');
+  assert.strictEqual(scene.lights, true, 'Licht erkannt');
+  assert.strictEqual(scene.cameras, true, 'Kamera erkannt');
+});
+
+test('PlayCanvas: Knoten-Tags gelten als Metadaten', () => {
+  const { state, calls } = start({ engine: 'playcanvas' });
+  const app = state.sandbox.pc.Application.getApplication();
+  app.root.children[0].tags = ['karosserie', 'lack'];
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(calls.sceneContents[0].metadata, true, 'tags erkannt');
+});
+
+test('PlayCanvas: Morph Targets werden gezaehlt, nicht verschwiegen', () => {
+  // Das ist der eigentliche Befund: Der Adapter uebernimmt keine Morph
+  // Targets. Meldete er `hadMorphTargets: false`, behauptete er, es habe
+  // keine gegeben — und der Verlust blieb unbemerkt.
+  const { state, calls } = start({ engine: 'playcanvas' });
+  const app = state.sandbox.pc.Application.getApplication();
+  const instance = app.root.children[0].children[0].meshInstances[0];
+  instance.mesh.morph = { targets: [{ name: 'Laecheln' }, { name: 'Blinzeln' }] };
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(
+    calls.contents[0].morphs,
+    true,
+    'Morph Targets muessen gemeldet werden — sonst ist der Verlust unsichtbar'
+  );
+});
+
+test('PlayCanvas: ohne Morph Targets wird false gemeldet', () => {
+  // Gegenprobe: Die Meldung darf nicht immer true sein.
+  const { state, calls } = start({ engine: 'playcanvas' });
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(calls.contents[0].morphs, false);
+  assert.strictEqual(calls.sceneContents[0].lights, false);
+  assert.strictEqual(calls.sceneContents[0].cameras, false);
+  assert.strictEqual(calls.sceneContents[0].metadata, false);
+});
+
+test('PlayCanvas: Knoten-Tags landen als userData im Export', () => {
+  // Der Befund: Der Konverter kopierte nur Name und Matrix. PlayCanvas legt
+  // eigene Daten in `tags` ab; der three.js-Exporter schreibt userData nach
+  // `extras`. Ohne diesen Schritt ging jede Knotenangabe verloren — und seit
+  // die Bestandsaufnahme `tags` als Metadaten meldet, hätte die Prüfung das
+  // bei jedem PlayCanvas-Modell als Verlust gemeldet.
+  const { three, state } = start({ engine: 'playcanvas' });
+  const app = state.sandbox.pc.Application.getApplication();
+  const node = app.root.children[0].children[0];
+  node.tags = ['lack', 'karosserie'];
+  node.templateId = '1234';
+
+  state.sandbox.__THREED_exportPlayCanvasScene();
+
+  const scene = three.captured[0].scene;
+  // Den Knoten mit den Daten suchen.
+  let found = null;
+  walkAll(scene, (o) => {
+    if (o.userData && o.userData.tags) found = o.userData;
+  });
+  assert.ok(found, 'userData.tags muss am Knoten stehen');
+  // Kein deepStrictEqual: Das Array entsteht in der vm-Sandbox und hat
+  // dortigen Array-Prototyp; verglichen wird der Inhalt.
+  assert.strictEqual(found.tags.length, 2);
+  assert.strictEqual(found.tags[0], 'lack');
+  assert.strictEqual(found.tags[1], 'karosserie');
+  assert.strictEqual(found.templateId, '1234');
+  assert.strictEqual(found.source, 'playcanvas');
+});
+
+test('PlayCanvas: Knoten ohne Daten bekommen kein leeres userData-Objekt', () => {
+  // Gegenprobe: Ein leeres userData würde als `extras: {}` in der Datei
+  // stehen — und ein leerer Block ist kein Metadatum. Geprüft wird an den
+  // Knoten, die der Konverter aus PlayCanvas-Knoten baut (Wurzel und
+  // Gruppe), nicht an der Wurzel des Exports.
+  const { three, state } = start({ engine: 'playcanvas' });
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  const scene = three.captured[0].scene;
+  const leere = [];
+  walkAll(scene, (o) => {
+    // Nur Knoten, deren Name aus der PlayCanvas-Szene stammt.
+    if (o.name && /Konfigurator|Karosserie/.test(o.name) &&
+        o.userData && Object.keys(o.userData).length === 0) {
+      leere.push(o.name);
+    }
+  });
+  assert.strictEqual(leere.length, 0, 'kein Knoten mit leerem userData: ' + leere.join(', '));
 });

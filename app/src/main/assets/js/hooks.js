@@ -831,6 +831,81 @@
   // GL_*-Konstanten stehen oben im Aufzeichnungs-Abschnitt; hier werden sie
   // nur benutzt.
 
+  /**
+   * Sieht das VEC4 wie eine Tangente aus?
+   *
+   * Eine Tangente ist eine Richtung plus Handedness: xyz in [-1,1], w fast
+   * immer genau ±1. Eine Vertexfarbe liegt in [0,1] (mit Alpha 1 als
+   * haeufigstem Wert, aber die drei Farbkanaele streuen).
+   *
+   * Geprueft wird an einer Stichprobe der gelesenen Werte, nicht an allen —
+   * die Entscheidung soll billig bleiben.
+   */
+  /**
+   * Sieht das VEC3 wie Normalen aus?
+   *
+   * Der Befund: Ein VEC3 galt immer als Normale. glTF erlaubt COLOR_0 aber
+   * auch als VEC3 (RGB). Ein unbeleuchtetes Modell mit Vertexfarben und
+   * ohne Normalen — bei flaechig gezeichneten Szenen haeufig — bekam damit
+   * seine Farben als Normalen: Die Beleuchtung rechnete mit Rot/Gruen/Blau
+   * als Richtung, und die Farben fehlten.
+   *
+   * Eine Normale ist ein Einheitsvektor (|v| ~ 1) MIT negativen Anteilen —
+   * Flaechen zeigen in alle Richtungen. Eine Farbe liegt in [0,1] und ist
+   * nicht normiert. Beides zusammen ist die Unterscheidung; im Zweifel
+   * gewinnt die Normale, weil fehlende Normalen schlimmer aussehen als
+   * fehlende Farben.
+   */
+  function hasNormalShape(layout, vertexCount) {
+    try {
+      var values = readAttribute(layout, 3, Math.min(vertexCount, 64));
+      if (!values || values.length < 9) return false;
+      var total = values.length / 3;
+      var unitCount = 0;
+      var negCount = 0;
+      for (var i = 0; i < total; i++) {
+        var x = values[i * 3], y = values[i * 3 + 1], z = values[i * 3 + 2];
+        var len = Math.sqrt(x * x + y * y + z * z);
+        if (Math.abs(len - 1) < 0.05) unitCount++;
+        if (x < 0 || y < 0 || z < 0) negCount++;
+      }
+      // Ein Einheitsvektor fast immer — das ist das starke Merkmal.
+      // Negative Anteile sind ein Zusatz: Eine flache Szene hat oft nur
+      // Normalen nach oben (0,0,1), und die ist trotzdem eine Normale.
+      if (unitCount > total * 0.8) return true;
+      // Kein Einheitsvektor UND keine negativen Anteile: Das ist eine
+      // Farbe in [0,1]. Im Zweifel (beides teils/teils) gewinnt die
+      // Normale — fehlende Normalen sehen schlimmer aus als fehlende
+      // Farben.
+      return negCount > total * 0.2;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function hasTangentShape(layout, vertexCount) {
+    try {
+      // `vertexCount` wird hereingereicht, nicht aus `unit` gelesen: Die
+      // Zahl entsteht erst in readUnit und steht am Einheit-Objekt nicht.
+      // (Beim ersten Anlauf stand hier unit.vertexCount — undefined, und
+      // die Erkennung lief nie.)
+      var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
+      if (!values || values.length < 16) return false;
+      var signCount = 0;
+      var negCount = 0;
+      var total = values.length / 4;
+      for (var i = 0; i < total; i++) {
+        var w = values[i * 4 + 3];
+        if (Math.abs(Math.abs(w) - 1) < 1e-3) signCount++;
+        if (values[i * 4] < 0 || values[i * 4 + 1] < 0 || values[i * 4 + 2] < 0) negCount++;
+      }
+      // Tangenten: w fast immer ±1, und die Richtung zeigt auch ins Negative.
+      return signCount > total * 0.8 && negCount > total * 0.2;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function bindingFor(index) {
     var b = attribBindings[index];
     return b || null;
@@ -1033,27 +1108,77 @@
     var used = {};
     used[0] = true;
 
-    var normalLayout = null, uvLayout = null, colorLayout = null;
+    var normalLayout = null, uvLayout = null, uv2Layout = null, colorLayout = null;
+    var color3Layout = null, tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
       if (used[cand.index] || cand.type !== GL_FLOAT) continue;
-      if (cand.size === 3 && !normalLayout && cand.index !== 0) normalLayout = cand;
+      // Zwei VEC2-Attribute sind zwei UV-Ebenen, keine Doppelung: Modelle
+      // mit Lightmap oder Detailtextur tragen beide. Vorher wurde die
+      // zweite stillschweigend verworfen.
+      if (cand.size === 3 && cand.index !== 0) {
+        // VEC3 ist Normale ODER RGB-Farbe. Unterschieden an der Lage und
+        // den Werten (siehe hasNormalShape).
+        if (!normalLayout && hasNormalShape(cand, vertexCount)) normalLayout = cand;
+        else if (!color3Layout) color3Layout = cand;
+      }
       else if (cand.size === 2 && !uvLayout) uvLayout = cand;
-      else if (cand.size === 4 && !colorLayout) colorLayout = cand;
+      else if (cand.size === 2 && !uv2Layout) uv2Layout = cand;
+      // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen)
+      // haben dieselbe Form. Der Kommentar oben nannte den Konflikt schon,
+      // der Code loeste ihn nicht — ein TANGENT wurde als Farbe gelesen und
+      // geschrieben. Eine Tangente (0.71, 0, 0.71, 1) ergibt dann eine
+      // hellviolette Vertexfarbe: das ganze Modell wird rosa, und die
+      // Normal Map hat keine Tangente mehr.
+      //
+      // Unterschieden wird an der Werteverteilung: Eine Tangente hat ein
+      // w fast immer nahe ±1 und sonst Werte in [-1,1]; eine Vertexfarbe
+      // liegt in [0,1] und hat kein so ausgepraegtes viertes Feld. Sicher
+      // ist das nicht — deshalb wird die Ebene nach der UV-Ebene gesucht:
+      // Engines legen TANGENT direkt hinter TEXCOORD_0, COLOR_0 dagegen
+      // meist davor oder ganz hinten.
+      else if (cand.size === 4) {
+        if (!tangentLayout && uvLayout && cand.index > uvLayout.index &&
+            hasTangentShape(cand, vertexCount)) {
+          tangentLayout = cand;
+        } else if (!colorLayout) {
+          colorLayout = cand;
+        }
+      }
     }
 
     var normals = normalLayout ? readAttribute(normalLayout, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
     var uvs = uvLayout ? readAttribute(uvLayout, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
+    var uvs2 = uv2Layout ? readAttribute(uv2Layout, 2, vertexCount) : null;
+    if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
+    var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
+    if (tangents && tangents.length !== vertexCount * 4) tangents = null;
+    // RGB-Farbe auf RGBA erweitern: glTF erlaubt beides, der Builder
+    // schreibt COLOR_0 als VEC4. Ohne Alpha waere der Puffer zu kurz.
+    if (!colors && color3Layout) {
+      var rgb = readAttribute(color3Layout, 3, vertexCount);
+      if (rgb && rgb.length === vertexCount * 3) {
+        colors = new Float32Array(vertexCount * 4);
+        for (var ci = 0; ci < vertexCount; ci++) {
+          colors[ci * 4] = rgb[ci * 3];
+          colors[ci * 4 + 1] = rgb[ci * 3 + 1];
+          colors[ci * 4 + 2] = rgb[ci * 3 + 2];
+          colors[ci * 4 + 3] = 1;
+        }
+      }
+    }
 
     return {
       positions: positions,
       normals: normals,
       uvs: uvs,
+      uvs2: uvs2,
       colors: colors,
+      tangents: tangents,
       indices: indices,
       vertexCount: vertexCount
     };
@@ -1087,15 +1212,22 @@
     if (totalVertices < 3) return null;
 
     var positions = new Float32Array(totalVertices * 3);
-    var allNormals = true, allUvs = true, allColors = true;
+    var allNormals = true, allUvs = true, allUvs2 = true, allColors = true, allTangents = true;
     for (var k = 0; k < read.length; k++) {
       if (!read[k].normals) allNormals = false;
       if (!read[k].uvs) allUvs = false;
+      if (!read[k].uvs2) allUvs2 = false;
       if (!read[k].colors) allColors = false;
+      if (!read[k].tangents) allTangents = false;
     }
     var normals = allNormals ? new Float32Array(totalVertices * 3) : null;
     var uvs = allUvs ? new Float32Array(totalVertices * 2) : null;
+    // Zweite UV-Ebene nur, wenn JEDE Einheit eine hat — eine teilweise
+    // gefuellte Ebene waere schlimmer als keine (die fehlenden Einheiten
+    // bekaemen UV 0,0 und damit die falsche Texturstelle).
+    var uvs2 = allUvs2 ? new Float32Array(totalVertices * 2) : null;
     var colors = allColors ? new Float32Array(totalVertices * 4) : null;
+    var tangents = allTangents ? new Float32Array(totalVertices * 4) : null;
     var indices = [];
     var dropped = 0;
     var vertexBase = 0;
@@ -1105,7 +1237,9 @@
       positions.set(unit.positions, vertexBase * 3);
       if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);
       if (uvs && unit.uvs) uvs.set(unit.uvs, vertexBase * 2);
+      if (uvs2 && unit.uvs2) uvs2.set(unit.uvs2, vertexBase * 2);
       if (colors && unit.colors) colors.set(unit.colors, vertexBase * 4);
+      if (tangents && unit.tangents) tangents.set(unit.tangents, vertexBase * 4);
 
       if (unit.indices) {
         // Nur gueltige Dreiecke, dreiecksweise (siehe unten im alten Weg).
@@ -1135,7 +1269,9 @@
       positions: Array.prototype.slice.call(positions),
       normals: normals ? Array.prototype.slice.call(normals) : undefined,
       uvs: uvs ? Array.prototype.slice.call(uvs) : undefined,
+      uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
+      tangents: tangents ? Array.prototype.slice.call(tangents) : undefined,
       indices: indices,
       doubleSided: true,
       source: 'webgl-buffer',
