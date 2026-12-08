@@ -7202,7 +7202,28 @@ Die Lehre: Ein Zähler, den mehrere Quellen füllen, braucht einen Test mit
 **mehr als einer** Quelle. Ein Test pro Quelle beweist nur, dass die
 letzte Quelle ankommt.
 
-### 94.6 Stand
+### 94.6 Mein eigener neuer Test war auch falsch
+
+Der dritte Test dieser Runde — „saubere Farben dürfen den Normale-Fund
+nicht löschen" — fiel in CI durch, und zwar an sich selbst. Die Farben
+brauchen in glTF **vier** Werte pro Vertex (RGBA), ich hatte drei gegeben:
+neun Werte für drei Vertices. Damit scheiterte `isValid()`:
+
+```kotlin
+(colors == null || colors.size == vertexCount * 4) &&
+```
+
+`fromHookPayloadDetailed` lieferte `null`, `assertNotNull` schlug fehl —
+und der Bericht sagte nur `AssertionError`, nicht „erwartet 1, war 0". Der
+Test zeigte damit auf die falsche Stelle: nicht auf den Zähler, sondern
+auf das Payload. Ein Test, der `null` nicht von einem falschen Wert
+unterscheidet, kostet eine ganze CI-Runde. Die Attrappen müssen **an der
+Längenprüfung vorbei** — sonst prüft der Test die Prüfung, nicht die
+Sache.
+
+### 94.7 Stand
+
+### 94.7 Stand
 
 | Prüfung | vorher | jetzt |
 |---|---|---|

@@ -387,10 +387,17 @@ class GlbBuilderTest {
         // teilen sich Slot 0, also gewann das ZULETZT gelesene — die Farben.
         // Ein NaN in der Normale war damit wieder unsichtbar, sobald die
         // Farben in Ordnung waren. Genau diese Reihenfolge.
+        //
+        // Farben brauchen VIER Werte pro Vertex (RGBA). Der erste Anlauf
+        // gab drei — das Payload scheiterte an isValid(), der Parser lieferte
+        // `null`, und der Test schlug mit AssertionError statt mit einer
+        // falschen Zahl fehl. Auch das ist eine Lehre wert: Ein Test, der
+        // "null" nicht von "falscher Wert" unterscheidet, zeigt den Fehler
+        // an der falschen Stelle.
         val payload = """
             { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
               "normals":[0,0,1, null,0,1, 0,0,1],
-              "colors":[1,0,0, 0,1,0, 0,0,1], "meshCount":1 }
+              "colors":[1,0,0,1, 0,1,0,1, 0,0,1,1], "meshCount":1 }
         """.trimIndent()
         val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
         assertNotNull(result)
