@@ -5262,4 +5262,70 @@ Ein Modell an der richtigen Stelle, mit dem falschen Inhalt.
 
 ---
 
+## 71. Die Untergrenzen lagen an der falschen Stelle
+
+### 71.1 Befund
+
+Nach der Linien-Arbeit (Kapitel 67–70) blieben zwei Grenzen übrig, die an
+den Puffer statt an den Zeichenmodus gebunden waren:
+
+**a) `maxVertices < 3`.** Ein Puffer mit genau zwei Vertices wurde
+abgelehnt, bevor der Modus überhaupt geprüft war. Gemessen:
+`drawArrays(GL_LINES, 0, 2)` auf einem Zwei-Vertex-Puffer ergab
+`no-geometry`. Eine einzelne Linie ist selten, aber sie ist ein Modell.
+
+**b) `spanEnd - firstVertex < 3` ohne Folge.** Wenn zu wenige Vertices für
+den Modus gezeichnet wurden, wurde der Block einfach **übersprungen** —
+und `neededVertices` blieb auf `maxVertices`, also *alle* Vertices im
+Puffer. Gemessen:
+
+```
+Puffer: 3 Vertices (0,0,0), (5,0,0), (0,5,0)
+Aufruf: drawArrays(GL_TRIANGLES, 0, 2)     ← nur zwei gezeichnet
+Export: positions alle drei, indices [0,1,2]
+```
+
+Ein Dreieck aus einem Vertex, der nie gezeichnet wurde. Genau der Fehlertyp,
+den die Linien-Runde abstellen sollte — und er steckte im eigenen Code
+dieser Runde.
+
+### 71.2 Die Lösung
+
+Die Grenze gehört dorthin, wo der Modus bekannt ist:
+
+```js
+var spanNeeded = (mode === LINES || mode === LINE_LOOP || mode === LINE_STRIP)
+  ? 2 : 3;
+if (spanEnd - firstVertex >= spanNeeded) { /* übernehmen */ }
+else { arrayChunkTooSparse = true; }        // ← der fehlende Zweig
+```
+
+Im `readUnit` fällt die Puffergrenze auf 2 (für Linien), im Rückfallweg
+bleibt sie bei 3 — dieser Weg baut **immer** ein Dreiecksnetz und kennt keinen
+Modus. Bei zwei Vertices wäre es dort eine erfundene Fläche.
+
+### 71.3 Warum mehrschichtige Verteidigung die Gegenprobe täuschte
+
+Eine Gegenprobe mit `vertexCount < 2` blieb grün: Eine zweite Prüfung
+(`indices.length < 3 && lines.length < 2` in `mergeUnits`) fing den Fall
+ab. Die Verteidigung ist also mehrschichtig — gut für die Laufzeit, schlecht
+für die Prüfbarkeit einer einzelnen Zeile. Erst die Mutation beider Schichten
+zusammen machte den Test rot.
+
+Das ist kein Fehler, aber eine Lehre: **Eine Gegenprobe, die grün bleibt,
+beweist nicht, dass die Zeile tot ist — sie kann auch doppelt gesichert
+sein.** Der Test 133 prüft das *Verhalten* (kein Modell aus zwei Vertices),
+und das ist die richtige Ebene.
+
+### 71.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| eine Linie (zwei Vertices) | `no-geometry` | Linie im GLB |
+| `drawArrays(TRIANGLES, 0, 2)` | erfundene Fläche | `no-geometry` |
+| `drawArrays(TRIANGLES, 0, 3)` | richtig | richtig (Gegenprobe) |
+| JS-Tests | 130 | 134 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

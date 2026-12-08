@@ -2019,7 +2019,16 @@
     var byteLength = posLayout.buffer.__threedData.byteLength;
     var stride = posLayout.stride || 12;
     var maxVertices = Math.floor((byteLength - (posLayout.offset || 0)) / stride);
-    if (maxVertices < 3) return null;
+    // Zwei Vertices genuegen fuer eine Linie, drei fuer ein Dreieck.
+    //
+    // Der Befund: Hier stand `if (maxVertices < 3) return null;`. Ein
+    // Puffer mit genau zwei Vertices — also eine einzelne Linie — wurde
+    // abgelehnt, bevor die Linien ueberhaupt geprueft waren. Gemessen:
+    // drawArrays(LINES, 0, 2) auf einem Zwei-Vertex-Puffer ergab
+    // 'no-geometry'. Ein Drahtgitter aus wenigen Linien ist selten, aber
+    // die Grenze gehoert an die Stelle, die sie begruendet (die
+    // Zeichenmodi), nicht an den Puffer.
+    if (maxVertices < 2) return null;
 
     // Indizes zuerst: Sie bestimmen, wie viele Vertices wirklich gebraucht
     // werden.
@@ -2038,6 +2047,7 @@
     // bei erzeugter Geometrie), lieferte damit ein einziges unbrauchbares
     // Mesh statt mehrerer richtiger.
     var arrayChunk = null;
+    var arrayChunkTooSparse = false;
     for (var ac = 0; ac < unit.chunks.length; ac++) {
       if (unit.chunks[ac].kind === 'arrays') { arrayChunk = unit.chunks[ac]; break; }
     }
@@ -2058,7 +2068,21 @@
         vertexBase = firstVertex;
         neededVertices = spanEnd;
       }
+      // Zu wenige Vertices fuer den Modus: nichts zeichnen.
+      //
+      // Der Befund: Bei drawArrays(TRIANGLES, 0, 2) — zwei gezeichnete
+      // Vertices, drei im Puffer — blieb `neededVertices` auf `maxVertices`
+      // (alle drei). Der Export enthielt ein Dreieck aus einem Vertex, der
+      // nie gezeichnet wurde. Gemessen: positions (0,0,0),(5,0,0),(0,5,0),
+      // indices [0,1,2]. Eine Flaeche, die es nicht gibt — genau der
+      // Fehlertyp, den die Linien-Runde abstellen sollte.
+      if (spanEnd - firstVertex < spanNeeded) {
+        arrayChunkTooSparse = true;
+      }
     }
+
+    // Zu wenige Vertices fuer den Modus: nichts liefern (siehe oben).
+    if (arrayChunkTooSparse) return null;
 
     // Indizes je Materialgruppe lesen.
     //
@@ -2596,7 +2620,10 @@
       // enthielten dann Normalen und UVs als Koordinaten.
       var posStride = posBinding.stride || 12;
       var hintedCount = Math.floor(posBinding.buffer.__threedData.byteLength / posStride);
-      if (hintedCount >= 3) {
+        // Zwei Vertices genuegen fuer eine Linie (siehe readUnit). Der
+      // Rueckfallweg hat keine Modusinformation, aber ein Puffer mit zwei
+      // VEC3 ist eher eine Linie als ein Fehler.
+      if (hintedCount >= 2) {
         positions = readAttribute(posBinding, 3, hintedCount);
         positionBuffer = posBinding.buffer;
       }
@@ -2615,6 +2642,10 @@
 
     // Nur vollstaendige VEC3-Tripel verwenden
     var vertexCount = Math.floor(positions.length / 3);
+    // Dieser Weg baut IMMER ein Dreiecksnetz (er kennt den Modus nicht).
+    // Dafuer braucht es drei Vertices — bei zweien waere es eine erfundene
+    // Flaeche. Die Ausnahme gilt nur im Hauptweg (readUnit), wo der
+    // Zeichenmodus bekannt ist.
     if (vertexCount < 3) return null;
     positions = positions.subarray(0, vertexCount * 3);
 

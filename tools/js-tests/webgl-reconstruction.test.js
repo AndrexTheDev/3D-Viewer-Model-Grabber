@@ -1857,3 +1857,62 @@ test('drawArrays mit TRIANGLES bleibt bei den gezeichneten Vertices', () => {
   assert.deepStrictEqual(p.positions, [100, 0, 0, 101, 0, 0, 100, 1, 0]);
   assert.deepStrictEqual(p.indices, [0, 1, 2], 'relativ zur Basis');
 });
+
+test('eine einzelne Linie ergibt ein Modell', () => {
+  // Der Befund: In `readUnit` stand `if (maxVertices < 3) return null;`.
+  // Ein Puffer mit genau zwei Vertices — also eine einzelne Linie — wurde
+  // abgelehnt, bevor die Linien ueberhaupt geprueft waren. Gemessen:
+  // drawArrays(LINES, 0, 2) auf einem Zwei-Vertex-Puffer ergab
+  // 'no-geometry'.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(1, 0, 2);          // GL_LINES mit zwei Vertices
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 5, 0, 0]);
+  assert.deepStrictEqual(p.lines, [0, 1]);
+  assert.strictEqual(p.indices, null, 'keine erfundene Flaeche');
+});
+
+test('zwei Vertices ohne Linienmodus ergeben kein Modell', () => {
+  // Gegenprobe: Die Ausnahme gilt nur fuer Linien. Ein Dreiecksaufruf mit
+  // zwei Vertices ist kein Dreieck — daraus eine Flaeche zu bauen waere
+  // erfunden.
+  const { gl, state } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 2);          // GL_TRIANGLES mit zwei Vertices
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry');
+});
+
+test('zu wenige gezeichnete Vertices fuer ein Dreieck: kein Modell', () => {
+  // Der Befund: Bei drawArrays(TRIANGLES, 0, 2) — zwei gezeichnete
+  // Vertices, drei im Puffer — blieb `neededVertices` auf `maxVertices`
+  // (alle drei). Der Export enthielt positions (0,0,0),(5,0,0),(0,5,0)
+  // mit indices [0,1,2]: ein Dreieck aus einem Vertex, der nie gezeichnet
+  // wurde.
+  const { gl, state } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0, 0, 5, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 2);          // GL_TRIANGLES mit zwei Vertices
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry', 'kein Dreieck aus zwei Vertices');
+});
+
+test('genau drei gezeichnete Vertices ergeben ein Dreieck', () => {
+  // Gegenprobe: Der Grenzfall darunter muss weiter funktionieren.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0, 0, 5, 0, 9, 9, 9]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 5, 0, 0, 0, 5, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+});
