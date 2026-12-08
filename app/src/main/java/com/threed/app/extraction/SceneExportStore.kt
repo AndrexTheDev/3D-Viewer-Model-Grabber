@@ -30,7 +30,9 @@ class SceneExportStore(
     /** Gesamtobergrenze über alle laufenden Aufträge (Bytes, 0 = unbegrenzt). */
     @Volatile var totalLimitBytes: Long = 0L,
     /** Obergrenze je Auftrag (Bytes, 0 = unbegrenzt). */
-    @Volatile var jobLimitBytes: Long = 0L
+    @Volatile var jobLimitBytes: Long = 0L,
+    /** Uhr; in Tests ersetzbar, damit Fristen ohne Warten pruefbar sind. */
+    private val clock: () -> Long = System::currentTimeMillis
 ) {
 
     /** Ein laufender Export. */
@@ -38,9 +40,17 @@ class SceneExportStore(
         val jobId: String,
         val engine: String,
         val expectedBytes: Long,
-        val file: File
+        val file: File,
+        /**
+         * Uhr fuer Start- und Schreibmarke.
+         *
+         * Sie ist ein Parameter, damit Tests Zeit ohne Warten pruefen
+         * koennen. Ohne sie liessen sich nur Zeitstempel faelschen — und
+         * genau so ein Test war beim ersten Versuch falsch herum.
+         */
+        internal val clock: () -> Long = System::currentTimeMillis
     ) {
-        val startedAt: Long = System.currentTimeMillis()
+        val startedAt: Long = clock()
 
         /**
          * Zeitpunkt des letzten Schreibvorgangs.
@@ -84,13 +94,6 @@ class SceneExportStore(
     internal fun dirForTest(): File = dir
 
     /**
-     * Sichtbar fuer die Tests: die Schreibmarke eines Auftrags setzen, ohne
-     * eine Minute zu warten. Geprueft wird damit, dass [pruneStale] die
-     * Untaetigkeit misst und nicht das Alter.
-     */
-    internal fun jobForTest(jobId: String): Job? = jobs[jobId]
-
-    /**
      * Summe der bereits geschriebenen Bytes aller Aufträge.
      *
      * Der Wert ist ein Schnappschuss: `append` aktualisiert `written` unter
@@ -114,7 +117,7 @@ class SceneExportStore(
             return null
         }
         val file = File(dir, "export_${System.currentTimeMillis()}_$jobId.part")
-        val job = Job(jobId, engine, expectedBytes, file)
+        val job = Job(jobId, engine, expectedBytes, file, clock)
         jobs[jobId] = job
         return job
     }
@@ -146,7 +149,7 @@ class SceneExportStore(
             try {
                 job.out.write(bytes)
                 job.written = next
-                job.lastWriteAt = System.currentTimeMillis()
+                job.lastWriteAt = job.clock()
             } catch (_: Exception) {
                 job.failed = true
                 job.failureReason = Failure.WRITE_ERROR
@@ -238,7 +241,7 @@ class SceneExportStore(
      * ist — veraltet ist, was nichts mehr schreibt.
      */
     fun pruneStale(staleMs: Long): Int {
-        val cutoff = System.currentTimeMillis() - staleMs
+        val cutoff = clock() - staleMs
         var removed = 0
         jobs.entries.removeIf { entry ->
             val stale = entry.value.lastWriteAt < cutoff

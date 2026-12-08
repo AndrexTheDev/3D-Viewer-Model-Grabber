@@ -2915,6 +2915,18 @@ Fehler.
 | `written` im Auftrag | ohne `@Volatile` | `@Volatile` |
 | laufender Export > 10 min | gelöscht | bleibt |
 | Tests für beide Fälle | keiner | 2 |
+| Uhr im Store | `System` fest verdrahtet | als Parameter, in Tests ersetzbar |
+
+Der erste Test für diese Änderung war falsch herum: Er stellte einen
+Auftrag ein, der seit zwei Minuten nicht mehr schrieb, und erwartete, dass
+er die Frist von einer Minute überlebt. Er hätte also genau das
+Bestehenbleiben verlangt, das den Fehler ausmacht. Aufgefallen ist das
+erst im CI, nicht beim Schreiben.
+
+Der Grund war die Not: Ohne eine steuerbare Zeit blieb nur, Zeitstempel
+über Reflexion zu fälschen — und dabei verliert man das Gefühl dafür, was
+der Test eigentlich behauptet. Jetzt bekommt der Store seine Uhr als
+Parameter. Die Tests stellen die Zeit vor, statt sie zu fälschen.
 
 ---
 
