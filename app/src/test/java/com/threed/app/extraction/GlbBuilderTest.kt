@@ -143,6 +143,59 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `Tangenten landen als TANGENT`() {
+        // Der Befund: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen) sind im
+        // Puffer beide VEC4. Die Zuordnung nahm das erste VEC4 als Farbe —
+        // war es eine Tangente, wurde eine Richtung als Farbe geschrieben
+        // (das Modell wird rosa) und die Tangente fehlte.
+        val glb = GlbBuilder.build(
+            quad().copy(
+                tangents = floatArrayOf(
+                    1f, 0f, 0f, 1f,
+                    0f, 1f, 0f, 1f,
+                    0f, 0f, 1f, -1f,
+                    1f, 0f, 0f, -1f
+                )
+            )
+        )
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonText = String(glb, 20, buffer.getInt(12), Charsets.UTF_8)
+        assertTrue("TANGENT fehlt", jsonText.contains("\"TANGENT\""))
+        assertFalse("ohne Farben darf kein COLOR_0 entstehen",
+            jsonText.contains("\"COLOR_0\""))
+    }
+
+    @Test
+    fun `Tangenten und Farben stehen nebeneinander`() {
+        val glb = GlbBuilder.build(
+            quad().copy(
+                // 4 Vertices: Farben RGBA (16 Werte), Tangenten XYZW (16)
+                colors = floatArrayOf(
+                    1f, 0f, 0f, 1f,
+                    0f, 1f, 0f, 1f,
+                    0f, 0f, 1f, 1f,
+                    1f, 1f, 0f, 1f
+                ),
+                tangents = floatArrayOf(
+                    1f, 0f, 0f, 1f,
+                    0f, 1f, 0f, 1f,
+                    0f, 0f, 1f, -1f,
+                    1f, 0f, 0f, -1f
+                )
+            )
+        )
+        val buffer = ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonText = String(glb, 20, buffer.getInt(12), Charsets.UTF_8)
+        assertTrue(jsonText.contains("\"COLOR_0\""))
+        assertTrue(jsonText.contains("\"TANGENT\""))
+    }
+
+    @Test
+    fun `Tangenten falscher Laenge machen die Geometrie ungueltig`() {
+        assertFalse(quad().copy(tangents = floatArrayOf(1f, 0f, 0f, 1f)).isValid())
+    }
+
+    @Test
     fun `eingebettete Textur erzeugt images textures samplers`() {
         val png = byteArrayOf(
             0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0

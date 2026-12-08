@@ -65,6 +65,7 @@
 44. [Metadaten stehen an jeder Stelle](#44-metadaten-stehen-an-jeder-stelle)
 45. [Melden ist kein Ersatz für Übertragen](#45-melden-ist-kein-ersatz-für-übertragen)
 46. [Die zweite UV-Ebene](#46-die-zweite-uv-ebene)
+47. [VEC4 ist nicht eindeutig](#47-vec4-ist-nicht-eindeutig)
 
 ---
 
@@ -3632,6 +3633,64 @@ die GPU nur die fertige Pose sieht. Beides wird nicht vorgetäuscht.
 | Zweite UV-Ebene lesen | verworfen | `uvs2` |
 | `TEXCOORD_1` in der GLB | fehlte | vorhanden |
 | Teilweise zweite Ebene | — | keine (bewusst) |
+| Tests | 0 | 5 (3 Kotlin, 2 JS) |
+
+## 47. VEC4 ist nicht eindeutig
+
+### 47.1 Der Kommentar wusste es, der Code nicht
+
+Über der Attribut-Zuordnung stand seit Runde 20:
+
+```
+index 3 → COLOR_0 (VEC4/VEC3) oder TANGENT
+```
+
+Der Code darunter nahm das erste VEC4 als Farbe. Ein Kommentar ist keine
+Prüfung.
+
+### 47.2 Was dann passiert
+
+Eine Tangente ist eine Richtung plus Handedness: `(0.71, 0, 0.71, 1)` für
+eine Fläche, die schräg steht. Als Vertexfarbe geschrieben bedeutet das
+RGB `(0.71, 0, 0.71)` — hellviolett. Vertexfarben **multiplizieren** die
+Basisfarbe eines Materials; das ganze Modell wird rosa.
+
+Gleichzeitig fehlt die Tangente. Ohne sie kann der Betrachter die Normal
+Map nicht korrekt anwenden und muss sie ableiten oder weglassen. Zwei
+Schäden aus einer falschen Zuordnung, und keiner davon wird gemeldet.
+
+### 47.3 Wie unterschieden wird
+
+Form allein reicht nicht — beide sind VEC4. Unterschieden wird an zwei
+Merkmalen:
+
+1. **Lage**: Engines legen TANGENT direkt hinter TEXCOORD_0, COLOR_0
+   dagegen davor oder ganz hinten. Die Ebene muss also *nach* der UV-Ebene
+   liegen.
+2. **Werte**: Eine Tangente hat ein `w` fast immer nahe ±1 und negative
+   Anteile in xyz (die Richtung zeigt in alle Vorzeichen). Eine Vertexfarbe
+   liegt in [0,1] und hat kein so ausgeprägtes viertes Feld.
+
+Beide zusammen sind eine Heuristik, keine Bestimmung — deshalb wird im
+Zweifel die Farbe angenommen. Eine falsche Farbe ist sichtbar und
+korrigierbar; eine falsche Tangente ist es auch, aber seltener bemerkt.
+
+### 47.4 Der Fehler auf dem Weg dahin
+
+Beim ersten Anlauf stand in `hasTangentShape` `unit.vertexCount`. Dieses
+Feld gibt es nicht — die Zahl entsteht erst in `readUnit` und wird dort als
+lokale Variable geführt. Die Funktion bekam `undefined`, `Math.min` ergab
+`NaN`, und die Erkennung lief nie. Der Test hat es gezeigt, nicht das
+Lesen. Jetzt wird die Zahl als Parameter hereingereicht.
+
+### 47.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| TANGENT erkannt | nein (als Farbe gelesen) | ja |
+| COLOR_0 erkannt | ja | ja |
+| `TANGENT` in der GLB | fehlte | vorhanden |
+| Modell mit Tangente | rosa, flache Beleuchtung | richtig |
 | Tests | 0 | 5 (3 Kotlin, 2 JS) |
 
 ---

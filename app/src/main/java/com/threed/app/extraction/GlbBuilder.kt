@@ -73,6 +73,15 @@ object GlbBuilder {
         val uvs2: FloatArray? = null,
         /** Vertex-Farben RGBA, optional (Länge = 4 * Vertexanzahl) */
         val colors: FloatArray? = null,
+        /**
+         * Tangenten (XYZW), optional (Länge = 4 * Vertexanzahl).
+         *
+         * Der Befund: Im Puffer-Format sind COLOR_0 (RGBA) und TANGENT
+         * (xyz + Vorzeichen) beide VEC4. Die Zuordnung nahm das erste VEC4
+         * als Farbe — war es eine Tangente, wurde eine Richtung als Farbe
+         * geschrieben (das Modell wird rosa) und die Tangente fehlte.
+         */
+        val tangents: FloatArray? = null,
         /** Dreiecksindizes, optional; ohne Indizes wird 0..n-1 verwendet */
         val indices: IntArray? = null,
         val name: String = "Extracted",
@@ -91,7 +100,8 @@ object GlbBuilder {
                 (normals == null || normals.size == positions.size) &&
                 (uvs == null || uvs.size == vertexCount * 2) &&
                 (uvs2 == null || uvs2.size == vertexCount * 2) &&
-                (colors == null || colors.size == vertexCount * 4)
+                (colors == null || colors.size == vertexCount * 4) &&
+                (tangents == null || tangents.size == vertexCount * 4)
     }
 
     /**
@@ -145,6 +155,7 @@ object GlbBuilder {
         val uvView = geometry.uvs?.let { append(floatsToBytes(it)) }
         val uv2View = geometry.uvs2?.let { append(floatsToBytes(it)) }
         val colorView = geometry.colors?.let { append(floatsToBytes(it)) }
+        val tangentView = geometry.tangents?.let { append(floatsToBytes(it)) }
         val (indexOffset, indexLength) = append(intsToBytes(indices))
         val imageView = geometry.imageBytes?.let { append(it) }
 
@@ -218,6 +229,9 @@ object GlbBuilder {
         val colorAccessor = colorView?.let {
             addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC4", componentCount = 4)
         }
+        val tangentAccessor = tangentView?.let {
+            addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC4", componentCount = 4)
+        }
 
         val indexView = addView(indexOffset, indexLength, ELEMENT_ARRAY_BUFFER)
         accessors.add(
@@ -262,6 +276,7 @@ object GlbBuilder {
             uvAccessor?.let { put("TEXCOORD_0", it) }
             uv2Accessor?.let { put("TEXCOORD_1", it) }
             colorAccessor?.let { put("COLOR_0", it) }
+            tangentAccessor?.let { put("TANGENT", it) }
         }
 
         val root = buildJsonObject {
@@ -430,6 +445,7 @@ object GlbBuilder {
                 normals = parseFloatArray(root["normals"]),
                 uvs = parseFloatArray(root["uvs"]),
                 uvs2 = parseFloatArray(root["uvs2"]),
+                tangents = parseFloatArray(root["tangents"]),
                 colors = parseFloatArray(root["colors"]),
                 indices = parseIntArray(root["indices"]),
                 name = name,

@@ -831,6 +831,39 @@
   // GL_*-Konstanten stehen oben im Aufzeichnungs-Abschnitt; hier werden sie
   // nur benutzt.
 
+  /**
+   * Sieht das VEC4 wie eine Tangente aus?
+   *
+   * Eine Tangente ist eine Richtung plus Handedness: xyz in [-1,1], w fast
+   * immer genau ±1. Eine Vertexfarbe liegt in [0,1] (mit Alpha 1 als
+   * haeufigstem Wert, aber die drei Farbkanaele streuen).
+   *
+   * Geprueft wird an einer Stichprobe der gelesenen Werte, nicht an allen —
+   * die Entscheidung soll billig bleiben.
+   */
+  function hasTangentShape(layout, vertexCount) {
+    try {
+      // `vertexCount` wird hereingereicht, nicht aus `unit` gelesen: Die
+      // Zahl entsteht erst in readUnit und steht am Einheit-Objekt nicht.
+      // (Beim ersten Anlauf stand hier unit.vertexCount — undefined, und
+      // die Erkennung lief nie.)
+      var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
+      if (!values || values.length < 16) return false;
+      var signCount = 0;
+      var negCount = 0;
+      var total = values.length / 4;
+      for (var i = 0; i < total; i++) {
+        var w = values[i * 4 + 3];
+        if (Math.abs(Math.abs(w) - 1) < 1e-3) signCount++;
+        if (values[i * 4] < 0 || values[i * 4 + 1] < 0 || values[i * 4 + 2] < 0) negCount++;
+      }
+      // Tangenten: w fast immer ±1, und die Richtung zeigt auch ins Negative.
+      return signCount > total * 0.8 && negCount > total * 0.2;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function bindingFor(index) {
     var b = attribBindings[index];
     return b || null;
@@ -1034,6 +1067,7 @@
     used[0] = true;
 
     var normalLayout = null, uvLayout = null, uv2Layout = null, colorLayout = null;
+    var tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
       if (used[cand.index] || cand.type !== GL_FLOAT) continue;
@@ -1043,7 +1077,27 @@
       if (cand.size === 3 && !normalLayout && cand.index !== 0) normalLayout = cand;
       else if (cand.size === 2 && !uvLayout) uvLayout = cand;
       else if (cand.size === 2 && !uv2Layout) uv2Layout = cand;
-      else if (cand.size === 4 && !colorLayout) colorLayout = cand;
+      // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen)
+      // haben dieselbe Form. Der Kommentar oben nannte den Konflikt schon,
+      // der Code loeste ihn nicht — ein TANGENT wurde als Farbe gelesen und
+      // geschrieben. Eine Tangente (0.71, 0, 0.71, 1) ergibt dann eine
+      // hellviolette Vertexfarbe: das ganze Modell wird rosa, und die
+      // Normal Map hat keine Tangente mehr.
+      //
+      // Unterschieden wird an der Werteverteilung: Eine Tangente hat ein
+      // w fast immer nahe ±1 und sonst Werte in [-1,1]; eine Vertexfarbe
+      // liegt in [0,1] und hat kein so ausgepraegtes viertes Feld. Sicher
+      // ist das nicht — deshalb wird die Ebene nach der UV-Ebene gesucht:
+      // Engines legen TANGENT direkt hinter TEXCOORD_0, COLOR_0 dagegen
+      // meist davor oder ganz hinten.
+      else if (cand.size === 4) {
+        if (!tangentLayout && uvLayout && cand.index > uvLayout.index &&
+            hasTangentShape(cand, vertexCount)) {
+          tangentLayout = cand;
+        } else if (!colorLayout) {
+          colorLayout = cand;
+        }
+      }
     }
 
     var normals = normalLayout ? readAttribute(normalLayout, 3, vertexCount) : null;
@@ -1054,6 +1108,8 @@
     if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
+    var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
+    if (tangents && tangents.length !== vertexCount * 4) tangents = null;
 
     return {
       positions: positions,
@@ -1061,6 +1117,7 @@
       uvs: uvs,
       uvs2: uvs2,
       colors: colors,
+      tangents: tangents,
       indices: indices,
       vertexCount: vertexCount
     };
@@ -1094,12 +1151,13 @@
     if (totalVertices < 3) return null;
 
     var positions = new Float32Array(totalVertices * 3);
-    var allNormals = true, allUvs = true, allUvs2 = true, allColors = true;
+    var allNormals = true, allUvs = true, allUvs2 = true, allColors = true, allTangents = true;
     for (var k = 0; k < read.length; k++) {
       if (!read[k].normals) allNormals = false;
       if (!read[k].uvs) allUvs = false;
       if (!read[k].uvs2) allUvs2 = false;
       if (!read[k].colors) allColors = false;
+      if (!read[k].tangents) allTangents = false;
     }
     var normals = allNormals ? new Float32Array(totalVertices * 3) : null;
     var uvs = allUvs ? new Float32Array(totalVertices * 2) : null;
@@ -1108,6 +1166,7 @@
     // bekaemen UV 0,0 und damit die falsche Texturstelle).
     var uvs2 = allUvs2 ? new Float32Array(totalVertices * 2) : null;
     var colors = allColors ? new Float32Array(totalVertices * 4) : null;
+    var tangents = allTangents ? new Float32Array(totalVertices * 4) : null;
     var indices = [];
     var dropped = 0;
     var vertexBase = 0;
@@ -1119,6 +1178,7 @@
       if (uvs && unit.uvs) uvs.set(unit.uvs, vertexBase * 2);
       if (uvs2 && unit.uvs2) uvs2.set(unit.uvs2, vertexBase * 2);
       if (colors && unit.colors) colors.set(unit.colors, vertexBase * 4);
+      if (tangents && unit.tangents) tangents.set(unit.tangents, vertexBase * 4);
 
       if (unit.indices) {
         // Nur gueltige Dreiecke, dreiecksweise (siehe unten im alten Weg).
@@ -1150,6 +1210,7 @@
       uvs: uvs ? Array.prototype.slice.call(uvs) : undefined,
       uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
+      tangents: tangents ? Array.prototype.slice.call(tangents) : undefined,
       indices: indices,
       doubleSided: true,
       source: 'webgl-buffer',
