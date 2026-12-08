@@ -590,10 +590,12 @@ object StringsDe : Strings {
             "abbilden. Moeglicherweise ist das Modell als Drahtgitter dargestellt."
     override fun bridgeWebglNonFiniteFmt(count: Int) =
         if (count == 1) {
-            "Ein Eckpunkt des Modells hatte keine gueltige Position: Im " +
-                "Puffer stand eine Zahl, die keine ist (unendlich oder nicht " +
-                "darstellbar). Er wurde in den Ursprung gesetzt — das Modell " +
-                "kann an dieser Stelle verbogen oder verzerrt aussehen."
+            // "Eckpunkt" waere hier falsch: Der Zaehler zaehlt WERTE, und
+            // ein Eckpunkt hat drei. Bei einem einzelnen Wert ist der
+            // Eckpunkt nur in einer Achse verschoben (Kapitel 92).
+            "Ein Positionswert des Modells war keine gueltige Zahl " +
+                "(unendlich oder nicht darstellbar) und wurde auf 0 gesetzt. " +
+                "Das Modell kann dadurch verbogen oder verzerrt aussehen."
         } else {
             "$count Positionswerte im Modell waren keine gueltigen Zahlen " +
                 "(unendlich oder nicht darstellbar) und wurden auf 0 gesetzt. " +

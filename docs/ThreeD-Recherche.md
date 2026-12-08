@@ -6948,4 +6948,65 @@ Das ist die Form, die sich in Kapitel 86 bewährt hat.
 
 ---
 
+## 92. Der Satz, der mehr behauptete als der Fehler
+
+### 92.1 Der Befund
+
+Die Meldung aus Kapitel 91 lautete in der Einzahl-Fassung:
+
+> „**Ein Eckpunkt** des Modells hatte keine gültige Position: […] **Er**
+> wurde in den Ursprung gesetzt"
+
+Der Zähler zählt aber **Werte**, nicht Eckpunkte. Ein Eckpunkt hat drei
+Koordinaten. Ein einzelner unbrauchbarer Wert verschiebt ihn in **einer
+Achse** — `(NaN, 1, 0)` wird zu `(0, 1, 0)`, nicht zu `(0, 0, 0)`. Der
+Satz behauptete damit etwas Stärkeres als der Fehler: Er beschrieb einen
+Eckpunkt im Ursprung, wo nur eine Achse auf null gesetzt wurde.
+
+Bei **drei** falschen Werten stimmt die Aussage — dann landet der Eckpunkt
+tatsächlich im Ursprung. Bei einem oder zwei nicht.
+
+### 92.2 Warum das zählt
+
+Das ist die zweite Verfeinerung derselben Meldung, und sie ist von
+derselben Art wie Kapitel 86: Ein Text, der präzise klingt und es nicht
+ist. Der Unterschied ist die Richtung — dort war der Satz **falsch**
+(Texturkoordinaten statt Knochen), hier ist er **zu stark** (Eckpunkt statt
+Wert). Beides schickt den Lesenden in eine falsche Erwartung: Wer „im
+Ursprung" liest, sucht das Loch an der falschen Stelle.
+
+### 92.3 Die neue Fassung
+
+> „**Ein Positionswert** des Modells war keine gültige Zahl (unendlich oder
+> nicht darstellbar) und wurde auf 0 gesetzt. Das Modell kann dadurch
+> verbogen oder verzerrt aussehen."
+
+Der Text nennt jetzt genau das, was der Zähler zählt, und was getan wurde
+(„auf 0 gesetzt"). Die Wirkung bleibt als vorsichtige Aussage („kann
+verbogen aussehen") — nicht als Behauptung über einen bestimmten Punkt.
+
+Englisch entsprechend: „One **position value** … was set to 0."
+
+### 92.4 Der Test hält es fest
+
+```kotlin
+assertTrue(!de1.contains("Eckpunkt"))     // nicht mehr behaupten
+assertTrue(de1.contains("Positionswert")) // sondern das Richtige
+assertTrue(de1.contains("0 gesetzt"))     // und was getan wurde
+```
+
+Die Verneinung ist dabei so wichtig wie die Behauptung: Ein Test, der nur
+prüft, dass „Positionswert" vorkommt, hätte die alte Fassung nicht
+erkannt — sie enthielt das Wort „Position" ebenfalls.
+
+### 92.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Einzahl-Fassung | „Ein Eckpunkt … in den Ursprung" | „Ein Positionswert … auf 0" |
+| englische Fassung | „One corner … at the origin" | „One position value … set to 0" |
+| Kotlin `BridgeMessagesTest` | 19 | 20 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

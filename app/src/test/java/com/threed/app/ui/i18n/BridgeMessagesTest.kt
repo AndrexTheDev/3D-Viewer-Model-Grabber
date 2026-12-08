@@ -310,6 +310,31 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `die Meldung ueber unbrauchbare Werte zaehlt Werte, nicht Eckpunkte`() {
+        // Der Befund (Kapitel 92): Die Einzahl-Fassung sprach von einem
+        // "Eckpunkt", der Zaehler zaehlt aber WERTE. Ein Eckpunkt hat drei,
+        // und ein einzelner falscher Wert verschiebt ihn nur in einer
+        // Achse. Der Satz behauptete damit etwas Staerkeres als der Fehler.
+        val de1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_NON_FINITE, "1", StringsDe)
+        val en1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_NON_FINITE, "1", StringsEn)
+        assertTrue("deutsche Fassung spricht von einem Eckpunkt: $de1",
+            !de1.contains("Eckpunkt"))
+        assertTrue("deutsche Fassung nennt den Wert nicht: $de1",
+            de1.contains("Positionswert"))
+        assertTrue("englische Fassung spricht von einer Ecke: $en1",
+            !en1.contains("corner"))
+        assertTrue("englische Fassung nennt den Wert nicht: $en1",
+            en1.contains("position value"))
+        // Und sie muss sagen, was getan wurde: auf 0 gesetzt.
+        assertTrue("deutsche Fassung nennt das Ergebnis nicht: $de1",
+            de1.contains("0 gesetzt"))
+        assertTrue("englische Fassung nennt das Ergebnis nicht: $en1",
+            en1.contains("set to 0"))
+    }
+
+    @Test
     fun `die Skinning-Meldung ist von der Attributmeldung verschieden`() {
         // Sonst waere die Trennung nur im Code, nicht in der Anzeige.
         for (count in listOf("1", "3")) {
