@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 712 |
+| Kotlin gesamt | 698 | 714 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -7524,7 +7524,32 @@ Einheiten gefüllt, und der Text beschrieb eine dritte. Der zweite Befund ist
 die Folge — hätte der Punkte-Zweig gezählt, was er verwirft (Vertices), wäre
 aufgefallen, dass ein reines Punktemodell nur aus Verworfenem besteht.
 
-### 97.4 Stand
+### 97.4 Der Compiler hat es gefunden, nicht ich
+
+`bridgeNoSurfacesFound` habe ich in `StringsDe` und `StringsEn` angelegt —
+aber nicht im Interface `Strings`. Der Kotlin-Compiler brach mit
+`UNRESOLVED_REFERENCE` ab, in der CI, nicht hier: In dieser Umgebung läuft
+kein Kotlin.
+
+Genau diese Lücke kann ein Test hier nicht schließen (er braucht den
+Compiler), aber ein **anderer** Test kann sie sichtbar machen: Jede eigene
+Eigenschaft eines Sprachobjekts, die das Interface nicht kennt, ist ein
+Text, den die Oberfläche nie erreicht.
+
+```kotlin
+val declared = Strings::class.memberProperties.map { it.name }.toSet()
+listOf("StringsDe" to StringsDe::class, "StringsEn" to StringsEn::class)
+    .forEach { (label, k) ->
+        assertEquals(emptyList<String>(), k.memberProperties
+            .filter { it.name !in declared }.map { it.name })
+    }
+```
+
+Der erste Anlauf dieses Tests prüfte, ob jede Interface-Eigenschaft in beiden
+Sprachen gefüllt ist — das taten `english/german texts are filled` längst.
+Der Fehler war die andere Richtung, und nur die ist neu.
+
+### 97.5 Stand
 
 | Prüfung | vorher | jetzt |
 |---|---|---|
@@ -7533,6 +7558,7 @@ aufgefallen, dass ein reines Punktemodell nur aus Verworfenem besteht.
 | reines Punktwolken-Modell | „Keine exportierbare Szene gefunden" | eigene Meldung |
 | JS-Tests | 186 | 189 |
 | Kotlin `BridgeMessagesTest` | 23 | 25 |
+| Kotlin `StringsParityTest` | 10 | 12 |
 
 ---
 

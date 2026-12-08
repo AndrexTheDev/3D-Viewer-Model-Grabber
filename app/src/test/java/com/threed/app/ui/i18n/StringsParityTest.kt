@@ -177,6 +177,41 @@ class StringsParityTest {
     }
 
     @Test
+    fun `no language object offers a text the interface does not declare`() {
+        // Kapitel 97: `bridgeNoSurfacesFound` stand in StringsDe und StringsEn,
+        // aber nicht im Interface Strings. Gefunden hat es erst der Compiler
+        // in der CI — hier laeuft kein Kotlin. Die Reflektion kann die Luecke
+        // sichtbar machen: Jede EIGENE Eigenschaft eines Sprachobjekts, die
+        // das Interface nicht kennt, ist ein Text, den die Oberflaeche nie
+        // erreicht.
+        val declared = Strings::class.memberProperties.map { it.name }.toSet()
+
+        listOf("StringsDe" to StringsDe::class, "StringsEn" to StringsEn::class).forEach { (label, k) ->
+            val own = k.memberProperties
+                .filter { it.name !in declared }
+                .map { it.name }
+            assertEquals(
+                "$label hat Texte, die das Interface nicht kennt: $own",
+                emptyList<String>(),
+                own
+            )
+        }
+    }
+
+    @Test
+    fun `the surface message is not the scene message`() {
+        // Der Test oben beweist nur, dass die Eigenschaft existiert. Hier
+        // steht die inhaltliche Forderung: Eine Punktwolke ist keine leere
+        // Seite, und der Text darf das nicht verwechseln.
+        assertTrue(
+            "Punktwolke und leere Szene sagen dasselbe",
+            StringsDe.bridgeNoSurfacesFound != StringsDe.bridgeNoSceneFound
+        )
+        assertTrue(StringsDe.bridgeNoSurfacesFound.contains("Punkte"))
+        assertTrue(StringsEn.bridgeNoSurfacesFound.contains("points"))
+    }
+
+    @Test
     fun `reset failure has its own explanation`() {
         // "Hat nicht geklappt" ohne Grund ist die Meldung, die den Nutzer
         // allein laesst. Der Text nennt die Ursache und was hilft.

@@ -398,6 +398,14 @@ interface Strings {
     fun bridgeExportChunkFailedFmt(reason: String): String
     val bridgeNoSceneFound: String
 
+    /**
+     * Eine Szene war da, aber ohne Flaechen (Kapitel 97).
+     *
+     * Getrennt von [bridgeNoSceneFound], weil die beiden eine andere Ursache
+     * und einen anderen Rat haben: Bei einer Punktwolke hilft kein Neuladen.
+     */
+    val bridgeNoSurfacesFound: String
+
     val bridgeLostAnimationAndRigging: String
     val bridgeLostAnimationsOnly: String
     val bridgeLostRiggingOnly: String
