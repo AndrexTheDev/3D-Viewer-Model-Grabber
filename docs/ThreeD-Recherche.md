@@ -50,6 +50,7 @@
 29. [Abdeckung: alle Viewer, alle Informationen](#29-abdeckung-alle-viewer-alle-informationen)
 30. [Was der Exporteur still wegwirft](#30-was-der-exporteur-still-wegwirft)
 31. [Der Weg vom GLB bis zur Anzeige](#31-der-weg-vom-glb-bis-zur-anzeige)
+32. [Zustand, Zeit und Glaube an die Datei](#32-zustand-zeit-und-glaube-an-die-datei)
 
 ---
 
@@ -2379,7 +2380,7 @@ verlässliche Mittel dagegen.
 
 | Schicht | vorher | jetzt |
 |---|---|---|
-| JS-Skripte | `node --check` | 50 Tests in nachgebauter Seite, in der CI |
+| JS-Skripte | `node --check` | 51 Tests in nachgebauter Seite, in der CI |
 | Engines mit Szenen-Export | 2 | 3 (+ PlayCanvas), Fähigkeiten werden gemeldet |
 | Puffer-Rekonstruktion | Position + Indizes | + Normalen, UVs, Farben, interleaved |
 | Szene-Suche (Three.js) | Globals + nie gefülltes Array | Ereignis, verschachtelt, `model-viewer` |
@@ -2690,6 +2691,109 @@ erst bei mehreren Objekten auffällt.** Bei einem einzigen Mesh mit
 | Indextyp | geraten | aus `drawElements` |
 | JS-Tests | 46 | 50 |
 | Kotlin-Tests | 620 | 630 |
+
+
+## 32. Zustand, Zeit und Glaube an die Datei
+
+Die Kapitel 29–31 haben Datenwege geprüft: kommt alles an, wird alles
+gespeichert, wird alles gezeigt. Dieses Kapitel prüft etwas anderes, das
+man nicht auf einer Zeichnung sieht: **was passiert, wenn zwei Dinge
+gleichzeitig passieren** — und **was passiert, wenn die Datei lügt.**
+
+### 32.1 Ein Inkrement, das verloren geht
+
+An fünf Stellen stand:
+
+```kotlin
+_savedCount.value = _savedCount.value + 1
+```
+
+Alle fünf laufen in `Dispatchers.IO`, und bis zu `MAX_PARALLEL_JOBS`
+Exporte dürfen gleichzeitig laufen. Das ist ein Lesen, Addieren und
+Schreiben in zwei Schritten:
+
+```
+Thread A liest 5
+Thread B liest 5          ← dazwischen
+Thread B schreibt 6
+Thread A schreibt 6       ← 7 erreicht niemand
+```
+
+Zwei gleichzeitig fertige Exporte, ein verlorenes Inkrement.
+
+**Was daran hängt:** `BrowserScreen` beobachtet den Zähler und zeigt bei
+jeder Erhöhung die Meldung „gespeichert" **und** schießt das Vorschaubild.
+Ein verlorenes Inkrement heißt also: Das Modell liegt in der Bibliothek,
+aber niemand sagt es, und es bekommt kein Bild.
+
+**Lösung:** `MutableStateFlow.update` (compare-and-set in einer Schleife).
+Dieselbe Behandlung für `_savedUrls`, `_messages`, `_errors`,
+`_messageCount` und `_errorCount` — alle sechs waren betroffen.
+
+`resetDetected()` (UI-Thread bei `onPageStarted`) schreibt jetzt ebenfalls
+per `update`, damit es keinen Moment gibt, in dem ein Leser einen halb
+geleerten Zustand sieht.
+
+### 32.2 Eine Signaturliste ohne Grenze
+
+`hooks.js` merkt sich übertragene Inhalte, damit dasselbe Modell nicht
+zweimal über die Brücke geht (~80 Zeichen je Eintrag). Die Liste hatte
+**keine Obergrenze** — in einem Viewer mit Ladevorgängen im Sekundentakt
+sind das nach Stunden hunderttausend Einträge, im Speicher des Nutzers.
+
+Jetzt: `MAX_SIGNATURES = 20000`, und beim Überschreiten wird geleert. Ein
+doppelt übertragenes Modell ist höchstens unnötig, kein Fehler.
+
+### 32.3 Die Dauer war der Endzeitpunkt
+
+```kotlin
+val max = (accessor["max"] as? JsonArray)?.firstOrNull()
+return max?.contentOrNull?.toDoubleOrNull()
+```
+
+Der Input-Accessor einer Animation enthält **Zeitstempel**. Sein `max` ist
+der letzte Zeitstempel — nicht die Dauer. Eine Animation von t=5 s bis
+t=8 s ist 3 s lang; die App zeigte 8 s.
+
+Die Spec verlangt aufsteigende Zeiten, aber keinen Startpunkt bei 0. Der
+Fehler fällt nur bei Animationen auf, die nicht bei 0 beginnen — und das
+sind genau die, die aus einer Teilmenge einer größeren Animation
+exportiert wurden.
+
+### 32.4 Die Datei log
+
+`max` ist ein Feld aus der Datei. Es wurde ungeprüft übernommen — stand
+dort `1e9`, zeigte die Detailansicht **„277778 Stunden"**. Stand dort ein
+Wert kleiner als `min`, war die Dauer negativ.
+
+Ein Wert außerhalb des Plausiblen ist kein Messwert, sondern ein
+fehlender. Die Grenze liegt bei sechs Stunden: nicht weil es so etwas
+nicht gibt, sondern weil ein Animationszyklus in einem Betrachter nie so
+lang ist und ein größerer Wert in aller Regel ein Einheiten- oder
+Datenfehler ist. Dann ist „unbekannt" die ehrliche Antwort — eine
+erfundene Zahl ist schlechter als keine.
+
+### 32.5 Die Regel dahinter
+
+Beide Teile dieses Kapitels haben dieselbe Form: **Ein Wert, der
+plausibel aussieht, wird nicht geprüft.** Ein `Int`, der hochgezählt wird,
+sieht richtig aus. Ein `Double` aus der Datei sieht wie eine Messung aus.
+Beides stimmt nur unter Bedingungen, die niemand aufgeschrieben hatte —
+keine Parallelität, und eine Datei, die die Wahrheit sagt.
+
+Die Gegenmaßnahmen sind entsprechend altmodisch: Atomare Operationen für
+geteilten Zustand, Grenzen für wachsende Listen, Plausibilitätsprüfung für
+Werte von außen.
+
+### 32.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Zustandsupdates in `JsBridge` | 6 × read-modify-write | atomar über `update` |
+| Signaturliste in `hooks.js` | ohne Grenze | 20 000, dann geleert |
+| Animationsdauer | Endzeitpunkt, ungeprüft | Spanne, plausibilitätsgeprüft |
+| JS-Tests | 50 | 51 |
+| Kotlin-Tests | 630 | (siehe CI) |
 
 ---
 

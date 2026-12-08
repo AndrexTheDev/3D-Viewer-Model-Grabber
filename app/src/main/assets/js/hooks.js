@@ -150,7 +150,23 @@
   var MAX_BRIDGE_BYTES = 32 * 1024 * 1024;
 
   // Bereits übertragene Blobs merken (gleiche Datei kommt oft mehrfach)
+  /**
+   * Schon uebertragene Inhalte (Signatur → true).
+   *
+   * Der Befund: Diese Liste wuchs ohne Grenze. Jede erkannte Antwort
+   * hinterliess einen Eintrag von etwa 80 Zeichen; nach ein paar Stunden in
+   * einem Viewer mit Ladevorgaengen im Sekundentakt sind das hunderttausend
+   * Eintraege — in einem Skript, das im WebView-Kontext lebt, also im
+   * Speicher des Nutzers.
+   *
+   * Die Grenze ist bewusst groesser als jede realistische Sitzung: Es geht
+   * nicht um Feinabstimmung, sondern darum, dass es *eine* Grenze gibt.
+   * Beim Ueberschreiten wird die Liste geleert; ein doppelt uebertragenes
+   * Modell ist hoechstens unnoetig, kein Fehler.
+   */
+  var MAX_SIGNATURES = 20000;
   var sentSignatures = Object.create(null);
+  var sentSignatureCount = 0;
 
   function signatureOf(buffer) {
     var view = new Uint8Array(buffer, 0, Math.min(24, buffer.byteLength));
@@ -175,7 +191,12 @@
     try {
       var sig = signatureOf(buffer);
       if (sentSignatures[sig]) return;
+      if (sentSignatureCount >= MAX_SIGNATURES) {
+        sentSignatures = Object.create(null);
+        sentSignatureCount = 0;
+      }
       sentSignatures[sig] = true;
+      sentSignatureCount++;
     } catch (ignored) { /* Signatur ist nur eine Optimierung */ }
 
     try {
@@ -184,7 +205,11 @@
     } catch (e) {
       // Base64-Übertragung fehlgeschlagen (z. B. Speicher voll) → URL melden,
       // Android lädt dann nativ (HttpURLConnection) nach.
-      delete sentSignatures[signatureOf(buffer)];
+      var failedSig = signatureOf(buffer);
+      if (sentSignatures[failedSig]) {
+        delete sentSignatures[failedSig];
+        sentSignatureCount--;
+      }
       try { bridge.onDetectedModel(url, '', source || 'js-hook'); } catch (ignored) {}
     }
   }
