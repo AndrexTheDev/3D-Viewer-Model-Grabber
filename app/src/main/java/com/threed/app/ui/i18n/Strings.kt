@@ -483,6 +483,17 @@ interface Strings {
      * stimmte.
      */
     fun bridgeWebglSkinningDroppedFmt(count: Int): String
+
+    /**
+     * Positionswerte, die keine Zahlen waren (NaN/Infinity) und durch 0
+     * ersetzt wurden. Platzhalter: Anzahl der Werte.
+     *
+     * Eigene Meldung, weil die Ursache eine andere ist als bei allen
+     * Verlustfeldern davor: Hier ist nichts weggefallen — im Puffer stand
+     * eine Zahl, die keine ist. Gemessen (Kapitel 91): Ein Vertex mit NaN
+     * landete im Ursprung, ohne Meldung.
+     */
+    fun bridgeWebglNonFiniteFmt(count: Int): String
     fun bridgeWebglDroppedAttributesFmt(count: Int): String
 
     /**

@@ -399,6 +399,14 @@ class JsBridge(
                         result.skinningDropped.toString()
                     )
                 }
+                // Unendliche/nicht darstellbare Positionswerte: kein Verlust,
+                // sondern kaputte Daten (Kapitel 91).
+                if (result.nonFinitePositions > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_NON_FINITE,
+                        result.nonFinitePositions.toString()
+                    )
+                }
                 // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
                 // Ursache verschweigen (siehe HookResult.droppedBuffers).
                 if (result.droppedBuffers > 0) {

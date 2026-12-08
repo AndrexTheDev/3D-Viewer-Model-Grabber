@@ -588,6 +588,18 @@ object StringsDe : Strings {
         "${count} Linien oder Punkte fehlen: Diese Ansicht zeichnet keine " +
             "Flaechen, sondern Striche. Als Dreiecksnetz lassen sie sich nicht " +
             "abbilden. Moeglicherweise ist das Modell als Drahtgitter dargestellt."
+    override fun bridgeWebglNonFiniteFmt(count: Int) =
+        if (count == 1) {
+            "Ein Eckpunkt des Modells hatte keine gueltige Position: Im " +
+                "Puffer stand eine Zahl, die keine ist (unendlich oder nicht " +
+                "darstellbar). Er wurde in den Ursprung gesetzt — das Modell " +
+                "kann an dieser Stelle verbogen oder verzerrt aussehen."
+        } else {
+            "$count Positionswerte im Modell waren keine gueltigen Zahlen " +
+                "(unendlich oder nicht darstellbar) und wurden auf 0 gesetzt. " +
+                "Das Modell kann an diesen Stellen verbogen oder verzerrt " +
+                "aussehen."
+        }
     override fun bridgeWebglSkinningDroppedFmt(count: Int) =
         if (count == 1) {
             "Das Modell war fuer eine Knochenanimation vorbereitet: Seine " +

@@ -557,6 +557,17 @@ object StringsEn : Strings {
         "$count lines or points are missing: this view draws strokes, not " +
             "surfaces, so they cannot be represented as a triangle mesh. The " +
             "model may be shown as a wireframe."
+    override fun bridgeWebglNonFiniteFmt(count: Int) =
+        if (count == 1) {
+            "One corner of the model had no valid position: the buffer held a " +
+                "number that is not one (infinite or not representable). It " +
+                "was placed at the origin — the model may look bent or " +
+                "distorted at that point."
+        } else {
+            "$count position values in the model were not valid numbers " +
+                "(infinite or not representable) and were set to 0. The model " +
+                "may look bent or distorted at those points."
+        }
     override fun bridgeWebglSkinningDroppedFmt(count: Int) =
         if (count == 1) {
             "The model was prepared for skeletal animation: its joint indices " +

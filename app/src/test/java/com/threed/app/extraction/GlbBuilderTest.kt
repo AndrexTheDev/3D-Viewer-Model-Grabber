@@ -338,6 +338,33 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `ein unbrauchbarer Positionswert wird gezaehlt`() {
+        // Der Befund (Kapitel 91): NaN und Infinity sind in JSON nicht
+        // darstellbar, `JSON.stringify` macht daraus still `null`, und der
+        // Parser machte daraus 0.0. Gemessen: ein Vertex mit NaN landete im
+        // Ursprung — das Dreieck ist verbogen, und es gab keine Meldung.
+        // Bei lauter NaN kollabiert das Modell zu einem Punkt, und
+        // isValid() sagt weiterhin "gueltig".
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, null,1,0], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals("ein unbrauchbarer Wert", 1, result!!.nonFinitePositions)
+    }
+
+    @Test
+    fun `brauchbare Positionen melden nichts`() {
+        // Gegenprobe: Sonst steht die Meldung bei jedem Modell.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(0, result!!.nonFinitePositions)
+    }
+
+    @Test
     fun `ein reines Liniemodell erzeugt kein Dreiecks-Primitiv`() {
         // Gegenprobe: Ohne Indizes gilt im Builder der Rueckfall
         // "0..n-1 als Dreiecke". Bei einem Linienmodell waere das ein

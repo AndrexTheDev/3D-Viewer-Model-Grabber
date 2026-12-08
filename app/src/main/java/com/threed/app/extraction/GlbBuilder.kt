@@ -560,6 +560,17 @@ object GlbBuilder {
          */
         val skinningDropped: Int = 0,
         /**
+         * Positionswerte, die als Zahl nicht lesbar waren (NaN, Infinity
+         * oder gar nichts) und durch 0 ersetzt werden mussten.
+         *
+         * Eigene Zahl, weil die Ursache eine andere ist als bei allen
+         * Verlustfeldern davor: Hier ist nichts weggefallen, es war schon
+         * vorher kaputt — im Puffer stand eine Zahl, die keine ist.
+         * Gemessen (Kapitel 91): Ein Vertex mit NaN landete im Ursprung,
+         * ohne Meldung.
+         */
+        nonFinitePositions: Int = 0,
+        /**
          * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
          *
          * Der Befund: Das Skript zaehlte `instanceDraws` und
@@ -629,8 +640,17 @@ object GlbBuilder {
             val name = (root["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                 ?: "Extracted"
 
+            // Der Befund (Kapitel 91): Ein Vertex mit NaN oder Infinity kam
+            // als `null` an — JSON kennt keine der beiden Zahlen, und
+            // `JSON.stringify` macht daraus still `null`. Der Parser machte
+            // daraus 0.0. Gemessen: [0,0,0, 1,0,0, NaN,1,0] ergab
+            // [0,0,0, 1,0,0, 0,0,0] — der Vertex liegt danach im Ursprung
+            // statt an seiner Stelle, das Dreieck ist verbogen, und es gab
+            // keine Meldung. Bei lauter NaN kollabiert das Modell zu einem
+            // Punkt, und isValid() sagt weiterhin "gueltig".
+            val unbrauchbar = IntArray(1)
             val geometry = Geometry(
-                positions = positions,
+                positions = parseFloatArray(root["positions"], unbrauchbar, 0) ?: positions,
                 normals = parseFloatArray(root["normals"]),
                 uvs = parseFloatArray(root["uvs"]),
                 uvs2 = parseFloatArray(root["uvs2"]),
@@ -664,6 +684,7 @@ object GlbBuilder {
                     ?.toIntOrNull() ?: 0,
                 skinningDropped = (root["skinningDropped"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
+                nonFinitePositions = unbrauchbar[0],
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 filteredQuads = (root["filteredQuads"] as? JsonPrimitive)?.content
@@ -678,12 +699,41 @@ object GlbBuilder {
         }
     }
 
-    private fun parseFloatArray(element: kotlinx.serialization.json.JsonElement?): FloatArray? {
+    /**
+     * Liest ein Zahlenfeld aus dem Payload.
+     *
+     * Der Befund (Kapitel 91): Ein Vertex mit NaN oder Infinity in der
+     * Position kam als `null` an — JSON kennt keine der beiden Zahlen, und
+     * `JSON.stringify` macht daraus still `null`. Hier wurde daraus `0.0`.
+     * Gemessen: `[0,0,0, 1,0,0, NaN,1,0]` ergab `[0,0,0, 1,0,0, 0,0,0]` —
+     * der Vertex liegt danach im Ursprung statt an seiner Stelle, das
+     * Dreieck ist verbogen, und es gibt keine Meldung. Bei `Infinity` ist
+     * es dasselbe, bei lauter NaN kollabiert das ganze Modell zu einem
+     * Punkt, und `isValid()` sagt weiterhin „gueltig".
+     *
+     * Deshalb wird die Zahl der unbrauchbaren Werte zurueckgegeben. `null`
+     * im Feld heisst „nicht lesbar" und ist etwas anderes als eine 0 —
+     * Letzteres ist ein gueltiger Koordinatenwert.
+     */
+    private fun parseFloatArray(
+        element: kotlinx.serialization.json.JsonElement?,
+        nonFinite: IntArray? = null,
+        slot: Int = 0
+    ): FloatArray? {
         val array = element as? JsonArray ?: return null
         val out = FloatArray(array.size)
+        var kaputt = 0
         array.forEachIndexed { i, el ->
-            out[i] = (el as? JsonPrimitive)?.content?.toFloatOrNull() ?: 0f
+            // `null` (aus NaN/Infinity) liefert `null`, nicht 0.
+            val wert = (el as? JsonPrimitive)?.content?.toFloatOrNull()
+            if (wert == null || !wert.isFinite()) {
+                kaputt++
+                out[i] = 0f
+            } else {
+                out[i] = wert
+            }
         }
+        if (nonFinite != null) nonFinite[slot] = kaputt
         return out
     }
 

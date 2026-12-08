@@ -169,7 +169,14 @@ object BridgeMessages {
          * Getrennt von [WEBGL_DROPPED_ATTRIBUTES], weil die Ursache eine
          * andere ist (Kapitel 86).
          */
-        WEBGL_SKINNING_DROPPED
+        WEBGL_SKINNING_DROPPED,
+
+        /**
+         * Positionswerte, die keine Zahlen waren (NaN/Infinity) und durch 0
+         * ersetzt wurden. Getrennt von allen Verlustfeldern, weil hier
+         * nichts weggefallen ist — die Zahl war schon vorher keine.
+         */
+        WEBGL_NON_FINITE
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -287,6 +294,8 @@ object BridgeMessages {
                 t.bridgeWebglDroppedAttributesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_SKINNING_DROPPED ->
                 t.bridgeWebglSkinningDroppedFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_NON_FINITE ->
+                t.bridgeWebglNonFiniteFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }

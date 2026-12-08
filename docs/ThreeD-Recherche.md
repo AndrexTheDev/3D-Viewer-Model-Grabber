@@ -6859,4 +6859,93 @@ damit von beiden Seiten eingeengt.
 
 ---
 
+## 91. Der Eckpunkt, der in den Ursprung fiel
+
+### 91.1 Der Befund
+
+`JSON` kennt weder `NaN` noch `Infinity`. `JSON.stringify` macht daraus
+still `null`:
+
+```
+positions im Recorder: [0,0,0, 1,0,0, NaN,1,0]
+nach JSON.stringify:   [0,0,0, 1,0,0, null,1,0]
+```
+
+Im Parser stand dann:
+
+```kotlin
+out[i] = (el as? JsonPrimitive)?.content?.toFloatOrNull() ?: 0f
+```
+
+Gemessen (Wert → was ankommt):
+
+| im Puffer | nach JSON | im GLB |
+|---|---|---|
+| `NaN` | `null` | `0.0` |
+| `Infinity` | `null` | `0.0` |
+| alle `NaN` | alles `null` | alles `0.0` |
+
+Zwei Folgen, beide stumm:
+
+- **Ein Vertex** mit `NaN` liegt danach im Ursprung. Das Dreieck, zu dem er
+  gehört, ist verbogen — nicht weg, sondern falsch. Kein Zähler, keine
+  Meldung.
+- **Alle** Werte `NaN` ⇒ alle Positionen `0.0` ⇒ das Modell kollabiert zu
+  einem Punkt, und `isValid()` sagt weiterhin „gültig": Länge stimmt,
+  Teilbarkeit stimmt, Vertexzahl stimmt.
+
+Der zweite Fall ist der unangenehme: Eine Datei, die formal einwandfrei
+ist und beim Öffnen nichts zeigt.
+
+### 91.2 Warum das keine Erfindung ist
+
+`NaN` in einem Vertexpuffer entsteht nicht durch Fantasie, sondern durch
+Rechnung: eine Division durch null im Vertex-Shader, ein nicht
+initialisierter Puffer (manche Engines schreiben `NaN` als „noch nicht
+gesetzt"), ein `normalize()` auf einen Vektor der Länge 0.
+
+Der Recorder kann es nicht abfangen: Er liest Bytes, und `NaN` **ist** ein
+gültiges Bitmuster in einem `FLOAT`-Puffer. Erst beim Serialisieren wird
+daraus `null` — und genau dort geht die Information verloren, dass hier
+etwas kaputt war.
+
+### 91.3 Die Umsetzung
+
+`parseFloatArray` zählt jetzt, was es ersetzen musste:
+
+```kotlin
+val wert = (el as? JsonPrimitive)?.content?.toFloatOrNull()
+if (wert == null || !wert.isFinite()) {   // null ODER unendlich
+    kaputt++
+    out[i] = 0f
+}
+```
+
+`null` und `0` sind dabei **nicht** dasselbe: Eine 0 im Feld ist ein
+gültiger Koordinatenwert, ein `null` heißt „nicht lesbar". In `kotlinx`
+1.13 ist `JsonNull` kein `JsonPrimitive`, der Typcheck liefert also von
+selbst `null` — der Fall wird ohne Sonderbehandlung erkannt.
+
+Die Zahl geht als `nonFinitePositions` durch `HookResult` und `JsBridge`
+in eine eigene Meldung:
+
+> „Ein Eckpunkt des Modells hatte keine gültige Position: Im Puffer stand
+> eine Zahl, die keine ist (unendlich oder nicht darstellbar). Er wurde in
+> den Ursprung gesetzt — das Modell kann an dieser Stelle verbogen oder
+> verzerrt aussehen."
+
+Sie sagt, **was** passiert ist, **warum**, und **was der Nutzer sieht**.
+Das ist die Form, die sich in Kapitel 86 bewährt hat.
+
+### 91.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| ein `NaN` in den Positionen | Vertex im Ursprung, keine Meldung | `nonFinitePositions` 1, Meldung |
+| alle `NaN` | Modell = ein Punkt, „gültig" | Meldung nennt alle Werte |
+| brauchbare Positionen | — | 0 (Gegenprobe) |
+| Kotlin `GlbBuilderTest` | 25 | 27 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
