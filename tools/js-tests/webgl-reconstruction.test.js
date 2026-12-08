@@ -891,3 +891,122 @@ test('Konfiguration: webGlBuffers false installiert keinen Rekorder', () => {
   // Und der Kontext bleibt unveraendert: bufferData zeigt auf die Attrappe.
   assert.strictEqual(gl.bufferData.__threedPatched, undefined);
 });
+
+// ---------------------------------------------------------------------
+// Modell-Matrizen (Phase 3)
+//
+// Der Befund: uniformMatrix4fv wurde nie erfasst. Ein Viewer, der seine
+// Meshes ueber die Modellmatrix platziert, lieferte alle Teile uebereinander
+// am Ursprung. Gemessen: eine Verschiebung um x=5 landete nicht im Payload.
+// ---------------------------------------------------------------------
+
+function createUniformGl() {
+  const gl = createGl({ webgl2: true });
+  gl.getUniformLocation = function (program, name) { return { __name: name }; };
+  gl.uniformMatrix4fv = function () {};
+  return gl;
+}
+
+function drawWithMatrix(gl, name, matrix) {
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  const loc = gl.getUniformLocation({}, name);
+  gl.uniformMatrix4fv(loc, false, new Float32Array(matrix));
+  gl.drawElements(3, 3, 5123, 0);
+}
+
+test('Matrix: eine Modellmatrix verschiebt die Geometrie', () => {
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  // Spaltenweise Verschiebung um x=5
+  drawWithMatrix(gl, 'uModelMatrix', [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1]);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [5, 0, 0, 6, 0, 0, 5, 1, 0],
+    'jeder Punkt um 5 auf x verschoben');
+});
+
+test('Matrix: eine View-Matrix verschiebt nichts', () => {
+  // Gegenprobe: Die Kamera-Matrix gehoert nicht in die Geometrie. Wer sie
+  // mitrechnet, verschiebt das Modell gegen die Kamera — und beim zweiten
+  // Blick aus anderer Richtung steht es woanders.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawWithMatrix(gl, 'uViewMatrix', [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1]);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0], 'unveraendert');
+});
+
+test('Matrix: modelViewMatrix wird nicht als Modellmatrix genommen', () => {
+  // Die Falle: "modelViewMatrix" enthaelt "model" UND "view". Wer nur auf
+  // "model" prueft, rechnet die Kamera mit.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawWithMatrix(gl, 'u_modelViewMatrix', [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1]);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0], 'unveraendert');
+});
+
+test('Matrix: Normalen werden gedreht, nicht verschoben', () => {
+  // Ein Richtungsvektor darf nicht um die Translation wandern. Ohne diese
+  // Unterscheidung waeren die Normalen nach einer Verschiebung falsch —
+  // das Modell saehe an der richtigen Stelle flach beleuchtet aus.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  const stride = 24;
+  const data = new Float32Array([
+    0, 0, 0, 0, 0, 1,
+    1, 0, 0, 0, 0, 1,
+    0, 1, 0, 0, 0, 1
+  ]);
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  const loc = gl.getUniformLocation({}, 'modelMatrix');
+  gl.uniformMatrix4fv(loc, false,
+    new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1]));
+  gl.drawElements(3, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions.slice(0, 3), [5, 0, 0], 'Position verschoben');
+  assert.deepStrictEqual(p.normals.slice(0, 3), [0, 0, 1], 'Normale nur gedreht');
+});
+
+test('OffscreenCanvas im Hauptthread wird aufgezeichnet', () => {
+  // Der Befund: Gepatcht wurde nur HTMLCanvasElement. Ein Viewer, der im
+  // Hauptthread in ein OffscreenCanvas zeichnet, lief an der Aufzeichnung
+  // vorbei — gemessen: drawCount blieb 0.
+  const gl = createGl({ webgl2: true });
+  function OffscreenCanvas(w, h) { this.width = w; this.height = h; }
+  OffscreenCanvas.prototype.getContext = (t) => (t === 'webgl2' ? gl : null);
+
+  const { bridge, calls } = H.createBridge();
+  const state = H.runScript({
+    script: H.readScript('hooks.js'),
+    bridge,
+    window: { OffscreenCanvas },
+    domOptions: { title: 'Offscreen', canvases: [], readyState: 'complete' },
+    filename: 'hooks.js',
+    installFetch: false
+  });
+
+  const offscreen = new OffscreenCanvas(300, 150);
+  const ctx = offscreen.getContext('webgl2');
+  upload(ctx, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  ctx.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(ctx, 34963, new Uint16Array([0, 1, 2]));
+  ctx.drawElements(3, 3, 5123, 0);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.drawCount, 1, 'Zeichnen erkannt');
+  assert.strictEqual(state.sandbox.__THREED_exportWebGLBuffers(), 'payload-sent');
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.positions.length, 9, 'die drei Vertices');
+});

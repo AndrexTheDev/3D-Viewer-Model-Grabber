@@ -4067,23 +4067,46 @@ gegeneinander.
 wird je Attribut mitgeschrieben und in `readUnit` übersprungen. Wie oft
 gezeichnet wurde, steht als `instanceDraws`/`instanceCount` im Payload.
 
-### 53.4 Die Grenze beim Instancing — ehrlich benannt
+### 53.4 Modell-Matrizen: der Name lügt nicht
 
-Die **Position je Instanz** liegt in einem Instanz-Attribut oder einer
-Uniform. Warum sie nicht rekonstruiert wird:
+Erst stand hier, die Matrix sei „nicht zuzuordnen". Das war zu früh
+geurteilt. Der Denkfehler: Ich habe vorausgesetzt, man müsse aus den 16
+Zahlen **erschließen**, was sie bedeuten. Man muss nicht — WebGL sagt es:
 
-- Das Instanz-Attribut ist ein Vektor je Instanz, keine Matrix. Aus
-  `(100, 0, 0), (200, 0, 0)` lässt sich die Transformation nicht ableiten —
-  ob es eine Verschiebung, ein Pivot oder eine Skalierung ist, steht nirgends.
-- Die Uniform-Matrix (`uniformMatrix4fv`) ist im JS-Kontext sichtbar, aber
-  **zeitlich** an den Draw-Call gebunden. Der Aufruf erfolgt vor dem
-  Zeichnen, oft mehrmals je Frame (Schattenpass, Hauptpass), und ohne
-  Programmbindung ist nicht zu entscheiden, welche der gebundenen Matrizen
-  das Modell verschiebt.
+```js
+const loc = gl.getUniformLocation(program, 'uModelMatrix');
+//                                            ^^^^^^^^^^^^^^ der Name
+gl.uniformMatrix4fv(loc, false, matrix);
+```
 
-Deshalb wird die **gezeichnete Geometrie** übertragen (richtig, nur einmal),
-und die Zahl der Instanzen als Aussage mitgegeben. Eine erfundene
-Vervielfachung wäre schlechter als die ehrliche eine Kopie.
+`getUniformLocation` bekommt den Namen und gibt ein Objekt zurück. Zwischen
+Erzeugung und Aufruf liegt kein Kontextwechsel; der Name wird am
+Location-Objekt gemerkt und beim `uniformMatrix4fv` nachgeschlagen. Die
+Zuordnung ist damit **belegt**, nicht geraten.
+
+Belegter Befund: Eine Verschiebung um x=5 landete nicht im Payload — alle
+Teile standen übereinander am Ursprung.
+
+**Grenzen, die bleiben und die man nicht wegargumentieren kann:**
+
+- *Welche* der gebundenen Matrizen die Modellmatrix ist, entscheidet der
+  **Name**. Das ist eine Heuristik, aber eine benannte — der Viewer sagt,
+  was er bindet. Der Filter schließt `view`/`projection`/`camera`
+  ausdrücklich aus, weil `modelViewMatrix` beide Wörter enthält (Test dazu).
+- Die Matrix gilt **je Zeichenaufruf** und wird in `recordDraw`
+  eingefroren. Mehrere Meshes mit eigener Matrix zu trennen ist damit
+  möglich; ein Viewer, der die Matrix *nach* dem Zeichnen setzt, hat sie
+  falsch benutzt und bekommt sie nicht.
+- Instanz-Positionen aus einem Instanz-Attribut bleiben uneindeutig: Ein
+  Vektor je Instanz kann Verschiebung, Pivot oder Skalierung sein. Sie
+  werden **nicht** erfunden.
+
+### 53.4a Was die Normalen nicht mitmachen
+
+Eine Translation ist für einen Richtungsvektor bedeutungslos. `applyModelMatrix`
+wendet deshalb auf Positionen die volle Matrix an, auf Normalen nur den
+oberen 3×3-Teil — und normiert danach. Ohne diese Unterscheidung wanderten
+die Normalen mit der Verschiebung: richtige Stelle, falsche Beleuchtung.
 
 ### 53.5 Der belegte Befund: Texturen kamen nie an
 
@@ -4137,18 +4160,22 @@ auf. Der Test dazu bleibt als Gegenprobe im Bestand.
 | Nicht erfasst | Grund |
 |---|---|
 | `compressedTexImage2D` | Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC). Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine externen Abhängigkeiten". Gemeldet über `textureBlocked`. |
-| Uniform-Matrizen | Siehe 53.4 — zeitlich gebunden, ohne Programmbindung nicht zuzuordnen. |
-| Shader/Uniforms allgemein | Der Vertrag der Rekonstruktion ist Geometrie plus Basistextur. Alles darüber wäre eine Nachbildung des Renderers, nicht eine Messung. |
+| Uniforms außer Modell-Matrizen | Siehe 53.4 — der Name ordnet zu, aber nur für Matrizen mit `model`/`object` im Namen. Licht-, Material- und Zeit-Uniforms sind kein Bestandteil der Geometrie. |
+| Shader allgemein | Der Vertrag der Rekonstruktion ist Geometrie plus Modelltransformation plus Basistextur. Alles darüber wäre eine Nachbildung des Renderers, nicht eine Messung. |
 | `WebAssembly.Memory` | Nur auf ausdrückliche Konfiguration. Ein Hook auf den gesamten linearen Speicher ist ein Performance-Risiko ersten Grades und liefert ohne Kenntnis des WASM-Moduls keine Zuordnung. |
-| `OffscreenCanvas` in Workern | Der Patch hängt an `HTMLCanvasElement.prototype.getContext`; ein Worker hat einen eigenen globalen Kontext ohne dieses Objekt. Siehe 53.8. |
+| `OffscreenCanvas` in Workern | Nur das OffscreenCanvas im **Hauptthread** ist gepatcht (53.8). Ein per `transferControlToOffscreen` übergebener Canvas lebt im Worker mit eigenem globalen Kontext. |
 
 ### 53.8 Offene Grenzen dieser Runde
 
-- **Worker/OffscreenCanvas:** Nicht abgedeckt. Der Hook müsste in jedem
-  Worker separat installiert werden (`importScripts` einer Host-Funktion oder
-  ein injizierter Kopf). Das ist ein eigener Schritt mit eigener
-  Testbarkeit — und der Worker-Kontext teilt keinen Speicher mit dem
-  Hauptthread.
+- **OffscreenCanvas im Hauptthread:** abgedeckt (belegter Befund: `drawCount`
+  blieb 0, jetzt 1).
+- **Worker:** Nicht abgedeckt. Ein Worker hat einen eigenen globalen
+  Kontext; `OffscreenCanvas.prototype.getContext` im Hauptthread ist dort
+  nicht dieselbe Funktion. Der Hook müsste je Worker separat installiert
+  werden (injizierter Kopf in `new Worker(...)` per Blob-Umweg). Das ist ein
+  eigener Schritt mit eigener Testbarkeit — und der Worker teilt keinen
+  Speicher mit dem Hauptthread, das Ergebnis müsste über `postMessage`
+  zurück.
 - **CSP und Sandboxing:** Eine Seite mit strikter CSP kann das injizierte
   Skript blockieren; ein `<iframe sandbox>` ohne `allow-scripts` erst gar
   nicht ausführen. Dann greift nur der Netzwerkpfad.
@@ -4167,9 +4194,11 @@ auf. Der Test dazu bleibt als Gegenprobe im Bestand.
 | `vertexAttribDivisor` | unbekannt | Attribut wird übersprungen |
 | VAO | nicht abgefangen | Zustand je VAO |
 | `bufferSubData` | immer in ARRAY_BUFFER | nach Ziel |
+| Modell-Matrix | nie erfasst | je Zeichenaufruf, Name aus `getUniformLocation` |
+| OffscreenCanvas (Hauptthread) | nicht gepatcht | gepatcht |
 | Texturen | nie | erste TEXTURE_2D als PNG |
 | FLIP_Y | unbekannt | mitgeschrieben |
-| JS-Tests | 71 | 85 |
+| JS-Tests | 71 | 90 |
 
 ---
 

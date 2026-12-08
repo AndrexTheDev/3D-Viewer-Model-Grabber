@@ -500,6 +500,17 @@
    */
   var capturedTexture = null;
 
+  /**
+   * Die zuletzt gebundene Modellmatrix (16 Zahlen, spaltenweise wie in
+   * WebGL) oder null. Sie gilt fuer den naechsten Zeichenaufruf; mehrere
+   * Meshes mit eigener Matrix hinterlassen also nur die letzte. Das ist
+   * eine bewusste Grenze: Die Zuordnung Matrix→Mesh braeuchte den
+   * Zeichenaufruf, und der kommt erst danach. Wer es genauer will, muesste
+   * den Zustand je Draw-Call sichern — dann aber die Matrix in
+   * `recordDraw` mitnehmen, nicht hier.
+   */
+  var capturedModelMatrix = null;
+
   function captureImageSource(source, format) {
     try {
       if (capturedTexture) return;
@@ -567,6 +578,7 @@
     recorder.oversize = false;
     recorder.drawCount = 0;
     capturedTexture = null;
+    capturedModelMatrix = null;
     pendingTextures = 0;
     recorder.textureCaptured = false;
     recorder.textureBlocked = false;
@@ -677,7 +689,11 @@
       offset: offset || 0,
       type: type || 0,
       layouts: layouts,
-      indexBuffer: ib
+      indexBuffer: ib,
+      // Die Modellmatrix gilt **je Zeichenaufruf**: Viewer setzen sie
+      // zwischen zwei Meshes neu. Sie hier einzufrieren ist der einzige
+      // Zeitpunkt, an dem die Zuordnung Matrix→Mesh feststeht.
+      modelMatrix: capturedModelMatrix ? capturedModelMatrix.slice() : null
     });
   }
 
@@ -812,6 +828,67 @@
     // der Rueckgewinnung von Bildquellen (mehr ist bei rekonstruierter
     // Geometrie selten sinnvoll und sprengt den WebView-Speicher).
     // ------------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // Modell-Matrizen (uniformMatrix4fv).
+    //
+    // Der Befund: Eine Vertauschung wurde nie erfasst. Ein Viewer, der seine
+    // Meshes ueber die Modellmatrix platziert — also praktisch jeder, der
+    // Bauteile aus einem wiederverwendeten Puffer an verschiedene Stellen
+    // setzt — lieferte alle Teile uebereinander am Ursprung. Gemessen: Eine
+    // Verschiebung um x=5 im Uniform landete nicht im Payload; die
+    // Positionen blieben (0,0,0),(1,0,0),(0,1,0).
+    //
+    // Die Zuordnung ist NICHT geraten: `getUniformLocation(program, name)`
+    // enthaelt den Namen. Er wird am Location-Objekt gemerkt, und
+    // `uniformMatrix4fv(location, ...)` schlaegt ihn dort nach. Damit ist
+    // belegt, welche Matrix gebunden wurde — nicht geschlossen.
+    //
+    // Was hier NICHT passiert: eine Unterscheidung zwischen Modell- und
+    // View-/Projektionsmatrix. Welche der vier Matrizen welche ist, steht
+    // im Shader, und den liest niemand. Deshalb wird nur nach Namen
+    // gesucht (model/Model/object/Object/u_model/...), und der letzte Wert
+    // VOR einem Zeichenaufruf gilt. Alles andere bleibt unangetastet.
+    // ------------------------------------------------------------------
+    var MODELL_MATRIX_NAME = /^(u_?)?(model|object)(_?matrix|matrix_?[a-z0-9]*|^)$/i;
+
+    function isModelMatrixName(name) {
+      if (!name) return false;
+      // Explizit die haeufigen Schreibweisen; ein zu breiter Treffer
+      // (etwa "modelViewMatrix") wuerde die Kamera mitrechnen.
+      if (/view|proj|camera/i.test(name)) return false;
+      return /model|object|world/i.test(name) && /matrix|transform/i.test(name) ||
+        /^u?model$/i.test(name);
+    }
+
+    var origGetUniformLocation = gl.getUniformLocation;
+    if (origGetUniformLocation) {
+      gl.getUniformLocation = function (program, name) {
+        var loc = origGetUniformLocation.apply(gl, arguments);
+        try {
+          // Der Name wird am Location-Objekt gemerkt. Das ist ein
+          // Host-Objekt; eine eigene Eigenschaft daran ist zulaessig.
+          if (loc && typeof loc === 'object' && !(name in loc)) loc.__threedName = name;
+        } catch (e) { /* ignore */ }
+        return loc;
+      };
+    }
+
+    var origUniformMatrix4fv = gl.uniformMatrix4fv;
+    if (origUniformMatrix4fv) {
+      gl.uniformMatrix4fv = function (location, transpose, value) {
+        try {
+          if (location && location.__threedName && isModelMatrixName(location.__threedName) &&
+              value && value.length === 16) {
+            // Kopie: Das Array darf der Aufrufer weiterbenutzen (die
+            // meisten Engines schreiben in denselben Puffer).
+            capturedModelMatrix = Array.prototype.slice.call(value);
+            recorder.modelMatrixCaptured = true;
+          }
+        } catch (e) { /* ignore */ }
+        return origUniformMatrix4fv.apply(gl, arguments);
+      };
+    }
+
     function rememberTexture(info) {
       if (!info) return;
       // Die erste Textur gewinnt: Sie ist in praktisch allen Engines die
@@ -1159,6 +1236,34 @@
         return ctx;
       };
       HTMLCanvasElement.prototype.getContext.__threedPatched = true;
+    }
+  } catch (e) { /* ignore */ }
+
+  // OffscreenCanvas im Hauptthread.
+  //
+  // Der Befund: Gepatcht wurde nur HTMLCanvasElement. Ein Viewer, der im
+  // Hauptthread in ein OffscreenCanvas zeichnet (Hintergrund-Rendering,
+  // Preview-Canvas, WebGL2-Standard bei neueren Engines), lief an der
+  // Aufzeichnung vorbei. Gemessen: drawCount blieb 0.
+  //
+  // Was hier NICHT geht: ein OffscreenCanvas, der in einen Worker gegeben
+  // wurde (`transferControlToOffscreen`). Der Worker hat einen eigenen
+  // globalen Kontext; von hier ist er nicht erreichbar. Das bleibt eine
+  // offene Grenze (Doku 53.8).
+  try {
+    if (typeof OffscreenCanvas !== 'undefined' && OffscreenCanvas.prototype &&
+        OffscreenCanvas.prototype.getContext) {
+      var origOffscreenGetContext = OffscreenCanvas.prototype.getContext;
+      if (!origOffscreenGetContext.__threedPatched) {
+        OffscreenCanvas.prototype.getContext = function (type) {
+          var ctx = origOffscreenGetContext.apply(this, arguments);
+          try {
+            if (ctx && (type === 'webgl' || type === 'webgl2')) installOn(ctx);
+          } catch (e) { /* ignore */ }
+          return ctx;
+        };
+        OffscreenCanvas.prototype.getContext.__threedPatched = true;
+      }
     }
   } catch (e) { /* ignore */ }
 
@@ -1516,6 +1621,10 @@
         byPositions.push(unit);
         units.push(unit);
       }
+      // Die erste Matrix einer Einheit gilt fuer das ganze Mesh. Mehrere
+      // Zeichenaufrufe auf denselben Puffer sind Materialgruppen **eines**
+      // Meshes — und haben dieselbe Modellmatrix.
+      if (!unit.modelMatrix && call.modelMatrix) unit.modelMatrix = call.modelMatrix;
       unit.chunks.push({ offset: call.offset || 0, count: call.count });
       if (!unit.indexBuffer && call.indexBuffer) unit.indexBuffer = call.indexBuffer;
     }
@@ -1660,6 +1769,7 @@
 
     return {
       positions: positions,
+      modelMatrix: unit.modelMatrix || null,
       normals: normals,
       uvs: uvs,
       uvs2: uvs2,
@@ -1684,6 +1794,44 @@
    * Die Information, dass Normalen fehlen, bleibt erhalten — sie fehlt
    * dann eben fuer alle.
    */
+  /**
+   * Wendet eine Modellmatrix auf Positionen (und Normalen) an.
+   *
+   * WebGL nimmt Matrizen **spaltenweise** (column-major), wie glTF auch.
+   * Ein Punkt p wird zu M·p, ein Richtungsvektor (Normale) nur mit dem
+   * oberen 3x3-Teil — er darf nicht verschoben werden. Ohne diese
+   * Unterscheidung wanderten die Normalen davon, sobald eine Verschiebung
+   * in der Matrix steht: Das Modell waere an der richtigen Stelle, aber
+   * falsch beleuchtet.
+   */
+  function applyModelMatrix(positions, normals, m, vertexCount) {
+    if (!m || m.length !== 16) return { positions: positions, normals: normals };
+    var outP = new Float32Array(vertexCount * 3);
+    for (var i = 0; i < vertexCount; i++) {
+      var x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+      outP[i * 3] = m[0] * x + m[4] * y + m[8] * z + m[12];
+      outP[i * 3 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+      outP[i * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+    }
+    var outN = null;
+    if (normals) {
+      outN = new Float32Array(vertexCount * 3);
+      for (var n = 0; n < vertexCount; n++) {
+        var nx = normals[n * 3], ny = normals[n * 3 + 1], nz = normals[n * 3 + 2];
+        // Nur der 3x3-Teil, danach normieren: Eine Skalierung in der Matrix
+        // wuerde die Normale sonst verkuerzen.
+        var tx = m[0] * nx + m[4] * ny + m[8] * nz;
+        var ty = m[1] * nx + m[5] * ny + m[9] * nz;
+        var tz = m[2] * nx + m[6] * ny + m[10] * nz;
+        var len = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
+        outN[n * 3] = tx / len;
+        outN[n * 3 + 1] = ty / len;
+        outN[n * 3 + 2] = tz / len;
+      }
+    }
+    return { positions: outP, normals: outN };
+  }
+
   function mergeUnits(units) {
     var read = [];
     for (var i = 0; i < units.length; i++) {
@@ -1720,6 +1868,14 @@
 
     for (var u = 0; u < read.length; u++) {
       var unit = read[u];
+      // Modellmatrix anwenden, falls eine bekannt ist. Ohne sie stehen
+      // alle Teile, die der Viewer ueber die Matrix platziert, uebereinander
+      // am Ursprung — sichtbar falsch, aber ohne Fehlermeldung.
+      if (unit.modelMatrix) {
+        var moved = applyModelMatrix(unit.positions, unit.normals, unit.modelMatrix, unit.vertexCount);
+        unit.positions = moved.positions;
+        if (moved.normals) unit.normals = moved.normals;
+      }
       positions.set(unit.positions, vertexBase * 3);
       if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);
       if (uvs && unit.uvs) uvs.set(unit.uvs, vertexBase * 2);
