@@ -55,6 +55,7 @@
 34. [Ein laufender Export ist nicht veraltet](#34-ein-laufender-export-ist-nicht-veraltet)
 35. [Eine Prüfung außerhalb des Locks ist keine Prüfung](#35-eine-prüfung-außerhalb-des-locks-ist-keine-prüfung)
 36. [Prüfen und Verbrauchen müssen ein Schritt sein](#36-prüfen-und-verbrauchen-müssen-ein-schritt-sein)
+37. [Zwei Meldungen, ein Objekt](#37-zwei-meldungen-ein-objekt)
 
 ---
 
@@ -3059,6 +3060,69 @@ zugeschnappt ist.
 | zwei gleichzeitige Abrufe bei Kontingent 1 | beide erlaubt | einer |
 | `consumeGrant` | öffentlich, prüft nur | entfernt |
 | Tests | 3 | 4 (einer mit 8 Threads) |
+
+## 37. Zwei Meldungen, ein Objekt
+
+### 37.1 Warum es zwei Meldungen sind
+
+Was eine Szene enthielt, bevor exportiert wurde, kommt in zwei Schritten aus
+der Seite. `setExportExpectation` meldet Animation und Rigging — das weiß
+der Viewer sofort. `setExportContent` und `setExportSceneContent` melden
+Material, Texturen, Morph Targets sowie Lichter, Kameras und Metadaten —
+das weiß er erst, wenn er die Szene durchlaufen hat.
+
+Drei Meldungen, ein Eintrag. Jede ergänzt nur ihre Felder.
+
+### 37.2 Der Fehler im Ergänzen
+
+Ergänzt wurde so:
+
+```
+val existing = entries[jobId] ?: return false
+entries[jobId] = existing.copy(expected = existing.expected.copy(…))
+```
+
+Lesen, kopieren, zurückschreiben — und das Zurückschreiben enthält **alle**
+Felder, auch die, die dieser Aufruf gar nicht kennt. Die drei Meldungen
+kommen als Brückenaufrufe in rascher Folge; kommen zwei davon ins Gehege,
+schreibt die zweite auf dem Stand von vor der ersten und löscht deren
+Felder.
+
+Nachgestellt: `augment` und `augmentScene` lesen denselben Eintrag,
+`augmentScene` schreibt zuerst, `augment` schreibt danach seinen
+Schnappschuss — die Licht- und Kameraangabe ist weg. Die Treueprüfung hat
+für diese Felder dann nichts mehr zu vergleichen und meldet keinen Verlust.
+Ein Fehler, der sich als „alles in Ordnung" tarnt, ist der schlimmste Fall:
+Der Export ist unvollständig, und niemand sagt es.
+
+### 37.3 `compute`
+
+`ConcurrentHashMap.compute` führt Lesen und Schreiben unter dem Lock des
+Eintrags aus. Die Änderung sieht damit garantiert den aktuellen Stand — die
+Felder der anderen Meldung bleiben stehen.
+
+`prune` hat dieselbe Form gehabt: ein Schnappschuss aus `filterValues`,
+danach einzelne `remove`-Aufrufe. Das konnte einen Eintrag löschen, der
+inzwischen erneuert worden war. Jetzt wird je Eintrag atomar entfernt
+(`remove(key, entry)` — nur wenn der Eintrag noch derselbe ist).
+
+### 37.4 Was daran systematisch ist
+
+Kapitel 32, 35 und dieses hier sind derselbe Fehler in drei Formen: ein
+Zustand, der gelesen und später geschrieben wird, ohne dass beide Schritte
+zusammengehalten werden. Bei einem Zähler verliert man ein Inkrement, bei
+einer Prüfung einen Eintrag, bei einem Objekt Felder. Die Reparatur ist
+immer dieselbe: den Lese- und Schreibschritt in eine Operation legen, die
+den aktuellen Stand sieht.
+
+### 37.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `augment` / `augmentScene` | lesen, kopieren, schreiben | `compute` |
+| `prune` | Schnappschuss + `remove` | `remove(key, entry)` |
+| zwei gleichzeitige Meldungen | Felder gingen verloren | beide bleiben |
+| Tests | 6 | 8 |
 
 ---
 
