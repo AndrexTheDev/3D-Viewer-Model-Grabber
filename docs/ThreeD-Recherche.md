@@ -6612,4 +6612,77 @@ gemessen werden, nicht nur einzeln.
 
 ---
 
+## 88. Die zweite Textur ohne die erste
+
+### 88.1 Der Befund
+
+Der Builder schreibt jede vorhandene UV-Ebene als eigenes Attribut:
+
+```kotlin
+uvAccessor?.let { put("TEXCOORD_0", it) }
+uv2Accessor?.let { put("TEXCOORD_1", it) }
+```
+
+Beide sind unabhängig `?.let` — `TEXCOORD_1` kann also ohne
+`TEXCOORD_0` in der Datei landen. Der Payload lässt das zu, denn Parser
+und Builder prüfen nur die **Länge** jeder Ebene, nicht ihre **Lage**:
+
+```kotlin
+(uvs  == null || uvs.size  == vertexCount * 2) &&
+(uvs2 == null || uvs2.size == vertexCount * 2) &&
+```
+
+Gemessen (nachgebildete `isValid`-Logik, alter und neuer Stand):
+
+| Geometrie | alt | neu |
+|---|---|---|
+| `uvs2` ohne `uvs` | **gültig** | ungültig |
+| `uvs` und `uvs2` | gültig | gültig |
+| nur `uvs` | gültig | gültig |
+| `uvs2` zu kurz | ungültig | ungültig |
+
+Die glTF-Spezifikation verlangt, dass Texturkoordinaten-Ebenen
+**lückenlos bei `TEXCOORD_0` beginnen**. Eine Datei mit nur
+`TEXCOORD_1` ist ungültig; ein Betrachter ignoriert die Ebene dann oder
+zeigt die Textur an der falschen Stelle — und es gibt keine Meldung,
+weil die Datei „gebaut" wurde.
+
+### 88.2 Warum nur eine Prüfung und keine Reparatur
+
+Naheliegend wäre, die fehlende Ebene **aufzufüllen** — `uvs2` als
+`TEXCOORD_0` schreiben und `TEXCOORD_1` weglassen. Das wäre aber eine
+stille Umdeutung: Die Werte sind für Ebene 1 gedacht (Lightmap,
+Detailtextur), nicht für Ebene 0. Sie auf Ebene 0 zu schieben zeigt die
+Lightmap als Haupttextur — sichtbar falsch, aber schwer zu erkennen.
+
+`isValid()` abzulehnen ist die ehrliche Antwort. Der Nutzer bekommt über
+`INVALID_GEOMETRY` eine Meldung statt einer Datei, die aussieht wie ein
+Modell und keins ist.
+
+### 88.3 Die Meldung nennt jetzt die richtigen Zahlen
+
+`build()` gibt bei ungültiger Geometrie die Größen mit aus:
+
+```kotlin
+value = "${vertexCount} (positions=…, normals=…, uvs=…, uvs2=…)"
+```
+
+Vorher standen dort nur `positions` und `normals`. Für **genau diesen**
+Fehlerfall hätte die Meldung nichts gezeigt: Beide Zahlen sähen richtig
+aus, und die Ursache — `uvs` null bei gesetztem `uvs2` — wäre unsichtbar
+geblieben. Eine Fehlermeldung, die die entscheidende Zahl weglässt, ist
+eine halbe Meldung.
+
+### 88.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `uvs2` ohne `uvs` | Datei mit `TEXCOORD_1`, kein Fehler | abgelehnt |
+| beide Ebenen | gültig | gültig (Gegenprobe) |
+| nur `uvs` | gültig | gültig (Gegenprobe) |
+| Fehlertext | nennt `positions`, `normals` | zusätzlich `uvs`, `uvs2` |
+| Kotlin `GlbBuilderTest` | 24 | 25 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

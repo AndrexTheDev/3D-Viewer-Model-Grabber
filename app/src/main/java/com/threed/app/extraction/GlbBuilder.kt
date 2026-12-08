@@ -110,7 +110,14 @@ object GlbBuilder {
                 vertexCount >= (if (lines != null && indices == null) 2 else 3) &&
                 (normals == null || normals.size == positions.size) &&
                 (uvs == null || uvs.size == vertexCount * 2) &&
-                (uvs2 == null || uvs2.size == vertexCount * 2) &&
+                // Der Befund: `uvs2` ohne `uvs` ist nicht darstellbar. glTF
+                // verlangt, dass Texturkoordinaten-Ebenen lueckenlos bei
+                // TEXCOORD_0 beginnen — eine Datei mit nur TEXCOORD_1 ist
+                // ungueltig, und ein Betrachter zeigt die Textur gar nicht
+                // oder an der falschen Stelle. Gemessen: Ein Payload mit
+                // uvs2 und ohne uvs ergab ein GLB mit TEXCOORD_1 und ohne
+                // TEXCOORD_0, ohne Fehler.
+                (uvs2 == null || (uvs != null && uvs2.size == vertexCount * 2)) &&
                 (colors == null || colors.size == vertexCount * 4) &&
                 (tangents == null || tangents.size == vertexCount * 4)
     }
@@ -125,8 +132,13 @@ object GlbBuilder {
             // nicht von einem Fehler in dieser App zu unterscheiden.
             com.threed.app.ui.i18n.BridgeMessages.text(
                 com.threed.app.ui.i18n.BridgeMessages.Kind.INVALID_GEOMETRY,
+                // Die UV-Groessen gehoeren dazu, seit `uvs2` ohne `uvs`
+                // abgelehnt wird (Kapitel 88): Bei einer Meldung, die nur
+                // positions und normals nennt, waere genau dieser Fall
+                // nicht zu erkennen — die Zahlen saehen richtig aus.
                 value = "${geometry.vertexCount} (positions=${geometry.positions.size}, " +
-                    "normals=${geometry.normals?.size})",
+                    "normals=${geometry.normals?.size}, uvs=${geometry.uvs?.size}, " +
+                    "uvs2=${geometry.uvs2?.size})",
                 t = com.threed.app.ui.i18n.StringsEn
             )
         }

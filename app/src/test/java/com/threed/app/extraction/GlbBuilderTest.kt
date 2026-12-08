@@ -143,6 +143,29 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `eine zweite UV-Ebene ohne erste ist ungueltig`() {
+        // Der Befund: glTF verlangt, dass Texturkoordinaten-Ebenen
+        // lueckenlos bei TEXCOORD_0 beginnen. Ein Payload mit `uvs2` und
+        // ohne `uvs` ergab eine Datei mit TEXCOORD_1 und ohne TEXCOORD_0 —
+        // ungueltig, und ein Betrachter zeigt die Textur gar nicht oder an
+        // der falschen Stelle. Gemessen: kein Fehler, keine Meldung.
+        val kaputt = quad().copy(
+            uvs = null,
+            uvs2 = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+        )
+        assertFalse("TEXCOORD_1 ohne TEXCOORD_0 muss abgelehnt werden", kaputt.isValid())
+        // Gegenprobe: Beide Ebenen bleiben gueltig.
+        assertTrue(
+            quad().copy(
+                uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+                uvs2 = floatArrayOf(0.5f, 0.5f, 0.6f, 0.5f, 0.6f, 0.6f, 0.5f, 0.6f)
+            ).isValid()
+        )
+        // Und eine erste Ebene ohne zweite erst recht.
+        assertTrue(quad().copy(uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)).isValid())
+    }
+
+    @Test
     fun `Tangenten landen als TANGENT`() {
         // Der Befund: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen) sind im
         // Puffer beide VEC4. Die Zuordnung nahm das erste VEC4 als Farbe —
