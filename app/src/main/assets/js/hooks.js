@@ -1618,6 +1618,53 @@
     }
   }
 
+  /**
+   * Zaehlt Werte, die keine endliche Zahl sind (NaN, Infinity, -Infinity).
+   *
+   * Der Befund (Kapitel 93): `NaN` in einer Normale machte aus ihr eine
+   * VERTEXFARBE. Der Grund liegt in `hasNormalShape`: `Math.sqrt(NaN)` ist
+   * NaN, `Math.abs(NaN - 1) < 0.05` ist falsch, und `NaN < 0` ist ebenfalls
+   * falsch — also „weder Einheitsvektor noch negativ", und damit fiel das
+   * Layout in den Farbe-Zweig. Gemessen: Normale (0,0,1)x3 mit einem NaN
+   * ergab `normals: -`, `colors: [0,0,1,1]` (Alpha aus der RGB-Erweiterung).
+   * Das Modell bekommt eine gruene Vertexfarbe statt einer Normale.
+   *
+   * Geprueft wird VOR der Bedeutung, in `nonFiniteBroken`: Ein Attribut mit
+   * unbrauchbaren Werten ist keine Normale, keine Farbe, keine Tangente und
+   * keine UV-Ebene — es wird verworfen. Eine Pruefung in `hasNormalShape`
+   * selbst war wirkungslos (in einer Gegenprobe nachgewiesen), weil der
+   * Zuordnungszweig schon vorher verwirft.
+   *
+   * `NaN` ist der einzige Wert, der nicht gleich sich selbst ist; `Infinity`
+   * bleibt Infinity. Beides wird hier gezaehlt.
+   */
+  /**
+   * Hat dieses Layout unbrauchbare Werte in den ersten `size` Komponenten?
+   *
+   * Anders als `hasNormalShape` & Co. fragt diese Funktion nicht nach der
+   * BEDEUTUNG, sondern nur nach der Brauchbarkeit — sie gilt fuer jedes
+   * Attribut gleich.
+   */
+  function nonFiniteBroken(layout, size, vertexCount) {
+    try {
+      var values = readAttribute(layout, size, Math.min(vertexCount, 64));
+      if (!values) return false;
+      return nonFiniteCount(values) > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function nonFiniteCount(values) {
+    if (!values) return 0;
+    var n = 0;
+    for (var i = 0; i < values.length; i++) {
+      var v = values[i];
+      if (v !== v || v === Infinity || v === -Infinity) n++;
+    }
+    return n;
+  }
+
   function hasTangentShape(layout, vertexCount) {
     try {
       // `vertexCount` wird hereingereicht, nicht aus `unit` gelesen: Die
@@ -2381,6 +2428,9 @@
     var normalLayout = null, uvLayout = null, uv2Layout = null, colorLayout = null;
     // Skinning-Attribute: erkannt, nicht als Farbe missbraucht (Kapitel 85).
     var jointLayout = null, weightLayout = null;
+    // Ein Layout, dessen Werte keine Zahlen sind: weder Normale noch Farbe
+    // noch UV noch Tangente — verworfen und gezaehlt (Kapitel 93).
+    var nonFiniteLayout = null;
     var color3Layout = null, tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
@@ -2397,11 +2447,29 @@
       if (cand.size === 3 && cand.index !== 0) {
         // VEC3 ist Normale ODER RGB-Farbe. Unterschieden an der Lage und
         // den Werten (siehe hasNormalShape).
-        if (!normalLayout && hasNormalShape(cand, vertexCount)) normalLayout = cand;
+        //
+        // Der Befund (Kapitel 93): Ein einziger NaN-Wert in einer Normale
+        // liess `hasNormalShape` falsch antworten (jeder Vergleich mit NaN
+        // ist falsch), und das Layout landete im Farbe-Zweig. Gemessen:
+        // Normale (0,0,1) mit einem NaN ergab `normals: -`,
+        // `colors: [0,0,1,1]`. Verworfen wird nur noch, wenn die Werte
+        // unbrauchbar sind — dann ist das Attribut weder Normale noch
+        // Farbe, und es wird gezaehlt.
+        if (nonFiniteBroken(cand, 3, vertexCount)) {
+          if (!nonFiniteLayout) nonFiniteLayout = cand;
+        } else if (!normalLayout && hasNormalShape(cand, vertexCount)) normalLayout = cand;
         else if (!color3Layout) color3Layout = cand;
       }
-      else if (cand.size === 2 && !uvLayout) uvLayout = cand;
-      else if (cand.size === 2 && !uv2Layout) uv2Layout = cand;
+      else if (cand.size === 2) {
+        // Kapitel 93: auch eine UV-Ebene mit NaN ist unbrauchbar.
+        if (nonFiniteBroken(cand, 2, vertexCount)) {
+          if (!nonFiniteLayout) nonFiniteLayout = cand;
+        } else if (!uvLayout) {
+          uvLayout = cand;
+        } else if (!uv2Layout) {
+          uv2Layout = cand;
+        }
+      }
       // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen)
       // haben dieselbe Form. Der Kommentar oben nannte den Konflikt schon,
       // der Code loeste ihn nicht — ein TANGENT wurde als Farbe gelesen und
@@ -2440,7 +2508,11 @@
         // ist ein sicheres Merkmal (glTF verlangt für COLOR_0 aus
         // Ganzzahlen `normalized: true`), die Summe-zu-1-Regel dagegen nur
         // eine gute Vermutung.
-        if (!tangentLayout && hasTangentShape(cand, vertexCount) &&
+        if (nonFiniteBroken(cand, 4, vertexCount)) {
+          // Kapitel 93: unbrauchbare Werte sind weder Farbe noch Tangente
+          // noch Gewicht noch Knochen.
+          if (!nonFiniteLayout) nonFiniteLayout = cand;
+        } else if (!tangentLayout && hasTangentShape(cand, vertexCount) &&
             (!uvLayout || cand.index > uvLayout.index)) {
           tangentLayout = cand;
         } else if (hasJointShape(cand, vertexCount)) {
@@ -2514,6 +2586,8 @@
     // und JOINTS an 8 -> colors korrekt, skinningDropped 0.
     if (jointLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     if (weightLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    // Ein Attribut mit NaN/Infinity: verworfen und gemeldet (Kapitel 93).
+    if (nonFiniteLayout) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
@@ -3017,14 +3091,18 @@
     // Faecher. Die Lage wirkt nur ueber die Reihenfolge, in der
     // vec3Kandidaten gefuellt wird (Index aufsteigend).
     var normalBinding = null, color3Binding = null;
+    var nonFiniteBinding = null;
     for (var v3k = 0; v3k < vec3Kandidaten.length; v3k++) {
-      if (hasNormalShape(vec3Kandidaten[v3k], vertexCount)) {
+      // Kapitel 93: unbrauchbare Werte sind weder Normale noch Farbe.
+      if (nonFiniteBroken(vec3Kandidaten[v3k], 3, vertexCount)) {
+        if (!nonFiniteBinding) nonFiniteBinding = vec3Kandidaten[v3k];
+      } else if (hasNormalShape(vec3Kandidaten[v3k], vertexCount)) {
         if (!normalBinding) normalBinding = vec3Kandidaten[v3k];
       } else if (!color3Binding) {
         color3Binding = vec3Kandidaten[v3k];
       }
     }
-    if (!normalBinding && !color3Binding && vec3Kandidaten.length > 0) {
+    if (!normalBinding && !color3Binding && !nonFiniteBinding && vec3Kandidaten.length > 0) {
       normalBinding = vec3Kandidaten[0];   // im Zweifel Normale (Doku 73.4)
     }
     var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
@@ -3033,6 +3111,11 @@
     if (normalBinding) used[normalBinding.index] = true;
 
     var uvBinding = findBinding(1, 2, used);
+    // Kapitel 93: eine UV-Ebene mit NaN ist unbrauchbar.
+    if (uvBinding && nonFiniteBroken(uvBinding, 2, vertexCount)) {
+      nonFiniteBinding = nonFiniteBinding || uvBinding;
+      uvBinding = null;
+    }
     var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
     if (uvBinding && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
@@ -3047,6 +3130,10 @@
     // uvs2 fehlt. Eine Lightmap-Textur landet damit auf der falschen Ebene
     // oder gar nicht.
     var uv2Binding = findBinding(2, 2, used);
+    if (uv2Binding && nonFiniteBroken(uv2Binding, 2, vertexCount)) {
+      nonFiniteBinding = nonFiniteBinding || uv2Binding;
+      uv2Binding = null;
+    }
     var uvs2 = uv2Binding ? readAttribute(uv2Binding, 2, vertexCount) : null;
     if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
     // Dieselbe Regel auf diesem Weg (Kapitel 89): ohne erste Ebene keine
@@ -3107,7 +3194,9 @@
     var jointBinding = null, weightBinding = null;
     for (var vk = 0; vk < vec4Kandidaten.length; vk++) {
       var kandidat = vec4Kandidaten[vk];
-      if (hasTangentShape(kandidat, vertexCount)) {
+      if (nonFiniteBroken(kandidat, 4, vertexCount)) {
+        if (!nonFiniteBinding) nonFiniteBinding = kandidat;
+      } else if (hasTangentShape(kandidat, vertexCount)) {
         if (!tangentBinding) tangentBinding = kandidat;
       } else if (hasJointShape(kandidat, vertexCount)) {
         // Knochen-Indizes als Farbe geschrieben sind eine schwarze
@@ -3129,7 +3218,7 @@
     // dieser Zweig colorBinding auf dasselbe Layout, und colors enthielt
     // wieder [0,0,0,0] (droppedAttributes 0).
     if (!colorBinding && !tangentBinding && !jointBinding && !weightBinding &&
-        vec4Kandidaten.length > 0) {
+        !nonFiniteBinding && vec4Kandidaten.length > 0) {
       colorBinding = vec4Kandidaten[0];
     }
     // Eine VEC3-Farbe ist auch eine Farbe: glTF erlaubt COLOR_0 mit drei
@@ -3143,6 +3232,8 @@
     // daneben liegt.
     if (jointBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     if (weightBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    // Kapitel 93: unbrauchbare Werte verworfen und gemeldet.
+    if (nonFiniteBinding) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;

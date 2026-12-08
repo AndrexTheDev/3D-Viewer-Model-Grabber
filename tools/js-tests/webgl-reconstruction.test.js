@@ -3004,3 +3004,108 @@ test('ein Gewicht mit zwei aktiven Kanaelen wird erkannt', () => {
     assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
   }
 });
+
+test('eine Normale mit NaN wird nicht zur Vertexfarbe', () => {
+  // Der Befund (Kapitel 93): Ein einziger NaN-Wert in einer Normale liess
+  // `hasNormalShape` falsch antworten — `Math.sqrt(NaN)` ist NaN, und jeder
+  // Vergleich mit NaN ist falsch. Das Layout war damit „weder Einheitsvektor
+  // noch negativ" und fiel in den Farbe-Zweig. Gemessen: Normale (0,0,1)x3
+  // mit einem NaN ergab `normals: -`, `colors: [0,0,1,1]` — das Modell
+  // bekommt eine gruene Vertexfarbe statt einer Normale.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 1, NaN, 0, 1, 0, 0, 1
+    ]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.normals, undefined, `${wo}: unbrauchbare Normale weg`);
+    assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine UV-Ebene mit NaN wird verworfen und gezaehlt', () => {
+  // Dieselbe Ursache, andere Ebene: `uvs` enthielt danach `null`, das im
+  // GLB zu 0.0 wird — jeder betroffene Vertex zeigt auf die Texturstelle
+  // (0,0) und bekommt dort die falsche Farbe.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, NaN, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.uvs, undefined, `${wo}: unbrauchbare Ebene weg`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine Farbe mit NaN wird verworfen und gezaehlt', () => {
+  // Gegenprobe in der anderen Richtung: Auch die Farbe selbst darf nicht
+  // mit `null` durchrutschen.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, NaN, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.colors, undefined, `${wo}: unbrauchbare Farbe weg`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('brauchbare Attribute bleiben bei der neuen Pruefung erhalten', () => {
+  // Gegenprobe: Sonst wuerde die neue Pruefung jede Ebene entfernen, denn
+  // ein falsch positiver NaN-Test traefe alle Attribute.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.normals, `${wo}: Normale muss bleiben`);
+    assert.ok(p.colors, `${wo}: Farbe muss bleiben`);
+    assert.ok(!p.droppedAttributes, `${wo}: kein Verlust`);
+  }
+});

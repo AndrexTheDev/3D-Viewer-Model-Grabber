@@ -7009,4 +7009,94 @@ erkannt — sie enthielt das Wort „Position" ebenfalls.
 
 ---
 
+## 93. Die Normale, die zur Vertexfarbe wurde
+
+### 93.1 Der Befund
+
+Kapitel 91 hat `NaN` in den **Positionen** behandelt. Die anderen Attribute
+haben dieselbe Lücke — und bei einem davon ist die Folge schlimmer.
+Gemessen, beide Wege, je drei Vertices, ein einziger `NaN`:
+
+| Attribut | Ergebnis vorher |
+|---|---|
+| Positionen | `null` im Payload → `0.0` im GLB (Kapitel 91) |
+| **Normale** | **`normals` fehlt, `colors [0,0,1,1]`** |
+| UV | `uvs [0,0,null,0,0,1]` |
+| Farbe | `colors [0.2,0.4,0.6,1,null,…]` |
+
+Die zweite Zeile ist die interessante: Eine Normale `(0,0,1)` mit **einem**
+`NaN` wird nicht nur verworfen — sie wird zur **Vertexfarbe**. Das Modell
+bekommt eine grüne Einfärbung und keine Beleuchtungsnormalen.
+
+### 93.2 Warum
+
+`hasNormalShape` fragt zwei Dinge:
+
+```js
+var len = Math.sqrt(x * x + y * y + z * z);
+if (Math.abs(len - 1) < 0.05) unitCount++;      // Einheitsvektor?
+if (x < 0 || y < 0 || z < 0) negCount++;        // negative Anteile?
+```
+
+Mit `NaN` ist beides **falsch**: `Math.sqrt(NaN)` ist `NaN`, und jeder
+Vergleich mit `NaN` ist `false`. Das Layout ist damit „weder Einheitsvektor
+noch negativ" — und genau das ist die Bedingung für „das ist eine Farbe in
+`[0,1]`". Die Fehlklassifikation ist nicht Zufall, sondern die logische
+Folge einer Prüfung, die `NaN` nicht kennt.
+
+`NaN` ist dabei der einzige Wert, der **nicht gleich sich selbst** ist
+(`NaN !== NaN`); `Infinity` bleibt `Infinity`. Beides zählt:
+
+```js
+if (v !== v || v === Infinity || v === -Infinity) n++;
+```
+
+### 93.3 Die Umsetzung: prüfen vor der Bedeutung
+
+Der naheliegende Fix — die Prüfung in `hasNormalShape` ergänzen — ist
+**wirkungslos**. Das habe ich gemessen: Mit und ohne die Zusatzprüfung
+bleiben alle Tests grün, weil der Zuordnungszweig die Ebene schon vorher
+verwirft.
+
+Die Prüfung gehört deshalb **vor** die Bedeutung, an eine Stelle, die für
+alle Attribute gilt:
+
+```js
+if (nonFiniteBroken(cand, size, vertexCount)) {
+  nonFiniteLayout = cand;            // verworfen, gezaehlt
+} else if (!normalLayout && hasNormalShape(cand, vertexCount)) { … }
+```
+
+Das ist die eigentliche Lehre dieses Kapitels: **Eine Prüfung an der
+falschen Stelle ist so gut wie keine** — und man sieht es nur, wenn man
+die Gegenprobe macht. Drei eingefügte Prüfungen in `hasNormalShape`,
+`hasTangentShape` und `hasWeightShape` wurden nach der Gegenprobe wieder
+entfernt.
+
+### 93.4 Stand
+
+| Aufbau | vorher | jetzt (v1 **und** v2) |
+|---|---|---|
+| Normale mit `NaN` | `normals` fehlt, `colors [0,0,1,1]` | beides weg, `droppedAttributes` 1 |
+| UV mit `NaN` | `uvs` mit `null` | `uvs` weg, gezählt |
+| Farbe mit `NaN` | `colors` mit `null` | `colors` weg, gezählt |
+| saubere Normale/Farbe | bleiben | bleiben (Gegenprobe) |
+| JS-Tests | 175 | 179 |
+
+Gegenproben: `nonFiniteCount` immer 0 ⇒ 3 rot; `nonFiniteCount` findet
+alles ⇒ 38 rot (jedes Attribut verschwindet); Prüfung in
+`hasNormalShape` entfernt ⇒ **grün** (deshalb entfernt).
+
+### 93.5 Was noch offen ist
+
+Verworfen wird bisher nur im **Recorder**. Der Kotlin-Parser hat für die
+Positionen den Zähler `nonFinitePositions` (Kapitel 91); für Normale, UVs
+und Farben gibt es ihn noch nicht. Ein `NaN`, das auf einem anderen Weg in
+den Payload kommt — etwa aus einem älteren Extraktionslauf oder von Hand —
+würde dort weiterhin zu `0.0`. Der Recorder ist die einzige Quelle, also
+ist die Lücke derzeit theoretisch; sie zu schließen wäre der nächste
+Schritt.
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
