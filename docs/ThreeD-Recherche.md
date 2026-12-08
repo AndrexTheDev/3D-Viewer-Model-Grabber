@@ -68,6 +68,10 @@
 47. [VEC4 ist nicht eindeutig](#47-vec4-ist-nicht-eindeutig)
 48. [VEC3 ist auch nicht eindeutig](#48-vec3-ist-auch-nicht-eindeutig)
 49. [Ergebnis der Achse „Vollständigkeit des Exports“](#49-ergebnis-der-achse-vollständigkeit-des-exports)
+50. [Splat-Modelle ohne Endung](#50-splat-modelle-ohne-endung)
+51. [Ein Format, das niemand kannte](#51-ein-format-das-niemand-kannte)
+52. [Gemeldete Metadaten, die nie ankamen](#52-gemeldete-metadaten-die-nie-ankamen)
+53. [Die Client-Side-Capture: was WebGL preisgibt](#53-die-client-side-capture-was-webgl-preisgibt)
 
 ---
 
@@ -3799,6 +3803,425 @@ Der Engine-Pfad überträgt sie, weil dort die Szene vorliegt.
 | Kapitel | 40 | 49 |
 | Engine-Pfade, die Lichter melden | 1 von 3 | 3 von 3 |
 | Attribute im Puffer-Pfad | POSITION, NORMAL, TEXCOORD_0, COLOR_0 | + TEXCOORD_1, TANGENT |
+
+## 50. Splat-Modelle ohne Endung
+
+### 50.1 Was Splat-Viewer ausliefern
+
+Gaussian Splatting hat eigene Formate: `.splat` (reine 32-Byte-Sätze je
+Splat, kein Kopf), `.spz` (gzip-Container, innen `NGSP`) und `.ksplat`.
+Viewer wie Luma, SuperSplat und Polycam liefern sie oft **ohne Endung** aus
+— `/download?id=4711` statt `/model.spz`. Der Content-Type ist dann
+`application/octet-stream` oder fehlt ganz.
+
+### 50.2 Die Lücke
+
+`.splat` und `.spz` standen in `MODEL_EXTENSIONS`, aber nur die Endung
+entschied. `sniffFormat` kannte kein Splat-Format. Eine `.spz` ohne Endung
+fiel durch alle Zweige:
+
+```
+sniffFormat(bytes)  -> null
+hasModelExtension() -> false (keine Endung)
+MIME                -> kein model/
+=> UNKNOWN_FORMAT, verworfen
+```
+
+Das Modell wird also nicht extrahiert, obwohl die Bytes eindeutig sind.
+
+### 50.3 Was erkennbar ist — und was nicht
+
+`.spz` ist erkennbar: gzip-Kopf `1f 8b`, und entpackt beginnt der Inhalt mit
+`NGSP`. Geprüft werden nur die ersten vier Bytes nach dem Entpacken; die
+ganze Datei zu entpacken wäre bei einem 300-MB-Splat-Modell absurd.
+
+`.splat` ist **nicht** erkennbar: Das Format hat keinen Kopf, nur eine Folge
+gleich großer Sätze. Jede Bytefolge, deren Länge durch 32 teilbar ist,
+sieht so aus. Hier bleibt es bei der Endung — und das ist ehrlich, nicht
+bequem.
+
+Die Prüfung von „ist es ein gzip" allein wäre zu grob: Jede komprimierte
+Datei sähe dann wie ein Splat-Modell aus. Beides zusammen — gzip-Kopf und
+`NGSP` — ist eindeutig.
+
+### 50.4 Wo die Prüfung sitzt
+
+In `sniffFormat`, also vor der Endung. Damit greift sie in beiden Pfaden:
+`ModelVerdict.check` (Netzwerk-Download) und `JsBridge.onModelData`
+(WebView-Bytes). Ein Fehler im Entpacken wird abgefangen und als „kein SPZ"
+gewertet — die Funktion läuft für jede Antwort im Netzwerkverkehr.
+
+### 50.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `.spz` mit Endung | erkannt | erkannt |
+| `.spz` ohne Endung | verworfen | erkannt |
+| gewöhnliches gzip | — | kein Splat |
+| `.splat` ohne Endung | verworfen | verworfen (kein Kopf, ehrlich) |
+| Tests | 0 | 3 |
+
+## 51. Ein Format, das niemand kannte
+
+### 51.1 Der fehlende Eintrag
+
+`MODEL_EXTENSIONS` enthielt `splat` und `spz`, aber nicht `ksplat` — das
+Container-Format des verbreitetsten three.js-Splat-Viewers
+(mkkellogg/GaussianSplats3D, Basis von SuperSplat und vielen Eigenbauten).
+
+Was dann passiert, ist schlimmer als „nicht erkannt":
+
+```
+formatFromUrl("…/szene.ksplat")
+  -> keine Endung passt
+  -> return "glb"      // der Rückfallwert
+```
+
+Das Format fällt auf `glb` zurück. Die Datei wird mit der Endung `.glb`
+gespeichert, die Vorschau versucht sie als GLB zu laden, scheitert — und der
+Nutzer sieht „Datei defekt" statt „Format nicht unterstützt". Der Rückfall
+ist für den Fall gedacht, dass die Bytes die Wahrheit sagen (dann hat
+`sniffFormat` schon gegriffen); hier sagt er etwas Falsches.
+
+### 51.2 Was jetzt passiert
+
+`.ksplat` steht in beiden Listen. `formatFromUrl` liefert `ksplat`, die
+Datei wird als `.ksplat` gespeichert, und `PreviewDiagnosis` meldet
+„Format nicht unterstützt" — das ist die ehrliche Auskunft.
+
+### 51.3 Warum nur die Endung
+
+`.ksplat` beginnt mit einer `Uint32`-Länge gefolgt von JSON, hat also keinen
+ASCII-Kopf, den man in den ersten Bytes prüfen könnte. Ohne Endung ist es
+nicht erkennbar — wie `.splat`. Beides wird nicht vorgetäuscht.
+
+### 51.4 Die Listen bleiben zusammen
+
+Die JS- und die Kotlin-Liste werden von `tools/js-tests/url-detection.test.js`
+gegeneinander geprüft: Jede Endung, die Kotlin kennt, muss `hooks.js` auch
+kennen. Der Test hat den fehlenden Eintrag nicht gefunden — weil er in
+**beiden** Listen fehlte. Gegen diesen Fall hilft nur, die Liste an einem
+Ort zu führen oder sie gegen eine externe Quelle zu prüfen; bis dahin bleibt
+es bei der Sorgfalt beim Hinzufügen eines Formats.
+
+### 51.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `.ksplat` erkannt | nein (fiel auf `glb`) | ja |
+| Endung beim Speichern | `.glb` (falsch) | `.ksplat` |
+| Meldung bei nicht unterstütztem Format | „Datei defekt" | „Format nicht unterstützt" |
+| Listen Kotlin/JS | 13 / 13 | 14 / 14 |
+| Tests | 0 | 2 |
+
+## 52. Gemeldete Metadaten, die nie ankamen
+
+### 52.1 Der Befund
+
+`sceneContentInfo` in `babylon_export.js` meldet der Treueprüfung, ob die
+Szene Metadaten hat:
+
+```js
+if (o.metadata && typeof o.metadata === 'object' &&
+    Object.keys(o.metadata).length > 0) {
+  hasMetadata = true;
+}
+```
+
+Der Export daneben ruft `GLTF2Export.GLBAsync(scene, 'threed-model', { … })`
+— ohne `metadataSelector`. Und Babylons Exporter liest Metadaten
+**ausschließlich** über diesen Selektor, dessen Standard
+`metadata => metadata?.gltf?.extras` ist:
+
+```js
+// glTFExporter.js, _exportNodeAsync und _exportSceneAsync
+if (babylonNode.metadata) {
+  const extras = this._options.metadataSelector(babylonNode.metadata);
+  if (extras) node.extras = extras;
+}
+```
+
+Ein Knoten mit eigenem `metadata: { autor: 'Beispiel' }` wird also als
+vorhanden **gemeldet** und beim Export **fallengelassen**. Nur ein Objekt
+unter `metadata.gltf.extras` käme an — genau die Form, die `sceneContentInfo`
+* nicht *prüft.
+
+Das ist die Fehlerart aus Kapitel 49.2 in neuer Form: melden und übertragen
+zeigen auf verschiedene Bedingungen.
+
+### 52.2 Warum das schwer zu sehen war
+
+Beide Stellen lesen `metadata` — die Meldung und die Übergabe. Man sieht im
+Code also scheinbar dasselbe. Der Unterschied steht eine Ebene tiefer, in
+einer Bibliothek, die man nicht liest, wenn man den eigenen Code liest.
+
+### 52.3 Die Lösung
+
+Ein eigener Selektor, der beides übernimmt:
+
+```js
+function metadataToExtras(metadata) {
+  // 1. metadata.gltf.extras (der Pfad, den der Exporter erwartet)
+  // 2. das eigene metadata-Objekt (der Pfad, den die Meldung prüft)
+  // leer -> null, damit kein `extras: {}` entsteht
+}
+```
+
+Vergeben wird er als `metadataSelector: metadataToExtras`. Damit meldet die
+Treueprüfung dasselbe, was in der Datei landet — und was dort landet, ist
+mehr als vorher.
+
+### 52.4 Was Babylon nicht kann
+
+`asset.copyright` schreibt Babylons Exporter nicht. Der Kopf ist fest:
+
+```js
+this._glTF = {
+  asset: { generator: `Babylon.js v${Engine.Version}`, version: "2.0" },
+};
+```
+
+`IExportOptions` (Version 9.38.1) enthält keine Option dafür — geprüft im
+Paket `@babylonjs/serializers`, nicht aus dem Gedächtnis. Der three.js-Pfad
+überträgt eine Quellenangabe, der Babylon-Pfad kann es nicht. Das ist eine
+Grenze der Bibliothek, keine Lücke bei uns; sie wird nicht vorgetäuscht.
+
+### 52.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Knoten-Metadaten gemeldet | ja | ja |
+| Knoten-Metadaten in der Datei | **nein** | ja |
+| `metadata.gltf.extras` erhalten | ja (Standard) | ja |
+| leeres `metadata` | nicht gemeldet | kein `extras: {}` |
+| `asset.copyright` (Babylon) | nicht möglich | nicht möglich (Bibliothek) |
+| JS-Tests | 68 | 71 |
+
+## 53. Die Client-Side-Capture: was WebGL preisgibt
+
+Anlass war die Frage, wie weit die Puffer-Rekonstruktion (Strategie E) bei
+**obfuskierten** Viewern trägt: Assets hinter XOR/AES, verpackt in eigene
+Binärformate, entschlüsselt im JS oder WASM, mit Split-Buffers, Instancing
+und Shader-Transformationen. Die Antwort ist eine Grenze, die man kennen
+muss, und vier Lücken, die man schließen kann.
+
+### 53.1 Die Grenze, die bleibt
+
+Wer im Browser zeichnet, muss seine Geometrie früher oder später an die GPU
+geben. `bufferData`/`bufferSubData` sehen dabei **die Klartextbytes** — jede
+Entschlüsselung im JS oder WASM liegt davor. Die Obfuskation der *Übertragung*
+ist damit für diesen Pfad gegenstandslos; sie schützt den Netzwerkpfad, nicht
+den GPU-Pfad.
+
+Was **nicht** zu holen ist:
+
+| Verfahren | Warum es bleibt |
+|---|---|
+| Geometrie erst im Vertex-Shader erzeugt | Im Puffer steht eine Instanz oder billige Platzhalter; der Shader rechnet die Form |
+| Compute/Transform-Feedback (WebGPU) | Die Schreibpuffer sind nicht per `bufferData` sichtbar |
+| Vollständig serverseitig gerendert | Es gibt keine Puffer im Browser |
+| Nur `drawArrays` mit programmatisch erzeugten Variablen | Kein Puffer, kein Mesh |
+
+Diese Fälle werden **gemeldet**, nicht übertragen (siehe 53.6).
+
+### 53.2 Der belegte Befund: FLOAT war die einzige Sprache
+
+`readAttribute` kannte drei Typen — `FLOAT` sowie `UNSIGNED_BYTE` und
+`UNSIGNED_SHORT`, die es pauschal als normalisiert las. Für jeden anderen Typ
+galt `typeSize = 4`, also Float32. `readUnit` verwarf zusätzlich alles, was
+nicht `FLOAT` war.
+
+Quantisierte Geometrie ist aber der Normalfall: `SHORT`-Normalen (Kompressoren,
+mobile Engines), `HALF_FLOAT`-UVs, `BYTE`-Farben. Gemessen an einer
+SHORT-Normale (0, 0, 32767 = 1.0):
+
+```
+vorher:  typeSize 4  -> getFloat32(0) = 0        (und der Typ-Filter
+         verwarf das Attribut ohnehin)
+nachher: typeSize 2, normalized -> 32767/32767 = 1
+```
+
+`HALF_FLOAT` war schlimmer: Das Attribut kam an, aber jedes zweite Byte war
+ein halber Wert — der Stride passte nicht.
+
+**Lösung:** eine Typtabelle nach der WebGL-Spec (Breite, vorzeichenbehaftet,
+Gleitkomma), `readHalf` für IEEE-754-half, und `normalized` wird ab jetzt
+mitgeschrieben statt geraten. Unnormalisierte Ganzzahlen bleiben roh — so
+liest auch die GPU.
+
+### 53.3 Der belegte Befund: Instancing fehlte vollständig
+
+`drawElementsInstanced` und `drawArraysInstanced` wurden nicht abgefangen.
+Gemessen: `recorder.drawCount` blieb nach `drawElementsInstanced(…, 7)` bei
+**0**. Ein Viewer, der seine Bauteile instanziert zeichnet — Vegetation,
+Zäune, Gebäude, jede Wiederholung — lieferte damit nichts, und zwar ohne
+Fehlermeldung: Der Export lief, fand keine Zeichen-Einheit und fiel auf den
+alten Ein-Puffer-Weg zurück.
+
+Ebenso fehlte `vertexAttribDivisor`. Ein Puffer mit Divisor 1 gilt **je
+Instanz**; ohne die Angabe wurde er als Vertexattribut gelesen und dann
+verworfen (zu kurz) oder — schlimmer — verschob Normale und Positionen
+gegeneinander.
+
+**Lösung:** beide Zeichenaufrufe werden abgefangen und gezählt, `divisor`
+wird je Attribut mitgeschrieben und in `readUnit` übersprungen. Wie oft
+gezeichnet wurde, steht als `instanceDraws`/`instanceCount` im Payload.
+
+### 53.4 Modell-Matrizen: der Name lügt nicht
+
+Erst stand hier, die Matrix sei „nicht zuzuordnen". Das war zu früh
+geurteilt. Der Denkfehler: Ich habe vorausgesetzt, man müsse aus den 16
+Zahlen **erschließen**, was sie bedeuten. Man muss nicht — WebGL sagt es:
+
+```js
+const loc = gl.getUniformLocation(program, 'uModelMatrix');
+//                                            ^^^^^^^^^^^^^^ der Name
+gl.uniformMatrix4fv(loc, false, matrix);
+```
+
+`getUniformLocation` bekommt den Namen und gibt ein Objekt zurück. Zwischen
+Erzeugung und Aufruf liegt kein Kontextwechsel; der Name wird am
+Location-Objekt gemerkt und beim `uniformMatrix4fv` nachgeschlagen. Die
+Zuordnung ist damit **belegt**, nicht geraten.
+
+Belegter Befund: Eine Verschiebung um x=5 landete nicht im Payload — alle
+Teile standen übereinander am Ursprung.
+
+**Grenzen, die bleiben und die man nicht wegargumentieren kann:**
+
+- *Welche* der gebundenen Matrizen die Modellmatrix ist, entscheidet der
+  **Name**. Das ist eine Heuristik, aber eine benannte — der Viewer sagt,
+  was er bindet. Der Filter schließt `view`/`projection`/`camera`
+  ausdrücklich aus, weil `modelViewMatrix` beide Wörter enthält (Test dazu).
+- Die Matrix gilt **je Zeichenaufruf** und wird in `recordDraw`
+  eingefroren. Mehrere Meshes mit eigener Matrix zu trennen ist damit
+  möglich; ein Viewer, der die Matrix *nach* dem Zeichnen setzt, hat sie
+  falsch benutzt und bekommt sie nicht.
+- Instanz-Positionen aus einem Instanz-Attribut bleiben uneindeutig: Ein
+  Vektor je Instanz kann Verschiebung, Pivot oder Skalierung sein. Sie
+  werden **nicht** erfunden.
+
+### 53.4a Was die Normalen nicht mitmachen
+
+Eine Translation ist für einen Richtungsvektor bedeutungslos. `applyModelMatrix`
+wendet deshalb auf Positionen die volle Matrix an, auf Normalen nur den
+oberen 3×3-Teil — und normiert danach. Ohne diese Unterscheidung wanderten
+die Normalen mit der Verschiebung: richtige Stelle, falsche Beleuchtung.
+
+### 53.5 Der belegte Befund: Texturen kamen nie an
+
+`GlbBuilder` liest `imageBase64`/`imageMime` und bettet das Bild ein — der
+JS-Pfad füllte die Felder nie. Gemessen: Nach `texImage2D` enthielt der
+Payload kein einziges Texturfeld.
+
+**Lösung:** `texImage2D` und `texSubImage2D` werden erfasst, aber nur
+
+- `TEXTURE_2D`, Ebene 0,
+- `texSubImage2D` nur ohne Versatz (ein Teil-Update ist ein Ausschnitt),
+- `RGBA`/`UNSIGNED_BYTE` als Pixelpuffer,
+
+und die **erste** Textur gewinnt: Sie ist in praktisch allen Engines die
+Basisfarbe. Eine spätere ist meist die Normal Map; sie in dasselbe Feld zu
+schreiben, ersetzte die Farbe durch eine Normalenkarte.
+
+Bildquellen (`ImageBitmap`, `Image`, `Canvas`) werden über ein 2D-Canvas
+zurückgelesen. Zwei Grenzen dabei:
+
+- Ein **tainted canvas** (Bild ohne CORS von fremder Domain) lässt sich nicht
+  auslesen. Das ist eine Browser-Sicherheitsgrenze; sie wird als
+  `textureBlocked` gemeldet.
+- `FLIP_Y` kehrt die Zeilenlage um. Wird sie ignoriert, steht das Modell
+  kopf — sichtbar, aber ohne erkennbare Ursache. Der Zustand wird
+  mitgeschrieben und beim Zurücklesen angewandt.
+
+### 53.6 Die belegten Befunde an den Puffern selbst
+
+**`bufferSubData` schrieb ins falsche Ziel.** Der Code nahm immer
+`__threedBoundBuffer` (ARRAY_BUFFER). Ein streamender Viewer, der seine
+Indizes mit `bufferSubData(ELEMENT_ARRAY_BUFFER, 0, …)` nachfüllt, schrieb
+damit in die **Vertexdaten**. Gemessen: statt `[0,1,2,1,3,2]` kamen sechs
+Nullen an, und die Positionsbytes gehörten dem Indexfeld. Jetzt entscheidet
+das Ziel.
+
+**VAOs wurden nicht abgefangen.** Ein VAO speichert die Attribut-Bindungen;
+WebGL2-Engines setzen ihr Layout einmal hinein und binden es je Mesh nur
+noch. `attribBindings` beschrieb damit nur den zuletzt gebundenen Zustand —
+der erste Zeichenaufruf hatte gar kein Layout. Gemessen: von zwei Meshes kam
+nur das zweite (3 statt 6 Vertices).
+
+Beim Bau dieser Erweiterung bin ich selbst in die Falle gegangen:
+`createVertexArray` setzte den Zustand auf das neue VAO. Das tut die Spec
+**nicht** — Anlegen bindet nicht. Der Fehler kostete die Bindungen des
+zuletzt benutzten VAO und fiel erst im Test „zwei Meshes in eigenen VAOs"
+auf. Der Test dazu bleibt als Gegenprobe im Bestand.
+
+### 53.6a Vollbild-Quads: was kein Modell ist
+
+Postprocessing zeichnet Quads, die den Bildschirm abdecken — Bloom,
+Tonemap, FXAA, Schatten-Blit. Sie sind echte Zeichenaufrufe mit echtem
+Vertexpuffer, und sie landeten als „Mesh" im Modell. Gemessen: Ein Würfel
+plus ein Blit-Quad ergab `meshCount: 2` und ein flaches Quad zwischen -1
+und 1.
+
+Das Kriterium ist die Signatur eines Blit-Quads, nicht ein Name:
+
+- genau **vier** Vertices im Puffer,
+- ihre xy-Koordinaten spannen exakt `[-1,-1]` bis `[1,1]` auf (Toleranz
+  0,01, weil viele Engines 0,9999 schreiben).
+
+Ein echtes Modell mit vier Vertices in genau dieser Lage wäre selbst flach
+und bildschirmfüllend — die Verwechslung ist dann unschädlich. Gefiltert
+wird gezählt (`recorder.filteredQuads`), nicht verschwiegen.
+
+Die Gegenprobe steht im Test: Ein flaches Modell mit vier Vertices bei
+`(0,0)…(1,0.5)` bleibt erhalten. Zu großzügig filtern hieße Geometrie
+löschen — der schlimmere Fehler.
+
+### 53.7 Was nicht erfasst wird (und warum)
+
+| Nicht erfasst | Grund |
+|---|---|
+| `compressedTexImage2D` | Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC). Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine externen Abhängigkeiten". Gemeldet über `textureBlocked`. |
+| Uniforms außer Modell-Matrizen | Siehe 53.4 — der Name ordnet zu, aber nur für Matrizen mit `model`/`object` im Namen. Licht-, Material- und Zeit-Uniforms sind kein Bestandteil der Geometrie. |
+| Shader allgemein | Der Vertrag der Rekonstruktion ist Geometrie plus Modelltransformation plus Basistextur. Alles darüber wäre eine Nachbildung des Renderers, nicht eine Messung. |
+| `WebAssembly.Memory` | Nur auf ausdrückliche Konfiguration. Ein Hook auf den gesamten linearen Speicher ist ein Performance-Risiko ersten Grades und liefert ohne Kenntnis des WASM-Moduls keine Zuordnung. |
+| `OffscreenCanvas` in Workern | Nur das OffscreenCanvas im **Hauptthread** ist gepatcht (53.8). Ein per `transferControlToOffscreen` übergebener Canvas lebt im Worker mit eigenem globalen Kontext. |
+
+### 53.8 Offene Grenzen dieser Runde
+
+- **OffscreenCanvas im Hauptthread:** abgedeckt (belegter Befund: `drawCount`
+  blieb 0, jetzt 1).
+- **Worker:** Nicht abgedeckt. Ein Worker hat einen eigenen globalen
+  Kontext; `OffscreenCanvas.prototype.getContext` im Hauptthread ist dort
+  nicht dieselbe Funktion. Der Hook müsste je Worker separat installiert
+  werden (injizierter Kopf in `new Worker(...)` per Blob-Umweg). Das ist ein
+  eigener Schritt mit eigener Testbarkeit — und der Worker teilt keinen
+  Speicher mit dem Hauptthread, das Ergebnis müsste über `postMessage`
+  zurück.
+- **CSP und Sandboxing:** Eine Seite mit strikter CSP kann das injizierte
+  Skript blockieren; ein `<iframe sandbox>` ohne `allow-scripts` erst gar
+  nicht ausführen. Dann greift nur der Netzwerkpfad.
+- **WebGPU:** `GPUBuffer`-Schreibvorgänge (`writeBuffer`) sind ein anderer
+  Pfad. Noch nicht abgedeckt; die Struktur der Erweiterung (Typtabelle,
+  Divisor, Textur) ließe sich übertragen.
+
+### 53.9 Stand
+
+| Bereich | vorher | jetzt |
+|---|---|---|
+| Attribut-Typen | FLOAT + 2 (pauschal normalisiert) | alle 7 nach Spec |
+| `normalized` | verworfen | mitgeschrieben und angewandt |
+| `HALF_FLOAT` | als Float32 gelesen | korrekt dekodiert |
+| `drawElementsInstanced` | nicht abgefangen (drawCount 0) | erfasst, Zahl im Payload |
+| `vertexAttribDivisor` | unbekannt | Attribut wird übersprungen |
+| VAO | nicht abgefangen | Zustand je VAO |
+| `bufferSubData` | immer in ARRAY_BUFFER | nach Ziel |
+| Modell-Matrix | nie erfasst | je Zeichenaufruf, Name aus `getUniformLocation` |
+| OffscreenCanvas (Hauptthread) | nicht gepatcht | gepatcht |
+| Vollbild-Quad (Postprocessing) | als Mesh im Modell | gefiltert, gezaehlt |
+| Texturen | nie | erste TEXTURE_2D als PNG |
+| FLIP_Y | unbekannt | mitgeschrieben |
+| JS-Tests | 71 | 92 |
 
 ---
 

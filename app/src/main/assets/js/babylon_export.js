@@ -135,6 +135,44 @@
    * Metadaten sind alles, was am Knoten in `metadata` oder in einem
    * nicht-leeren `extras`-Feld steht.
    */
+  // Metadaten-Auswahl fuer den glTF-Exporter.
+  //
+  // Der Befund: `sceneContentInfo` meldet Knoten-Metadaten als vorhanden,
+  // der Export liess sie aber fallen. Babylons Exporter liest Metadaten
+  // ausschliesslich ueber `metadataSelector`; der Standard darin ist
+  // `metadata?.gltf?.extras`. Ein Knoten mit eigenem `metadata`-Objekt
+  // landet damit in keiner Datei — gemeldet, aber nicht uebertragen.
+  //
+  // Die Regel aus Kapitel 49: Melden ist kein Ersatz fuer Uebertragen.
+  // Der Selektor uebernimmt daher beides — `metadata.gltf.extras`, wie der
+  // Exporter es erwartet, und das eigene `metadata`-Objekt, damit nichts
+  // verschwindet. Leere Objekte werden zu null: `extras: {}` waere eine
+  // Behauptung ohne Inhalt.
+  function metadataToExtras(metadata) {
+    if (!metadata || typeof metadata !== 'object') return null;
+    var merged = {};
+    var count = 0;
+    try {
+      var standard = metadata.gltf && metadata.gltf.extras;
+      if (standard && typeof standard === 'object') {
+        for (var a in standard) {
+          if (Object.prototype.hasOwnProperty.call(standard, a)) {
+            merged[a] = standard[a];
+            count++;
+          }
+        }
+      }
+      for (var b in metadata) {
+        if (!Object.prototype.hasOwnProperty.call(metadata, b)) continue;
+        if (b === 'gltf') continue;          // bereits oben uebernommen
+        if (merged[b] !== undefined) continue; // Standardwert gewinnt nicht
+        merged[b] = metadata[b];
+        count++;
+      }
+    } catch (e) { return null; }
+    return count > 0 ? merged : null;
+  }
+
   function sceneContentInfo(scene) {
     var hasLights = false;
     var hasCameras = false;
@@ -245,6 +283,8 @@
         // Unterscheidung ist zu unsicher fuer einen Filter — deshalb wird
         // nichts gefiltert. Was die Seite zeigt, kommt in die Datei.
         removeNoopRootNodes: true,
+        // Metadaten wirklich uebertragen (siehe metadataToExtras oben).
+        metadataSelector: metadataToExtras,
         meshCompressionMethod: 'None' // unkomprimiert = maximal kompatibel
       }).then(function (result) {
         // result.files["threed-model.glb"] ist ein Blob

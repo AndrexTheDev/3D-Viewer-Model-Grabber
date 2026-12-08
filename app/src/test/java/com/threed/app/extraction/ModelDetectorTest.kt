@@ -2,6 +2,7 @@ package com.threed.app.extraction
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,5 +76,54 @@ class ModelDetectorTest {
         assertTrue(ModelDetector.isGlb(glb))
         assertFalse(ModelDetector.isGlb("{\"asset\":{}}".toByteArray()))
         assertFalse(ModelDetector.isGlb(ByteArray(4)))
+    }
+    @Test
+    fun `erkennt SPZ an der gzip-Signatur mit NGSP`() {
+        // Der Befund: SPZ stand in MODEL_EXTENSIONS, hatte aber keine
+        // Signaturpruefung. Eine .spz ohne Endung — bei CDNs mit
+        // /download?id=... der Normalfall — fiel durch alle Zweige und wurde
+        // verworfen. Splat-Viewer liefern ihre Daten genau so aus.
+        val payload = byteArrayOf(
+            'N'.code.toByte(), 'G'.code.toByte(), 'S'.code.toByte(), 'P'.code.toByte(),
+            0, 0, 0, 0, 0, 0, 0, 0
+        )
+        val gz = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(gz).use { it.write(payload) }
+        assertEquals("spz", ModelDetector.sniffFormat(gz.toByteArray()))
+    }
+
+    @Test
+    fun `gewöhnliches gzip ist kein SPZ`() {
+        // Gegenprobe: Nur "ist ein gzip" waere zu grob — jede komprimierte
+        // Datei saehe dann wie ein Splat-Modell aus.
+        val gz = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(gz).use { it.write("{\"config\":1}".toByteArray()) }
+        assertNull(ModelDetector.sniffFormat(gz.toByteArray()))
+    }
+
+    @Test
+    fun `kaputter gzip-Kopf wird nicht als SPZ gemeldet`() {
+        // Gegenprobe: Die Pruefung darf bei einem Fehler im Entpacken nicht
+        // werfen — sie laeuft fuer jede Antwort im Netzwerkverkehr.
+        val kaputt = byteArrayOf(0x1F, 0x8B.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        assertNull(ModelDetector.sniffFormat(kaputt))
+    }
+    @Test
+    fun `Splat-Formate kommen ueber die Endung an`() {
+        // Der Befund: .ksplat fehlte in MODEL_EXTENSIONS - das Format des
+        // verbreitetsten three.js-Splat-Viewers (mkkellogg). Es hat keinen
+        // ASCII-Kopf, also kann nur die Endung entscheiden.
+        for (endung in listOf("splat", "spz", "ksplat")) {
+            assertEquals(
+                endung,
+                ModelDetector.formatFromUrl("https://cdn.example.com/szene.$endung")
+            )
+        }
+    }
+
+    @Test
+    fun `Splat-Format wird als Modell erkannt`() {
+        assertTrue(ModelDetector.hasModelExtension("https://cdn.example.com/szene.ksplat"))
+        assertTrue(ModelDetector.hasModelExtension("https://cdn.example.com/szene.spz?v=2"))
     }
 }
