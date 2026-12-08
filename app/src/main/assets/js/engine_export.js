@@ -207,6 +207,50 @@
   }
 
   /** Setzt die Weltmatrix eines PlayCanvas-Knotens auf ein Three.js-Objekt. */
+  /**
+   * Uebertraegt Knotendaten, die PlayCanvas am Knoten haelt.
+   *
+   * Der Befund: Der Konverter legte threeNode und threeMesh an, kopierte
+   * aber nichts ausser Name und Matrix. PlayCanvas legt eigene Daten in
+   * `tags` ab; der three.js-Exporter schreibt `userData` nach `extras`.
+   * Ohne diesen Schritt ging jede Knotenangabe verloren — und seit die
+   * Bestandsaufnahme `tags` als Metadaten meldet, haette die Pruefung das
+   * bei jedem PlayCanvas-Modell als Verlust gemeldet. Uebertragen ist
+   * besser als melden.
+   */
+  function copyNodeData(obj, node) {
+    try {
+      if (!obj || !node) return;
+
+      // Erst sammeln, dann anlegen: Ein leeres userData waere als
+      // `extras: {}` in der Datei ein Block ohne Inhalt — und ein leerer
+      // Block ist kein Metadatum. Genau das darf nicht entstehen.
+      var data = {};
+      var hasAny = false;
+      if (node.tags && node.tags.length > 0) {
+        data.tags = Array.prototype.slice.call(node.tags);
+        hasAny = true;
+      }
+      // Eigene Felder, die PlayCanvas-Entwickler haeufig setzen.
+      var keys = ['resourceId', 'templateId', 'label'];
+      for (var k = 0; k < keys.length; k++) {
+        var v = node[keys[k]];
+        if (typeof v === 'string' && v.length > 0) {
+          data[keys[k]] = v;
+          hasAny = true;
+        }
+      }
+      if (!hasAny) return;
+      data.source = 'playcanvas';
+
+      // Jetzt anlegen — und ein vorhandenes userData nicht ueberschreiben.
+      if (!obj.userData || typeof obj.userData !== 'object') obj.userData = {};
+      for (var key in data) {
+        if (data.hasOwnProperty(key)) obj.userData[key] = data[key];
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   function applyTransform(obj, node) {
     try {
       if (!node || typeof node.getWorldTransform !== 'function') return;
@@ -265,6 +309,8 @@
             threeNode = new THREE.Group();
             threeNode.name = uniqueName(node.name || 'Node');
             applyTransform(threeNode, node);
+            // Knotendaten mitnehmen, nicht nur die Matrix.
+            copyNodeData(threeNode, node);
             parent.add(threeNode);
           }
           threeNode.add(threeMesh);

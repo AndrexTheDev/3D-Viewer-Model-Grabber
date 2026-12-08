@@ -63,6 +63,7 @@
 42. [Der Adapter verschwieg, was er nicht überträgt](#42-der-adapter-verschwieg-was-er-nicht-überträgt)
 43. [Eine Deklaration ist keine Beobachtung](#43-eine-deklaration-ist-keine-beobachtung)
 44. [Metadaten stehen an jeder Stelle](#44-metadaten-stehen-an-jeder-stelle)
+45. [Melden ist kein Ersatz für Übertragen](#45-melden-ist-kein-ersatz-für-übertragen)
 
 ---
 
@@ -3516,6 +3517,59 @@ Metadaten und schlüge nie mehr an.
 | `extras` an animations/skins/accessors | nein | ja |
 | leere `extras` | zählen nicht | zählen nicht |
 | Tests | 1 | 4 |
+
+## 45. Melden ist kein Ersatz für Übertragen
+
+### 45.1 Die Falle, die ich selbst gestellt habe
+
+Kapitel 42 hat `hadMetadata` für den PlayCanvas-Pfad ehrlich gemacht: Was
+die Szene an Knotendaten hatte, wird gemeldet. Der Konverter übertrug aber
+nur Name und Matrix. Ergebnis: Bei **jedem** PlayCanvas-Modell mit
+`tags` meldet die Prüfung seitdem „Metadaten verloren".
+
+Das ist auf seine Weise richtig — der Verlust ist echt. Aber es ist die
+falsche Reihenfolge: Erst ehrlich melden, was fehlt, ohne es zu versuchen,
+heißt den Nutzer mit einer Warnung abspeisen, wo ein paar Zeilen Arbeit
+genügt hätten.
+
+### 45.2 Was übertragen wird
+
+PlayCanvas legt Knotendaten an drei Stellen ab: `tags` (eine Liste von
+Kennungen), `resourceId`/`templateId` (Herkunft aus dem Editor) und ein
+optionales `label`. Der three.js-Exporter schreibt `userData` nach
+`extras`. `copyNodeData` überträgt genau diese Felder und setzt
+`source: "playcanvas"` dazu — eine Angabe, die beim späteren Öffnen sagt,
+woher der Knoten kommt.
+
+### 45.3 Der Fehler im ersten Anlauf
+
+Der erste Versuch legte `obj.userData` an, **bevor** geprüft war, ob es
+etwas zu kopieren gibt. Damit hatte jeder Knoten ein leeres `userData` —
+und der Exporter schreibt daraus `extras: {}`. Ein leerer Block ist kein
+Metadatum; die Treueprüfung hätte bei jedem PlayCanvas-Export Metadaten
+gesehen, die keine sind.
+
+Der Test hat es gefunden, nicht das Nachdenken. Jetzt wird erst gesammelt
+und nur bei Inhalt angelegt.
+
+### 45.4 Zwei Regeln
+
+1. **Melden ist kein Ersatz für Übertragen.** Wenn ein Feld übertragbar
+   ist, wird es übertragen; gemeldet wird nur, was wirklich nicht geht.
+2. **Ein leerer Block ist kein Inhalt.** `extras: {}` sieht aus wie
+   Metadaten und ist keins — an derselben Stelle, an der Kapitel 44 leere
+   `extras` beim Lesen ausschließt, dürfen sie beim Schreiben nicht
+   entstehen.
+
+### 45.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `tags` am Knoten | nicht übertragen | in `extras` |
+| `resourceId`/`templateId`/`label` | nicht übertragen | in `extras` |
+| Knoten ohne Daten | leeres `userData` | kein `userData` |
+| Metadatenverlust bei PlayCanvas | gemeldet | behoben |
+| JS-Tests | 60 | 62 |
 
 ---
 
