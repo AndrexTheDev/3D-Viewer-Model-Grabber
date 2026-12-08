@@ -1876,12 +1876,19 @@
    * Linien und Punkte werden **nicht** zu Dreiecken: Aus zwei Linienpunkten
    * ein Dreieck zu bauen, hiesse Geometrie zu erfinden.
    */
-  function appendTriangles(out, values, mode) {
+  function appendTriangles(out, values, mode, lines) {
     var GL_TRIANGLES = 4;
     var GL_TRIANGLE_STRIP = 5;
     var GL_TRIANGLE_FAN = 6;
     var i;
-    if (!mode || mode === GL_TRIANGLES) {
+    // Nur `undefined` gilt als Dreiecksliste (Rueckfall fuer alte Aufrufer).
+    //
+    // Der Befund: Hier stand `if (!mode || mode === GL_TRIANGLES)`. `!mode`
+    // ist auch bei `mode === 0` wahr — und 0 ist GL_POINTS. Eine Punktwolke
+    // wurde damit als Dreiecksliste kopiert: Aus vier Punkten wurden ein
+    // Dreieck plus ein ueberzaehliger Index. Gemessen:
+    // drawElements(POINTS, 4) ergab indices [0,1,2].
+    if (mode === undefined || mode === null || mode === GL_TRIANGLES) {
       for (i = 0; i < values.length; i++) out.push(values[i]);
       return;
     }
@@ -1903,7 +1910,45 @@
       return;
     }
     // POINTS (0), LINES (1), LINE_LOOP (2), LINE_STRIP (3): keine Flaechen.
-    // Sie werden gezaehlt, nicht in Dreiecke umgedeutet.
+    //
+    // Sie werden NICHT zu Dreiecken umgedeutet — aber auch nicht mehr
+    // verworfen: glTF 2.0 kennt die Modi selbst (`primitive.mode` 0..3).
+    // Der Befund: Der Export warf Linien weg und meldete nur die Zahl. Ein
+    // Drahtgittermodell ergab eine leere Datei, obwohl die Datei es haette
+    // aufnehmen koennen.
+    //
+    // Gesammelt wird in `lines` (Indizes in derselben Vertexliste wie die
+    // Dreiecke). `skippedPrimitives` zaehlt weiter mit — fuer PUNKTE, die
+    // kein Primitiv ergeben (glTF kennt POINTS, aber ein einzelner Punkt
+    // ohne Groesse ist in keinem Betrachter sichtbar; das bleibt eine
+    // Meldung).
+    if (mode === 0) {
+      recorder.skippedPrimitives = (recorder.skippedPrimitives || 0) +
+        values.length;
+      return;
+    }
+    if (lines) {
+      if (mode === 1) {                       // LINES: Paare
+        for (i = 0; i + 1 < values.length; i += 2) {
+          lines.push(values[i], values[i + 1]);
+        }
+        return;
+      }
+      if (mode === 2) {                       // LINE_LOOP: geschlossen
+        for (i = 0; i + 1 < values.length; i++) {
+          lines.push(values[i], values[i + 1]);
+        }
+        if (values.length > 2) lines.push(values[values.length - 1], values[0]);
+        return;
+      }
+      if (mode === 3) {                       // LINE_STRIP: fortlaufend
+        for (i = 0; i + 1 < values.length; i++) {
+          lines.push(values[i], values[i + 1]);
+        }
+        return;
+      }
+    }
+    // Ohne Sammler (Rueckfallweg) bleibt es beim Zaehlen.
     recorder.skippedPrimitives = (recorder.skippedPrimitives || 0) +
       Math.floor(values.length / 2);
   }
@@ -1975,6 +2020,7 @@
     // drawElements ist ein Byte-Wert (Spec), die Indexliste ist in
     // Elementen indiziert.
     var collected = [];
+    var lineIndices = [];
     for (var ci = 0; ci < unit.chunks.length; ci++) {
       var chunk = unit.chunks[ci];
       if (chunk.kind !== 'elements') continue;
@@ -1983,25 +2029,34 @@
       var chunkRead = indexValues(ibData, chunk.indexType);
       var start = Math.floor((chunk.offset || 0) / chunkRead.width);
       var part = chunkRead.values.slice(start, start + (chunk.count || 0));
-      appendTriangles(collected, part, chunk.mode);
+      appendTriangles(collected, part, chunk.mode, lineIndices);
     }
-    if (collected.length >= 3) {
-      indices = collected;
+    if (collected.length >= 3 || lineIndices.length >= 2) {
+      // Beide Listen zeigen in dieselbe Vertexliste; der Vertexbereich ist
+      // das Maximum aus beiden.
+      indices = collected.length >= 3 ? collected : null;
       var maxIdx = 0;
-      for (var m = 0; m < indices.length; m++) if (indices[m] > maxIdx) maxIdx = indices[m];
+      var scan = collected.concat(lineIndices);
+      for (var m = 0; m < scan.length; m++) if (scan[m] > maxIdx) maxIdx = scan[m];
       neededVertices = Math.min(maxVertices, maxIdx + 1);
-    } else if (unit.hasOnlyNonTriangles) {
-      // Nur Linien/Punkte gezeichnet: Das ist kein Mesh. Ohne diese Sperre
-      // fiel die Einheit in den Rueckfallweg "ohne Indizes -> alle
-      // Vertices als Dreiecksliste" und erfand aus einem Liniennetz
-      // Flaechen. Gemessen: drawElements(LINES, 4) ergab ein Dreieck.
+    } else if (unit.hasOnlyNonTriangles && lineIndices.length < 2) {
+      // Nur Punkte gezeichnet (oder Linien ohne brauchbare Paare): Das ist
+      // kein Mesh. Ohne diese Sperre fiel die Einheit in den Rueckfallweg
+      // "ohne Indizes -> alle Vertices als Dreiecksliste" und erfand aus
+      // einem Liniennetz Flaechen. Gemessen: drawElements(LINES, 4) ergab
+      // ein Dreieck.
+      //
+      // Linien selbst sind inzwischen erlaubt (siehe appendTriangles):
+      // glTF kann sie als eigenes Primitiv aufnehmen. Nur wenn weniger als
+      // zwei Linienpunkte herauskommen, bleibt nichts uebrig.
       return null;
     }
 
     // Anzahl der benutzten Vertices: bei Indizes ergibt sie sich aus dem
     // groessten Index (ab 0), bei drawArrays aus first..first+count.
     var vertexCount = arrayChunk ? (neededVertices - vertexBase) : neededVertices;
-    if (vertexCount < 3) return null;
+    // Drei Vertices fuer Dreiecke, zwei fuer Linien.
+    if (vertexCount < (indices ? 3 : 2)) return null;
 
     var positions = readAttributeFrom(posLayout, 3, vertexCount, vertexBase);
     if (!positions || positions.length !== vertexCount * 3) return null;
@@ -2088,6 +2143,7 @@
       colors: colors,
       tangents: tangents,
       indices: indices,
+      lineIndices: lineIndices.length >= 2 ? lineIndices : null,
       vertexCount: vertexCount
     };
   }
@@ -2216,6 +2272,7 @@
     var colors = allColors ? new Float32Array(totalVertices * 4) : null;
     var tangents = allTangents ? new Float32Array(totalVertices * 4) : null;
     var indices = [];
+    var lines = [];      // Linien-Indizes, gleiche Vertexliste
     var dropped = 0;
     var vertexBase = 0;
 
@@ -2260,17 +2317,28 @@
             dropped++;
           }
         }
-      } else {
-        // Ohne Indizes: alle Vertices als Dreiecksliste
+      } else if (!unit.lineIndices) {
+        // Ohne Indizes: alle Vertices als Dreiecksliste.
+        //
+        // Nur wenn die Einheit NICHT aus Linien besteht: Bei einem
+        // Liniennetz waeren die Vertices als Dreiecke eine erfundene
+        // Flaeche (siehe appendTriangles).
         for (var v = 0; v + 2 < unit.vertexCount; v += 3) {
           indices.push(vertexBase + v, vertexBase + v + 1, vertexBase + v + 2);
+        }
+      }
+      // Linien des Mesh in die gemeinsame Vertexliste verschieben.
+      if (unit.lineIndices) {
+        for (var li = 0; li < unit.lineIndices.length; li++) {
+          lines.push(unit.lineIndices[li] + vertexBase);
         }
       }
       vertexBase += unit.vertexCount;
     }
 
     if (dropped > 0) recorder.droppedTriangles = dropped;
-    if (indices.length < 3) return null;
+    // Ein Modell darf aus lauter Linien bestehen (Drahtgitter).
+    if (indices.length < 3 && lines.length < 2) return null;
 
     return {
       v: 2,
@@ -2281,7 +2349,11 @@
       uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
       tangents: tangents ? Array.prototype.slice.call(tangents) : undefined,
-      indices: indices,
+      indices: indices.length >= 3 ? indices : null,
+      // Linien als eigenes Primitiv (glTF mode 1). Der Befund: Sie wurden
+      // verworfen und nur gezaehlt — ein Drahtgittermodell ergab eine leere
+      // Datei, obwohl glTF Linien aufnehmen kann.
+      lines: lines.length >= 2 ? lines : null,
       doubleSided: true,
       source: 'webgl-buffer',
       meshCount: read.length,

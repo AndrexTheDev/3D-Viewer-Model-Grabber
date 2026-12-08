@@ -279,6 +279,54 @@ class GlbBuilderTest {
         assertEquals(1L, stats.triangleCount)
     }
 
+    /**
+     * Vergleicht einen optionalen Zaehler.
+     *
+     * `assertEquals(Long, Long?)` gibt es in JUnit nicht — die drei
+     * Kandidaten (long, long, long) / (Object, Object) / (long, long) passen
+     * alle nicht auf einen nullbaren Wert. Ohne Helfer bricht schon die
+     * Testkompilierung ab. (`PrimitiveModeTest` hat denselben.)
+     */
+    private fun assertCount(expected: Long?, actual: Long?, what: String) {
+        assertEquals(what, expected, actual)
+    }
+
+    @Test
+    fun `Linien werden als eigenes Primitiv geschrieben`() {
+        // Der Befund: Linien wurden beim Aufzeichnen verworfen und nur
+        // gezaehlt. Ein Drahtgittermodell ergab eine leere Datei, obwohl
+        // glTF 2.0 `primitive.mode` 1 (LINES) kennt.
+        //
+        // Ein Modell mit Dreieck UND Linien: Beide Primitives teilen die
+        // Attribut-Accessors, der Parser zaehlt getrennt.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0, 2,2,2],
+              "indices":[0,1,2], "lines":[0,1, 1,2], "meshCount":1 }
+        """.trimIndent()
+        val glb = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(glb)
+        val stats = GlbParser.parse(glb!!.glb)
+        assertCount(1L, stats.triangleCount, "ein Dreieck")
+        assertCount(2L, stats.lineCount, "zwei Linien")
+    }
+
+    @Test
+    fun `ein reines Liniemodell erzeugt kein Dreiecks-Primitiv`() {
+        // Gegenprobe: Ohne Indizes gilt im Builder der Rueckfall
+        // "0..n-1 als Dreiecke". Bei einem Linienmodell waere das ein
+        // erfundenes Flaechennetz — und ein Accessor mit count 0 ist laut
+        // Spec ungueltig. Also: kein Dreiecks-Primitiv, nur Linien.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 1,1,0],
+              "lines":[0,1, 1,2], "meshCount":1 }
+        """.trimIndent()
+        val glb = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(glb)
+        val stats = GlbParser.parse(glb!!.glb)
+        assertCount(0L, stats.triangleCount, "keine erfundenen Flaechen")
+        assertCount(2L, stats.lineCount, "zwei Linien")
+    }
+
     @Test
     fun `unvollstaendige Payload ergibt null`() {
         assertNull(GlbBuilder.fromHookPayload("{}", "https://x"))

@@ -1390,24 +1390,49 @@ test('Modus: TRIANGLE_FAN ergibt zwei Dreiecke', () => {
   assert.deepStrictEqual(p.indices, [0, 1, 2, 0, 2, 3]);
 });
 
-test('Modus: LINES ergibt kein Dreieck', () => {
-  // Gegenprobe: Aus zwei Linienpunkten ein Dreieck zu bauen, hiesse
-  // Geometrie zu erfinden. Ein Liniennetz ist kein Modell.
+test('Modus: LINES wird nicht zu Dreiecken, sondern zu Linien', () => {
+  // Der Befund (Runde 58): Linien ergaben ein erfundenes Dreieck; die erste
+  // Korrektur warf sie weg und zaehlte sie nur. Das war ehrlich, aber
+  // falsch: glTF 2.0 kennt `primitive.mode` 1 (LINES) — ein Drahtgitter
+  // laesst sich verlustfrei ablegen.
   const { gl, state, calls } = startRecorder({ webgl2: true });
-  quadWithIndices(gl, 1);   // GL_LINES
+  quadWithIndices(gl, 1);   // GL_LINES mit vier Indizes = zwei Linien
 
-  // Vor dem Export lesen: `resetRecording` setzt den Zaehler nach dem
-  // Absenden zurueck. (Beim ersten Anlauf stand das assert danach — es
-  // pruefte eine Null, die nichts aussagte.)
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.indices, null, 'keine erfundenen Flaechen');
+  assert.deepStrictEqual(p.lines, [0, 1, 2, 3], 'zwei Linien als Paare');
+  assert.strictEqual(p.skippedPrimitives, 0, 'nichts verworfen');
+});
+
+test('Modus: LINE_STRIP ergibt fortlaufende Paare', () => {
+  // STRIP: (0,1), (1,2), (2,3) — vier Indizes, drei Linien.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 3);   // GL_LINE_STRIP
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.lines, [0, 1, 1, 2, 2, 3]);
+});
+
+test('Modus: LINE_LOOP schliesst den Ring', () => {
+  // LOOP: (0,1), (1,2), (2,3), (3,0) — vier Linien aus vier Punkten.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 2);   // GL_LINE_LOOP
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.lines, [0, 1, 1, 2, 2, 3, 3, 0]);
+});
+
+test('Modus: POINTS ergibt kein Primitiv, sondern eine Meldung', () => {
+  // Ein Punkt ohne Groesse ist in keinem Betrachter sichtbar. Statt ein
+  // unsichtbares Primitiv zu schreiben, wird gezaehlt und gemeldet.
+  const { gl, state } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 0);   // GL_POINTS
+
   const status = state.sandbox.__THREED_exportWebGLBuffers();
-  assert.strictEqual(status, 'no-geometry', 'kein Mesh aus Linien');
-
-  // Und noch einmal vor dem Reset gezaehlt, mit frischer Aufzeichnung:
-  const rig = startRecorder({ webgl2: true });
-  quadWithIndices(rig.gl, 1);
-  assert.ok(rig.state.sandbox.__THREED_GL_RECORDER__.skippedPrimitives >= 1 ||
-    rig.state.sandbox.__THREED_DRAW_CALLS__.length > 0,
-    'Linien werden gezaehlt statt umgedeutet');
+  assert.strictEqual(status, 'no-geometry', 'kein Modell aus Punkten');
 });
 
 test('Modus: TRIANGLES bleibt unveraendert', () => {

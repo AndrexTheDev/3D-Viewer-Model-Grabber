@@ -5020,4 +5020,68 @@ keinen.
 
 ---
 
+## 67. Linien gehören in die Datei, nicht in eine Meldung
+
+### 67.1 Befund
+
+Runde 58 hatte Linien korrekt von Dreiecken getrennt — und sie dann
+weggeworfen, nur mit einer Meldung. Das war ehrlich, aber falsch: glTF 2.0
+kennt `primitive.mode` selbst.
+
+| Modus | Wert | glTF kann es |
+|---|---|---|
+| POINTS | 0 | ja |
+| LINES | 1 | ja |
+| LINE_LOOP | 2 | ja |
+| LINE_STRIP | 3 | ja |
+| TRIANGLES | 4 | ja |
+
+Ein Drahtgittermodell ergab eine leere Datei, obwohl die Datei es hätte
+aufnehmen können. Die Meldung war der Ersatz für eine Funktion, die es
+schon gab.
+
+### 67.2 Die Lösung
+
+`appendTriangles` sammelt Linienindizes in eine zweite Liste (statt sie zu
+zählen):
+
+| Modus | Übersetzung |
+|---|---|
+| LINES | Paare: `(0,1), (2,3), …` |
+| LINE_STRIP | fortlaufend: `(0,1), (1,2), …` |
+| LINE_LOOP | fortlaufend **plus** `(n-1, 0)` |
+| POINTS | keine Linien — bleibt Meldung |
+
+`GlbBuilder` schreibt sie als zweites Primitiv mit `mode: 1`, das dieselben
+Attribut-Accessors teilt.
+
+### 67.3 Drei Fallen, die dabei auffielen
+
+1. **`!mode` fängt `mode === 0`.** In `appendTriangles` stand
+   `if (!mode || mode === GL_TRIANGLES)`. `!0` ist `true`, also wurde eine
+   **Punktwolke als Dreiecksliste kopiert**: aus vier Punkten ein Dreieck
+   plus ein überzähliger Index. Gemessen: `POINTS` mit vier Indizes ergab
+   `indices [0,1,2]`. Der Test dafür war der neue POINTS-Test — er war
+   zuerst rot und deckte damit einen Fehler auf, den die Runde davor
+   eingebaut hatte.
+2. **Der Rückfall „ohne Indizes = 0..n-1" gilt nur für Dreiecke.** Bei einem
+   Liniemodell hätte er aus den Linien-Vertices ein Flächennetz gebaut. Jetzt
+   bleibt die Dreiecksliste leer, und das Dreiecks-Primitiv entfällt — ein
+   Accessor mit `count 0` wäre laut Spec ungültig.
+3. **`vertexCount >= 3` ist für Linien zu streng.** Eine einzelne Linie hat
+   zwei Vertices. Die Validierung kennt jetzt den Unterschied.
+
+### 67.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawElements(LINES, 4)` | kein Mesh, Meldung | zwei Linien im GLB |
+| `LINE_STRIP` | Meldung | fortlaufende Paare |
+| `LINE_LOOP` | Meldung | geschlossener Ring |
+| `POINTS` | erfundenes Dreieck | kein Mesh, Meldung |
+| reines Liniemodell | leere Datei | nur Linien-Primitiv |
+| JS-Tests | 122 | 125 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

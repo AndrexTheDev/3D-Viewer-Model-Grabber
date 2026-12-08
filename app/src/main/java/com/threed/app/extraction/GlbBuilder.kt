@@ -84,6 +84,14 @@ object GlbBuilder {
         val tangents: FloatArray? = null,
         /** Dreiecksindizes, optional; ohne Indizes wird 0..n-1 verwendet */
         val indices: IntArray? = null,
+        /**
+         * Linienindizes (Paare), optional.
+         *
+         * Der Befund: Linien wurden beim Aufzeichnen verworfen und nur
+         * gezaehlt. Ein Drahtgittermodell ergab eine leere Datei, obwohl
+         * glTF 2.0 Linien selbst kennt (`primitive.mode` 1 = LINES).
+         */
+        val lines: IntArray? = null,
         val name: String = "Extracted",
         val baseColorFactor: FloatArray? = null,
         val doubleSided: Boolean = true,
@@ -96,7 +104,10 @@ object GlbBuilder {
         fun isValid(): Boolean =
             positions.isNotEmpty() &&
                 positions.size % 3 == 0 &&
-                vertexCount >= 3 &&
+                // Drei Vertices fuer Dreiecke, zwei fuer Linien (ein
+                // Drahtgitter aus einer einzigen Linie ist duenn, aber
+                // gueltig).
+                vertexCount >= (if (lines != null && indices == null) 2 else 3) &&
                 (normals == null || normals.size == positions.size) &&
                 (uvs == null || uvs.size == vertexCount * 2) &&
                 (uvs2 == null || uvs2.size == vertexCount * 2) &&
@@ -121,8 +132,12 @@ object GlbBuilder {
         }
 
         val vertexCount = geometry.vertexCount
+        // Der Rueckfall "ohne Indizes = 0..n-1" gilt fuer Dreiecke. Bei
+        // einem reinen Linienmodell waere er FALSCH: Er erzeugt ein
+        // Dreiecks-Primitiv aus den Linien-Vertices — Flaechen, die nie
+        // gezeichnet wurden. Dann bleibt die Dreiecksliste leer.
         val indices = geometry.indices
-            ?: IntArray(vertexCount) { it }
+            ?: if (geometry.lines != null) IntArray(0) else IntArray(vertexCount) { it }
 
         // --- BIN-Chunk aufbauen (alle Views 4-Byte-ausgerichtet) ---
         val bin = ByteArrayOutputStream()
@@ -157,6 +172,10 @@ object GlbBuilder {
         val colorView = geometry.colors?.let { append(floatsToBytes(it)) }
         val tangentView = geometry.tangents?.let { append(floatsToBytes(it)) }
         val (indexOffset, indexLength) = append(intsToBytes(indices))
+        // Linien als eigener Indexblock. Sie zeigen in dieselbe Vertexliste
+        // wie die Dreiecke; ein zweites Primitiv mit mode 1 teilt die
+        // Attribute.
+        val lineView = geometry.lines?.let { append(intsToBytes(it)) }
         val imageView = geometry.imageBytes?.let { append(it) }
 
         val binBytes = bin.toByteArray()
@@ -244,6 +263,20 @@ object GlbBuilder {
         )
         val indexAccessor = accessors.size - 1
 
+        // Linien-Accessor, falls vorhanden. Gleicher Aufbau wie der
+        // Dreiecks-Accessor: UNSIGNED_INT, SCALAR, ELEMENT_ARRAY_BUFFER.
+        val lineAccessor = lineView?.let { view ->
+            accessors.add(
+                buildJsonObject {
+                    put("bufferView", addView(view.first, view.second, ELEMENT_ARRAY_BUFFER))
+                    put("componentType", ComponentType.UNSIGNED_INT.gltfValue)
+                    put("count", geometry.lines!!.size)
+                    put("type", "SCALAR")
+                }
+            )
+            accessors.size - 1
+        }
+
         // --- Material (+ optionale Textur) ---
         val hasTexture = imageView != null && geometry.imageMimeType != null
         val imageViewIndex = imageView?.let { addView(it.first, it.second, null) }
@@ -305,14 +338,40 @@ object GlbBuilder {
                     buildJsonObject {
                         put("name", geometry.name)
                         putJsonArray("primitives") {
-                            add(
-                                buildJsonObject {
-                                    put("attributes", attributes)
-                                    put("indices", indexAccessor)
-                                    put("material", 0)
-                                    put("mode", 4) // TRIANGLES
-                                }
-                            )
+                            // Dreiecks-Primitiv nur, wenn es welche gibt.
+                            // Ein Accessor mit count 0 waere laut Spec
+                            // ungueltig, und ein Rueckfall auf "alle
+                            // Vertices" wuerde bei Linien Flaechen erfinden.
+                            if (indices.isNotEmpty()) {
+                                add(
+                                    buildJsonObject {
+                                        put("attributes", attributes)
+                                        put("indices", indexAccessor)
+                                        put("material", 0)
+                                        put("mode", 4) // TRIANGLES
+                                    }
+                                )
+                            }
+                            // Drahtgitter: Linien als eigenes Primitiv.
+                            //
+                            // Der Befund: Linien wurden beim Aufzeichnen
+                            // verworfen. glTF 2.0 kennt `mode` 1 (LINES)
+                            // direkt — ein Drahtgittermodell laesst sich
+                            // verlustfrei ablegen.
+                            //
+                            // Steht auch dann, wenn es KEINE Dreiecke gibt:
+                            // Ein Drahtgittermodell besteht nur aus diesem
+                            // Primitiv.
+                            if (lineAccessor != null) {
+                                add(
+                                    buildJsonObject {
+                                        put("attributes", attributes)
+                                        put("indices", lineAccessor)
+                                        put("material", 0)
+                                        put("mode", 1) // LINES
+                                    }
+                                )
+                            }
                         }
                     }
                 )
@@ -496,7 +555,11 @@ object GlbBuilder {
             if (version > PAYLOAD_VERSION) return null
 
             val positions = parseFloatArray(root["positions"]) ?: return null
-            if (positions.size < 9) return null
+            // Eine Linie braucht sechs Zahlen (zwei Vertices), ein Dreieck
+            // neun. Die Untergrenze richtet sich nach dem Inhalt.
+            val hasLines = (parseIntArray(root["lines"])?.size ?: 0) >= 2
+            val minPositions = if (hasLines) 6 else 9
+            if (positions.size < minPositions) return null
 
             val name = (root["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                 ?: "Extracted"
@@ -509,6 +572,7 @@ object GlbBuilder {
                 tangents = parseFloatArray(root["tangents"]),
                 colors = parseFloatArray(root["colors"]),
                 indices = parseIntArray(root["indices"]),
+                lines = parseIntArray(root["lines"]),
                 name = name,
                 baseColorFactor = parseFloatArray(root["baseColorFactor"]),
                 doubleSided = (root["doubleSided"] as? JsonPrimitive)?.content?.toBoolean() ?: true,
