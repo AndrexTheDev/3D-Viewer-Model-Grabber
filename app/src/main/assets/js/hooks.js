@@ -1582,7 +1582,15 @@
       // (Beim ersten Anlauf stand hier unit.vertexCount — undefined, und
       // die Erkennung lief nie.)
       var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
-      if (!values || values.length < 16) return false;
+      // Der Befund: Hier stand `values.length < 16` — also „mindestens vier
+      // Vertices". Ein einzelnes Dreieck (drei Vertices, 12 Werte) fiel
+      // damit durch die Tangens-Erkennung und landete im Farbe-Zweig:
+      // Gemessen bei (-0.7, 0, 0.7, -1) je Vertex — 3 Vertices: keine
+      // Tangente, colors gesetzt; 4 Vertices: Tangente da. Die 16 war eine
+      // Pruefstands-Groesse (ein halbes Sample), keine Anforderung der
+      // Geometrie. Zwei Vertices genuegen, um „w ist fast immer ±1" zu
+      // sehen; darunter gibt es keine Verteilung.
+      if (!values || values.length < 8) return false;
       var signCount = 0;
       var negCount = 0;
       var total = values.length / 4;
@@ -2209,8 +2217,20 @@
       // Engines legen TANGENT direkt hinter TEXCOORD_0, COLOR_0 dagegen
       // meist davor oder ganz hinten.
       else if (cand.size === 4) {
-        if (!tangentLayout && uvLayout && cand.index > uvLayout.index &&
-            hasTangentShape(cand, vertexCount)) {
+        // Der Befund: Hier stand `uvLayout &&` in der Bedingung. Ein Modell
+        // mit Tangente, aber ohne UV (keine Normal Map, aber TANGENT im
+        // Puffer) fiel damit in den Farbe-Zweig: Eine Tangente
+        // (0.707, 0, 0.707, 1) wurde als Vertexfarbe geschrieben — das
+        // Modell wird hellviolett, und die Tangente fehlt. Gemessen:
+        // colors [0.707, 0, 0.707, 1] x3, tangents undefined.
+        //
+        // Die UV-Ebene ist fuer die Unterscheidung nicht noetig:
+        // hasTangentShape prueft die Werteverteilung (w fast immer ±1,
+        // Richtung auch negativ), und das gilt mit wie ohne UVs. Die
+        // Reihenfolge-Heuristik bleibt als zweites Kriterium, wenn es eine
+        // UV-Ebene gibt.
+        if (!tangentLayout && hasTangentShape(cand, vertexCount) &&
+            (!uvLayout || cand.index > uvLayout.index)) {
           tangentLayout = cand;
         } else if (!colorLayout) {
           colorLayout = cand;

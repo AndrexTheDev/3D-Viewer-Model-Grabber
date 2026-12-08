@@ -5394,4 +5394,74 @@ könne Linien.
 
 ---
 
+## 73. Die Tangente, die zur Farbe wurde
+
+### 73.1 Der Befund
+
+VEC4-Attribute sind in WebGL nicht eindeutig: `COLOR_0` (RGBA) und `TANGENT`
+(xyz + Vorzeichen in w) haben dieselbe Form. Der Rekorder unterscheidet sie
+an der Werteverteilung — `hasTangentShape` prüft, ob `w` fast immer ±1 ist
+und die Richtung auch ins Negative zeigt.
+
+Zwei Bedingungen verhinderten, dass diese Prüfung je zum Zug kam:
+
+```js
+if (!tangentLayout && uvLayout && cand.index > uvLayout.index &&   // (a)
+    hasTangentShape(cand, vertexCount)) { ... }
+
+// in hasTangentShape:
+if (!values || values.length < 16) return false;                    // (b)
+```
+
+* **(a)** verlangte eine UV-Ebene. Ein Modell mit Tangente, aber ohne
+  TEXCOORD — keine Normal Map, aber TANGENT im Puffer — fiel in den
+  Farbe-Zweig.
+* **(b)** verlangte vier Vertices. Ein einzelnes Dreieck hat drei.
+
+### 73.2 Die Messung
+
+```
+Tangente (-0.7, 0, 0.7, -1) je Vertex, 3 Vertices, kein UV
+  -> colors [-0.7, 0, 0.7, -1] x3, tangents: undefined
+
+gleiche Daten, 4 Vertices
+  -> tangents: JA
+```
+
+Der zweite Fall zeigt (b) isoliert: **ein Vertex mehr entscheidet**, ob die
+Tangente ankommt. Eine Grenze, die von der Vertexzahl eines Dreiecks
+abhängt, ist keine Eigenschaft der Geometrie.
+
+### 73.3 Warum die 16 dort stand
+
+`16` ist die Länge von vier VEC4-Werten — die Größe *eines halben
+Prüf-Samples*. Sie sollte sicherstellen, dass genug Werte für eine
+Verteilung vorliegen. Das ist ein legitimes Anliegen, aber die Zahl war an
+den Prüfstand gekoppelt, nicht an die Aussage: „w ist fast immer ±1" lässt
+sich ab zwei Vertices prüfen, darunter gibt es keine Verteilung.
+
+Der Fix setzt die Grenze auf `8` (zwei VEC4) und lockert (a) zu
+`(!uvLayout || cand.index > uvLayout.index)` — die Reihenfolge-Heuristik
+bleibt, wo sie greifen kann, und blockiert nicht mehr, wo sie es nicht kann.
+
+### 73.4 Was die Unterscheidung nicht kann
+
+Eine Tangente mit lauter positiven Komponenten und `w = 1` ist von einer
+Vertexfarbe **nicht** unterscheidbar — beide liegen in [0,1] mit vollem
+vierten Feld. Der Rekorder entscheidet dann für Farbe. Das ist die
+ehrlichere Wahl (ein violettes Modell fällt auf, eine fehlende Tangente
+nur bei Normal Mapping), und Test 137 hält es fest.
+
+### 73.5 Stand
+
+| Fall | vorher | jetzt |
+|---|---|---|
+| Tangente ohne UV, 3 Vertices | Vertexfarbe | Tangente |
+| Tangente ohne UV, 4 Vertices | Tangente | Tangente |
+| Tangente mit UV | Tangente | Tangente |
+| echte Vertexfarbe | Farbe | Farbe (Gegenprobe) |
+| JS-Tests | 134 | 137 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

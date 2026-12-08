@@ -1916,3 +1916,89 @@ test('genau drei gezeichnete Vertices ergeben ein Dreieck', () => {
   assert.deepStrictEqual(p.positions, [0, 0, 0, 5, 0, 0, 0, 5, 0]);
   assert.deepStrictEqual(p.indices, [0, 1, 2]);
 });
+
+test('Tangente ohne UV-Ebene wird als Tangente erkannt', () => {
+  // Der Befund: In der VEC4-Auswahl stand `uvLayout &&` — ein Modell mit
+  // TANGENT, aber ohne TEXCOORD (keine Normal Map) fiel in den Farbe-Zweig.
+  // Gemessen: Tangente (0.707, 0, 0.707, 1) wurde als Vertexfarbe
+  // geschrieben — das Modell wird hellviolett, die Tangente fehlt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const tan = gl.createBuffer();
+  gl.bindBuffer(34962, tan);
+  const d = new Float32Array(12);
+  for (let i = 0; i < 3; i++) {
+    d[i * 4] = -0.7; d[i * 4 + 1] = 0; d[i * 4 + 2] = 0.7; d[i * 4 + 3] = -1;
+  }
+  gl.bufferData(34962, d);
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente muss ankommen');
+  assert.strictEqual(p.tangents[0], -0.699999988079071);
+  assert.strictEqual(p.colors, undefined, 'keine erfundene Vertexfarbe');
+});
+
+test('Tangente in einem einzelnen Dreieck wird erkannt', () => {
+  // Der Befund: `values.length < 16` verlangte vier Vertices. Ein Dreieck
+  // hat drei — und verlor seine Tangente. Gemessen: 3 Vertices -> keine
+  // Tangente, 4 Vertices -> Tangente. Die 16 war eine Pruefstands-Groesse,
+  // keine Anforderung der Geometrie.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  // Vorzeichen wie bei einer echten Tangente — eine Tangente mit lauter
+  // positiven Werten ist von einer Vertexfarbe nicht zu unterscheiden und
+  // wird bewusst als Farbe gelesen (siehe Test 137).
+  const tan = gl.createBuffer();
+  gl.bindBuffer(34962, tan);
+  const d = new Float32Array(12);
+  for (let i = 0; i < 3; i++) {
+    d[i * 4] = -0.707; d[i * 4 + 1] = 0; d[i * 4 + 2] = 0.707; d[i * 4 + 3] = -1;
+  }
+  gl.bufferData(34962, d);
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente im Dreieck muss ankommen');
+  assert.strictEqual(p.tangents.length, 12);
+});
+
+test('eine echte Vertexfarbe bleibt eine Vertexfarbe', () => {
+  // Gegenprobe: Die gelockerte Grenze darf Farbe nicht zur Tangente machen.
+  const faelle = [[0.2, 0.4, 0.6, 1], [1, 1, 1, 1], [0.5, 0.5, 0.5, 1]];
+  for (const vals of faelle) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = gl.createBuffer();
+    gl.bindBuffer(34962, pos);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+    const col = gl.createBuffer();
+    gl.bindBuffer(34962, col);
+    const d = new Float32Array(12);
+    for (let i = 0; i < 3; i++) {
+      d[i * 4] = vals[0]; d[i * 4 + 1] = vals[1];
+      d[i * 4 + 2] = vals[2]; d[i * 4 + 3] = vals[3];
+    }
+    gl.bufferData(34962, d);
+    gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.tangents, undefined, `Farbe ${vals} darf keine Tangente sein`);
+    assert.ok(p.colors, 'Farbe muss ankommen');
+  }
+});
