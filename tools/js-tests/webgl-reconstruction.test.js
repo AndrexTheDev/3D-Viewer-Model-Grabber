@@ -2479,3 +2479,79 @@ test('Tangente und Farbe nebeneinander kommen beide an', () => {
   assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, 'Farbe hat die Farbwerte');
   assert.ok(Math.abs(p.tangents[3] + 1) < 1e-6, 'Tangente hat w = -1');
 });
+
+test('der Rueckfallweg unterscheidet VEC3-Normale und VEC3-Farbe', () => {
+  // Der Befund: Dieser Weg nahm jedes VEC3 als Normale. Eine VEC3-Farbe
+  // (0.2, 0.4, 0.6) — glTF erlaubt COLOR_0 mit drei Komponenten — wurde
+  // als Normale geschrieben: falsche Beleuchtung, keine Vertexfarben.
+  // Gemessen: colors undefined, normals [0.2, 0.4, 0.6].
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 0.2, 0.4, 0.6, 0.2, 0.4, 0.6
+  ]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.normals, undefined, 'keine erfundene Normale');
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6);
+  assert.strictEqual(p.colors[3], 1, 'RGB wird auf RGBA erweitert');
+});
+
+test('der Rueckfallweg behaelt eine echte Normale', () => {
+  // Gegenprobe: (0,0,1) ist ein Einheitsvektor und bleibt eine Normale.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const n = gl.createBuffer();
+  gl.bindBuffer(34962, n);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.normals.slice(0, 3), [0, 0, 1]);
+  assert.strictEqual(p.normals.length, 9, 'drei Vertices, je drei Werte');
+  assert.strictEqual(p.colors, undefined);
+});
+
+test('Normale und VEC3-Farbe nebeneinander kommen beide an', () => {
+  // Der schwierigste Fall: zwei VEC3-Layouts. Die Form entscheidet, die
+  // Lage ordnet nur — gemessen in beiden Reihenfolgen (Normale@1/Farbe@5
+  // und Farbe@1/Normale@5), beide korrekt.
+  for (const reihenfolge of ['normalZuerst', 'farbeZuerst']) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const a = gl.createBuffer();
+    gl.bindBuffer(34962, a);
+    const ersterWert = reihenfolge === 'normalZuerst' ? [0, 0, 1] : [0.2, 0.4, 0.6];
+    const d1 = [];
+    for (let i = 0; i < 3; i++) d1.push(...ersterWert);
+    gl.bufferData(34962, new Float32Array(d1));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const b = gl.createBuffer();
+    gl.bindBuffer(34962, b);
+    const zweiterWert = reihenfolge === 'normalZuerst' ? [0.2, 0.4, 0.6] : [0, 0, 1];
+    const d2 = [];
+    for (let i = 0; i < 3; i++) d2.push(...zweiterWert);
+    gl.bufferData(34962, new Float32Array(d2));
+    gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.deepStrictEqual(p.normals.slice(0, 3), [0, 0, 1], `${reihenfolge}: Normale falsch`);
+    assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${reihenfolge}: Farbe falsch`);
+  }
+});

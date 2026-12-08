@@ -2834,7 +2834,41 @@
     // Positionen, drei UVs -> uvs fehlt, Zaehler 0. Der Hauptweg zaehlt
     // seit Kapitel 79; dieser Weg muss dieselbe Aussage liefern, sonst
     // haengt die Meldung davon ab, welcher Pfad gegriffen hat.
-    var normalBinding = findBinding(1, 3, used);
+    // VEC3 ist nicht eindeutig: NORMAL und COLOR_0 als RGB haben dieselbe
+    // Form (glTF erlaubt COLOR_0 mit drei Komponenten).
+    //
+    // Der Befund: Dieser Weg nahm jedes VEC3 als Normale. Eine VEC3-Farbe
+    // (0.2, 0.4, 0.6) wurde damit als Normale geschrieben: Das Modell
+    // bekommt falsche Beleuchtung, und die Vertexfarben fehlen. Gemessen:
+    // colors undefined, normals [0.2, 0.4, 0.6]. Der Hauptweg
+    // unterscheidet seit langem (hasNormalShape).
+    //
+    // Die Form entscheidet (hasNormalShape: Einheitsvektor oder negative
+    // Anteile), die Lage ordnet nur. Ein VEC3 direkt hinter der Position
+    // (Index 1) ist konventionsgemaess die Normale.
+    var vec3Kandidaten = [];
+    for (var v3 = 0; v3 < attribBindings.length; v3++) {
+      var c3 = attribBindings[v3];
+      if (!c3 || c3.size !== 3 || !isFloatBinding(c3)) continue;
+      if (!c3.buffer || used[v3] || c3.divisor > 0) continue;
+      vec3Kandidaten.push(c3);
+    }
+    // Keine Sortierung: Die Schleife prueft je Kandidat die Form selbst.
+    // Eine Sortierung nach Form waere wirkungslos (in einer Gegenprobe
+    // nachgewiesen) — jeder Kandidat landet in genau einem der beiden
+    // Faecher. Die Lage wirkt nur ueber die Reihenfolge, in der
+    // vec3Kandidaten gefuellt wird (Index aufsteigend).
+    var normalBinding = null, color3Binding = null;
+    for (var v3k = 0; v3k < vec3Kandidaten.length; v3k++) {
+      if (hasNormalShape(vec3Kandidaten[v3k], vertexCount)) {
+        if (!normalBinding) normalBinding = vec3Kandidaten[v3k];
+      } else if (!color3Binding) {
+        color3Binding = vec3Kandidaten[v3k];
+      }
+    }
+    if (!normalBinding && !color3Binding && vec3Kandidaten.length > 0) {
+      normalBinding = vec3Kandidaten[0];   // im Zweifel Normale (Doku 73.4)
+    }
     var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
     if (normalBinding && !normals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
@@ -2915,12 +2949,29 @@
     if (!colorBinding && !tangentBinding && vec4Kandidaten.length > 0) {
       colorBinding = vec4Kandidaten[0];
     }
+    // Eine VEC3-Farbe ist auch eine Farbe: glTF erlaubt COLOR_0 mit drei
+    // Komponenten. Sie wird auf RGBA erweitert wie im Hauptweg; ohne
+    // Alpha waere der Puffer zu kurz.
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var tangents = tangentBinding ? readAttribute(tangentBinding, 4, vertexCount) : null;
     if (tangents && tangents.length !== vertexCount * 4) tangents = null;
     if (tangentBinding) used[tangentBinding.index] = true;
+    // RGB-Farbe auf RGBA erweitern (glTF erlaubt beides, der Builder
+    // schreibt COLOR_0 als VEC4).
+    if (!colors && color3Binding) {
+      var rgb3 = readAttribute(color3Binding, 3, vertexCount);
+      if (rgb3 && rgb3.length === vertexCount * 3) {
+        colors = new Float32Array(vertexCount * 4);
+        for (var ci = 0; ci < vertexCount; ci++) {
+          colors[ci * 4] = rgb3[ci * 3];
+          colors[ci * 4 + 1] = rgb3[ci * 3 + 1];
+          colors[ci * 4 + 2] = rgb3[ci * 3 + 2];
+          colors[ci * 4 + 3] = 1;
+        }
+      }
+    }
 
     // --- Indizes ---
     var indices = null;

@@ -6128,4 +6128,94 @@ die beiden Programme getrennt gewachsen sind.
 
 ---
 
+## 83. Die Farbe, die als Leuchtnormale exportiert wurde
+
+### 83.1 Der Befund
+
+Kapitel 82 hat den Rückfallweg für **VEC4** getrennt (Farbe oder Tangente).
+Für **VEC3** hatte er dieselbe Unterscheidung nie bekommen:
+
+```js
+var normalBinding = findBinding(1, 3, used);
+var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
+```
+
+glTF erlaubt `COLOR_0` mit **drei** Komponenten. Ein solches Modell hat
+also zwei VEC3-Attribute, die nicht zu unterscheiden sind — außer an der
+Form. Gemessen mit einer VEC3-Farbe `(0.2, 0.4, 0.6)` an Index 5:
+
+```
+Status: payload-sent
+normals: [0.20000000298023224, 0.4000000059604645, 0.6000000238418579]
+colors:  (fehlt)
+```
+
+Das Modell wird also mit einer „Normale" beleuchtet, die keine ist — es
+erscheint falsch schattiert und/oder fleckig —, und seine Vertexfarben
+fehlen. Es ist derselbe Fehlertyp wie Kapitel 82, nur eine Komponente
+kleiner.
+
+### 83.2 Was die Form hergibt
+
+`hasNormalShape` prüft: Einheitslänge (Toleranz 0.05) bei über 80 % der
+Vertices, sonst negative Anteile bei über 20 %. Gemessen an je drei
+Vertices:
+
+| Werte | Normale? | richtig? |
+|---|---|---|
+| `(0,0,1)` | ja | ja |
+| `(-1,0,0)` | ja | ja |
+| `(0.2,0.4,0.6)` | nein | ja |
+| weiss `(1,1,1)` | nein | ja |
+| `(0.5,0.5,0.5)` | nein | ja |
+| schwarz `(0,0,0)` | nein | ja |
+| rot `(1,0,0)` | ja | **falsch** |
+
+Der letzte Fall ist die Grenze der Methode, und sie ist unvermeidbar:
+`(1,0,0)` **ist** ein gültiger Einheitsvektor. Ein Modell mit einer
+einfarbigen roten Vertexfarbe wird als Normale gelesen. Die Entscheidung
+bleibt: **im Zweifel Normale**, weil eine falsche Normale nur die
+Beleuchtung trifft, eine falsche Farbe aber das ganze Aussehen. Dieselbe
+Güterabwägung wie in Kapitel 73.4.
+
+### 83.3 Die Umsetzung — und eine Sortierung, die nichts tat
+
+Die freien VEC3-Layouts werden gesammelt, und **jeder** Kandidat landet
+nach seiner Form in einem von zwei Fächern:
+
+```js
+for (jeder freie VEC3-Kandidat) {
+  if (hasNormalShape(kandidat)) { if (!normalBinding)  normalBinding  = kandidat; }
+  else                          { if (!color3Binding)  color3Binding  = kandidat; }
+}
+if (!normalBinding && !color3Binding && kandidaten.length) normalBinding = kandidaten[0];
+```
+
+Der erste Anlauf sortierte die Kandidaten vorher noch nach Form („Normale
+zuerst, dann nach Index"). Die Gegenprobe zeigte: **ohne diese Sortierung
+bleiben alle Tests grün.** Der Grund ist einleuchtend — die Schleife prüft
+die Form ohnehin für jeden Kandidaten selbst, die Sortierung konnte das
+Ergebnis gar nicht ändern. Sie ist entfernt; die Lage wirkt nur noch
+dadurch, dass die Kandidaten in Index-Reihenfolge gesammelt werden.
+
+Eine VEC3-Farbe wird auf **RGBA** erweitert (Alpha 1), weil der Builder
+`COLOR_0` als VEC4 schreibt. Ohne die Erweiterung wäre der Puffer ein
+Viertel zu kurz.
+
+### 83.4 Stand
+
+| Aufbau (v1) | vorher | jetzt |
+|---|---|---|
+| nur Normale `(0,0,1)` | Normale | Normale (Gegenprobe) |
+| nur Farbe `(0.2,0.4,0.6)` | Normale = Farbwerte | Farbe RGBA, keine Normale |
+| Normale@1 + Farbe@5 | nur Normale | beide |
+| Farbe@1 + Normale@5 | nur Normale | beide |
+| JS-Tests | 157 | 160 |
+
+Gegenproben: alte Logik (jedes VEC3 ist Normale) ⇒ 2 rot; Form immer
+„Normale" ⇒ 2 rot; RGB-Erweiterung entfernt ⇒ 2 rot; Farb-Fach entfernt
+⇒ 2 rot; Sortierung entfernt ⇒ **grün** (deshalb entfernt).
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
