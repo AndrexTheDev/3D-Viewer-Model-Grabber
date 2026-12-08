@@ -1,5 +1,6 @@
 package com.threed.app.extraction
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,16 +38,40 @@ class BridgeTrustTest {
 
     @Test
     fun `grant limit stops endless requests`() {
-        val limit = 3
-        assertTrue(BridgeTrust.consumeGrant(0, limit))
-        assertTrue(BridgeTrust.consumeGrant(1, limit))
-        assertTrue(BridgeTrust.consumeGrant(2, limit))
-        assertFalse(BridgeTrust.consumeGrant(3, limit))
-        assertFalse(BridgeTrust.consumeGrant(99, limit))
+        val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        assertTrue(BridgeTrust.takeGrant(counter, 3))
+        assertTrue(BridgeTrust.takeGrant(counter, 3))
+        assertTrue(BridgeTrust.takeGrant(counter, 3))
+        assertFalse(BridgeTrust.takeGrant(counter, 3))
+        assertFalse(BridgeTrust.takeGrant(counter, 3))
     }
 
     @Test
     fun `zero limit denies everything`() {
-        assertFalse(BridgeTrust.consumeGrant(0, 0))
+        val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        assertFalse(BridgeTrust.takeGrant(counter, 0))
+    }
+
+    @Test
+    fun `concurrent requests never exceed the grant`() {
+        // Der Befund: Pruefung (`consumeGrant`) und Verbrauch
+        // (`incrementAndGet`) waren zwei Schritte. Mehrere Threads sahen
+        // dasselbe `used < limit`; das Kontingent wurde ueberschritten.
+        // Hier mit acht Threads und einem Kontingent von acht: genau acht
+        // duerfen gewinnen, nie neun.
+        val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        val granted = java.util.concurrent.atomic.AtomicInteger(0)
+        val threads = (1..8).map {
+            Thread {
+                if (BridgeTrust.takeGrant(counter, 8)) granted.incrementAndGet()
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(
+            "Genau das Kontingent darf vergeben werden — nicht mehr",
+            8,
+            granted.get()
+        )
     }
 }

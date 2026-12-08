@@ -837,9 +837,11 @@ class JsBridge(
 
     private fun mayAccessDecoderAssets(): Boolean {
         if (!BridgeTrust.mayAccessAppAssets(currentPageUrl, appAssetGrantOpen)) return false
-        if (!BridgeTrust.consumeGrant(decoderAssetsGranted.get(), decoderGrantLimit)) return false
-        decoderAssetsGranted.incrementAndGet()
-        return true
+        // Pruefung und Verbrauch in einem Schritt. Vorher stand hier
+        // consumeGrant(...) gefolgt von incrementAndGet() — dazwischen
+        // konnten mehrere Threads dasselbe Kontingent sehen (siehe
+        // BridgeTrust.takeGrant).
+        return BridgeTrust.takeGrant(decoderAssetsGranted, decoderGrantLimit)
     }
 
     /** Aktuelle Seiten-URL (wird vom WebViewClient gesetzt). */

@@ -54,6 +54,7 @@
 33. [Der Content-Type ist eine Behauptung](#33-der-content-type-ist-eine-behauptung)
 34. [Ein laufender Export ist nicht veraltet](#34-ein-laufender-export-ist-nicht-veraltet)
 35. [Eine Prüfung außerhalb des Locks ist keine Prüfung](#35-eine-prüfung-außerhalb-des-locks-ist-keine-prüfung)
+36. [Prüfen und Verbrauchen müssen ein Schritt sein](#36-prüfen-und-verbrauchen-müssen-ein-schritt-sein)
 
 ---
 
@@ -2999,6 +3000,65 @@ Die Reparatur ist jedes Mal gleich klein. Sie zu finden ist die Arbeit.
 | `clearDetected` | `value = emptyList()` | `update` |
 | gleichzeitige Meldung zweier Quellen | ein Modell ging verloren | beide bleiben |
 | Test auf „Prüfung in der Lambda" | keiner | 1 |
+
+## 36. Prüfen und Verbrauchen müssen ein Schritt sein
+
+### 36.1 Was das Kontingent schützt
+
+`getDecoderAsset` liefert der Seite die Draco- und Basis-Dekoder der App —
+rund 770 KB, die niemand von außen auslesen soll. Deshalb gibt es ein
+Kontingent: höchstens acht Abrufe pro Seitenaufruf, und nur, wenn der
+Browser den Entpack-Job geöffnet hat. `decode_glb.js` fragt sie einmalig
+ab; das Kontingent deckt Sonderfälle ab.
+
+### 36.2 Zwei Schritte, ein Fenster
+
+Die Prüfung stand so:
+
+```
+if (!BridgeTrust.consumeGrant(decoderAssetsGranted.get(), limit)) return false
+decoderAssetsGranted.incrementAndGet()
+```
+
+`consumeGrant` prüft `used < limit`, verbraucht aber nichts. Das Erhöhen
+kommt eine Zeile später. `shouldInterceptRequest` läuft auf einem
+Hintergrund-Thread und kann eine Seite mit mehreren Abrufen gleichzeitig
+befragen; alle lesen dasselbe `used`, alle bestehen die Prüfung.
+
+Mit einem Kontingent von eins und zwei gleichzeitigen Anfragen gehen beide
+durch — der Zähler steht danach auf zwei. Belegt ist das nicht durch einen
+echten Thread-Test, sondern durch die Struktur: Zwei Schritte, zwischen
+denen der Zustand gelesen und geschrieben wird, haben ein Fenster. Ob es
+in der Praxis getroffen wird, hängt vom Timing ab; dass es existiert,
+nicht.
+
+### 36.3 `getAndIncrement`
+
+Ein Zähler, der seinen alten Wert zurückgibt und dabei atomar erhöht, macht
+aus zwei Schritten einen:
+
+```
+fun takeGrant(counter: AtomicInteger, limit: Int): Boolean =
+    counter.getAndIncrement() < limit
+```
+
+Die Entscheidung fällt auf einem Wert, den kein anderer Thread mehr ändern
+kann. Ein verbrauchtes Kontingent bleibt verbraucht, auch wenn der Abruf
+danach scheitert — das ist gewollt: Das Kontingent zählt Versuche, nicht
+Erfolge.
+
+`consumeGrant` ist entfallen. Es hatte keinen Aufrufer mehr; eine Funktion,
+die nur prüft und nichts verbraucht, ist genau die Falle, die hier
+zugeschnappt ist.
+
+### 36.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Kontingent | prüfen, dann erhöhen | `getAndIncrement` |
+| zwei gleichzeitige Abrufe bei Kontingent 1 | beide erlaubt | einer |
+| `consumeGrant` | öffentlich, prüft nur | entfernt |
+| Tests | 3 | 4 (einer mit 8 Threads) |
 
 ---
 

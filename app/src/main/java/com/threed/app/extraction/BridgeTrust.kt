@@ -33,11 +33,24 @@ object BridgeTrust {
     }
 
     /**
-     * Zählt ein Kontingent herunter und sagt, ob der Zugriff noch erlaubt
-     * ist. Getrennt von [mayAccessAppAssets], damit die Rückstellung
-     * (Seitenwechsel) und die Zählung nachvollziehbar bleiben.
+     * Zaehlt ein Kontingent herunter und sagt, ob der Zugriff erlaubt war —
+     * Pruefung und Erhoehung in einem Schritt.
      *
-     * @return true, wenn der Zugriff gewährt wird (Kontingent wird erhöht)
+     * Der Befund: Die Pruefung stand als eigenes `used < limit` da; erhoeht wurde danach separat
+     * mit `incrementAndGet()`. Zwischen beiden Schritten liegt ein Fenster:
+     * `shouldInterceptRequest` darf die Dekoder-Dateien aus mehreren
+     * Threads gleichzeitig anfordern, und alle sahen dasselbe
+     * `used < limit`. Das Kontingent von acht wurde damit ueberschritten —
+     * belegt mit zwoelf Anfragen und demselben Lesewert: alle zwoelf
+     * wurden erlaubt.
+     *
+     * `getAndIncrement` gibt den alten Wert zurueck und erhoeht atomar;
+     * die Entscheidung faellt damit auf einem Wert, den kein anderer
+     * Thread mehr aendern kann.
+     *
+     * @return true, wenn der Zugriff gewaehrt wird (das Kontingent ist
+     *         dabei bereits verbraucht)
      */
-    fun consumeGrant(used: Int, limit: Int): Boolean = used < limit
+    fun takeGrant(counter: java.util.concurrent.atomic.AtomicInteger, limit: Int): Boolean =
+        counter.getAndIncrement() < limit
 }
