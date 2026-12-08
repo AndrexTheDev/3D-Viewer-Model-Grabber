@@ -2597,3 +2597,123 @@ test('eine lesbare VEC3-Farbe meldet keinen Verlust', () => {
   assert.ok(p.colors, 'Farbe muss ankommen');
   assert.ok(!p.droppedAttributes, 'kein Verlust gemeldet');
 });
+
+test('JOINTS_0 wird nicht als Vertexfarbe gelesen', () => {
+  // Der Befund: JOINTS_0 (Knochen-Indizes) ist ein VEC4 wie eine Farbe. Als
+  // Farbe gelesen ergab es eine schwarze Vertexfarbe (alle Indizes 0) —
+  // das Modell wird schwarz, ohne dass etwas fehlt. Gemessen: UBYTE VEC4
+  // (0,0,0,0) an Index 8 -> colors [0,0,0,0] x3, droppedAttributes 0.
+  // Unterschieden wird am Typ: COLOR_0 aus Ganzzahlen MUSS normalized sein,
+  // JOINTS_0 wird roh gelesen.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    gl.bufferData(34962, new Uint8Array([
+      0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0
+    ]));
+    gl.vertexAttribPointer(8, 4, 5121, false, 4, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine ganzzahlige Farbe bleibt eine Farbe', () => {
+  // Gegenprobe: COLOR_0 als UBYTE mit normalized:true ist eine Farbe und
+  // darf nicht als JOINTS_0 verworfen werden.
+  for (const webgl2 of [true, false]) {
+    // Zwei Faelle: eine Farbe mit gebrochenen Werten und — der schaerfere —
+    // Weiss (255,255,255,255). Normiert ergibt Weiss lauter Einsen, und
+    // vier Einsen summieren sich zu vier; ohne normierte Werte waeren es
+    // vier Ganzzahlen, also genau die Form von JOINTS_0. Nur das
+    // `normalized`-Merkmal haelt die beiden auseinander.
+    for (const bytes of [[200, 100, 50, 255], [255, 255, 255, 255]]) {
+      const { gl, state, calls } = startRecorder({ webgl2 });
+      const pb = gl.createBuffer();
+      gl.bindBuffer(34962, pb);
+      gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      const c = gl.createBuffer();
+      gl.bindBuffer(34962, c);
+      gl.bufferData(34962, new Uint8Array([
+        ...bytes, ...bytes, ...bytes
+      ]));
+      gl.vertexAttribPointer(3, 4, 5121, true, 4, 0);
+
+      state.sandbox.__THREED_exportWebGLBuffers();
+      const p = JSON.parse(calls.geometry[0]);
+      const wo = `${webgl2 ? 'v2' : 'v1'} ${bytes[0]}`;
+      assert.ok(p.colors, `${wo}: Farbe muss ankommen`);
+      assert.ok(Math.abs(p.colors[0] - bytes[0] / 255) < 1e-6, `${wo}: Wert normiert`);
+      assert.ok(!p.droppedAttributes, `${wo}: kein Verlust`);
+    }
+  }
+});
+
+test('WEIGHTS_0 wird nicht als Vertexfarbe gelesen', () => {
+  // Der Befund: WEIGHTS_0 (1,0,0,0) — die haeufigste Ruhepose — wurde als
+  // Farbe geschrieben: colors [1,0,0,0] x3, das Modell wird rot und die
+  // Gewichte fehlen. Gewichte summieren sich je Vertex zu 1; das tut keine
+  // Farbe. Gemessen: (0.5,0.5,0,0) und (1,0,0,0) summieren zu 1, die
+  // Farben (0.2,0.4,0.6,1) und (1,1,1,1) nicht.
+  for (const webgl2 of [true, false]) {
+    for (const werte of [[1, 0, 0, 0], [0.5, 0.5, 0, 0]]) {
+      const { gl, state, calls } = startRecorder({ webgl2 });
+      const pb = gl.createBuffer();
+      gl.bindBuffer(34962, pb);
+      gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      const w = gl.createBuffer();
+      gl.bindBuffer(34962, w);
+      const d = [];
+      for (let i = 0; i < 3; i++) d.push(...werte);
+      gl.bufferData(34962, new Float32Array(d));
+      gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+
+      state.sandbox.__THREED_exportWebGLBuffers();
+      const p = JSON.parse(calls.geometry[0]);
+      const wo = `${webgl2 ? 'v2' : 'v1'} ${werte.join(',')}`;
+      assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+      assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+    }
+  }
+});
+
+test('eine echte Farbe neben Skinning-Attributen bleibt Farbe', () => {
+  // Der schwierigste Fall: Farbe und WEIGHTS_0 in derselben Szene. Die
+  // Farbe muss gewinnen, und der Gewichtsverlust darf nicht als
+  // Farbverlust gezaehlt werden.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+    const w = gl.createBuffer();
+    gl.bindBuffer(34962, w);
+    gl.bufferData(34962, new Float32Array([
+      1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0
+    ]));
+    gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${wo}: Farbe gewinnt`);
+    assert.ok(!p.droppedAttributes, `${wo}: kein Verlust gezaehlt`);
+  }
+});

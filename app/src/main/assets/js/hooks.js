@@ -1649,6 +1649,72 @@
     }
   }
 
+  /**
+   * Sieht das Layout wie Skinning-Gewichte aus (WEIGHTS_0)?
+   *
+   * Der Befund: Ein WEIGHTS_0 (1,0,0,0) — die häufigste Ruhepose — wurde als
+   * Vertexfarbe gelesen: colors [1,0,0,0] x3, das Modell wird rot, und die
+   * Gewichte fehlen. Gewichte erfüllen eine Eigenschaft, die keine Farbe
+   * hat: Sie summieren sich **je Vertex zu 1** (glTF verlangt es, die GPU
+   * nicht — aber jede Engine liefert es so). Gemessen an je drei Vertices:
+   * (0.5,0.5,0,0) und (0.25,0.25,0.5,0) summieren zu 1, die Farben
+   * (0.2,0.4,0.6,1) und (1,1,1,1) nicht.
+   *
+   * Grenze: Eine Farbe, deren vier Kanäle sich zu 1 summieren, ist von
+   * Gewichten nicht zu unterscheiden. Deshalb entscheidet diese Form
+   * zuletzt — Lage und normalized bleiben die stärkeren Kriterien.
+   */
+  function hasWeightShape(layout, vertexCount) {
+    try {
+      var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
+      if (!values || values.length < 8) return false;
+      var total = values.length / 4;
+      var sumCount = 0;
+      var negCount = 0;
+      for (var i = 0; i < total; i++) {
+        var a = values[i * 4], b = values[i * 4 + 1];
+        var c = values[i * 4 + 2], d = values[i * 4 + 3];
+        if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
+        if (a < 0 || b < 0 || c < 0 || d < 0) negCount++;
+      }
+      return sumCount > total * 0.8 && negCount === 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Ist das Layout ein JOINTS_0?
+   *
+   * JOINTS_0 enthält Knochen-Indizes. Als Vertexfarbe gelesen wird daraus
+   * eine schwarze Farbe (alle Indizes 0) — das Modell wird schwarz, ohne
+   * dass etwas fehlt. Zwei Merkmale, die eine Farbe nie hat:
+   *  - ganzzahliger Typ und **nicht** normalized. glTF verlangt für
+   *    ganzzahlige COLOR_0 ausdrücklich `normalized: true`; JOINTS_0
+   *    dagegen wird roh gelesen (sonst wäre der Index kein Index).
+   *  - kleine, nicht-negative Ganzzahlen: Knochen-Indizes zählen von 0
+   *    aufwärts, selten über ein paar Dutzend.
+   * Gemessen: UBYTE VEC4 (0,0,0,0) an 8 wurde colors [0,0,0,0] x3.
+   */
+  function hasJointShape(layout, vertexCount) {
+    try {
+      // `isFloatBinding` prueft nur, ob der Typ BEKANNT ist — sie heisst
+      // irrefuehrend. Gebraucht wird `int`.
+      var info = typeInfo(layout.type);
+      if (!info || !info.int) return false;          // JOINTS_0 ist immer ganzzahlig
+      if (layout.normalized) return false;           // und nie normalized
+      var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
+      if (!values || values.length < 8) return false;
+      for (var i = 0; i < values.length; i++) {
+        var v = values[i];
+        if (v < 0 || v > 64 || Math.abs(v - Math.round(v)) > 1e-3) return false;
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function bindingFor(index) {
     var b = attribBindings[index];
     return b || null;
@@ -2293,6 +2359,8 @@
     used[0] = true;
 
     var normalLayout = null, uvLayout = null, uv2Layout = null, colorLayout = null;
+    // Skinning-Attribute: erkannt, nicht als Farbe missbraucht (Kapitel 85).
+    var jointLayout = null, weightLayout = null;
     var color3Layout = null, tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
@@ -2340,11 +2408,31 @@
         // Richtung auch negativ), und das gilt mit wie ohne UVs. Die
         // Reihenfolge-Heuristik bleibt als zweites Kriterium, wenn es eine
         // UV-Ebene gibt.
+        // Ein VEC4 ist nicht nur Farbe oder Tangente: JOINTS_0 (Knochen-
+        // Indizes) und WEIGHTS_0 (Gewichte) haben dieselbe Form. Beide
+        // wurden bisher als Farbe gelesen — ein Modell im Ruhezustand
+        // wurde rot (Gewichte 1,0,0,0) oder schwarz (Indizes 0,0,0,0).
+        // Gemessen: WEIGHTS (1,0,0,0) -> colors [1,0,0,0] x3;
+        // UBYTE VEC4 (0,0,0,0) -> colors [0,0,0,0] x3.
+        //
+        // Die Prüfungen stehen in dieser Reihenfolge, weil sie
+        // unterschiedlich verlässlich sind: Ganzzahlig-und-nicht-normalized
+        // ist ein sicheres Merkmal (glTF verlangt für COLOR_0 aus
+        // Ganzzahlen `normalized: true`), die Summe-zu-1-Regel dagegen nur
+        // eine gute Vermutung.
         if (!tangentLayout && hasTangentShape(cand, vertexCount) &&
             (!uvLayout || cand.index > uvLayout.index)) {
           tangentLayout = cand;
-        } else if (!colorLayout) {
+        } else if (hasJointShape(cand, vertexCount)) {
+          // JOINTS_0 ohne Farbe: verworfen, aber nicht still (siehe unten).
+          if (!jointLayout) jointLayout = cand;
+        } else if (!colorLayout && !hasWeightShape(cand, vertexCount)) {
           colorLayout = cand;
+        } else if (!colorLayout) {
+          // Sieht wie Gewichte aus: keine Farbe. Wenn sonst nichts da ist,
+          // bleibt das Layout ungenutzt — das ist besser als eine erfundene
+          // Farbe, und es wird gezaehlt.
+          if (!weightLayout) weightLayout = cand;
         }
       }
     }
@@ -2364,6 +2452,12 @@
     if (uvLayout && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var uvs2 = uv2Layout ? readAttribute(uv2Layout, 2, vertexCount) : null;
     if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
+    // Ein erkanntes JOINTS_0/WEIGHTS_0 wird nicht uebernommen: Ein GLB ohne
+    // Skelett und ohne Animation kann damit nichts anfangen, und als Farbe
+    // geschrieben war es falsch. Es wird aber gezaehlt — sonst waere der
+    // Verlust still, und genau das war der Befund.
+    if (jointLayout && !colorLayout) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (weightLayout && !colorLayout) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
@@ -2921,7 +3015,10 @@
     var vec4Kandidaten = [];
     for (var v4 = 0; v4 < attribBindings.length; v4++) {
       var cand4 = attribBindings[v4];
-      if (!cand4 || cand4.size !== 4 || !isFloatBinding(cand4)) continue;
+      // `isFloatBinding` prueft nur, ob der Typ bekannt ist — trotz des
+      // Namens. JOINTS_0 ist UBYTE und muss mitgesammelt werden, sonst
+      // bleibt es unerkannt und wird gar nicht erst geprueft.
+      if (!cand4 || cand4.size !== 4 || !typeInfo(cand4.type)) continue;
       if (!cand4.buffer || used[v4] || cand4.divisor > 0) continue;
       vec4Kandidaten.push(cand4);
     }
@@ -2936,22 +3033,42 @@
     });
     var colorBinding = null;
     var tangentBinding = null;
+    var jointBinding = null, weightBinding = null;
     for (var vk = 0; vk < vec4Kandidaten.length; vk++) {
       var kandidat = vec4Kandidaten[vk];
       if (hasTangentShape(kandidat, vertexCount)) {
         if (!tangentBinding) tangentBinding = kandidat;
-      } else if (!colorBinding) {
+      } else if (hasJointShape(kandidat, vertexCount)) {
+        // Knochen-Indizes als Farbe geschrieben sind eine schwarze
+        // Vertexfarbe (alle Indizes 0). Erkannt, verworfen, gezaehlt.
+        if (!jointBinding) jointBinding = kandidat;
+      } else if (!colorBinding && !hasWeightShape(kandidat, vertexCount)) {
         colorBinding = kandidat;
+      } else if (!weightBinding) {
+        // Gewichte summieren sich je Vertex zu 1 — das tut keine Farbe.
+        weightBinding = kandidat;
       }
     }
     // Nichts passt auf „Farbe" (etwa zwei Tangenten): das erste bleibt
     // Farbe, damit kein Layout ungenutzt liegen bleibt.
-    if (!colorBinding && !tangentBinding && vec4Kandidaten.length > 0) {
+    //
+    // NICHT, wenn das erste als JOINTS_0/WEIGHTS_0 erkannt wurde: Dann war
+    // die Verwerfung Absicht, und der Rueckfall machte sie zunichte.
+    // Gemessen: JOINTS UBYTE@8 -> jointBinding gesetzt, danach setzte
+    // dieser Zweig colorBinding auf dasselbe Layout, und colors enthielt
+    // wieder [0,0,0,0] (droppedAttributes 0).
+    if (!colorBinding && !tangentBinding && !jointBinding && !weightBinding &&
+        vec4Kandidaten.length > 0) {
       colorBinding = vec4Kandidaten[0];
     }
     // Eine VEC3-Farbe ist auch eine Farbe: glTF erlaubt COLOR_0 mit drei
     // Komponenten. Sie wird auf RGBA erweitert wie im Hauptweg; ohne
     // Alpha waere der Puffer zu kurz.
+    // Verworfene Skinning-Attribute zaehlen: Ein GLB ohne Skelett kann mit
+    // JOINTS_0/WEIGHTS_0 nichts anfangen, aber der Verlust darf nicht still
+    // sein (Kapitel 85).
+    if (jointBinding && !colorBinding) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (weightBinding && !colorBinding) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;

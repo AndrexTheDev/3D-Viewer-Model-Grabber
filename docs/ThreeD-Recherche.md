@@ -6298,4 +6298,142 @@ gemeldet würde).
 
 ---
 
+## 85. Die Knochen, die als Farbe exportiert wurden
+
+### 85.1 Der Befund
+
+Die Kapitel 73, 82, 83 und 84 haben den VEC4 auf **zwei** Bedeutungen
+untersucht: Farbe und Tangente. Ein VEC4 im Vertexpuffer kann aber **vier**
+Dinge sein, denn glTF legt Skinning-Daten genauso ab:
+
+| Attribut | Form | Wertebereich |
+|---|---|---|
+| `COLOR_0` | VEC4 (auch VEC3) | `[0,1]` |
+| `TANGENT` | VEC4 | `[-1,1]`, `w` = ±1 |
+| `WEIGHTS_0` | VEC4 | `[0,1]`, Summe je Vertex = 1 |
+| `JOINTS_0` | VEC4 ganzzahlig | kleine Indizes, 0…~64 |
+
+Gemessen, beide Wege, jeweils drei Vertices:
+
+```
+JOINTS_0   UBYTE (0,0,0,0)      -> colors [0,0,0,0]   x3, droppedAttributes 0
+WEIGHTS_0  FLOAT (1,0,0,0)      -> colors [1,0,0,0]   x3, droppedAttributes 0
+WEIGHTS_0  FLOAT (0.5,0.5,0,0)  -> colors [0.5,0.5,0,0] x3, droppedAttributes 0
+```
+
+Zwei sehr unangenehme Ergebnisse, und beide sind **stumm**:
+
+- `JOINTS_0` schreibt eine **schwarze** Vertexfarbe (alle Indizes 0). Das
+  Modell wird schwarz — und da glTF eine schwarze Farbe erlaubt, sieht es
+  aus wie ein Materialfehler, nicht wie ein Exportfehler.
+- `WEIGHTS_0` schreibt die Gewichte als Farbe. Bei der häufigsten
+  Ruhepose `(1,0,0,0)` wird das Modell **rot**.
+
+In beiden Fällen fehlt das eigentliche Attribut. Ein GLB ohne Skelett
+kann Skinning-Daten ohnehin nicht verwenden — aber es darf nicht
+**stattdessen** eine erfundene Farbe bekommen.
+
+### 85.2 Wie man sie unterscheidet
+
+Drei Merkmale, nach Verlässlichkeit geordnet:
+
+**1. Der Typ, mit `normalized` (sicher).** Die glTF-Spezifikation verlangt
+für `COLOR_0` aus Ganzzahlen ausdrücklich `normalized: true`; `JOINTS_0`
+wird dagegen **roh** gelesen, sonst wäre der Index kein Index. Die
+Unterscheidung ist damit keine Heuristik, sondern eine Zusage der Spec:
+
+```js
+var info = typeInfo(layout.type);
+if (!info || !info.int) return false;   // JOINTS_0 ist ganzzahlig
+if (layout.normalized) return false;    // und nie normalized
+```
+
+Der zweite Teil ist nicht überflüssig. Eine **weiße** Ganzzahl-Farbe
+`(255,255,255,255)` ist normiert lauter Einsen — also vier Ganzzahlen und
+damit exakt die Form von `JOINTS_0`. Ohne die `normalized`-Prüfung wird
+sie verworfen. Gemessen: mit Prüfung `colors [1,1,1,1]`, ohne Prüfung
+`colors` fehlt.
+
+**2. Die Summe (gute Vermutung).** Gewichte summieren sich je Vertex zu 1;
+das tut keine Farbe. Gemessen gegen je drei Vertices:
+
+| Werte | Summe = 1? | Farbe? |
+|---|---|---|
+| `(1,0,0,0)` | ja | nein |
+| `(0.5,0.5,0,0)` | ja | nein |
+| `(0.25,0.25,0.5,0)` | ja | nein |
+| `(0.2,0.4,0.6,1)` | nein | ja |
+| `(1,1,1,1)` | nein | ja |
+
+Die Grenze ist offensichtlich: Eine Farbe, deren vier Kanäle sich zu 1
+summieren, ist von Gewichten nicht zu unterscheiden. Deshalb steht diese
+Prüfung **zuletzt** — Typ und `normalized` entscheiden vorher.
+
+**3. Der Wertebereich (Gürtel und Hosenträger).** Knochen-Indizes sind
+kleine, nicht-negative Ganzzahlen.
+
+### 85.3 Der Fehler im Fehler
+
+Die erste Fassung des Fixes wirkte im Hauptweg und **nicht** im
+Rückfallweg — dieselbe Doppelspur wie in Kapitel 80 bis 84. Ursache war
+zwei Zeilen weiter unten:
+
+```js
+// Nichts passt auf „Farbe": das erste bleibt Farbe, damit kein Layout
+// ungenutzt liegen bleibt.
+if (!colorBinding && !tangentBinding && vec4Kandidaten.length > 0) {
+  colorBinding = vec4Kandidaten[0];
+}
+```
+
+Dieser Rückfall machte die eben getroffene Entscheidung zunichte: Das
+`JOINTS_0` war korrekt erkannt und verworfen — und wurde eine Zeile später
+doch als Farbe gesetzt. Gemessen: `jointBinding` gesetzt, `colors`
+trotzdem `[0,0,0,0]`. Der Rückfall gilt jetzt nur noch, wenn **kein**
+Skinning-Attribut erkannt wurde:
+
+```js
+if (!colorBinding && !tangentBinding && !jointBinding && !weightBinding && ...)
+```
+
+Das ist der lehrreichste Teil dieses Kapitels: Ein neuer Zweig am Anfang
+einer Kette kann von einem alten Rückfall am Ende der Kette aufgehoben
+werden. Wer nur den neuen Zweig prüft, sieht den Fehler nicht.
+
+### 85.4 `isFloatBinding` heißt nicht, was sie sagt
+
+Der erste Anlauf scheiterte an einer falsch verstandenen Hilfsfunktion:
+
+```js
+function isFloatBinding(b) {
+  return !!b && typeInfo(b.type) !== null;    // jeder BEKANNTE Typ
+}
+```
+
+Sie prüft nicht „ist Float", sondern „ist lesbar" — der Name stammt aus
+einer Zeit, in der nur Float gelesen werden konnte (der Kommentar an der
+Funktion sagt es inzwischen). Für `JOINTS_0` heißt das: Die Bedingung
+`!isFloatBinding(cand)` war **nie** wahr, und `UBYTE` fiel gar nicht erst
+in die Prüfung. Gebraucht wird `typeInfo(layout.type).int`.
+
+### 85.5 Stand
+
+| Aufbau (je drei Vertices) | vorher (v1 und v2) | jetzt |
+|---|---|---|
+| `JOINTS_0` UBYTE roh | `colors [0,0,0,0]`, 0 | keine Farbe, `droppedAttributes` 1 |
+| `JOINTS_0` UBYTE normiert | `colors [0,0,0,0]`, 0 | Farbe `[1,1,1,1]` (Gegenprobe) |
+| `WEIGHTS_0 (1,0,0,0)` | `colors [1,0,0,0]`, 0 | keine Farbe, `droppedAttributes` 1 |
+| `WEIGHTS_0 (0.5,0.5,0,0)` | `colors [0.5,0.5,0,0]`, 0 | keine Farbe, `droppedAttributes` 1 |
+| Farbe + `WEIGHTS_0` | Farbe | Farbe, kein Verlust gezählt |
+| echte Farbe | Farbe | Farbe (Gegenprobe) |
+| Tangente | Tangente | Tangente (unverändert) |
+| JS-Tests | 162 | 166 |
+
+Gegenproben (jede einzeln, Suite jeweils zurückgesetzt): `hasJointShape`
+immer falsch ⇒ 1 rot; `normalized`-Prüfung entfernt ⇒ 1 rot;
+`hasWeightShape` immer falsch ⇒ 1 rot; immer wahr ⇒ 6 rot; Rückfall ohne
+Skinning-Ausnahme ⇒ 2 rot.
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
