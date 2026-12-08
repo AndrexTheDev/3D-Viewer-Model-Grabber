@@ -1663,6 +1663,22 @@
    * Grenze: Eine Farbe, deren vier Kanäle sich zu 1 summieren, ist von
    * Gewichten nicht zu unterscheiden. Deshalb entscheidet diese Form
    * zuletzt — Lage und normalized bleiben die stärkeren Kriterien.
+   *
+   * Der Befund (Kapitel 90): Die Summe allein reichte nicht. Eine echte
+   * schwarze Vertexfarbe, als BYTE mit `normalized` gespeichert, ist nach
+   * dem Einlesen (0,0,0,1) — und das summiert sich zu 1. Gemessen: colors
+   * fehlte, skinningDropped 1. Das Modell verlor seine schwarzen
+   * Vertexfarben und bekam stattdessen die Meldung, es sei für eine
+   * Knochenanimation vorbereitet gewesen. Das ist die unangenehmste Sorte
+   * Fehler: eine Meldung, die etwas erfindet.
+   *
+   * Zusatzbedingung: Gewichte haben typischerweise **mehrere** aktive
+   * Kanäle (zwei bis vier Knochen), eine Farbe kann auch nur einen haben.
+   * Gemessen an je drei Vertices: (1,0,0,0) und (0,0,0,1) haben einen
+   * aktiven Kanal, (0.5,0.5,0,0), (0.25,0.25,0.5,0) und (0.5,0.5,0,0)
+   * als Farbe zwei oder mehr. Die Grenze bleibt, ist aber deutlich
+   * schmaler: Nur eine Farbe mit genau einem aktiven Kanal, dessen Wert
+   * exakt 1 ist, wird noch als Gewicht gelesen.
    */
   function hasWeightShape(layout, vertexCount) {
     try {
@@ -1671,13 +1687,17 @@
       var total = values.length / 4;
       var sumCount = 0;
       var negCount = 0;
+      var multiCount = 0;
       for (var i = 0; i < total; i++) {
         var a = values[i * 4], b = values[i * 4 + 1];
         var c = values[i * 4 + 2], d = values[i * 4 + 3];
         if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
         if (a < 0 || b < 0 || c < 0 || d < 0) negCount++;
+        var aktiv = (a > 1e-3 ? 1 : 0) + (b > 1e-3 ? 1 : 0) +
+                    (c > 1e-3 ? 1 : 0) + (d > 1e-3 ? 1 : 0);
+        if (aktiv >= 2) multiCount++;
       }
-      return sumCount > total * 0.8 && negCount === 0;
+      return sumCount > total * 0.8 && negCount === 0 && multiCount > total * 0.8;
     } catch (e) {
       return false;
     }

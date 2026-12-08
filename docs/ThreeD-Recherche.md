@@ -6771,4 +6771,92 @@ Fix, nicht danach.
 
 ---
 
+## 90. Die Meldung, die etwas erfunden hat
+
+### 90.1 Der Befund
+
+Kapitel 85 hat Knochen von Farben an der **Summe** unterschieden: Gewichte
+summieren sich je Vertex zu 1, Farben nicht. Der Test lief mit
+Fließkomma-Farben. Mit einer **ganzzahligen** Farbe fällt die Regel um:
+
+```js
+gl.bufferData(34962, new Int8Array([0,0,0,127, 0,0,0,127, 0,0,0,127]));
+gl.vertexAttribPointer(3, 4, 5120, true, 4, 0);   // BYTE, normalized
+```
+
+Byte `127` heißt normiert `1.0`. Nach dem Einlesen ist die Farbe also
+`(0,0,0,1)` — und das summiert sich zu **1**. Gemessen, beide Wege:
+
+```
+BYTE (0,0,0,127) normiert  ->  colors: -,  skinningDropped: 1
+BYTE (0,0,0,0)   normiert  ->  colors [0,0,0,0], 0
+BYTE (127,0,0,127) normiert ->  colors [1,0,0,1], 0
+```
+
+Eine **schwarze** Vertexfarbe, ganzzahlig gespeichert — in glTF der
+Normalfall für `COLOR_0`, weil Ganzzahlen ein Viertel des Platzes
+brauchen — verschwindet. Und das Modell bekommt die Meldung, es sei „für
+eine Knochenanimation vorbereitet" gewesen.
+
+Das ist die unangenehmste Sorte Fehler in dieser Reihe: nicht ein
+fehlender Satz, sondern ein **erfundener**. Wer die Meldung liest, sucht
+ein Skelett, das es nie gab.
+
+### 90.2 Die Zuspitzung
+
+Gemessen gegen je drei Vertices, mit der alten Regel (Summe = 1):
+
+| Werte (nach dem Einlesen) | Summe = 1 | aktive Kanäle | alt | richtig |
+|---|---|---|---|---|
+| `(0.5,0.5,0,0)` Gewicht | ja | 2 | Gewicht | Gewicht |
+| `(0.25,0.25,0.5,0)` Gewicht | ja | 3 | Gewicht | Gewicht |
+| `(1,0,0,0)` Gewicht | ja | **1** | Gewicht | mehrdeutig |
+| `(0,0,0,1)` schwarze Farbe | ja | **1** | Gewicht | Farbe |
+| `(1,0,0,1)` rote Farbe | nein | 2 | Farbe | Farbe |
+| `(1,1,1,1)` weiße Farbe | nein | 4 | Farbe | Farbe |
+| `(0.2,0.4,0.6,1)` Farbe | nein | 4 | Farbe | Farbe |
+
+Die Unterscheidung ist **Anzahl aktiver Kanäle**: Ein Gewicht hat
+typischerweise zwei bis vier beteiligte Knochen, eine Farbe kann auch nur
+einen haben. Mit „mindestens zwei aktive Kanäle" trennen sich alle obigen
+Fälle richtig — bis auf `(1,0,0,0)` und `(0,0,0,1)`, die **identisch**
+sind, sobald sie als Zahlen vorliegen.
+
+### 90.3 Die Abwägung
+
+`(1,0,0,0)` und `(0,0,0,1)` lassen sich nicht unterscheiden. Eine der
+beiden Deutungen muss falsch sein. Die Entscheidung:
+
+> **Im Zweifel Farbe.** Lieber eine Farbe behalten, die vielleicht ein
+> Gewicht ist, als eine Farbe erfinden, die sicher keine ist.
+
+Warum: Ein behaltenes Gewicht als Farbe färbt das Modell rot — sichtbar
+falsch, und der Nutzer sieht sofort, dass etwas nicht stimmt. Eine
+erfundene Meldung dagegen behauptet etwas über das Modell, das nicht
+stimmt, und schickt die Suche in eine falsche Richtung. Sichtbarer Fehler
+ist besser als unsichtbarer.
+
+Damit verliert die Erkennung einen Fall: `WEIGHTS_0` in der
+Ein-Knochen-Ruhepose `(1,0,0,0)` wird wieder als Farbe gelesen. Das ist
+bekannt, gemessen und in Kapitel 90.4 als Grenze festgehalten — nicht als
+offener Fehler. Wer ein Modell sieht, das in einer Ruhepose rot ist, weiß
+jetzt, warum.
+
+### 90.4 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| `BYTE (0,0,0,127)` normiert | `colors` fehlt, `skinningDropped` 1 | `colors [0,0,0,1]`, 0 |
+| `(0.5,0.5,0,0)` Gewicht | erkannt | erkannt (Gegenprobe) |
+| `(0.25,0.25,0.5,0)` Gewicht | erkannt | erkannt (Gegenprobe) |
+| `(1,0,0,0)` Gewicht | erkannt | **als Farbe gelesen** (Grenze) |
+| übrige Farben | Farbe | Farbe |
+| JS-Tests | 173 | 175 |
+
+Gegenproben: Zusatzbedingung entfernt (nur Summe) ⇒ 1 rot;
+Zusatzbedingung verschärft (drei aktive Kanäle) ⇒ 2 rot. Die Bedingung ist
+damit von beiden Seiten eingeengt.
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

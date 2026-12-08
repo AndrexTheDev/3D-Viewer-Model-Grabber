@@ -2662,13 +2662,19 @@ test('eine ganzzahlige Farbe bleibt eine Farbe', () => {
 });
 
 test('WEIGHTS_0 wird nicht als Vertexfarbe gelesen', () => {
-  // Der Befund: WEIGHTS_0 (1,0,0,0) — die haeufigste Ruhepose — wurde als
-  // Farbe geschrieben: colors [1,0,0,0] x3, das Modell wird rot und die
-  // Gewichte fehlen. Gewichte summieren sich je Vertex zu 1; das tut keine
-  // Farbe. Gemessen: (0.5,0.5,0,0) und (1,0,0,0) summieren zu 1, die
-  // Farben (0.2,0.4,0.6,1) und (1,1,1,1) nicht.
+  // Der Befund: WEIGHTS_0 wurde als Farbe geschrieben — ein Modell im
+  // Ruhezustand wurde rot. Gewichte summieren sich je Vertex zu 1; das tut
+  // keine Farbe.
+  //
+  // Seit Kapitel 90 gehoert eine zweite Bedingung dazu: mindestens zwei
+  // aktive Kanaele. (1,0,0,0) hat nur einen und ist darum NICHT mehr sicher
+  // als Gewicht zu erkennen — es ist von einer schwarzen Vertexfarbe
+  // (0,0,0,1) nicht zu unterscheiden (beide summieren sich zu 1, beide
+  // haben einen aktiven Kanal). Die Abwaegung: lieber eine Farbe behalten,
+  // die vielleicht ein Gewicht ist, als eine Farbe erfinden, die sicher
+  // keine ist. Siehe den Test `eine schwarze Vertexfarbe bleibt eine Farbe`.
   for (const webgl2 of [true, false]) {
-    for (const werte of [[1, 0, 0, 0], [0.5, 0.5, 0, 0]]) {
+    for (const werte of [[0.5, 0.5, 0, 0], [0.25, 0.25, 0.5, 0]]) {
       const { gl, state, calls } = startRecorder({ webgl2 });
       const pb = gl.createBuffer();
       gl.bindBuffer(34962, pb);
@@ -2943,4 +2949,58 @@ test('zwei Einheiten mit zweiter UV-Ebene melden keinen Verlust', () => {
   assert.ok(p.uvs, 'erste Ebene da');
   assert.ok(p.uvs2, 'zweite Ebene da');
   assert.ok(!p.droppedAttributes, 'kein Verlust');
+});
+
+test('eine schwarze Vertexfarbe bleibt eine Farbe', () => {
+  // Der Befund (Kapitel 90): Eine echte BYTE-Farbe (0,0,0,127) mit
+  // normalized ist nach dem Einlesen (0,0,0,1) — und das summiert sich zu
+  // 1, genau wie ein Gewicht. Gemessen: colors fehlte, skinningDropped 1.
+  // Das Modell verlor seine schwarzen Vertexfarben und bekam die Meldung,
+  // es sei fuer eine Knochenanimation vorbereitet gewesen — eine Meldung,
+  // die etwas erfunden hat.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Int8Array([
+      0, 0, 0, 127, 0, 0, 0, 127, 0, 0, 0, 127
+    ]));
+    gl.vertexAttribPointer(3, 4, 5120, true, 4, 0);   // BYTE, normalized
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.colors, `${wo}: schwarze Farbe muss ankommen`);
+    assert.deepStrictEqual(
+      p.colors.slice(0, 4), [0, 0, 0, 1], `${wo}: Werte stimmen`);
+    assert.ok(!p.skinningDropped, `${wo}: keine erfundene Knochenmeldung`);
+  }
+});
+
+test('ein Gewicht mit zwei aktiven Kanaelen wird erkannt', () => {
+  // Gegenprobe zur Verschaerfung: Sonst wuerde die neue Bedingung jedes
+  // Gewicht zur Farbe machen und das Modell rot faerben.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const w = gl.createBuffer();
+    gl.bindBuffer(34962, w);
+    gl.bufferData(34962, new Float32Array([
+      0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0
+    ]));
+    gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+    assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+  }
 });
