@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 710 |
+| Kotlin gesamt | 698 | 712 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -7457,6 +7457,82 @@ angepasst, nicht der Zähler.
 | Skinning-Text | „$count Bauteile" | „$count Knochen-Angaben" |
 | JS-Tests | 184 | 186 |
 | Kotlin `BridgeMessagesTest` | 22 | 23 |
+
+---
+
+## 97. Zwei Stellen, zwei Einheiten
+
+### 97.1 Der Befund
+
+`skippedPrimitives` wird an zwei Stellen erhöht:
+
+```js
+if (mode === 0) {                                   // POINTS
+  recorder.skippedPrimitives += values.length;       // VERTICES
+  return;
+}
+…
+recorder.skippedPrimitives += Math.floor(values.length / 2);   // PAARE
+```
+
+Dieselben sechs Punkte ergeben damit je nach Weg **6** oder **3**. Gemessen:
+
+| Fall | `skippedPrimitives` |
+|---|---|
+| `drawArrays(POINTS, 0, 6)` + ein Dreieck | 6 |
+| dieselben sechs Punkte ohne Zeichenaufruf | 0 (Rückfallweg leer) |
+
+Der Text nennt eine dritte Einheit, die zu keiner der beiden passt:
+
+> „6 **Linien oder Punkte** fehlen"
+
+Sechs Werte in einem POINTS-Aufruf sind sechs Punkte. Von Linien ist keine
+Rede, und „6 Linien" wären zwölf Werte.
+
+### 97.2 Der zweite Befund: eine falsche Diagnose
+
+Beim Messen fiel auf, dass ein Modell aus **nur** Punkten gar keinen Payload
+erzeugt — der Status ist `no-geometry`. Das ist richtig: Punkte lassen sich
+nicht als Dreiecke schreiben, und ein erfundener Flächenzug wäre schlimmer
+als eine ehrliche Absage.
+
+Falsch war, was die App daraus machte:
+
+```kotlin
+val started = result.startsWith("exporting") || result == "payload-sent"
+if (started) { onFinished?.invoke() }
+else { runStage(view, stages, index + 1, onFinished) }
+```
+
+`no-geometry` galt als „diese Stufe war nicht zuständig". Die Kette lief
+weiter, alle Stufen fielen durch, und am Ende stand:
+
+> „Keine exportierbare Szene gefunden. Lade die Seite neu …"
+
+Das ist eine **falsche Diagnose**. Die Szene ist da; sie besteht aus Punkten.
+Wer daraufhin neu lädt, sucht an der falschen Stelle. Jetzt gibt es ein
+eigenes `NO_SURFACES_FOUND`:
+
+> „Die Ansicht zeichnet nur Punkte, keine Flächen. Punkte lassen sich nicht
+> als Dreiecksnetz speichern — das Modell selbst ist da, es hat nur keine
+> Oberfläche."
+
+### 97.3 Warum das zusammengehört
+
+Beide Befunde sind derselbe: Eine Zahl wurde an zwei Stellen mit zwei
+Einheiten gefüllt, und der Text beschrieb eine dritte. Der zweite Befund ist
+die Folge — hätte der Punkte-Zweig gezählt, was er verwirft (Vertices), wäre
+aufgefallen, dass ein reines Punktemodell nur aus Verworfenem besteht.
+
+### 97.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Punkte-Zählung, zwei Zweige | `values.length` und `/2` | `values.length` |
+| Text der Punktmeldung | „Linien oder Punkte" | „Punkte … je ein Vertex" |
+| reines Punktwolken-Modell | „Keine exportierbare Szene gefunden" | eigene Meldung |
+| JS-Tests | 186 | 189 |
+| Kotlin `BridgeMessagesTest` | 23 | 25 |
 
 ---
 

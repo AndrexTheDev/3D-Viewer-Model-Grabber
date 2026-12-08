@@ -3321,3 +3321,69 @@ test('der Hauptweg meldet ebenso viele Dreiecke wie er verwirft', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.droppedTriangles, 2, 'gleiche Zahl wie im Rueckfallweg');
 });
+
+test('sechs Punkte sind sechs Vertices, nicht drei Linien', () => {
+  // Der Befund (Kapitel 97): Zwei Stellen im selben Feld zaehlten
+  // verschieden. Der Punkte-Zweig addierte `values.length` (Vertices), der
+  // Rueckfallweg `values.length / 2` (Paare). Dieselben sechs Punkte ergaben
+  // damit je nach Weg 6 oder 3 — und der Text nannte "Linien oder Punkte",
+  // eine Einheit, die zu keiner der beiden Zahlen passt.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0,
+      5, 0, 0, 6, 0, 0, 7, 0, 0
+    ]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    gl.drawArrays(0, 0, 6);   // POINTS: sechs Punkte
+    gl.drawArrays(4, 6, 3);   // dazu ein Dreieck, sonst gibt es keinen Payload
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.skippedPrimitives, 6, `${wo}: sechs Vertices`);
+  }
+});
+
+test('ein Liniennetz zaehlt keine verworfenen Punkte', () => {
+  // Gegenprobe: Linien werden uebernommen (seit Kapitel 73), sie duerfen
+  // den Punkte-Zaehler nicht fuellen. Sonst meldete jedes Drahtgitter
+  // "Punkte fehlen".
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0
+    ]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    gl.drawArrays(1, 0, 6);   // LINES: drei Linien
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.skippedPrimitives, 0, `${wo}: keine verworfenen Punkte`);
+    assert.strictEqual(p.lines.length, 6, `${wo}: drei Linien uebernommen`);
+  }
+});
+
+test('ein reines Punktwolken-Modell liefert no-geometry', () => {
+  // Der zweite Befund: Ohne ein einziges Dreieck gibt es keinen Payload.
+  // Das ist richtig — Punkte lassen sich nicht als Dreiecke schreiben —,
+  // aber die Stufenkette in der App las es als "keine Szene". Der Test
+  // haelt den STATUS fest, damit die App ihn unterscheiden kann.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(0, 0, 6);   // nur Punkte
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry', 'Status ist no-geometry');
+  assert.strictEqual(calls.geometry.length, 0, 'kein Payload');
+});

@@ -2241,8 +2241,16 @@
       }
     }
     // Ohne Sammler (Rueckfallweg) bleibt es beim Zaehlen.
+    //
+    // Der Befund (Kapitel 97): Hier stand `values.length / 2`, oben im
+    // Punkte-Zweig `values.length`. Dieselben sechs Punkte ergaben damit
+    // je nach Weg 6 oder 3 — und der Text nennt eine Einheit, die zu keiner
+    // von beiden passt ("6 Linien oder Punkte" bei sechs PUNKTEN).
+    //
+    // Gezaehlt werden jetzt VERTICES, in beiden Zweigen. Das ist die Zahl,
+    // die im Puffer steht, und der Text nennt sie beim Namen.
     recorder.skippedPrimitives = (recorder.skippedPrimitives || 0) +
-      Math.floor(values.length / 2);
+      values.length;
   }
 
   /**

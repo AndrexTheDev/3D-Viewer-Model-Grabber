@@ -560,6 +560,12 @@ object StringsDe : Strings {
         "Keine exportierbare Szene gefunden. Lade die Seite neu oder nutze die Liste " +
             "der erkannten Modelle."
 
+    override val bridgeNoSurfacesFound =
+        "Die Ansicht zeichnet nur Punkte, keine Flaechen. Punkte lassen sich " +
+            "nicht als Dreiecksnetz speichern — das Modell selbst ist da, es " +
+            "hat nur keine Oberflaeche. Ein Punktwolken-Export waere eine " +
+            "eigene Funktion."
+
     override val bridgeLostAnimationAndRigging = "Animationen und Rigging fehlen im Export"
     override val bridgeLostAnimationsOnly =
         "Animationen fehlen im Export (Rigging ist erhalten)"
@@ -585,9 +591,15 @@ object StringsDe : Strings {
             "Durchgang aufgezeichnet werden koennen. Lade die Seite neu und " +
             "exportiere erneut — oder sichere das Modell ueber die Netzwerk-Sicherung."
     override fun bridgeWebglSkippedPrimitivesFmt(count: Int) =
-        "${count} Linien oder Punkte fehlen: Diese Ansicht zeichnet keine " +
-            "Flaechen, sondern Striche. Als Dreiecksnetz lassen sie sich nicht " +
-            "abbilden. Moeglicherweise ist das Modell als Drahtgitter dargestellt."
+        // Der Zaehler zaehlt VERTICES, nicht Linien und nicht Punkte
+        // (Kapitel 97). Vorher nannte der Text zwei Einheiten, die beide
+        // nicht stimmten: Sechs Punkte ergaben "6 Linien oder Punkte",
+        // obwohl es sechs PUNKTE waren — und im Rueckfallweg dieselben
+        // sechs Punkte nur 3, weil dort durch zwei geteilt wurde.
+        "${count} Punkte aus der Ansicht fehlen: Sie bestehen aus je einem " +
+            "Vertex und lassen sich nicht als Flaechen darstellen. Linien " +
+            "werden uebernommen, Punkte nicht. Moeglicherweise ist das " +
+            "Modell als Punktwolke dargestellt."
     override fun bridgeWebglNonFiniteFmt(count: Int) =
         if (count == 1) {
             // "Eckpunkt" waere hier falsch: Der Zaehler zaehlt WERTE, und

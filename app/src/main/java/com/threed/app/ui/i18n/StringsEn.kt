@@ -528,6 +528,11 @@ object StringsEn : Strings {
     override val bridgeNoSceneFound =
         "No exportable scene found. Reload the page or use the detected models list."
 
+    override val bridgeNoSurfacesFound =
+        "The view draws points only, no surfaces. Points cannot be saved as a " +
+            "triangle mesh — the model is there, it just has no surface. A " +
+            "point-cloud export would be a separate feature."
+
     override val bridgeLostAnimationAndRigging =
         "Animations and rigging are missing from the export"
     override val bridgeLostAnimationsOnly =
@@ -554,9 +559,10 @@ object StringsEn : Strings {
             "recorded in one pass. Reload the page and export again — or " +
             "save the model via network capture."
     override fun bridgeWebglSkippedPrimitivesFmt(count: Int) =
-        "$count lines or points are missing: this view draws strokes, not " +
-            "surfaces, so they cannot be represented as a triangle mesh. The " +
-            "model may be shown as a wireframe."
+        // The counter counts VERTICES, not lines and not points (chapter 97).
+        "$count points from the view are missing: each is a single vertex " +
+            "and cannot be represented as a surface. Lines are carried over, " +
+            "points are not. The model may be shown as a point cloud."
     override fun bridgeWebglNonFiniteFmt(count: Int) =
         if (count == 1) {
             "One value in the model was not a valid number (infinite or not " +

@@ -554,7 +554,16 @@ class ExtractorWebViewClient(
             // nicht erkannt und dem Nutzer fälschlich „Keine exportierbare
             // Szene gefunden" gemeldet, obwohl das Modell gespeichert wurde.
             val started = result.startsWith("exporting") || result == "payload-sent"
-            if (started) {
+            // "no-geometry" heisst NICHT "keine Szene" (Kapitel 97): Der
+            // Recorder hat Zeichenaufrufe gesehen und sie verworfen, weil sie
+            // keine Flaechen ergaben — etwa ein reines Punktwolken-Modell.
+            // Vorher lief die Kette weiter und meldete am Ende "Keine
+            // exportierbare Szene gefunden". Das schickt den Nutzer auf die
+            // falsche Suche: Die Szene ist da, sie hat nur keine Oberflaeche.
+            if (result == "no-geometry") {
+                bridge.pushMessage(BridgeMessages.Kind.NO_SURFACES_FOUND)
+                onFinished?.invoke()
+            } else if (started) {
                 onFinished?.invoke()
             } else {
                 runStage(view, stages, index + 1, onFinished)

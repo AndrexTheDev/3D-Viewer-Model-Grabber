@@ -125,6 +125,40 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `Punktwolke und leere Szene sind zwei verschiedene Diagnosen`() {
+        // Kapitel 97: Der Recorder meldet fuer ein reines Punktwolken-Modell
+        // `no-geometry`. Die Stufenkette wertete das wie "keine Szene" und
+        // sagte am Ende "Keine exportierbare Szene gefunden" — obwohl die
+        // Szene da war, nur ohne Flaechen. Wer danach die Seite neu laedt,
+        // sucht an der falschen Stelle.
+        val deScene = BridgeMessages.text(BridgeMessages.Kind.NO_SCENE_FOUND, "", StringsDe)
+        val deSurfaces = BridgeMessages.text(BridgeMessages.Kind.NO_SURFACES_FOUND, "", StringsDe)
+        val enSurfaces = BridgeMessages.text(BridgeMessages.Kind.NO_SURFACES_FOUND, "", StringsEn)
+
+        assertTrue("beide Faelle sagen dasselbe", deScene != deSurfaces)
+        assertTrue("deutsche Fassung nennt keine Punkte: $deSurfaces",
+            deSurfaces.contains("Punkte"))
+        assertTrue("deutsche Fassung behauptet eine fehlende Szene: $deSurfaces",
+            !deSurfaces.contains("Szene gefunden"))
+        assertTrue("englische Fassung nennt keine Punkte: $enSurfaces",
+            enSurfaces.contains("points"))
+        assertTrue("englische Fassung behauptet eine fehlende Szene: $enSurfaces",
+            !enSurfaces.contains("No exportable scene"))
+    }
+
+    @Test
+    fun `die Punktmeldung zaehlt Vertices, nicht Linien`() {
+        // Der zweite Teil: Der Text sagte "Linien oder Punkte", gezaehlt
+        // werden VERTICES (sechs Punkte, sechs Werte — nicht drei Paare).
+        val de = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "6", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "6", StringsEn)
+        assertTrue("deutsche Fassung nennt Linien: $de", !de.contains("Linien fehlen"))
+        assertTrue("deutsche Fassung nennt Punkte nicht: $de", de.contains("Punkte"))
+        assertTrue("englische Fassung nennt lines: $en", !en.contains("lines or points"))
+        assertTrue("englische Fassung nennt points nicht: $en", en.contains("points"))
+    }
+
+    @Test
     fun `unknown text passes through untouched`() {
         // Texte von der Seite selbst sind nicht von der App — sie werden
         // nicht uebersetzt und auch nicht verschluckt.

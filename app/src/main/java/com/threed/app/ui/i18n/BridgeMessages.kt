@@ -90,6 +90,18 @@ object BridgeMessages {
         /** Keine exportierbare Szene auf der Seite. */
         NO_SCENE_FOUND,
 
+        /**
+         * Eine Szene war da, aber ohne Flaechen (Kapitel 97).
+         *
+         * Der Befund: Der Recorder liefert fuer ein reines Punktwolken-Modell
+         * `no-geometry` — korrekt, Punkte lassen sich nicht als Dreiecke
+         * schreiben. Die Stufenkette wertete das aber wie "keine Szene" und
+         * meldete am Ende "Keine exportierbare Szene gefunden". Das ist eine
+         * falsche Diagnose: Die Szene existiert, sie besteht nur aus Punkten.
+         * Wer danach die Seite neu laedt, sucht an der falschen Stelle.
+         */
+        NO_SURFACES_FOUND,
+
         /** glTF mit Begleitdateien wurde zu einem GLB gepackt. */
         GLTF_PACKED,
 
@@ -274,6 +286,7 @@ object BridgeMessages {
             Kind.EXPORT_NOT_STARTED -> t.bridgeExportNotStarted
             Kind.EXPORT_CHUNK_FAILED -> t.bridgeExportChunkFailedFmt(value)
             Kind.NO_SCENE_FOUND -> t.bridgeNoSceneFound
+            Kind.NO_SURFACES_FOUND -> t.bridgeNoSurfacesFound
             Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_DROPPED_TRIANGLES ->
                 t.bridgeWebglDroppedTrianglesFmt(value.toIntOrNull() ?: 0)
