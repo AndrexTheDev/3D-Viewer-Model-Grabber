@@ -5328,4 +5328,70 @@ und das ist die richtige Ebene.
 
 ---
 
+## 72. Eine Änderung, die nichts änderte
+
+### 72.1 Der Fehler in der Korrektur
+
+In Kapitel 71 habe ich zwei Grenzen im Rekorder angepasst. Die erste war
+richtig (zwei Vertices genügen für eine Linie, wenn der Modus bekannt ist).
+Die zweite war **wirkungslos** — und schlimmer: sie kam mit einem Kommentar,
+der eine Begründung behauptete, die nicht stimmte.
+
+```js
+// Zwei Vertices genuegen fuer eine Linie (siehe readUnit). Der
+// Rueckfallweg hat keine Modusinformation, aber ein Puffer mit zwei
+// VEC3 ist eher eine Linie als ein Fehler.
+if (hintedCount >= 2) { ... }
+```
+
+Zwei Dinge waren daran falsch:
+
+1. **Der Zweig kann keine Linie erzeugen.** Er ruft `readAttribute` auf und
+   füllt `positions` — aber die Modusinformation existiert in diesem Pfad
+   nicht. Aus zwei Vertices würde also nie eine Linie, sondern höchstens ein
+   Dreieck aus zwei Punkten.
+2. **Er war ohnehin wirkungslos.** Direkt darunter steht `vertexCount < 3 →
+   return null`. Was der Zweig bei zwei Vertices läse, würde gleich wieder
+   verworfen.
+
+### 72.2 Die Messung
+
+```
+Puffer: 2 Vertices, gebunden an Attribut 0, kein drawArrays
+  mit >= 2:  no-geometry, 0 Payloads
+  mit >= 3:  no-geometry, 0 Payloads     ← identisch
+Puffer: 3 Vertices, gleicher Aufbau
+  mit >= 2:  payload-sent, [0,0,0, 5,0,0, 0,5,0]
+```
+
+Die beiden Fassungen verhalten sich gleich. Die zweite Grenze schützt also
+nichts, was die erste nicht schon schützt. Und in der Heuristik darunter
+(`floatsFromBuffer`) liest der Rückfallweg sowieso denselben Puffer — die
+Verengung auf „nur wenn das Layout passt" ändert am Ergebnis nichts.
+
+### 72.3 Die Korrektur der Korrektur
+
+Die Grenze steht wieder auf 3, jetzt mit einem Kommentar, der die Messung
+nennt statt einer Absicht. Das ist der eigentliche Punkt dieses Kapitels:
+
+> Ein Kommentar, der eine Begründung behauptet, ist eine Behauptung wie jede
+> andere. Er muss gemessen werden.
+
+Beim Schreiben der Linien-Features entstanden in vier Runden **vier**
+Grenzen dieses Typs (Kapitel 70, 71, 72). Drei waren echte Fehler. Diese
+hier war keiner — aber sie sah aus wie einer, und das ist teurer als der
+Fehler selbst: Sie hätte den nächsten Leser glauben lassen, der Rückfallweg
+könne Linien.
+
+### 72.4 Stand
+
+| Prüfung | Ergebnis |
+|---|---|
+| zwei Vertices ohne Modus | `no-geometry` (unverändert) |
+| drei Vertices ohne Modus | Modell (unverändert) |
+| Kommentar im Code | nennt die Messung |
+| JS-Tests | 134/0 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

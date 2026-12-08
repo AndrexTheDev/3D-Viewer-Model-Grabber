@@ -2620,10 +2620,11 @@
       // enthielten dann Normalen und UVs als Koordinaten.
       var posStride = posBinding.stride || 12;
       var hintedCount = Math.floor(posBinding.buffer.__threedData.byteLength / posStride);
-        // Zwei Vertices genuegen fuer eine Linie (siehe readUnit). Der
-      // Rueckfallweg hat keine Modusinformation, aber ein Puffer mit zwei
-      // VEC3 ist eher eine Linie als ein Fehler.
-      if (hintedCount >= 2) {
+        // Drei Vertices: dieser Zweig kennt keinen Zeichenmodus und baut
+      // immer ein Dreiecksnetz. Zwei Vertices hier zu lesen brachte nichts
+      // (die Pruefung unterhalb lehnt sie ohnehin ab, und die Heuristik
+      // darunter liest denselben Puffer) — gemessen, siehe Kapitel 72.
+      if (hintedCount >= 3) {
         positions = readAttribute(posBinding, 3, hintedCount);
         positionBuffer = posBinding.buffer;
       }
