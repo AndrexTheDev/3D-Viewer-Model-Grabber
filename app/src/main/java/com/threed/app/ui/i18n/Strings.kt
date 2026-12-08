@@ -444,6 +444,12 @@ interface Strings {
      */
     fun bridgeWebglSkippedPrimitivesFmt(count: Int): String
 
+    /**
+     * Die Aufzeichnung hat die Groessengrenze erreicht. Platzhalter:
+     * verworfene Megabytes.
+     */
+    fun bridgeWebglPayloadTruncatedFmt(megabytes: Int): String
+
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
 }

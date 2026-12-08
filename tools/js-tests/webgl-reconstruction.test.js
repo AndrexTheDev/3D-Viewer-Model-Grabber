@@ -1508,3 +1508,51 @@ test('FLIP_Y aus: die Zeilen bleiben in der Reihenfolge', () => {
     0, 0, 255, 255
   ], 'unveraendert');
 });
+
+// ---------------------------------------------------------------------
+// Die Groessengrenze
+// ---------------------------------------------------------------------
+
+test('Groessengrenze: teilweise verworfene Puffer werden gemeldet', () => {
+  // Der Befund: `oversize` wurde nur gemeldet, wenn GAR KEIN Puffer
+  // durchkam. Ueberschritt die Szene die Grenze nur teilweise, entstand
+  // ein Modell mit fehlenden Bauteilen — und der Status war
+  // 'payload-sent', also ein Erfolg. Gemessen an einem gezeichneten
+  // Dreieck plus einem 25-MB-Puffer: keine Meldung, kein Feld.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+
+  // Erster Puffer: klein, wird gezeichnet und kommt durch.
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  // Zweiter Puffer: 25 MB, ueber der Grenze von 24 MB.
+  const big = new Float32Array(25 * 1024 * 1024 / 4);
+  upload(gl, 34962, big);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.oversize, true,
+    'Grenze wurde erreicht');
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  // Die Zahl muss die verworfenen Bytes nennen, nicht nur "irgendwas".
+  assert.ok(p.droppedBytes >= 25 * 1024 * 1024,
+    'verworfene Bytes stehen im Payload: ' + p.droppedBytes);
+  // Und das Modell selbst ist noch da (Teil-Erfolg, kein Totalausfall).
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
+
+test('Groessengrenze: ohne Verlust bleibt das Feld null', () => {
+  // Gegenprobe: Wer immer eine Meldung schickt, macht jede Meldung
+  // wertlos. Ohne Verwurf muss der Wert 0 sein.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedBytes, 0, 'kein Verlust');
+});

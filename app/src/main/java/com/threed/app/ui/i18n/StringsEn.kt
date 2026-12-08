@@ -557,6 +557,9 @@ object StringsEn : Strings {
         "$count lines or points are missing: this view draws strokes, not " +
             "surfaces, so they cannot be represented as a triangle mesh. The " +
             "model may be shown as a wireframe."
+    override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
+        "The model is incomplete: about $megabytes MB of geometry did not fit " +
+            "into one pass (limit 24 MB). The rest is saved."
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
 }

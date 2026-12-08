@@ -117,7 +117,16 @@ object BridgeMessages {
          * Der Befund: Der Zaehler lief im Skript mit, erreichte den Payload
          * aber nie. Ein Liniennetz ergab eine leere Datei ohne Erklaerung.
          */
-        WEBGL_SKIPPED_PRIMITIVES
+        WEBGL_SKIPPED_PRIMITIVES,
+
+        /**
+         * Die Aufzeichnung hat die Groessengrenze erreicht; ein Teil des
+         * Modells fehlt. Detail: verworfene Megabytes.
+         *
+         * Der Befund: Bei teilweiser Ueberschreitung schwieg der Export —
+         * ein unvollstaendiges Modell sah vollstaendig aus.
+         */
+        WEBGL_PAYLOAD_TRUNCATED
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -222,5 +231,7 @@ object BridgeMessages {
                 t.bridgeWebglSkippedMeshesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_SKIPPED_PRIMITIVES ->
                 t.bridgeWebglSkippedPrimitivesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_PAYLOAD_TRUNCATED ->
+                t.bridgeWebglPayloadTruncatedFmt(value.toIntOrNull() ?: 0)
         }
 }

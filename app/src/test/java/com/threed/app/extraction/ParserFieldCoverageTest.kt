@@ -165,4 +165,28 @@ class ParserFieldCoverageTest {
         assertTrue("Meldung existiert",
             messages.contains("WEBGL_SKIPPED_PRIMITIVES"))
     }
+
+    @Test
+    fun `der Verlust durch die Groessengrenze wird gemeldet`() {
+        // Der Befund: `oversize` wurde nur gemeldet, wenn gar kein Puffer
+        // durchkam. Ueberschritt die Szene die Grenze nur teilweise,
+        // entstand ein Modell mit fehlenden Bauteilen, das wie ein
+        // vollstaendiges aussah.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript zaehlt die verworfenen Bytes",
+            hooks.contains("droppedBytes:"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld",
+            builder.contains("\"droppedBytes\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_PAYLOAD_TRUNCATED"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_PAYLOAD_TRUNCATED"))
+    }
 }

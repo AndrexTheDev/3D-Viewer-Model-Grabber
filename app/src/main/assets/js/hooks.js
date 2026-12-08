@@ -459,6 +459,15 @@
   var recorder = {
     maxBytes: MAX_PAYLOAD_BYTES,
     oversize: false,
+    // Verworfene Bytes wegen der Groessengrenze.
+    //
+    // Der Befund: `oversize` wurde nur gemeldet, wenn GAR KEIN Puffer
+    // durchkam (`recorded.length === 0`). Ueberschritt die Szene die
+    // Grenze nur teilweise, entstand ein Modell mit fehlenden Teilen, das
+    // wie ein vollstaendiges aussah. Gemessen: erster Puffer klein und
+    // gezeichnet, zweiter 25 MB verworfen -> Status 'payload-sent',
+    // kein Feld im Payload, das den Verlust nennt.
+    droppedBytes: 0,
     drawCount: 0
   };
   window.__THREED_GL_RECORDER__ = recorder;
@@ -576,6 +585,7 @@
     recorder.droppedTriangles = 0;
     recorder.tooManyDraws = false;
     recorder.oversize = false;
+    recorder.droppedBytes = 0;
     recorder.drawCount = 0;
     recorder.skippedDraws = 0;
     recorder.skippedPrimitives = 0;
@@ -632,6 +642,7 @@
     if (recorded.length >= MAX_BUFFERS) return;
     if (totalRecordedBytes() + size > MAX_PAYLOAD_BYTES) {
       recorder.oversize = true;
+      recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
       return;
     }
     recorded.push({
@@ -2244,7 +2255,10 @@
       // Linien und Punkte: Sie werden nicht zu Dreiecken (siehe
       // appendTriangles). Bisher verschwanden sie still — ein Modell aus
       // Linien sah aus wie ein Modell ohne Geometrie.
-      skippedPrimitives: recorder.skippedPrimitives || 0
+      skippedPrimitives: recorder.skippedPrimitives || 0,
+      // Bytes, die die Groessengrenze nicht mehr durchgelassen hat. Jeder
+      // fehlende Puffer ist ein Bauteil, das im Export fehlt.
+      droppedBytes: recorder.droppedBytes || 0
     };
   }
 

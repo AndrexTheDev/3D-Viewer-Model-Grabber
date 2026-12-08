@@ -350,6 +350,15 @@ class JsBridge(
                         result.skippedPrimitives.toString()
                     )
                 }
+                // Bytes jenseits der Groessengrenze: Ein Teil des Modells
+                // fehlt. Gemeldet in MB, weil die Zahl sonst niemand liest.
+                if (result.droppedBytes > 0) {
+                    val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED,
+                        megabytes.toString()
+                    )
+                }
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.WEBGL_FAILED, e.message.orEmpty())
             }

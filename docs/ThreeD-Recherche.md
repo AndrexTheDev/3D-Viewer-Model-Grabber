@@ -4716,4 +4716,58 @@ Reihenfolge.
 
 ---
 
+## 61. Die Größengrenze schwieg bei teilweisem Verlust
+
+### 61.1 Befund
+
+`MAX_PAYLOAD_BYTES` begrenzt die aufgezeichneten Rohdaten auf 24 MB. Wird
+sie erreicht, setzt der Rekorder `oversize = true`. Gemeldet wurde das nur
+in einem einzigen Fall:
+
+```js
+if (recorder.oversize && recorded.length === 0) return 'too-large';
+```
+
+Das heißt: nur wenn **gar kein** Puffer durchkam. Gemessen an einem
+gezeichneten Dreieck plus einem 25-MB-Puffer:
+
+```
+oversize: true
+Status:   payload-sent      (also Erfolg)
+Felder:   …, skippedDraws, skippedPrimitives   (kein Hinweis)
+```
+
+Der Export enthielt das eine Dreieck. Das zweite Bauteil fehlte, und nichts
+sagte es. Ein Modell mit halbem Rumpf sieht aus wie ein Modell.
+
+Das ist derselbe Fehlertyp wie bei `MAX_DRAW_CALLS` (Kapitel 55): Ein
+Zähler läuft mit, aber der Verlust erreicht die Oberfläche nicht.
+
+### 61.2 Warum die Grenze in Bytes und nicht in Vertices zählt
+
+Weil die Bytes das sind, was den WebView-Speicher sprengt. Ein Payload aus
+20000 Vertices (280 KB roh) ergibt 1,15 MB JSON — Faktor 4,3 durch die
+Dezimaldarstellung der Fließkommazahlen. Die Grenze greift also, bevor der
+JSON-String unhandlich wird.
+
+### 61.3 Die Lösung
+
+`recorder.droppedBytes` zählt die verworfenen Bytes. Der Wert geht als
+`droppedBytes` in den Payload, wird zu `GlbBuilder.HookResult.droppedBytes`
+(`Long`, weil 24 MB × mehrere Puffer nicht in einen `Int` passen müssen)
+und von `JsBridge` als `WEBGL_PAYLOAD_TRUNCATED` in Megabyte gemeldet.
+
+MB statt Bytes, weil „25165824" niemand liest und „25 MB" jeder versteht.
+
+### 61.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Grenze komplett überschritten | `too-large` | `too-large` (unverändert) |
+| Grenze teilweise überschritten | Erfolg ohne Hinweis | Meldung mit MB-Zahl |
+| Ohne Verlust | kein Feld | `droppedBytes: 0` (Gegenprobe) |
+| JS-Tests | 112 | 114 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

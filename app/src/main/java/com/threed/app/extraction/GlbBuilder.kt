@@ -438,7 +438,18 @@ object GlbBuilder {
          * Datei, ohne dass jemand erfuhr, warum. Jetzt steht die Zahl im
          * Payload und wird gemeldet.
          */
-        val skippedPrimitives: Int = 0
+        val skippedPrimitives: Int = 0,
+        /**
+         * Bytes, die die Groessengrenze der Aufzeichnung nicht mehr
+         * durchgelassen hat (0 = alles aufgezeichnet).
+         *
+         * Der Befund: `oversize` wurde nur gemeldet, wenn gar kein Puffer
+         * durchkam. Bei teilweiser Ueberschreitung entstand ein Modell mit
+         * fehlenden Bauteilen, das wie ein vollstaendiges aussah —
+         * gemessen: erster Puffer gezeichnet, zweiter mit 25 MB
+         * verworfen, Status 'payload-sent', keine Meldung.
+         */
+        val droppedBytes: Long = 0L
     )
 
     fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
@@ -483,7 +494,9 @@ object GlbBuilder {
                 skippedDraws = (root["skippedDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 skippedPrimitives = (root["skippedPrimitives"] as? JsonPrimitive)?.content
-                    ?.toIntOrNull() ?: 0
+                    ?.toIntOrNull() ?: 0,
+                droppedBytes = (root["droppedBytes"] as? JsonPrimitive)?.content
+                    ?.toLongOrNull() ?: 0L
             )
         } catch (_: Exception) {
             null

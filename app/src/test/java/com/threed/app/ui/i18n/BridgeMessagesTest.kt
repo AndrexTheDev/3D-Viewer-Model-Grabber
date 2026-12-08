@@ -149,4 +149,22 @@ class BridgeMessagesTest {
         assertTrue("englische Fassung nennt keine lines: $en",
             en.contains("lines"))
     }
+    @Test
+    fun `die Groessengrenze nennt die verworfene Menge`() {
+        // Der Befund: `oversize` wurde nur gemeldet, wenn gar kein Puffer
+        // durchkam. Bei teilweiser Ueberschreitung schwieg der Export.
+        // Gemessen: erster Puffer gezeichnet, zweiter mit 25 MB verworfen,
+        // Status 'payload-sent', keine Meldung — ein Modell mit fehlenden
+        // Teilen sah vollstaendig aus.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "25", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "25", StringsEn)
+        assertTrue("MB-Zahl fehlt auf Deutsch: $de", de.contains("25"))
+        assertTrue("MB-Zahl fehlt auf Englisch: $en", en.contains("25"))
+        assertTrue("deutsche Fassung sagt nicht, dass etwas fehlt: $de",
+            de.contains("unvoll"))
+        assertTrue("englische Fassung sagt nicht, dass etwas fehlt: $en",
+            en.contains("incomplete"))
+    }
 }
