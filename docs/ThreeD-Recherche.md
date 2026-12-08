@@ -60,6 +60,7 @@
 39. [Auch eine Obergrenze braucht ein Schloss](#39-auch-eine-obergrenze-braucht-ein-schloss)
 40. [Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung“](#40-ergebnis-der-achse-nebenläufigkeit-und-ablaufsteuerung)
 41. [Eine Prüfung, die nur eine Engine kennt](#41-eine-prüfung-die-nur-eine-engine-kennt)
+42. [Der Adapter verschwieg, was er nicht überträgt](#42-der-adapter-verschwieg-was-er-nicht-überträgt)
 
 ---
 
@@ -3346,6 +3347,72 @@ Fünf JS-Tests, davon einer als Gegenprobe (leere Szene meldet `false`, nicht
 Eine Prüfung ist nur so gut wie die Auskunft, die sie bekommt. Wenn zwei
 Pfade dieselbe Prüfung füttern, müssen beide dasselbe melden — sonst prüft
 der eine und der andere schweigt, und von außen sieht beides gleich aus.
+
+## 42. Der Adapter verschwieg, was er nicht überträgt
+
+### 42.1 PlayCanvas übersetzt, nicht kopiert
+
+PlayCanvas hat keinen glTF-Exporter, der eine Szene direkt schreiben kann.
+ThreeD baut deshalb jedes Mesh in ein Three.js-Objekt um und lässt den
+three.js-Exporter schreiben. Diese Übersetzung ist bewusst schmal:
+Positionen, Normalen, UVs, Indizes, die Diffusfarbe, Deckkraft, unbeleuchtet
+— mehr nicht.
+
+Das ist in Ordnung, solange es **gesagt** wird. Eine Übersetzung, die
+schweigt, ist ein stiller Verlust.
+
+### 42.2 Zwei Befunde in derselben Funktion
+
+`playCanvasContent` zählte Material und Textur. Der Rest der Meldung war
+fest verdrahtet:
+
+```
+hadMaterials: content.hasMaterials,
+hadTextures: content.hasTextures,
+hadMorphTargets: false        // fest
+```
+
+Der erste Teil ist der bekannte Fall aus Kapitel 41: Lichter, Kameras und
+Metadaten wurden gar nicht gemeldet. Der zweite ist schlimmer, weil er
+**aktiv etwas Falsches behauptet**: `hadMorphTargets: false` heißt für
+`ExportFidelity` „die Szene hatte keine Morph Targets". Ein Konfigurator mit
+Gesichtern, Kleidungsvarianten oder Zustandsformen verliert alle Formen —
+und die Prüfung meldet `Kept`, weil sie nie erfahren hat, dass es Formen
+gab.
+
+Nachgestellt mit einer Szene aus 12 Meshes, 9 Texturen, 3 Morph Targets,
+2 Lichtern und einer Kamera: drei Verluste bleiben unbemerkt (Lichter,
+Kameras, Metadaten), ein vierter wird falsch als „hatte nichts" gemeldet
+(Morphs).
+
+### 42.3 Ehrlich melden statt bequem
+
+`hadMorphTargets` meldet jetzt, was die Szene **hatte** — nicht, was der
+Adapter überträgt. Damit sagt die Prüfung bei einem PlayCanvas-Modell mit
+Morph Targets: „Formen verloren". Das ist unangenehm und richtig. Die
+Alternative wäre, den Verlust zu verschweigen, damit die Anzeige grün
+bleibt.
+
+Dasselbe gilt für den bekannten Texturverlust: Der Adapter überträgt keine
+Texturen, `hadTextures` meldet sie trotzdem — seit Runde 30. Dieselbe Regel,
+hier zu Ende geführt.
+
+### 42.4 Was gezählt wird
+
+- **Morph Targets**: `mesh.morph.targets` (PlayCanvas hält sie am Mesh).
+- **Lichter/Kameras**: `app.root.lights`/`cameras`, `app.lights`/`cameras`
+  und die Systeme — PlayCanvas-Versionen legen sie unterschiedlich ab.
+- **Metadaten**: `node.tags` (PlayCanvas' eigener Ort für Knotendaten); der
+  Exporter schreibt sie als `extras`.
+
+### 42.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Lichter, Kameras, Metadaten | nicht gemeldet | gemeldet |
+| Morph Targets | fest `false` | gezählt |
+| Verlust bei PlayCanvas mit Morphs | „Kept" | „Formen verloren" |
+| JS-Tests | 56 | 60 |
 
 ---
 

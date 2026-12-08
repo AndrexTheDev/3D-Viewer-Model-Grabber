@@ -310,12 +310,34 @@
   function playCanvasContent(app) {
     var hasMaterials = false;
     var hasTextures = false;
+    // Der Befund: Gezaehlt wurden nur Material und Textur. Morph Targets,
+    // Lichter, Kameras und Metadaten kennt ExportFidelity aber als eigenes
+    // Ergebnis. Der Adapter uebernimmt Morph Targets gar nicht (siehe
+    // materialFor/playCanvasToThree) — meldet aber `hadMorphTargets: false`,
+    // also "hatte keine". Ein Modell mit Gesichtern oder Kleidungsvarianten
+    // verliert damit seine Formen, und die Pruefung sagt "Kept".
+    var hasMorphs = false;
+    var hasLights = false;
+    var hasCameras = false;
+    var hasMetadata = false;
     try {
       var queue = [app.root];
       var guard = 0;
       while (queue.length > 0 && guard++ < 20000) {
         var node = queue.shift();
         if (!node) continue;
+        // Morph Targets: PlayCanvas haelt sie am Mesh als
+        // `morph`-Instanz mit `morph.targets`.
+        var instances0 = node.meshInstances || [];
+        for (var m0 = 0; m0 < instances0.length && !hasMorphs; m0++) {
+          var morph = instances0[m0] && instances0[m0].mesh &&
+            instances0[m0].mesh.morph;
+          if (morph && morph.targets && morph.targets.length > 0) hasMorphs = true;
+        }
+        // Knoten-Metadaten: PlayCanvas legt eigene Daten in `tags` und in
+        // eigenen Feldern ab; der Exporter schreibt sie als `extras`.
+        if (!hasMetadata && node.tags && node.tags.length > 0) hasMetadata = true;
+
         var instances = node.meshInstances || [];
         for (var i = 0; i < instances.length; i++) {
           var material = instances[i] && instances[i].material;
@@ -335,8 +357,23 @@
         var children = node.children || [];
         for (var c = 0; c < children.length; c++) queue.push(children[c]);
       }
+      // Lichter und Kameras haengen als Komponenten an Knoten und als
+      // eigene Listen an der App; beide Formen werden geprueft.
+      var lights = (app.root && app.root.lights) || app.lights || [];
+      if (lights.length > 0) hasLights = true;
+      var cameras = (app.root && app.root.cameras) || app.cameras || [];
+      if (cameras.length > 0) hasCameras = true;
+      if (!hasLights && app.systems && app.systems.light) hasLights = true;
+      if (!hasCameras && app.systems && app.systems.camera) hasCameras = true;
     } catch (e) { /* ignore */ }
-    return { hasMaterials: hasMaterials, hasTextures: hasTextures };
+    return {
+      hasMaterials: hasMaterials,
+      hasTextures: hasTextures,
+      hasMorphs: hasMorphs,
+      hasLights: hasLights,
+      hasCameras: hasCameras,
+      hasMetadata: hasMetadata
+    };
   }
 
   /** Wie viele Animationen hat die PlayCanvas-Szene? */
@@ -385,6 +422,16 @@
             !!expectation.hadMaterials,
             !!expectation.hadTextures,
             !!expectation.hadMorphTargets
+          );
+        }
+        // Lichter, Kameras, Metadaten: eigene Methode, damit eine aeltere
+        // Bruecke den Export nicht verhindert.
+        if (typeof b.setExportSceneContent === 'function') {
+          b.setExportSceneContent(
+            jobId,
+            !!expectation.hadLights,
+            !!expectation.hadCameras,
+            !!expectation.hadMetadata
           );
         }
       }
@@ -491,7 +538,13 @@
         // Texturen, ist deren Fehlen ein bekannter Verlust.
         hadMaterials: content.hasMaterials,
         hadTextures: content.hasTextures,
-        hadMorphTargets: false
+        // Ehrlich statt bequem: Der Adapter uebernimmt keine Morph Targets.
+        // Hatte die Szene welche, ist ihr Fehlen ein benennbarer Verlust —
+        // und genau das soll die Pruefung sagen, statt "hatte keine".
+        hadMorphTargets: content.hasMorphs,
+        hadLights: content.hasLights,
+        hadCameras: content.hasCameras,
+        hadMetadata: content.hasMetadata
       }
     );
   };

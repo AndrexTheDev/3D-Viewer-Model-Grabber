@@ -419,3 +419,59 @@ test('PlayCanvas: Texturen werden erkannt', () => {
   state.sandbox.__THREED_exportPlayCanvasScene();
   assert.strictEqual(calls.contents[0].textures, true, 'Textur muss erkannt werden');
 });
+
+// ---------------------------------------------------------------------
+// PlayCanvas: Lichter, Kameras, Metadaten — und Morph Targets, die der
+// Adapter NICHT überträgt.
+//
+// Der Befund: `playCanvasContent` zählte nur Material und Textur, und die
+// Erwartung setzte `hadMorphTargets: false` fest. Damit blieb ein Modell
+// mit Gesichtern oder Kleidungsvarianten ohne seine Formen, und die
+// Prüfung meldete „Kept" — weil sie nie erfuhr, dass es Formen gab.
+// ---------------------------------------------------------------------
+
+test('PlayCanvas: Lichter und Kameras werden gemeldet', () => {
+  const { state, calls } = start({ engine: 'playcanvas' });
+  const app = state.sandbox.pc.Application.getApplication();
+  app.root.lights = [{ name: 'Sonne' }];
+  app.root.cameras = [{ name: 'Kamera' }];
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  const scene = calls.sceneContents[0];
+  assert.ok(scene, 'setExportSceneContent muss gerufen werden');
+  assert.strictEqual(scene.lights, true, 'Licht erkannt');
+  assert.strictEqual(scene.cameras, true, 'Kamera erkannt');
+});
+
+test('PlayCanvas: Knoten-Tags gelten als Metadaten', () => {
+  const { state, calls } = start({ engine: 'playcanvas' });
+  const app = state.sandbox.pc.Application.getApplication();
+  app.root.children[0].tags = ['karosserie', 'lack'];
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(calls.sceneContents[0].metadata, true, 'tags erkannt');
+});
+
+test('PlayCanvas: Morph Targets werden gezaehlt, nicht verschwiegen', () => {
+  // Das ist der eigentliche Befund: Der Adapter uebernimmt keine Morph
+  // Targets. Meldete er `hadMorphTargets: false`, behauptete er, es habe
+  // keine gegeben — und der Verlust blieb unbemerkt.
+  const { state, calls } = start({ engine: 'playcanvas' });
+  const app = state.sandbox.pc.Application.getApplication();
+  const instance = app.root.children[0].children[0].meshInstances[0];
+  instance.mesh.morph = { targets: [{ name: 'Laecheln' }, { name: 'Blinzeln' }] };
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(
+    calls.contents[0].morphs,
+    true,
+    'Morph Targets muessen gemeldet werden — sonst ist der Verlust unsichtbar'
+  );
+});
+
+test('PlayCanvas: ohne Morph Targets wird false gemeldet', () => {
+  // Gegenprobe: Die Meldung darf nicht immer true sein.
+  const { state, calls } = start({ engine: 'playcanvas' });
+  state.sandbox.__THREED_exportPlayCanvasScene();
+  assert.strictEqual(calls.contents[0].morphs, false);
+  assert.strictEqual(calls.sceneContents[0].lights, false);
+  assert.strictEqual(calls.sceneContents[0].cameras, false);
+  assert.strictEqual(calls.sceneContents[0].metadata, false);
+});
