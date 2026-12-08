@@ -131,6 +131,41 @@ class GlbParserTest {
     }
 
     @Test
+    fun `erkennt Punctual Lights auch ohne Deklaration`() {
+        // Der Befund: Geprueft wurde nur `extensionsUsed`. Eine Datei, die
+        // die Erweiterung nicht deklariert (aeltere Exporte, handgebaute
+        // Dateien, manche Konverter), galt als "ohne Lichter" — und die
+        // Treuepruefung meldete einen Verlust, der keiner war.
+        val json = """
+            { "asset": { "version": "2.0" },
+              "extensions": { "KHR_lights_punctual": { "lights": [{ "type": "point" }] } },
+              "nodes": [{ "name": "Licht", "extensions": { "KHR_lights_punctual": { "light": 0 } } }] }
+        """.trimIndent()
+        assertTrue(
+            "Licht steht im Knoten — die fehlende Deklaration aendert nichts",
+            GlbParser.parse(glb(json)).hasLights
+        )
+    }
+
+    @Test
+    fun `ein deklariertes Licht ohne Objekt zaehlt ebenfalls`() {
+        // Die Deklaration allein ist eine Behauptung des Exporters. Sie
+        // wird nicht bestritten — beide Quellen zaehlen.
+        val json = """{ "asset": {"version":"2.0"}, "extensionsUsed": ["KHR_lights_punctual"] }"""
+        assertTrue(GlbParser.parse(glb(json)).hasLights)
+    }
+
+    @Test
+    fun `eine Szene ohne Lichter meldet keine`() {
+        // Gegenprobe: Die Erkennung darf nicht immer true sein.
+        val json = """
+            { "asset": { "version": "2.0" },
+              "nodes": [{ "name": "Wuerfel" }] }
+        """.trimIndent()
+        assertFalse(GlbParser.parse(glb(json)).hasLights)
+    }
+
+    @Test
     fun `nicht-indizierte Meshes werden korrekt gezaehlt`() {
         val json = """
             { "asset": { "version": "2.0" },

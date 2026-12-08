@@ -267,7 +267,22 @@ object GlbParser {
             else -> "none"
         }
 
-        val hasLights = usedList.any { it.contains("lights", ignoreCase = true) }
+        // Lichter: `extensionsUsed` ist die erste Quelle, aber nicht die
+        // einzige. Der Befund: Geprueft wurde NUR die Deklaration. Eine
+        // Datei, die `KHR_lights_punctual` nicht in `extensionsUsed`
+        // auffuehrt (aeltere Exporte, handgebaute Dateien, manche
+        // Konverter), galt damit als "ohne Lichter" — die Treuepruefung
+        // meldete dann einen Verlust, der keiner war. Umgekehrt ist die
+        // Deklaration ohne Licht auch nur eine Behauptung. Gezaehlt wird
+        // deshalb auch, was tatsaechlich in den Knoten steht.
+        val declaredLights = usedList.any { it.contains("lights", ignoreCase = true) }
+        val hasLightObjects = (root["extensions"] as? JsonObject)
+            ?.get("KHR_lights_punctual") != null ||
+            (nodes?.any { node ->
+                val ext = (node as? JsonObject)?.get("extensions") as? JsonObject
+                ext?.get("KHR_lights_punctual") != null
+            } == true)
+        val hasLights = declaredLights || hasLightObjects
 
         // `extras` kann an drei Stellen stehen; alle drei zaehlen.
         // Ein leerer Block ist kein Metadatum — `{"extras":{}}` entsteht

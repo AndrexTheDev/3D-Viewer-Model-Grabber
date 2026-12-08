@@ -61,6 +61,7 @@
 40. [Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung“](#40-ergebnis-der-achse-nebenläufigkeit-und-ablaufsteuerung)
 41. [Eine Prüfung, die nur eine Engine kennt](#41-eine-prüfung-die-nur-eine-engine-kennt)
 42. [Der Adapter verschwieg, was er nicht überträgt](#42-der-adapter-verschwieg-was-er-nicht-überträgt)
+43. [Eine Deklaration ist keine Beobachtung](#43-eine-deklaration-ist-keine-beobachtung)
 
 ---
 
@@ -3413,6 +3414,62 @@ hier zu Ende geführt.
 | Morph Targets | fest `false` | gezählt |
 | Verlust bei PlayCanvas mit Morphs | „Kept" | „Formen verloren" |
 | JS-Tests | 56 | 60 |
+
+## 43. Eine Deklaration ist keine Beobachtung
+
+### 43.1 Woher der Parser weiß, dass Lichter da sind
+
+`KHR_lights_punctual` legt Lichter in zwei Objekten ab: global unter
+`extensions.KHR_lights_punctual.lights` und je Knoten unter
+`extensions.KHR_lights_punctual.light` (ein Index). Zusätzlich soll die
+Datei die Erweiterung in `extensionsUsed` nennen — **soll**.
+
+Geprüft wurde ausschließlich `extensionsUsed`:
+
+```
+val hasLights = usedList.any { it.contains("lights", ignoreCase = true) }
+```
+
+### 43.2 Zwei Richtungen des Irrtums
+
+Eine Datei, die Lichter enthält, sie aber nicht deklariert, gilt als „ohne
+Lichter". Das passiert bei älteren Exporten, bei handgebauten Dateien und
+bei Konvertern, die `extensionsUsed` nicht nachziehen. Die Folge ist eine
+**falsche Verlustmeldung**: Die Treueprüfung sieht `hadLights = true` von
+der Seite, `hasLights = false` aus der Datei und meldet „Lichter verloren",
+obwohl sie da sind.
+
+Umgekehrt ist die Deklaration ohne Licht nur eine Behauptung des
+Exporters. Beide Quellen zählen deshalb — nicht eine statt der anderen.
+
+### 43.3 Was jetzt geprüft wird
+
+`hasLights` ist wahr, wenn **eine** der drei Stellen es sagt:
+`extensionsUsed`, das globale Erweiterungsobjekt oder ein Knoten mit
+`KHR_lights_punctual`. Belegt mit vier Fällen (deklariert, nur im Knoten,
+nur global, gar nicht) — der letzte als Gegenprobe, damit die Erkennung
+nicht immer `true` sagt.
+
+### 43.4 Warum das zählt
+
+Eine falsche Verlustmeldung ist nicht harmlos: Sie schickt den Nutzer auf
+die Suche nach einem Fehler, den es nicht gibt, und sie macht die
+Verlustmeldung insgesamt unglaubwürdig. Wenn die App bei Lichtern schon
+irrt, warum sollte sie bei Animationen recht haben?
+
+Die Regel aus Kapitel 33 gilt hier noch einmal, nur andersherum: **Die
+Bytes vor der Behauptung** — damals beim Content-Type, hier bei
+`extensionsUsed`.
+
+### 43.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Lichter erkannt aus `extensionsUsed` | ja | ja |
+| Lichter erkannt aus Erweiterungsobjekt | nein | ja |
+| Lichter erkannt aus Knoten | nein | ja |
+| falsche Verlustmeldung | möglich | ausgeschlossen |
+| Tests | 1 | 4 |
 
 ---
 
