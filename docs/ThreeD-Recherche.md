@@ -7223,8 +7223,6 @@ Sache.
 
 ### 94.7 Stand
 
-### 94.7 Stand
-
 | Prüfung | vorher | jetzt |
 |---|---|---|
 | `NaN` in Positionen | gezählt | gezählt |
@@ -7233,6 +7231,7 @@ Sache.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
+| Kotlin gesamt | 630 | 633 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
