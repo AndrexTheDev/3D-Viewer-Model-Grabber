@@ -5623,4 +5623,61 @@ sah. **Stille ist nicht an `catch` gebunden.**
 
 ---
 
+## 76. Der Fehler, den kein Test finden konnte
+
+### 76.1 Der Befund
+
+CI-Lauf 98 war rot. Die Ursache stand in einer Zeile, die ich in Kapitel 75
+geschrieben hatte:
+
+```kotlin
+Kind.WEBGL_DROPPED_BUFFERS ->
+    t.bridgeWebglDroppedBuffersFmt(value)        // value: String, erwartet Int
+```
+
+Fünf Nachbarzweige darüber machen es richtig (`value.toIntOrNull() ?: 0`).
+Diese eine Zeile nicht.
+
+### 76.2 Warum kein Test das gefunden hat
+
+Drei Prüfungen liefen vor dem Commit, alle grün:
+
+| Prüfung | Was sie sieht | Was sie nicht sieht |
+|---|---|---|
+| JS-Test 142/143 | Feld `droppedBuffers` im Payload | den Kotlin-Aufruf |
+| Kotlin-Test (neu) | Text in DE und EN, Zahl, Grenze | ob der Aufruf typkorrekt ist |
+| Quelltext-Inspektion | ob `WEBGL_DROPPED_BUFFERS` irgendwo steht | ob es kompiliert |
+
+Das ist keine Lücke im Testdesign, sondern eine Eigenschaft der Testpyramide:
+**Typen prüft der Compiler, nicht der Test.** Ein Test, der `text(Kind, "6", t)`
+aufruft, ist selbst typkorrekt — er kann den falschen Aufruf daneben nicht
+bemerken.
+
+### 76.3 Die Konsequenz für diese Umgebung
+
+In dieser Sandbox gibt es kein JDK und kein Android-SDK. Kotlin wird
+**nicht** kompiliert; geprüft wird per Quelltext-Inspektion. Damit ist die
+CI die erste Instanz, die Typfehler sieht — mit rund neun Minuten Latenz
+und ohne Logzugriff.
+
+Das ist eine harte Grenze und keine Ausrede. Was daraus folgt:
+
+* Bei jeder Änderung an `BridgeMessages.text` gehört ein Blick auf die
+  **Signatur** der aufgerufenen Methode, nicht nur auf ihren Namen.
+* `value` ist immer ein `String`. Jede `…Fmt(count: Int)` braucht
+  `value.toIntOrNull() ?: 0`; jede `…Fmt(reason: String)` nimmt `value`.
+* Ein grüner JS-Test sagt nichts über Kotlin, ein grüner Inspektions-Test
+  sagt nichts über Typen.
+
+### 76.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| CI-Lauf 98 | rot (Typfehler) | — |
+| CI-Lauf 100 | — | grün |
+| JS-Tests | 143 | 143 |
+| Doku | Kapitel 75 | Kapitel 76 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
