@@ -2689,7 +2689,7 @@ erst bei mehreren Objekten auffällt.** Bei einem einzigen Mesh mit
 | Ungültige Indizes | verschieben die folgenden | Dreieck fällt weg, wird gemeldet |
 | Indextyp | geraten | aus `drawElements` |
 | JS-Tests | 46 | 50 |
-| Kotlin-Tests | 620 | (siehe CI) |
+| Kotlin-Tests | 620 | 630 |
 
 ---
 
