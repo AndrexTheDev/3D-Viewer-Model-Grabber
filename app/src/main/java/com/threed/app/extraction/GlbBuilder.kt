@@ -568,8 +568,11 @@ object GlbBuilder {
          * vorher kaputt — im Puffer stand eine Zahl, die keine ist.
          * Gemessen (Kapitel 91): Ein Vertex mit NaN landete im Ursprung,
          * ohne Meldung.
+         *
+         * Der erste Anlauf vergass das `val` — Kotlin meldet das erst beim
+         * Bauen, und der Klammerpruefer sieht es nicht (Kapitel 92).
          */
-        nonFinitePositions: Int = 0,
+        val nonFinitePositions: Int = 0,
         /**
          * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
          *
