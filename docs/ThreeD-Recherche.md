@@ -5084,4 +5084,65 @@ Attribut-Accessors teilt.
 
 ---
 
+## 68. Geteilte Attribute wurden doppelt gezählt
+
+### 68.1 Befund
+
+Mit den Linien-Primitives aus Kapitel 67 teilen sich zwei Primitives eines
+Meshes dieselben Attribut-Accessors. `GlbParser` zählte aber:
+
+```kotlin
+if (positionCount != null) vertices += positionCount
+```
+
+je Primitiv. Ein Modell mit 4 Vertices, einem Dreiecks- und einem
+Linien-Primitiv ergab `vertexCount = 8`. Die Zahl steht in der
+Detailansicht — sie war dort schlicht falsch.
+
+### 68.2 Warum es auffiel
+
+Der Test für Kapitel 67 prüfte zunächst nur `triangleCount` und
+`lineCount` und blieb deshalb grün. Erst beim Nachrechnen der Erwartungen
+gegen die Parserlogik fiel auf, dass `vertices` zweimal addiert wird.
+Die Assertion auf `vertexCount` kam dazu — und wird den Fehler künftig
+fangen.
+
+### 68.3 Die Lösung
+
+Ein `Set` der bereits gezählten POSITION-Accessoren:
+
+```kotlin
+if (positionCount != null && positionIdx >= 0 &&
+    countedPositionAccessors.add(positionIdx)) {
+    vertices += positionCount
+}
+```
+
+Die Zähler für Dreiecke, Linien und Punkte bleiben je Primitiv richtig: Sie
+hängen am Modus und an den Indizes, nicht an den geteilten Attributen.
+
+### 68.4 Ein Testfehler, kein Produktionsfehler
+
+Der CI-Lauf 82 war rot, weil ein anderer Test in derselben Runde eine
+falsche Erwartung hatte:
+
+```kotlin
+assertCount(0L, stats.triangleCount, "keine erfundenen Flaechen")   // falsch
+```
+
+`GlbParser` lässt Zähler bei 0 auf `null` (`takeIf { it > 0 }`) — „kein
+Feld" und „null Dreiecke" sind dieselbe Aussage. Richtig ist
+`assertNull(stats.triangleCount)`. Die **Produktionslogik war korrekt**;
+korrigiert wurde der Test.
+
+### 68.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Modell mit geteilten Attributen | `vertexCount` doppelt | einfach gezählt |
+| reines Liniemodell | — | `triangleCount` null (Test) |
+| JS-Tests | 125 | 125 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

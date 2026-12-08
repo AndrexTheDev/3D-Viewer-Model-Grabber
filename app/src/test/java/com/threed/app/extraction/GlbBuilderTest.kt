@@ -308,6 +308,10 @@ class GlbBuilderTest {
         val stats = GlbParser.parse(glb!!.glb)
         assertCount(1L, stats.triangleCount, "ein Dreieck")
         assertCount(2L, stats.lineCount, "zwei Linien")
+        // Beide Primitives teilen den POSITION-Accessor. Wer ihn je
+        // Primitiv zaehlt, kommt auf 8 statt 4 — ein Fehler, der in der
+        // Detailansicht stand und den erst dieser Test aufdeckte.
+        assertCount(4L, stats.vertexCount, "vier Vertices, nicht acht")
     }
 
     @Test
@@ -323,7 +327,11 @@ class GlbBuilderTest {
         val glb = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
         assertNotNull(glb)
         val stats = GlbParser.parse(glb!!.glb)
-        assertCount(0L, stats.triangleCount, "keine erfundenen Flaechen")
+        // null, nicht 0: Der Parser laesst Zaehler bei 0 auf null
+        // (`takeIf { it > 0 }`) — "kein Feld" und "null Dreiecke" sind
+        // dieselbe Aussage. Die Erwartung 0L war falsch und liess die CI
+        // rot werden; die Produktionslogik ist richtig.
+        assertNull(stats.triangleCount)
         assertCount(2L, stats.lineCount, "zwei Linien")
     }
 
