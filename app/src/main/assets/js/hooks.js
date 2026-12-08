@@ -2827,19 +2827,29 @@
     // Nur uebernehmen, wenn die Laenge exakt zur Vertexzahl passt. Ein
     // Puffer mit anderer Laenge gehoert zu einem anderen Mesh — ihn
     // zuzuordnen wuerde die Geometrie stillschweigend verfaelschen.
+    // Der Befund: Auch dieser Weg verwarf Attribute still. Ein UV-Puffer,
+    // der zu kurz fuer die Vertexzahl ist (haeufig, wenn eine Seite den
+    // Positionspuffer fuer mehrere Meshes teilt und je Mesh eigene UVs
+    // hochlaedt), fiel weg — `droppedAttributes` blieb 0. Gemessen: sechs
+    // Positionen, drei UVs -> uvs fehlt, Zaehler 0. Der Hauptweg zaehlt
+    // seit Kapitel 79; dieser Weg muss dieselbe Aussage liefern, sonst
+    // haengt die Meldung davon ab, welcher Pfad gegriffen hat.
     var normalBinding = findBinding(1, 3, used);
     var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
+    if (normalBinding && !normals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (normalBinding) used[normalBinding.index] = true;
 
     var uvBinding = findBinding(2, 2, used);
     var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
+    if (uvBinding && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (uvBinding) used[uvBinding.index] = true;
 
     var colorBinding = findBinding(3, 4, used);
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
+    if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
 
     // --- Indizes ---
     var indices = null;

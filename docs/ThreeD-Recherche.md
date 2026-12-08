@@ -5927,4 +5927,63 @@ aber sagen.
 
 ---
 
+## 80. Dieselbe Stille auf dem anderen Weg
+
+### 80.1 Der Befund
+
+Kapitel 79 hat `droppedAttributes` für den Hauptweg eingeführt. Der
+Rückfallweg — die Rekonstruktion ohne Zeichenaufrufe — hat dieselbe
+Längenprüfung und dieselbe Stille:
+
+```js
+var uvBinding = findBinding(2, 2, used);
+var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
+if (uvs && uvs.length !== vertexCount * 2) uvs = null;   // weg, ohne Zähler
+```
+
+Gemessen: sechs Positionen, drei UVs, kein `drawArrays`:
+
+```
+Status: payload-sent, v: 1
+uvs: fehlt
+droppedAttributes: 0
+```
+
+Ob der Nutzer eine Meldung bekam, hing damit davon ab, **welcher Pfad
+gegriffen hat** — und das ist eine Eigenschaft der Seite, nicht des
+Verlusts.
+
+### 80.2 Warum das ein eigener Befund ist
+
+Der Hauptweg und der Rückfallweg sind zwei Programme mit demselben
+Auftrag. Sie teilen sich Hilfsfunktionen (`readAttribute`,
+`findBinding`), aber nicht die Buchführung. Jede Verbesserung an der
+Meldung muss beide erreichen — sonst entsteht eine Berichterstattung, die
+von Implementierungsdetails abhängt.
+
+Das ist der dritte Fall dieser Art in dieser Runde (nach `droppedBuffers`,
+das nur im v2-Payload stand, bevor ich die Stelle prüfte, und
+`compressedTextures`, Kapitel 69). Die Lehre ist jedes Mal dieselbe: **Ein
+Feld, das nur auf einem Pfad gesetzt wird, ist ein Feld, das manchmal
+lügt.**
+
+### 80.3 Der Fix
+
+Drei Zähler im Rückfallweg, an denselben drei Stellen wie im Hauptweg:
+Normale, UVs, Farben. Die Bedingung ist jeweils `binding vorhanden &&
+Leseergebnis null` — also genau der Fall, in dem ein geprüfter Puffer
+verworfen wird. Ein fehlendes Layout zählt nicht: Das ist kein Verlust,
+sondern eine Szene ohne dieses Attribut.
+
+### 80.4 Stand
+
+| Pfad | Aufbau | vorher | jetzt |
+|---|---|---|---|
+| v2 (readUnit) | zwei UV-Puffer in einer Einheit | 0 | 1 |
+| v1 (Rückfall) | UV-Puffer zu kurz | 0 | 1 |
+| v1, passende Längen | — | 0 | 0 (Gegenprobe) |
+| JS-Tests | | 150 | 152 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

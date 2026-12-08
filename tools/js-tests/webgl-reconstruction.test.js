@@ -2313,3 +2313,47 @@ test('ein einheitlicher UV-Puffer bleibt ohne Meldung', () => {
     assert.ok(nahe(v, erwartet[i]), `uv[${i}] = ${v}, erwartet ${erwartet[i]}`));
   assert.strictEqual(p.droppedAttributes, 0);
 });
+
+test('auch der Rueckfallweg zaehlt verworfene Attribute', () => {
+  // Der Befund: Der Hauptweg (readUnit) zaehlte seit Kapitel 79, der
+  // Rueckfallweg (v1, ohne Zeichenaufrufe) nicht. Ein UV-Puffer, der zu
+  // kurz fuer die Vertexzahl ist, fiel dort weg - gemessen: sechs
+  // Positionen, drei UVs -> uvs fehlt, droppedAttributes 0. Ob der Nutzer
+  // eine Meldung bekam, hing damit davon ab, welcher Pfad griff.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0, 10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));   // zu kurz
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  // KEIN drawArrays -> v1-Weg
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'Rueckfallweg');
+  assert.strictEqual(p.uvs, undefined);
+  assert.strictEqual(p.droppedAttributes, 1);
+});
+
+test('v1 ohne Verlust meldet nichts', () => {
+  // Gegenprobe: Passende Laengen duerfen den Zaehler nicht setzen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedAttributes, 0);
+  assert.ok(p.uvs, 'UVs muessen ankommen');
+});
