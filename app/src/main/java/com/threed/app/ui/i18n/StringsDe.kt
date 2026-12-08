@@ -584,6 +584,10 @@ object StringsDe : Strings {
         "${count} Bauteile fehlen: Die Szene hat mehr Meshes, als in einem " +
             "Durchgang aufgezeichnet werden koennen. Lade die Seite neu und " +
             "exportiere erneut — oder sichere das Modell ueber die Netzwerk-Sicherung."
+    override fun bridgeWebglSkippedPrimitivesFmt(count: Int) =
+        "${count} Linien oder Punkte fehlen: Diese Ansicht zeichnet keine " +
+            "Flaechen, sondern Striche. Als Dreiecksnetz lassen sie sich nicht " +
+            "abbilden. Moeglicherweise ist das Modell als Drahtgitter dargestellt."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }

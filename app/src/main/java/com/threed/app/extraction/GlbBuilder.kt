@@ -429,7 +429,16 @@ object GlbBuilder {
          * uebertragen — ein Export mit 256 statt 300 Meshes sah aus wie ein
          * vollstaendiger. Jetzt steht die Zahl im Payload und wird gemeldet.
          */
-        val skippedDraws: Int = 0
+        val skippedDraws: Int = 0,
+        /**
+         * Gezeichnete Linien und Punkte, die nicht zu Dreiecken wurden.
+         *
+         * Der Befund: `appendTriangles` zaehlte sie in einen Zaehler, der
+         * den Payload nie erreichte. Ein Liniennetz exportierte als leere
+         * Datei, ohne dass jemand erfuhr, warum. Jetzt steht die Zahl im
+         * Payload und wird gemeldet.
+         */
+        val skippedPrimitives: Int = 0
     )
 
     fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
@@ -472,6 +481,8 @@ object GlbBuilder {
                 droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 skippedDraws = (root["skippedDraws"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                skippedPrimitives = (root["skippedPrimitives"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0
             )
         } catch (_: Exception) {

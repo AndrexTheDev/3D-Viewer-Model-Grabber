@@ -553,6 +553,10 @@ object StringsEn : Strings {
         "$count parts are missing: the scene has more meshes than can be " +
             "recorded in one pass. Reload the page and export again — or " +
             "save the model via network capture."
+    override fun bridgeWebglSkippedPrimitivesFmt(count: Int) =
+        "$count lines or points are missing: this view draws strokes, not " +
+            "surfaces, so they cannot be represented as a triangle mesh. The " +
+            "model may be shown as a wireframe."
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
 }

@@ -126,4 +126,27 @@ class BridgeMessagesTest {
         assertTrue("Zahl fehlt auf Englisch: $en", en.contains("44"))
         assertFalse("deutsche Fassung auf Englisch?", en.contains("Bauteile"))
     }
+    @Test
+    fun `uebersprungene Linien und Punkte nennen ihre Anzahl`() {
+        // Der Befund: `appendTriangles` zaehlte Linien und Punkte in
+        // `skippedPrimitives`, aber das Feld erreichte weder Payload noch
+        // Oberflaeche. Ein Liniennetz exportierte als leere Datei.
+        //
+        // Ohne Zahl waere die Meldung wertlos: Der Nutzer sieht eine leere
+        // Vorschau und soll wissen, wie viel er verliert.
+        //
+        // Gegenprobe: Setzt man im Parser die Zahl fest auf 0, meldet die
+        // Bruecke nichts mehr — der Test hier bliebe gruen, weil er nur die
+        // Texte prueft. Deshalb prueft der Folgetest die Kette.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "7", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "7", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("7"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("7"))
+        assertTrue("deutsche Fassung nennt keine Linien: $de",
+            de.contains("Linien"))
+        assertTrue("englische Fassung nennt keine lines: $en",
+            en.contains("lines"))
+    }
 }

@@ -108,7 +108,16 @@ object BridgeMessages {
          * uebertragen — ein Export mit 256 statt 300 Meshes sah wie ein
          * vollstaendiger aus.
          */
-        WEBGL_SKIPPED_MESHES
+        WEBGL_SKIPPED_MESHES,
+
+        /**
+         * Gezeichnete Linien und Punkte, die nicht zu Dreiecken wurden.
+         * Detail: Anzahl.
+         *
+         * Der Befund: Der Zaehler lief im Skript mit, erreichte den Payload
+         * aber nie. Ein Liniennetz ergab eine leere Datei ohne Erklaerung.
+         */
+        WEBGL_SKIPPED_PRIMITIVES
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -211,5 +220,7 @@ object BridgeMessages {
                 t.bridgeWebglDroppedTrianglesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_SKIPPED_MESHES ->
                 t.bridgeWebglSkippedMeshesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_SKIPPED_PRIMITIVES ->
+                t.bridgeWebglSkippedPrimitivesFmt(value.toIntOrNull() ?: 0)
         }
 }

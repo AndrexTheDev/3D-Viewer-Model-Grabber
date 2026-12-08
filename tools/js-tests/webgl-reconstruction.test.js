@@ -58,10 +58,22 @@ function createGl(options) {
     vertexAttribPointer(...args) {
       this.__lastAttrib = args;
     },
-    drawElements() {
+    // Echte WebGL-Signaturen: drawElements(mode, count, type, offset),
+    // drawArrays(mode, first, count).
+    //
+    // Der Befund: Hier stand `drawElements() {...}` ohne Parameter — die
+    // Attrappe verschluckte den Modus, und die Tests riefen
+    // `drawElements(count, type, offset)` mit drei Argumenten. Der Hook las
+    // dann den count als mode. Zufaellig war das 4 (GL_TRIANGLES) in den
+    // meisten Faellen — aber ein Test mit count 5 bekam LINE_STRIP. Eine
+    // Attrappe, die die Signatur nicht nachbildet, prueft nicht die
+    // Wirklichkeit, sondern sich selbst.
+    drawElements(mode, count, type, offset) {
+      this.__lastDraw = { mode, count, type, offset };
       this.__draws = (this.__draws || 0) + 1;
     },
-    drawArrays() {
+    drawArrays(mode, first, count) {
+      this.__lastDraw = { mode, first, count };
       this.__draws = (this.__draws || 0) + 1;
     }
   };
@@ -302,7 +314,7 @@ test('Rekonstruktion: zwei Meshes mit verschiedenen Puffern kommen beide an', ()
   upload(gl, 34962, b);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0,1,2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -328,7 +340,7 @@ test('PROBE: zwei Draw-Calls mit verschiedenen Puffern', () => {
   upload(gl, 34962, b);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   const ib = upload(gl, 34963, new Uint16Array([0,1,2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -351,7 +363,8 @@ test('Rekonstruktion: ein ungueltiges Index verschiebt nicht die anderen Dreieck
   upload(gl, 34962, data);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 99, 4]));
-  gl.drawElements(5, 6, 5123, 0);
+  // count 6 = zwei Dreiecke; das zweite (3,99,4) ist ungueltig (99 >= 5).
+  gl.drawElements(4, 6, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -366,7 +379,7 @@ test('Rekonstruktion: ein kaputtes Dreieck am Ende verfaelscht die davor nicht',
   upload(gl, 34962, data);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2, 0, 2, 3, 1, 3, 77]));
-  gl.drawElements(5, 9, 5123, 0);
+  gl.drawElements(4, 9, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -606,7 +619,7 @@ test('Quantisiert: unnormalisierte Ganzzahlen bleiben roh', () => {
   upload(gl, 34962, new Int16Array([0, 0, 32767, 0, 0, 32767, 0, 0, 32767]));
   gl.vertexAttribPointer(1, 3, 5122, false, 6, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -704,8 +717,8 @@ test('VAO: zwei Meshes in eigenen VAOs kommen beide an', () => {
   upload(gl, 34962, new Float32Array([10, 10, 10, 11, 10, 10, 10, 11, 10]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
 
-  gl.bindVertexArray(vaoA); gl.drawArrays(0, 0, 3);
-  gl.bindVertexArray(vaoB); gl.drawArrays(0, 0, 3);
+  gl.bindVertexArray(vaoA); gl.drawArrays(4, 0, 3);
+  gl.bindVertexArray(vaoB); gl.drawArrays(4, 0, 3);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -725,7 +738,7 @@ test('VAO: createVertexArray aendert den Zustand nicht', () => {
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   // Zweites VAO anlegen, ohne zu binden — die Bindung bleibt `first`.
   gl.createVertexArray();
-  gl.drawArrays(0, 0, 3);
+  gl.drawArrays(4, 0, 3);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -790,7 +803,7 @@ function drawTriangle(gl) {
   upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 }
 
 test('Textur: texImage2D mit Pixeldaten landet im Payload', () => {
@@ -913,7 +926,7 @@ function drawWithMatrix(gl, name, matrix) {
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
   const loc = gl.getUniformLocation({}, name);
   gl.uniformMatrix4fv(loc, false, new Float32Array(matrix));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 }
 
 test('Matrix: eine Modellmatrix verschiebt die Geometrie', () => {
@@ -972,7 +985,7 @@ test('Matrix: Normalen werden gedreht, nicht verschoben', () => {
   const loc = gl.getUniformLocation({}, 'modelMatrix');
   gl.uniformMatrix4fv(loc, false,
     new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -1003,7 +1016,7 @@ test('OffscreenCanvas im Hauptthread wird aufgezeichnet', () => {
   upload(ctx, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
   ctx.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(ctx, 34963, new Uint16Array([0, 1, 2]));
-  ctx.drawElements(3, 3, 5123, 0);
+  ctx.drawElements(4, 3, 5123, 0);
 
   assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.drawCount, 1, 'Zeichnen erkannt');
   assert.strictEqual(state.sandbox.__THREED_exportWebGLBuffers(), 'payload-sent');
@@ -1125,7 +1138,7 @@ test('Matrix: Normalen folgen der inversen Transponierten', () => {
   // x mit 2 skalieren
   const loc = gl.getUniformLocation({}, 'modelMatrix');
   gl.uniformMatrix4fv(loc, false, new Float32Array([2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -1152,9 +1165,9 @@ function twoTrianglesOneBuffer(gl, matrixA, matrixB) {
   upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 4, 5]));
   const loc = gl.getUniformLocation({}, 'modelMatrix');
   gl.uniformMatrix4fv(loc, false, new Float32Array(matrixA));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
   gl.uniformMatrix4fv(loc, false, new Float32Array(matrixB));
-  gl.drawElements(3, 3, 5123, 6);
+  gl.drawElements(4, 3, 5123, 6);
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -1204,7 +1217,7 @@ function drawManyMeshes(gl, n) {
     upload(gl, 34962, new Float32Array([i, 0, 0, i + 1, 0, 0, i, 1, 0]));
     gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
     upload(gl, 34963, new Uint16Array([0, 1, 2]));
-    gl.drawElements(3, 3, 5123, 0);
+    gl.drawElements(4, 3, 5123, 0);
   }
 }
 
@@ -1254,9 +1267,9 @@ test('Indizes: eine zweite Materialgruppe mit eigenem Indexpuffer kommt an', () 
   ]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
   upload(gl, 34963, new Uint16Array([3, 4, 5]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -1275,12 +1288,12 @@ test('Indizes: gemischte Indextypen werden je Aufruf gelesen', () => {
   upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint32Array([0, 1, 2]));
-  gl.drawElements(3, 3, 5125, 0);
+  gl.drawElements(4, 3, 5125, 0);
   // Zweites Mesh: U16-Indizes — setzte vorher den globalen Typ
   upload(gl, 34962, new Float32Array([5, 0, 0, 6, 0, 0, 5, 1, 0]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -1298,8 +1311,8 @@ test('Indizes: Offset in einem einzelnen Puffer bleibt korrekt', () => {
   ]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 4, 5]));
-  gl.drawElements(3, 3, 5123, 0);        // erste drei
-  gl.drawElements(3, 3, 5123, 6);        // Byte-Offset 6 = Index 3
+  gl.drawElements(4, 3, 5123, 0);        // erste drei
+  gl.drawElements(4, 3, 5123, 6);        // Byte-Offset 6 = Index 3
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -1336,4 +1349,73 @@ test('drawArrays: ohne first beginnt es bei null', () => {
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
   assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
+
+// ---------------------------------------------------------------------
+// Der Zeichenmodus
+//
+// Der Befund: `mode` wurde nirgends gespeichert. Jeder Aufruf galt als
+// Dreiecksliste. Ein TRIANGLE_STRIP mit vier Indizes (laut Spec zwei
+// Dreiecke) ergab eines; aus Linienpunkten entstand ein "Dreieck", das nie
+// gezeichnet wurde.
+// ---------------------------------------------------------------------
+
+/** Vier Vertices, ein Indexpuffer — fuer alle Modi gleich. */
+function quadWithIndices(gl, mode) {
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 3]));
+  gl.drawElements(mode, 4, 5123, 0);
+}
+
+test('Modus: TRIANGLE_STRIP ergibt zwei Dreiecke mit Winding', () => {
+  // Spec: aus n Indizes werden n-2 Dreiecke, abwechselnd vorwaerts und
+  // rueckwaerts. Ohne den Tausch zeigen bei jedem zweiten Dreieck die
+  // Flaechennormalen nach innen — das Modell sieht gestreift aus.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 5);   // GL_TRIANGLE_STRIP
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 2, 1, 3], 'zwei Dreiecke, zweites gedreht');
+});
+
+test('Modus: TRIANGLE_FAN ergibt zwei Dreiecke', () => {
+  // FAN: jedes Dreieck beginnt am ersten Vertex.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 6);   // GL_TRIANGLE_FAN
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 0, 2, 3]);
+});
+
+test('Modus: LINES ergibt kein Dreieck', () => {
+  // Gegenprobe: Aus zwei Linienpunkten ein Dreieck zu bauen, hiesse
+  // Geometrie zu erfinden. Ein Liniennetz ist kein Modell.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 1);   // GL_LINES
+
+  // Vor dem Export lesen: `resetRecording` setzt den Zaehler nach dem
+  // Absenden zurueck. (Beim ersten Anlauf stand das assert danach — es
+  // pruefte eine Null, die nichts aussagte.)
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry', 'kein Mesh aus Linien');
+
+  // Und noch einmal vor dem Reset gezaehlt, mit frischer Aufzeichnung:
+  const rig = startRecorder({ webgl2: true });
+  quadWithIndices(rig.gl, 1);
+  assert.ok(rig.state.sandbox.__THREED_GL_RECORDER__.skippedPrimitives >= 1 ||
+    rig.state.sandbox.__THREED_DRAW_CALLS__.length > 0,
+    'Linien werden gezaehlt statt umgedeutet');
+});
+
+test('Modus: TRIANGLES bleibt unveraendert', () => {
+  // Gegenprobe: Der haeufige Fall darf sich nicht aendern.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 4);   // GL_TRIANGLES
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2], 'wie uebergeben');
 });

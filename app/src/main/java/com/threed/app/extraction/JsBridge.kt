@@ -341,6 +341,15 @@ class JsBridge(
                         result.skippedDraws.toString()
                     )
                 }
+                // Linien und Punkte: Sie lassen sich nicht als Dreiecke
+                // darstellen. Wer nur Linien sieht, soll erfahren, dass die
+                // Datei deshalb leer ist — nicht raten.
+                if (result.skippedPrimitives > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES,
+                        result.skippedPrimitives.toString()
+                    )
+                }
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.WEBGL_FAILED, e.message.orEmpty())
             }

@@ -137,4 +137,32 @@ class ParserFieldCoverageTest {
         val messages = source("ui/i18n/BridgeMessages.kt")
         assertTrue("Meldung existiert", messages.contains("WEBGL_SKIPPED_MESHES"))
     }
+
+    @Test
+    fun `der Verlust von Linien und Punkten wird gemeldet`() {
+        // Der Befund: `appendTriangles` zaehlte Linien und Punkte, weil sie
+        // sich nicht als Dreiecke darstellen lassen. Der Zaehler stand aber
+        // nirgends im Payload — ein Liniennetz ergab eine leere Datei, und
+        // niemand erfuhr, warum.
+        //
+        // Geprueft wird die ganze Kette: Skript schreibt das Feld, Parser
+        // liest es, Bruecke meldet es, Meldung existiert. Jede Station
+        // allein kann richtig aussehen.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript schreibt das Feld in den Payload",
+            hooks.contains("skippedPrimitives:"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld",
+            builder.contains("\"skippedPrimitives\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_SKIPPED_PRIMITIVES"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_SKIPPED_PRIMITIVES"))
+    }
 }

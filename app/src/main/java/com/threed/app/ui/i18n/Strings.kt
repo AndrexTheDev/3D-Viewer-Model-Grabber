@@ -438,6 +438,12 @@ interface Strings {
      */
     fun bridgeWebglSkippedMeshesFmt(count: Int): String
 
+    /**
+     * Beim Aufzeichnen wurden Linien oder Punkte gezeichnet, die sich nicht
+     * als Dreiecke darstellen lassen. Platzhalter: Anzahl der Grundformen.
+     */
+    fun bridgeWebglSkippedPrimitivesFmt(count: Int): String
+
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
 }

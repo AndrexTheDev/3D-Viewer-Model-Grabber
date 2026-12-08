@@ -578,6 +578,7 @@
     recorder.oversize = false;
     recorder.drawCount = 0;
     recorder.skippedDraws = 0;
+    recorder.skippedPrimitives = 0;
     capturedTexture = null;
     capturedModelMatrix = null;
     pendingTextures = 0;
@@ -654,7 +655,7 @@
    */
   var drawCalls = [];   // { kind, count, offset, type, layouts, indexBuffer }
 
-  function recordDraw(kind, count, offset, type) {
+  function recordDraw(kind, count, offset, type, mode) {
     if (!count) return;
     if (drawCalls.length >= MAX_DRAW_CALLS) {
       recorder.tooManyDraws = true;
@@ -694,6 +695,14 @@
       type: type || 0,
       layouts: layouts,
       indexBuffer: ib,
+      // Der Zeichenmodus (Dreiecke, Streifen, Fächer, Linien).
+      //
+      // Der Befund: Er wurde nirgends gespeichert. Ein TRIANGLE_STRIP mit
+      // vier Indizes — laut Spec zwei Dreiecke — wurde als EINE Dreiecksliste
+      // gelesen: [0,1,2]. Das zweite Dreieck fehlte, und bei Linien
+      // (LINES, LINE_STRIP) entstand aus zwei Punkten ein "Dreieck", das
+      // nie gezeichnet wurde.
+      mode: mode || 0,
       // Der Indextyp gilt JE AUFRUF.
       //
       // Der Befund: Er stand nur global in `recorder.indexType`, also
@@ -1161,7 +1170,7 @@
           // Zuordnung Puffer→Zeichenaufruf zweifelsfrei bekannt ist.
           // Ohne sie bleibt nur "der letzte gebundene Puffer" — und damit
           // kam bei mehreren Meshes nur das letzte an.
-          recordDraw('elements', count, offset, type);
+          recordDraw('elements', count, offset, type, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawElements.apply(gl, arguments);
@@ -1171,7 +1180,7 @@
       gl.drawArrays = function (mode, first, count) {
         try {
           recorder.indexType = 0;
-          recordDraw('arrays', count, first || 0, 0);
+          recordDraw('arrays', count, first || 0, 0, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawArrays.apply(gl, arguments);
@@ -1198,10 +1207,10 @@
     // — die Verschiebung je Instanz ist ohne Zugriff auf die Uniforms nicht
     // rekonstruierbar (siehe Kapitel 53.4). Gemeldet wird das.
     // ------------------------------------------------------------------
-    function recordInstanced(kind, count, offset, type, instanceCount) {
+    function recordInstanced(kind, count, offset, type, instanceCount, mode) {
       if (!count) return;
       if (!instanceCount || instanceCount < 1) return;
-      recordDraw(kind, count, offset, type);
+      recordDraw(kind, count, offset, type, mode);
       // Vermerken, dass dieser Aufruf mehrfach gezeichnet wurde. Die Zahl
       // ist eine Aussage ueber die Szene, auch wenn wir die Kopien nicht
       // auseinanderhalten koennen.
@@ -1218,7 +1227,7 @@
         try {
           recorder.indexType = type;
           recorder.indexCount = count;
-          recordInstanced('elements', count, offset, type, instanceCount);
+          recordInstanced('elements', count, offset, type, instanceCount, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawElementsInstanced.apply(gl, arguments);
@@ -1230,7 +1239,7 @@
       gl.drawArraysInstanced = function (mode, first, count, instanceCount) {
         try {
           recorder.indexType = 0;
-          recordInstanced('arrays', count, first || 0, 0, instanceCount);
+          recordInstanced('arrays', count, first || 0, 0, instanceCount, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawArraysInstanced.apply(gl, arguments);
@@ -1745,6 +1754,12 @@
         byPositions.push(unit);
         units.push(unit);
       }
+      // Nur Linien/Punkte in dieser Einheit? Dann ist sie kein Mesh.
+      if (call.mode === 0 || call.mode === 1 || call.mode === 2 || call.mode === 3) {
+        unit.nonTriangles = (unit.nonTriangles || 0) + 1;
+      } else {
+        unit.triangles = (unit.triangles || 0) + 1;
+      }
       // Die Matrix steht schon im Schluessel (siehe oben); hier nur
       // uebernehmen, falls die Einheit noch keine hat.
       if (!unit.modelMatrix && callMatrix) unit.modelMatrix = callMatrix;
@@ -1757,9 +1772,17 @@
         count: call.count,
         indexBuffer: call.indexBuffer || null,
         indexType: call.indexType || 0,
+        mode: call.mode || 0,
         kind: call.kind
       });
       if (!unit.indexBuffer && call.indexBuffer) unit.indexBuffer = call.indexBuffer;
+    }
+
+    // Einheiten, in denen nur Linien/Punkte gezeichnet wurden, sind keine
+    // Flaechen. Sie werden markiert und fallen in readUnit weg.
+    for (var k = 0; k < units.length; k++) {
+      units[k].hasOnlyNonTriangles = !units[k].triangles &&
+        !!units[k].nonTriangles;
     }
 
     // Rueckfallebene: Seiten ohne Attribut-Layout (VAOs, kein
@@ -1767,6 +1790,53 @@
     // alte Heuristik — aber nur dort.
     if (units.length === 0) return null;
     return units;
+  }
+
+  /**
+   * Haengt die Dreiecke eines Zeichenaufrufs an `out` — gemaess `mode`.
+   *
+   * Der Befund: Der Modus wurde nicht gespeichert, jeder Aufruf galt als
+   * Dreiecksliste. Gemessen an einem TRIANGLE_STRIP mit vier Indizes: Es
+   * kam [0,1,2] an (ein Dreieck) statt [0,1,2, 2,1,3] (zwei).
+   *
+   * Die Winding-Regel im Streifen ist keine Zierde: Ab dem zweiten Dreieck
+   * wechselt die Reihenfolge, weil der Streifen abwechselnd vorwaerts und
+   * rueckwaerts laeuft. Ohne den Tausch zeigen bei jedem zweiten Dreieck
+   * die Flaechennormalen nach innen — das Modell sieht gestreift aus.
+   *
+   * Linien und Punkte werden **nicht** zu Dreiecken: Aus zwei Linienpunkten
+   * ein Dreieck zu bauen, hiesse Geometrie zu erfinden.
+   */
+  function appendTriangles(out, values, mode) {
+    var GL_TRIANGLES = 4;
+    var GL_TRIANGLE_STRIP = 5;
+    var GL_TRIANGLE_FAN = 6;
+    var i;
+    if (!mode || mode === GL_TRIANGLES) {
+      for (i = 0; i < values.length; i++) out.push(values[i]);
+      return;
+    }
+    if (mode === GL_TRIANGLE_STRIP) {
+      for (i = 2; i < values.length; i++) {
+        // Ungerade i: Reihenfolge tauschen (Spec, Abschnitt 3.7.2).
+        if (i % 2 === 1) {
+          out.push(values[i - 1], values[i - 2], values[i]);
+        } else {
+          out.push(values[i - 2], values[i - 1], values[i]);
+        }
+      }
+      return;
+    }
+    if (mode === GL_TRIANGLE_FAN) {
+      for (i = 2; i < values.length; i++) {
+        out.push(values[0], values[i - 1], values[i]);
+      }
+      return;
+    }
+    // POINTS (0), LINES (1), LINE_LOOP (2), LINE_STRIP (3): keine Flaechen.
+    // Sie werden gezaehlt, nicht in Dreiecke umgedeutet.
+    recorder.skippedPrimitives = (recorder.skippedPrimitives || 0) +
+      Math.floor(values.length / 2);
   }
 
   /**
@@ -1844,13 +1914,19 @@
       var chunkRead = indexValues(ibData, chunk.indexType);
       var start = Math.floor((chunk.offset || 0) / chunkRead.width);
       var part = chunkRead.values.slice(start, start + (chunk.count || 0));
-      for (var pi = 0; pi < part.length; pi++) collected.push(part[pi]);
+      appendTriangles(collected, part, chunk.mode);
     }
     if (collected.length >= 3) {
       indices = collected;
       var maxIdx = 0;
       for (var m = 0; m < indices.length; m++) if (indices[m] > maxIdx) maxIdx = indices[m];
       neededVertices = Math.min(maxVertices, maxIdx + 1);
+    } else if (unit.hasOnlyNonTriangles) {
+      // Nur Linien/Punkte gezeichnet: Das ist kein Mesh. Ohne diese Sperre
+      // fiel die Einheit in den Rueckfallweg "ohne Indizes -> alle
+      // Vertices als Dreiecksliste" und erfand aus einem Liniennetz
+      // Flaechen. Gemessen: drawElements(LINES, 4) ergab ein Dreieck.
+      return null;
     }
 
     // Anzahl der benutzten Vertices: bei Indizes ergibt sie sich aus dem
@@ -2149,7 +2225,11 @@
       instanceCount: recorder.instanceCount || 0,
       // Wie viele Zeichenaufrufe fielen wegen des Limits weg? Ohne diese
       // Zahl war der Verlust unsichtbar (siehe MAX_DRAW_CALLS).
-      skippedDraws: recorder.skippedDraws || 0
+      skippedDraws: recorder.skippedDraws || 0,
+      // Linien und Punkte: Sie werden nicht zu Dreiecken (siehe
+      // appendTriangles). Bisher verschwanden sie still — ein Modell aus
+      // Linien sah aus wie ein Modell ohne Geometrie.
+      skippedPrimitives: recorder.skippedPrimitives || 0
     };
   }
 
@@ -2204,6 +2284,16 @@
     if (units && units.length > 0) {
       var merged = mergeUnits(units);
       if (merged) return merged;
+      // Es gab Zeichen-Einheiten, aber keine hat ein Mesh ergeben (nur
+      // Linien/Punkte, oder alle Daten unbrauchbar). Dann ist der
+      // Rueckfallweg unten FALSCH: Er nimmt den groessten Puffer und baut
+      // daraus eine Dreiecksliste — bei einem Liniennetz erfindet er
+      // Flaechen, die nie gezeichnet wurden. Gemessen:
+      // drawElements(LINES, 4) ergab ein Dreieck.
+      //
+      // "Nichts" ist hier die ehrliche Antwort. Der Nutzer erfaehrt ueber
+      // den Status `no-geometry`, dass dieser Viewer nichts hergibt.
+      return null;
     }
 
     var vertexBuffers = recorded.filter(function (r) { return r.target === 34962; });

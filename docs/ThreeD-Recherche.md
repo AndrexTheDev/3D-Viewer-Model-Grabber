@@ -4509,4 +4509,115 @@ Test.
 
 ---
 
+## 58. Der Zeichenmodus
+
+### 58.1 Befund
+
+`mode` wurde nirgends gespeichert. Jeder Zeichenaufruf galt als
+Dreiecksliste (`GL_TRIANGLES`), egal was die Seite anforderte.
+
+Gemessen: ein `drawElements(GL_TRIANGLE_STRIP, 4, ...)` mit den Indizes
+`[0,1,2,3]`. Laut Spezifikation sind das zwei Dreiecke. Der Export enthielt
+eines, nämlich `[0,1,2]`. Die Hälfte der Fläche fehlte.
+
+Umgekehrt — und schlimmer — ein `drawElements(GL_LINES, 4, ...)`: Aus vier
+Linienpunkten wurde ein „Dreieck" gebaut. Das ist keine fehlende Geometrie,
+das ist **erfundene**. Ein Drahtgittermodell exportierte als geschlossene
+Fläche, die nie gezeichnet wurde.
+
+### 58.2 Ursache
+
+Zwei Stellen, unabhängig voneinander:
+
+1. Die Aufzeichnung (`recordDraw`, `recordInstanced`) bekam den Modus gar
+   nicht erst als Parameter. Der Hook las ihn beim Abgreifen von
+   `drawElements`/`drawArrays` nicht aus.
+2. Auch mit gespeichertem Modus blieb die Rekonstruktion blind: Sie kopierte
+   die Indizes des Aufrufs. Für `TRIANGLES` ist das richtig, für alles andere
+   nicht.
+
+Beim Einbau kam eine dritte Stelle dazu, die man leicht übersieht: Der Modus
+wurde in `recordDraw` gesetzt, aber an der Sammelstelle `chunks.push` nicht
+weitergereicht. Die Probe blieb unverändert, ohne Fehlermeldung.
+
+### 58.3 Die Lösung
+
+`appendTriangles(out, values, mode)` übersetzt die Indizes des Aufrufs in
+eine Dreiecksliste nach Spezifikation:
+
+| Modus | Wert | Übersetzung |
+|---|---|---|
+| `POINTS` | 0 | keine Fläche |
+| `LINES` | 1 | keine Fläche |
+| `LINE_LOOP` | 2 | keine Fläche |
+| `LINE_STRIP` | 3 | keine Fläche |
+| `TRIANGLES` | 4 | unverändert |
+| `TRIANGLE_STRIP` | 5 | `(i-2,i-1,i)` für gerades `i`, `(i-1,i-2,i)` für ungerades |
+| `TRIANGLE_FAN` | 6 | `(0,i-1,i)` |
+
+Der Tausch der letzten beiden Indizes beim Streifen ist kein Schönheitsfehler:
+Ohne ihn zeigen bei jedem zweiten Dreieck die Flächennormalen nach innen. Das
+Modell erscheint gestreift, halb beleuchtet, halb schwarz.
+
+Ein Streifen `[0,1,2,3]` ergibt damit `[0,1,2, 2,1,3]` — und nicht etwa
+`[0,1,2, 1,2,3]`, was dieselbe Fläche mit umgekehrter Orientierung wäre.
+
+### 58.4 Die zweite Hälfte: Linien sind kein Mesh
+
+Die erste Fassung ließ Linien einfach weg — und stieß dabei auf ein zweites
+Problem, das schon vorher bestand: Der Rückfallweg in `buildPayload` greift
+sich den größten Vertexpuffer und baut daraus eine Dreiecksliste. Wer nur
+Linien zeichnet, fiel genau dorthin.
+
+Deshalb ist die Antwort jetzt nicht „leer", sondern `null`: Gab es
+Zeichen-Einheiten, aber keine hat ein Mesh ergeben, ist der Rückfallweg
+falsch. „Nichts" ist die ehrliche Antwort; der Nutzer bekommt den Status
+`no-geometry`, statt eine erfundene Fläche zu erhalten.
+
+Damit der Verlust nicht still bleibt, zählt `appendTriangles` die
+übersprungenen Grundformen in `skippedPrimitives`. Der Zähler geht über den
+Payload (`skippedPrimitives`) an `GlbBuilder.HookResult`, wird von `JsBridge`
+als `WEBGL_SKIPPED_PRIMITIVES` gemeldet und von der Oberfläche übersetzt —
+dieselbe Kette wie bei `skippedDraws`.
+
+### 58.5 Was auf der Strecke bleibt
+
+glTF 2.0 kennt die Modi selbst (`primitive.mode` 0…6). Ein Liniennetz ließe
+sich also verlustfrei ablegen. Der Builder setzt `mode` fest auf 4; Linien
+und Punkte als eigene Primitive zu führen ist der nächste Schritt — dann
+verschwindet auch die Meldung, weil nichts mehr fehlt.
+
+Bis dahin gilt: Der Export sagt, was er nicht kann. Er tut nicht so, als
+wäre nichts gewesen.
+
+### 58.6 Die Attrappe prüfte sich selbst
+
+Beim Umbau zeigte sich ein Fehler in den Tests, der schwerer wiegt als der
+eigentliche: Die WebGL-Attrappe definierte `drawElements()` **ohne
+Parameter**, und die Tests riefen sie mit der falschen Signatur auf —
+`drawElements(count, type, offset)` statt
+`drawElements(mode, count, type, offset)`. Der Hook las damit den `count` als
+Modus. In den meisten Tests war der `count` zufällig 4, also `GL_TRIANGLES`:
+Alles sah richtig aus.
+
+Ein Test mit `count = 5` hätte `GL_TRIANGLE_STRIP` bedeutet und wäre
+rot geworden — nur stand so ein Test nie in der Datei.
+
+Eine Attrappe, die die Signatur nicht nachbildet, prüft nicht die
+Wirklichkeit, sondern sich selbst. Sie bildet jetzt die echten Signaturen ab
+und merkt sich den letzten Aufruf.
+
+### 58.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawElements(TRIANGLES, …)` | richtig | richtig (Gegenprobe) |
+| `drawElements(TRIANGLE_STRIP, 4 Indizes)` | 1 Dreieck | 2 Dreiecke, Winding getauscht |
+| `drawElements(TRIANGLE_FAN, 4 Indizes)` | 1 Dreieck | 2 Dreiecke |
+| `drawElements(LINES, …)` | 1 erfundenes Dreieck | kein Mesh, `skippedPrimitives` |
+| Mischfall Dreiecke + Linien | Linien ignoriert | Dreiecke bleiben, Linien gezählt |
+| JS-Tests | 104 | 108 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
