@@ -70,6 +70,7 @@
 49. [Ergebnis der Achse „Vollständigkeit des Exports“](#49-ergebnis-der-achse-vollständigkeit-des-exports)
 50. [Splat-Modelle ohne Endung](#50-splat-modelle-ohne-endung)
 51. [Ein Format, das niemand kannte](#51-ein-format-das-niemand-kannte)
+52. [Gemeldete Metadaten, die nie ankamen](#52-gemeldete-metadaten-die-nie-ankamen)
 
 ---
 
@@ -3911,6 +3912,89 @@ es bei der Sorgfalt beim Hinzufügen eines Formats.
 | Meldung bei nicht unterstütztem Format | „Datei defekt" | „Format nicht unterstützt" |
 | Listen Kotlin/JS | 13 / 13 | 14 / 14 |
 | Tests | 0 | 2 |
+
+## 52. Gemeldete Metadaten, die nie ankamen
+
+### 52.1 Der Befund
+
+`sceneContentInfo` in `babylon_export.js` meldet der Treueprüfung, ob die
+Szene Metadaten hat:
+
+```js
+if (o.metadata && typeof o.metadata === 'object' &&
+    Object.keys(o.metadata).length > 0) {
+  hasMetadata = true;
+}
+```
+
+Der Export daneben ruft `GLTF2Export.GLBAsync(scene, 'threed-model', { … })`
+— ohne `metadataSelector`. Und Babylons Exporter liest Metadaten
+**ausschließlich** über diesen Selektor, dessen Standard
+`metadata => metadata?.gltf?.extras` ist:
+
+```js
+// glTFExporter.js, _exportNodeAsync und _exportSceneAsync
+if (babylonNode.metadata) {
+  const extras = this._options.metadataSelector(babylonNode.metadata);
+  if (extras) node.extras = extras;
+}
+```
+
+Ein Knoten mit eigenem `metadata: { autor: 'Beispiel' }` wird also als
+vorhanden **gemeldet** und beim Export **fallengelassen**. Nur ein Objekt
+unter `metadata.gltf.extras` käme an — genau die Form, die `sceneContentInfo`
+* nicht *prüft.
+
+Das ist die Fehlerart aus Kapitel 49.2 in neuer Form: melden und übertragen
+zeigen auf verschiedene Bedingungen.
+
+### 52.2 Warum das schwer zu sehen war
+
+Beide Stellen lesen `metadata` — die Meldung und die Übergabe. Man sieht im
+Code also scheinbar dasselbe. Der Unterschied steht eine Ebene tiefer, in
+einer Bibliothek, die man nicht liest, wenn man den eigenen Code liest.
+
+### 52.3 Die Lösung
+
+Ein eigener Selektor, der beides übernimmt:
+
+```js
+function metadataToExtras(metadata) {
+  // 1. metadata.gltf.extras (der Pfad, den der Exporter erwartet)
+  // 2. das eigene metadata-Objekt (der Pfad, den die Meldung prüft)
+  // leer -> null, damit kein `extras: {}` entsteht
+}
+```
+
+Vergeben wird er als `metadataSelector: metadataToExtras`. Damit meldet die
+Treueprüfung dasselbe, was in der Datei landet — und was dort landet, ist
+mehr als vorher.
+
+### 52.4 Was Babylon nicht kann
+
+`asset.copyright` schreibt Babylons Exporter nicht. Der Kopf ist fest:
+
+```js
+this._glTF = {
+  asset: { generator: `Babylon.js v${Engine.Version}`, version: "2.0" },
+};
+```
+
+`IExportOptions` (Version 9.38.1) enthält keine Option dafür — geprüft im
+Paket `@babylonjs/serializers`, nicht aus dem Gedächtnis. Der three.js-Pfad
+überträgt eine Quellenangabe, der Babylon-Pfad kann es nicht. Das ist eine
+Grenze der Bibliothek, keine Lücke bei uns; sie wird nicht vorgetäuscht.
+
+### 52.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Knoten-Metadaten gemeldet | ja | ja |
+| Knoten-Metadaten in der Datei | **nein** | ja |
+| `metadata.gltf.extras` erhalten | ja (Standard) | ja |
+| leeres `metadata` | nicht gemeldet | kein `extras: {}` |
+| `asset.copyright` (Babylon) | nicht möglich | nicht möglich (Bibliothek) |
+| JS-Tests | 68 | 71 |
 
 ---
 

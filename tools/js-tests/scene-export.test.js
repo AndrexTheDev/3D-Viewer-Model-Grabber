@@ -597,3 +597,46 @@ test('Babylon: leeres metadata-Objekt zaehlt nicht als Metadaten', () => {
   rig.state.sandbox.__THREED_exportBabylonScene();
   assert.strictEqual(rig.calls.sceneContents[0].metadata, false);
 });
+
+test('Babylon: metadataSelector traegt Knoten-Metadaten wirklich in extras', () => {
+  // Der Befund: sceneContentInfo meldete Knoten-Metadaten als vorhanden, der
+  // Export liess sie aber fallen. Babylons Exporter liest Metadaten nur ueber
+  // metadataSelector, und dessen Standard ist `metadata?.gltf?.extras`. Ein
+  // Knoten mit eigenem metadata-Objekt landete in keiner Datei: gemeldet,
+  // aber nicht uebertragen.
+  const rig = babylonRig({
+    meshes: [{ name: 'Wuerfel', material: null, metadata: { autor: 'Beispiel' } }]
+  });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  assert.strictEqual(rig.exported.length, 1, 'genau ein Export');
+  const options = rig.exported[0].options;
+  assert.strictEqual(
+    typeof options.metadataSelector,
+    'function',
+    'der Selektor muss uebergeben werden, sonst greift Babylons Standard'
+  );
+  const extras = options.metadataSelector({ autor: 'Beispiel' });
+  assert.strictEqual(extras.autor, 'Beispiel', 'Knoten-Metadaten kommen an');
+});
+
+test('Babylon: metadataSelector uebernimmt auch metadata.gltf.extras', () => {
+  // Der Standardpfad darf nicht verloren gehen: Was der Exporter von sich aus
+  // liest, muss weiterhin ankommen.
+  const rig = babylonRig({ meshes: [{ name: 'Wuerfel', material: null }] });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  const select = rig.exported[0].options.metadataSelector;
+  const extras = select({ gltf: { extras: { id: 7 } }, eigener: 'Wert' });
+  assert.strictEqual(extras.id, 7, 'gltf.extras bleibt erhalten');
+  assert.strictEqual(extras.eigener, 'Wert', 'eigenes Feld wird nicht verschluckt');
+  assert.strictEqual(extras.gltf, undefined, 'der gltf-Umschlag wird entpackt');
+});
+
+test('Babylon: metadataSelector liefert null statt leerem extras', () => {
+  // Gegenprobe: `extras: {}` waere eine Behauptung ohne Inhalt.
+  const rig = babylonRig({ meshes: [{ name: 'Wuerfel', material: null }] });
+  rig.state.sandbox.__THREED_exportBabylonScene();
+  const select = rig.exported[0].options.metadataSelector;
+  assert.strictEqual(select({}), null, 'leeres Objekt -> null');
+  assert.strictEqual(select(null), null, 'kein Objekt -> null');
+  assert.strictEqual(select({ gltf: { extras: {} } }), null, 'leeres gltf.extras -> null');
+});
