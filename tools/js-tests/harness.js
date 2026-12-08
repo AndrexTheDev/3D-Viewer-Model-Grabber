@@ -110,6 +110,41 @@ function createDom(options) {
   const opts = options || {};
   const listeners = {};
 
+  /**
+   * Minimale 2D-Canvas-Attrappe.
+   *
+   * Sie haelt die Pixel, damit `getImageData` genau das zurueckgibt, was
+   * `putImageData` geschrieben hat. `toDataURL` liefert einen festen
+   * PNG-Kopf — die Bytes selbst sind fuer die Tests ohne Bedeutung, wohl
+   * aber, dass ein gueltiger data-URL-Strom entsteht.
+   */
+  function make2d(canvas) {
+    const state = { pixels: null, width: canvas.width || 0, height: canvas.height || 0 };
+    // `toDataURL` haengt am Canvas, nicht am Kontext (echte API).
+    if (!canvas.toDataURL) {
+      canvas.toDataURL = () =>
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    }
+    const ctx = {
+      createImageData(w, h) {
+        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+      },
+      putImageData(img) {
+        state.pixels = img;
+      },
+      getImageData(x, y, w, h) {
+        if (state.pixels && state.pixels.width === w && state.pixels.height === h) {
+          return state.pixels;
+        }
+        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+      },
+      drawImage() { /* Attrappe: Inhalt egal, nur der Aufruf zaehlt */ },
+      translate() {}, scale() {}
+    };
+    canvas.__ctx2d = ctx;
+    return ctx;
+  }
+
   function makeElement(tag, attrs) {
     const attributes = Object.assign({}, attrs || {});
     const el = {
@@ -130,11 +165,16 @@ function createDom(options) {
       addEventListener() {},
       removeEventListener() {},
       // Kein echtes WebGL: Die Attrappe merkt sich, was hochgeladen wird.
-      getContext: (type) =>
-        opts.canvasContext && (type === 'webgl' || type === 'webgl2' ||
+      // Fuer '2d' gibt es eine minimale Pixel-Attrappe (createImageData,
+      // putImageData, toDataURL) — sie braucht der Texturpfad in hooks.js,
+      // um RGBA-Bytes in PNG zu kodieren.
+      getContext: (type) => {
+        if (type === '2d') { make2d(el); return el.__ctx2d; }
+        return opts.canvasContext && (type === 'webgl' || type === 'webgl2' ||
           type === 'experimental-webgl')
           ? opts.canvasContext
-          : null
+          : null;
+      }
     };
     if (attributes.__children) {
       attributes.__children.forEach((child) => el.children.push(child));

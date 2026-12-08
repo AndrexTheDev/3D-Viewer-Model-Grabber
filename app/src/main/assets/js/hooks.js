@@ -387,12 +387,16 @@
  *    die Originaldatei laden).
  * ---------------------------------------------------------------------- */
 (function installWebGLRecorder() {
-  if (window.__THREED_CONFIG__ && window.__THREED_CONFIG__.webGlBuffers === false) return;
+  var CFG = window.__THREED_CONFIG__ || {};
+  if (CFG.webGlBuffers === false) return;
   if (window.__THREED_GL_RECORDER_INSTALLED__) return;
   window.__THREED_GL_RECORDER_INSTALLED__ = true;
 
   var MAX_PAYLOAD_BYTES = 24 * 1024 * 1024;   // 24 MB Rohdaten
   var MAX_BUFFERS = 64;
+  // Instanzierte Zeichenaufrufe koennen sehr viel mehr Puffer erzeugen
+  // (eine Matrix je Instanz). Eigenes, hoeheres Limit — aber begrenzt.
+  var MAX_INSTANCES = 512;
 
   // WebGL-Konstanten. Als Zahlen, weil sie in jeder Implementierung gleich
   // sind (Spec, Tabelle 6.1) — und weil die Pruefung des Indextyps sie
@@ -400,9 +404,56 @@
   var GL_ARRAY_BUFFER = 34962;
   var GL_ELEMENT_ARRAY_BUFFER = 34963;
   var GL_FLOAT = 5126;
+  var GL_BYTE = 5120;
   var GL_UNSIGNED_BYTE = 5121;
+  var GL_SHORT = 5122;
   var GL_UNSIGNED_SHORT = 5123;
   var GL_UNSIGNED_INT = 5125;
+  var GL_HALF_FLOAT = 5131;
+  var GL_INT = 5124;
+
+  // ------------------------------------------------------------------
+  // Attribut-Typen: Breite und Deutung.
+  //
+  // Der Befund: Die Rekonstruktion kannte nur FLOAT sowie UNSIGNED_BYTE und
+  // UNSIGNED_SHORT. `typeSize` lautete fuer JEDEN anderen Typ 4 (FLOAT),
+  // und `readUnit` verwarf Attribute, deren Typ nicht FLOAT war. Quantisierte
+  // Geometrie — SHORT-Normalen, HALF_FLOAT-UVs, wie sie Kompressoren und
+  // mobile Engines standardmaessig schreiben — kam damit entweder gar nicht
+  // an oder als Byte-Salat: Ein half ist 2 Byte breit und wurde als Float32
+  // gelesen, also stand jeder zweite Vertex auf einem halben Wert.
+  //
+  // Die Wahrheit steht in der WebGL-Spec (Tabelle 6.1 fuer Typen, Abschnitt
+  // 5.4.2 fuer die Normalisierung) und wird hier vollstaendig abgebildet.
+  // `normalized` sagt, ob der ganzzahlige Wertebereich auf [-1,1] (mit
+  // Vorzeichen) bzw. [0,1] (ohne) abzubilden ist. Fehlt die Angabe, wird
+  // sie NICHT geraten: Ganzzahlige Typen ohne normalized bleiben roh
+  // gelesen — das ist die treue Uebertragung, nicht die huebschere.
+  // ------------------------------------------------------------------
+  var ATTRIB_TYPES = {};
+  ATTRIB_TYPES[GL_BYTE] = { bytes: 1, int: true, signed: true };
+  ATTRIB_TYPES[GL_UNSIGNED_BYTE] = { bytes: 1, int: true, signed: false };
+  ATTRIB_TYPES[GL_SHORT] = { bytes: 2, int: true, signed: true };
+  ATTRIB_TYPES[GL_UNSIGNED_SHORT] = { bytes: 2, int: true, signed: false };
+  ATTRIB_TYPES[GL_INT] = { bytes: 4, int: true, signed: true };
+  ATTRIB_TYPES[GL_UNSIGNED_INT] = { bytes: 4, int: true, signed: false };
+  ATTRIB_TYPES[GL_HALF_FLOAT] = { bytes: 2, int: false, signed: true, half: true };
+  ATTRIB_TYPES[GL_FLOAT] = { bytes: 4, int: false, signed: true };
+
+  function typeInfo(type) {
+    return ATTRIB_TYPES[type] || null;
+  }
+
+  /** liest ein IEEE-754-half (2 Byte) als Zahl. */
+  function readHalf(view, at) {
+    var h = view.getUint16(at, true);
+    var sign = (h & 0x8000) ? -1 : 1;
+    var exp = (h >> 10) & 0x1f;
+    var frac = h & 0x03ff;
+    if (exp === 0) return sign * Math.pow(2, -14) * (frac / 1024);
+    if (exp === 0x1f) return frac ? NaN : sign * Infinity;
+    return sign * Math.pow(2, exp - 15) * (1 + frac / 1024);
+  }
 
   var recorded = [];          // {buffer, data, target, usage}
   var recorder = {
@@ -424,6 +475,87 @@
   }
 
   /** Verwirft die Aufzeichnung (nach erfolgreichem Export). */
+  /**
+   * Textur aus einer Bildquelle (ImageBitmap, Canvas, Image).
+   *
+   * Warum ein 2D-Canvas: Aus einem ImageBitmap kommt man ohne
+   * `createImageBitmap`-Optionen nicht an die Bytes, und ein Image kann aus
+   * einer anderen Quelle stammen. `drawImage` auf ein 2D-Canvas ist der
+   * einzige Weg, der fuer alle drei Quellen gleich funktioniert — und er
+   * liefert genau die Pixel, die die GPU hochgeladen bekommt.
+   *
+   * Die Rueckgewinnung ist asynchron (drawImage wartet auf das Laden eines
+   * Image). Deshalb wird die Textur erst **nach** dem Frame gesetzt; der
+   * Export fragt sie beim Zusammenbau ab und wartet einen Tick, falls sie
+   * noch fehlt.
+   */
+  var pendingTextures = 0;
+
+  /**
+   * Die erfasste Basistextur: { width, height, bytes, source, flipped }.
+   *
+   * Auf Funktionsebene, nicht je Kontext: Der Export baut **ein** GLB, und
+   * das hat genau eine Basisfarbe. Zwei Kontexte (etwa Vorschau-Canvas und
+   * Haupt-Canvas) wuerden sonst gegeneinander antreten.
+   */
+  var capturedTexture = null;
+
+  function captureImageSource(source, format) {
+    try {
+      if (capturedTexture) return;
+      // Nur 2D-Texturen mit RGBA: Andere Formate wuerden beim Zuruecklesen
+      // umgedeutet, und das waere geraten, nicht gemessen.
+      if (format !== undefined && format !== GL_RGBA && format !== 6407) return;
+      var width = source.width || source.videoWidth || 0;
+      var height = source.height || source.videoHeight || 0;
+      if (!width || !height) return;   // noch nicht geladen — das Bild
+                                      // meldet sich beim naechsten Upload
+      var maxSide = 2048;
+      var scale = Math.min(1, maxSide / Math.max(width, height));
+      var w = Math.max(1, Math.round(width * scale));
+      var h = Math.max(1, Math.round(height * scale));
+
+      pendingTextures++;
+      var canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      var ctx = canvas.getContext('2d');
+      if (!ctx) { pendingTextures--; return; }
+      // FLIP_Y: Das Canvas zeichnet mit Zeile 0 oben. Ist FLIP_Y gesetzt,
+      // liegt die erste Zeile im GPU-Puffer unten — also wird hier
+      // gespiegelt, damit die gespeicherten Bytes dieselbe Lage haben.
+      if (gl4Flip()) {
+        ctx.translate(0, h);
+        ctx.scale(1, -1);
+      }
+      ctx.drawImage(source, 0, 0, w, h);
+      var imageData;
+      try {
+        imageData = ctx.getImageData(0, 0, w, h);
+      } catch (e) {
+        // Tainted canvas (Bild von einer anderen Domain ohne CORS): Die
+        // Bytes sind aus Sicherheitsgruenden nicht lesbar. Das ist eine
+        // harte Grenze des Browsers, keine Luecke bei uns.
+        recorder.textureBlocked = true;
+        pendingTextures--;
+        return;
+      }
+      rememberTexture({
+        width: w, height: h,
+        bytes: new Uint8Array(imageData.data.buffer),
+        source: 'image', flipped: gl4Flip(), downscaled: scale < 1
+      });
+      pendingTextures--;
+    } catch (e) {
+      pendingTextures = Math.max(0, pendingTextures - 1);
+    }
+  }
+
+  /** FLIP_Y des zuletzt benutzten Kontexts. */
+  function gl4Flip() {
+    return !!(recordingGl && recordingGl.__threedFlipY);
+  }
+
   function resetRecording() {
     recorded.length = 0;
     attribBindings.length = 0;
@@ -434,6 +566,10 @@
     recorder.tooManyDraws = false;
     recorder.oversize = false;
     recorder.drawCount = 0;
+    capturedTexture = null;
+    pendingTextures = 0;
+    recorder.textureCaptured = false;
+    recorder.textureBlocked = false;
   }
 
   function totalRecordedBytes() {
@@ -520,6 +656,13 @@
         index: i,
         size: b.size,
         type: b.type,
+        // `normalized` und `divisor` gehoeren zum Layout: Ohne die erste
+        // Angabe wird quantisierte Geometrie falsch skaliert, ohne die
+        // zweite wird ein Instanz-Attribut als Vertexattribut gelesen.
+        // Vorher fielen beide hier heraus — die Rekonstruktion sah nur
+        // Typ und Form und musste raten.
+        normalized: !!b.normalized,
+        divisor: b.divisor || 0,
         stride: b.stride,
         offset: b.offset,
         buffer: b.buffer || null
@@ -559,6 +702,227 @@
     var origDrawArrays = gl.drawArrays;
     var origBindBuffer = gl.bindBuffer;
     var origVertexAttribPointer = gl.vertexAttribPointer;
+
+    // Divisor je Attributindex: 0 = je Vertex, >0 = je Instanz.
+    // Wird gebraucht, um Instanz-Attribute von Vertexdaten zu trennen.
+    gl.__threedDivisors = gl.__threedDivisors || {};
+
+    /**
+     * vertexAttribDivisor — WebGL2, ohne Pendant in WebGL1.
+     *
+     * Der Befund: Der Aufruf wurde nicht mitgeschrieben. Ein instanziierter
+     * Viewers zeichnet 7 Kopien eines Bauteils, von denen eine im
+     * Vertexpuffer steht; die Positionen der anderen sechs liegen in einem
+     * zweiten Puffer mit Divisor 1. Ohne die Angabe galt dieser Puffer als
+     * Vertexattribut — und weil er kuerzer ist als die Vertexzahl, wurde er
+     * verworfen. Ergebnis: eine Kopie statt sieben, ohne Meldung.
+     */
+    // ------------------------------------------------------------------
+    // Vertex-Array-Objekte (VAOs).
+    //
+    // Der Befund: `createVertexArray`/`bindVertexArray` wurden nicht
+    // abgefangen. Ein VAO speichert die Attribut-Bindungen, und WebGL2-
+    // Engines setzen ihr Layout **einmal** in ein VAO und binden es je
+    // Mesh nur noch. Der Kommentar am Aufzeichnungs-Abschnitt behauptete
+    // schon "WebGL2: dasselbe fuer Vertex-Array-Objekte" — gemeint war
+    // aber nur `vertexAttribIPointer`, das Attribut selbst. Das VAO fehlte.
+    //
+    // Folge: Bei mehreren Meshes mit je eigenem VAO beschreibt
+    // `attribBindings` nur den Zustand des **zuletzt** gebundenen VAOs.
+    // Die Zeichenaufrufe davor werden mit dem falschen Layout ausgewertet.
+    //
+    // Die Loesung ist billig, weil der Inhalt eines VAO nichts weiter ist
+    // als eine Momentaufnahme der Attribut-Bindungen: Beim Binden wird der
+    // Zustand gesichert und der Zielzustand wiederhergestellt.
+    // ------------------------------------------------------------------
+    var vaoBindings = new WeakMap();   // VAO -> gespeicherte Bindungen
+    var origCreateVertexArray = gl.createVertexArray;
+    var origBindVertexArray = gl.bindVertexArray;
+    var origDeleteVertexArray = gl.deleteVertexArray;
+
+    if (origBindVertexArray) {
+      gl.bindVertexArray = function (vao) {
+        try {
+          // 1. Den Zustand des bisher gebundenen VAO sichern.
+          var previous = gl.__threedCurrentVao;
+          if (previous && vaoBindings.has(previous)) {
+            vaoBindings.set(previous, attribBindings.slice());
+          }
+          // 2. Ziel-Zustand herstellen.
+          if (vao && vaoBindings.has(vao)) {
+            attribBindings = vaoBindings.get(vao).slice();
+          } else if (vao) {
+            // Neues VAO: Es bekommt seine Bindungen erst durch die
+            // folgenden vertexAttribPointer-Aufrufe.
+            attribBindings = [];
+            vaoBindings.set(vao, []);
+          } else {
+            // bindVertexArray(null): zurueck zum Kontext-Zustand. Den
+            // gibt es nicht mehr, wenn VAOs benutzt werden; mit einem
+            // leeren Layout ist die Aussage "unbekannt" ehrlicher als
+            // ein fremdes Layout zu behaupten.
+            attribBindings = [];
+          }
+          gl.__threedCurrentVao = vao || null;
+        } catch (e) { /* ignore */ }
+        return origBindVertexArray.apply(gl, arguments);
+      };
+    }
+
+    if (origCreateVertexArray) {
+      gl.createVertexArray = function () {
+        var vao = origCreateVertexArray.apply(gl, arguments);
+        try {
+          // Anlegen allein aendert NICHTS: Laut Spec wird das neue VAO
+          // nicht gebunden. Hier stand anfangs ein Zustandswechsel — und
+          // damit gingen die Bindungen des zuletzt benutzten VAO verloren,
+          // sobald die Engine das naechste anlegte (gemessen: von zwei
+          // Meshes kam nur das zweite an).
+          vaoBindings.set(vao, []);
+        } catch (e) { /* ignore */ }
+        return vao;
+      };
+    }
+
+    if (origDeleteVertexArray) {
+      gl.deleteVertexArray = function (vao) {
+        try { if (vao) vaoBindings.delete(vao); } catch (e) { /* ignore */ }
+        return origDeleteVertexArray.apply(gl, arguments);
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // Texturen (Strategie E, Ergaenzung).
+    //
+    // Der Befund: Der Rekonstruktionspfad kannte keine Texturen. Die
+    // Kotlin-Seite liest `imageBase64`/`imageMime` aus dem Payload und
+    // `GlbBuilder` bettet sie ein — der JS-Pfad fuellte diese Felder nie.
+    // Gemessen: Der Payload enthielt nach `texImage2D` kein einziges
+    // Texturfeld. Ein reiner Netzwerk-Sniff haette hier nichts, wenn die
+    // Seite ihre Texturen nach der Entschluesselung direkt an die GPU gibt.
+    //
+    // Erfasst wird nur, was sich ohne Rendern auswerten laesst:
+    //   - TypedArray / ArrayBufferView (RGBA-Bytes, Sofortfall)
+    //   - ImageBitmap / HTMLCanvasElement / HTMLImageElement (asynchron)
+    // Fuer Bildquellen wird `drawImage` auf ein 2D-Canvas benutzt — das ist
+    // der einzige Weg, Pixeldaten zurueckzulesen, und er funktioniert fuer
+    // alle drei Quellen gleich.
+    //
+    // Bewusst begrenzt: Eine erfasste Textur, max. 2048 px Kantenlaenge bei
+    // der Rueckgewinnung von Bildquellen (mehr ist bei rekonstruierter
+    // Geometrie selten sinnvoll und sprengt den WebView-Speicher).
+    // ------------------------------------------------------------------
+    function rememberTexture(info) {
+      if (!info) return;
+      // Die erste Textur gewinnt: Sie ist in praktisch allen Engines die
+      // Basisfarbe (Textur 0) des ersten Materials. Spaetere sind
+      // Normal-/Roughness-Maps; sie gehoeren nicht in dasselbe Feld, und
+      // ein Ersetzen wuerde die Basisfarbe durch eine Normal Map ersetzen.
+      if (capturedTexture) return;
+      capturedTexture = info;
+      recorder.textureCaptured = true;
+    }
+
+    /** Wandelt Pixeldaten in RGBA-Bytes (immer 4 Byte je Pixel). */
+    function rgbaFromPixels(data, width, height, format, type) {
+      try {
+        if (!data || !width || !height) return null;
+        // Der haeufigste Fall: RGBA + UNSIGNED_BYTE als Ansicht.
+        if (format === GL_RGBA && type === GL_UNSIGNED_BYTE) {
+          if (data instanceof Uint8Array) return data;
+          if (ArrayBuffer.isView(data)) {
+            return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          }
+          return new Uint8Array(data);
+        }
+        return null;   // andere Formate: nicht umdeuten, sondern melden
+      } catch (e) {
+        return null;
+      }
+    }
+
+    var GL_TEXTURE_2D = 3553;
+    var GL_RGBA = 6408;
+    var GL_UNSIGNED_BYTE = 5121;
+    var GL_UNPACK_FLIP_Y_WEBGL = 37440;
+
+    var origTexImage2D = gl.texImage2D;
+    if (origTexImage2D) {
+      gl.texImage2D = function () {
+        try {
+          var a = arguments;
+          // Zwei Signaturen:
+          //   texImage2D(target, level, internalformat, width, height, border, format, type, pixels)
+          //   texImage2D(target, level, internalformat, format, type, source)
+          if (a[0] === GL_TEXTURE_2D && a[1] === 0) {
+            if (typeof a[3] === 'number' && typeof a[4] === 'number') {
+              // Variante mit expliziter Groesse und Pixelpuffer
+              var rgba = rgbaFromPixels(a[8], a[3], a[4], a[6], a[7]);
+              if (rgba) {
+                rememberTexture({
+                  width: a[3], height: a[4], bytes: rgba,
+                  source: 'pixels', flipped: !!gl.__threedFlipY
+                });
+              }
+            } else if (a[5]) {
+              captureImageSource(a[5], a[4]);
+            }
+          }
+        } catch (e) { /* ignore */ }
+        return origTexImage2D.apply(gl, arguments);
+      };
+    }
+
+    var origTexSubImage2D = gl.texSubImage2D;
+    if (origTexSubImage2D) {
+      gl.texSubImage2D = function () {
+        try {
+          var a = arguments;
+          // Nur ein vollstaendiger Upload ohne Versatz ist als *die*
+          // Textur brauchbar. Ein Teil-Update (xoffset/yoffset > 0) wuerde
+          // sonst als ganze Textur gelten — ein Ausschnitt statt des Bildes.
+          if (a[0] === GL_TEXTURE_2D && a[1] === 0 && a[2] === 0 && a[3] === 0) {
+            if (typeof a[4] === 'number' && typeof a[5] === 'number') {
+              var rgba = rgbaFromPixels(a[9], a[4], a[5], a[7], a[8]);
+              if (rgba) {
+                rememberTexture({
+                  width: a[4], height: a[5], bytes: rgba,
+                  source: 'subimage', flipped: !!gl.__threedFlipY
+                });
+              }
+            } else if (a[6]) {
+              captureImageSource(a[6], a[5]);
+            }
+          }
+        } catch (e) { /* ignore */ }
+        return origTexSubImage2D.apply(gl, arguments);
+      };
+    }
+
+    // FLIP_Y ist ein Zustand, der die **Bedeutung** der Byte-Reihenfolge
+    // aendert: Mit FLIP_Y steht die erste Zeile im Puffer unten. Wer das
+    // ignoriert, bekommt ein kopfstehendes Modell — sichtbar, aber erst
+    // nach dem Export, und dann ohne erkennbare Ursache.
+    var origPixelStorei = gl.pixelStorei;
+    if (origPixelStorei) {
+      gl.pixelStorei = function (pname, param) {
+        try {
+          if (pname === GL_UNPACK_FLIP_Y_WEBGL) gl.__threedFlipY = !!param;
+        } catch (e) { /* ignore */ }
+        return origPixelStorei.apply(gl, arguments);
+      };
+    }
+
+    var origDivisor = gl.vertexAttribDivisor;
+    if (origDivisor) {
+      gl.vertexAttribDivisor = function (index, divisor) {
+        try {
+          gl.__threedDivisors[index] = divisor || 0;
+          if (attribBindings[index]) attribBindings[index].divisor = divisor || 0;
+        } catch (e) { /* ignore */ }
+        return origDivisor.apply(gl, arguments);
+      };
+    }
 
     // Bindung mitzählen: Ein Puffer, der nie gebunden und gezeichnet wird,
     // ist für die Rekonstruktion wertlos (z. B. ein Zwischenpuffer für
@@ -606,7 +970,9 @@
           // als eigener Puffer abgelegt — die Rekonstruktion sah dann
           // mehrere Bruchstuecke statt eines Puffers. Jetzt wird in die
           // vorhandenen Bytes des gebundenen Puffers geschrieben.
-          var buffer = gl.__threedBoundBuffer;
+          var buffer = (target === GL_ELEMENT_ARRAY_BUFFER)
+            ? gl.__threedBoundElementBuffer
+            : gl.__threedBoundBuffer;
           var chunk = copyArrayBuffer(data);
           if (buffer && buffer.__threedData && chunk) {
             var view = new Uint8Array(buffer.__threedData);
@@ -637,8 +1003,14 @@
             index: index,
             size: size,
             type: type,
+            // `normalized` wird jetzt mitgeschrieben. Vorher fiel die Angabe
+            // weg, und jeder ganzzahlige Typ wurde roh gelesen — eine
+            // quantisierte Normale (SHORT, 32767 = 1.0) ergab damit
+            // 32767 statt 1.
+            normalized: !!normalized,
             stride: stride,
             offset: offset,
+            divisor: (gl.__threedDivisors && gl.__threedDivisors[index]) || 0,
             buffer: gl.__threedBoundBuffer || null,
             byteLength: gl.__threedBoundBufferBytes || 0
           };
@@ -659,8 +1031,13 @@
             index: index,
             size: size,
             type: type,
+            // vertexAttribIPointer ist per Definition NICHT normalisiert
+            // (Spec: keine Normalisierung fuer ganzzahlige Attribute).
+            normalized: false,
+            integer: true,
             stride: stride,
             offset: offset,
+            divisor: (gl.__threedDivisors && gl.__threedDivisors[index]) || 0,
             buffer: gl.__threedBoundBuffer || null,
             byteLength: gl.__threedBoundBufferBytes || 0
           };
@@ -695,6 +1072,65 @@
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawArrays.apply(gl, arguments);
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // Instanzierte Zeichenaufrufe (WebGL2 / ANGLE-Instancing).
+    //
+    // Der Befund: `drawElementsInstanced` und `drawArraysInstanced` wurden
+    // gar nicht abgefangen. Gemessen an einer Attrappe, die wie ein
+    // instanziierender Viewer zeichnet: `recorder.drawCount` blieb 0. Ein
+    // Viewer, der seine Bauteile instanziert zeichnet — bei Vegetation,
+    // Zaeunen, Gebaeuden, jeglicher Wiederholung der Normalfall — lieferte
+    // damit **nichts**, und zwar ohne Fehlermeldung: Der Export lief,
+    // `buildPayload` fand keine Zeichen-Einheiten und fiel auf den alten
+    // Ein-Puffer-Weg zurueck.
+    //
+    // Instanzen werden als eigene Einheiten aufgenommen. Geometrisch ist
+    // eine Instanz eine Kopie desselben Vertexbereichs; die Positionen der
+    // weiteren Kopien stecken in Instanz-Attributen (divisor > 0), die
+    // `readUnit` bewusst ueberspringt. Die Zahl der Aufrufe bleibt damit
+    // ehrlich: Was in der Datei landet, sind die gezeichneten Vertexbereiche
+    // — die Verschiebung je Instanz ist ohne Zugriff auf die Uniforms nicht
+    // rekonstruierbar (siehe Kapitel 53.4). Gemeldet wird das.
+    // ------------------------------------------------------------------
+    function recordInstanced(kind, count, offset, type, instanceCount) {
+      if (!count) return;
+      if (!instanceCount || instanceCount < 1) return;
+      recordDraw(kind, count, offset, type);
+      // Vermerken, dass dieser Aufruf mehrfach gezeichnet wurde. Die Zahl
+      // ist eine Aussage ueber die Szene, auch wenn wir die Kopien nicht
+      // auseinanderhalten koennen.
+      var last = drawCalls[drawCalls.length - 1];
+      if (last) last.instances = instanceCount;
+      recorder.instanceDraws = (recorder.instanceDraws || 0) + 1;
+      recorder.instanceCount = (recorder.instanceCount || 0) +
+        Math.min(instanceCount, MAX_INSTANCES);
+    }
+
+    var origDrawElementsInstanced = gl.drawElementsInstanced;
+    if (origDrawElementsInstanced) {
+      gl.drawElementsInstanced = function (mode, count, type, offset, instanceCount) {
+        try {
+          recorder.indexType = type;
+          recorder.indexCount = count;
+          recordInstanced('elements', count, offset, type, instanceCount);
+        } catch (e) { /* ignore */ }
+        recorder.drawCount++;
+        return origDrawElementsInstanced.apply(gl, arguments);
+      };
+    }
+
+    var origDrawArraysInstanced = gl.drawArraysInstanced;
+    if (origDrawArraysInstanced) {
+      gl.drawArraysInstanced = function (mode, first, count, instanceCount) {
+        try {
+          recorder.indexType = 0;
+          recordInstanced('arrays', count, first || 0, 0, instanceCount);
+        } catch (e) { /* ignore */ }
+        recorder.drawCount++;
+        return origDrawArraysInstanced.apply(gl, arguments);
       };
     }
   }
@@ -911,8 +1347,17 @@
     return b || null;
   }
 
+  /**
+   * Ist dieses Layout ein lesbares Vertex-Attribut?
+   *
+   * Vorher hiess die Frage "ist der Typ FLOAT?" — und damit fielen alle
+   * quantisierten Attribute heraus (SHORT-Normalen, HALF_FLOAT-UVs,
+   * BYTE-Farben), obwohl `readAttribute` sie seit der Typtabelle korrekt
+   * lesen kann. Der Name bleib, die Bedeutung hat sich praezisiert:
+   * "als float lesbar", nicht "als float gespeichert".
+   */
   function isFloatBinding(b) {
-    return !!b && b.type === GL_FLOAT;
+    return !!b && typeInfo(b.type) !== null;
   }
 
   /**
@@ -931,8 +1376,19 @@
     var data = binding.buffer.__threedData;
     var size = binding.size || componentCount;
     if (size !== componentCount) return null;
-    var typeSize = binding.type === GL_UNSIGNED_BYTE ? 1 :
-      (binding.type === GL_UNSIGNED_SHORT ? 2 : 4);
+
+    // Der Typ entscheidet ueber Breite UND Deutung. Unbekannte Typen (und
+    // es gibt in WebGL keine weiteren) werden abgelehnt, statt mit 4 Byte
+    // FLOAT angenommen zu werden — falsch gelesene Bytes sind schlimmer als
+    // ein fehlendes Attribut, weil sie nicht als Fehler auffallen.
+    var info = typeInfo(binding.type);
+    if (!info) return null;
+    var typeSize = info.bytes;
+
+    // stride 0 heisst laut Spec "tightly packed" — die Engine hat dann
+    // KEINEN Stride uebergeben, und der Abstand ist size * typeSize. Das
+    // ist nicht dasselbe wie "Stride absichtlich 0": Auch dann gilt
+    // derselbe Wert, die Formel ist also in beiden Faellen richtig.
     var stride = binding.stride || (size * typeSize);
     var offset = binding.offset || 0;
     var needed = offset + stride * (count - 1) + size * typeSize;
@@ -940,26 +1396,48 @@
 
     var out = new Float32Array(count * componentCount);
     var view = new DataView(data);
-    var isUnsigned = binding.type === GL_UNSIGNED_BYTE || binding.type === GL_UNSIGNED_SHORT;
+    var normalized = !!binding.normalized && info.int;
+
+    // Normalisierungs-Faktoren gemaess Spec: vorzeichenbehaftet auf [-1,1]
+    // mit Divisor (MAX+1) bzw. bei BYTE/SHORT faelschlich mit MAX — die
+    // Spec sagt: c / (2^(b-1) - 1), und der Wert -1 ergibt genau -1.
+    var denom = 1;
+    if (normalized) {
+      if (typeSize === 1) denom = info.signed ? 127 : 255;
+      else if (typeSize === 2) denom = info.signed ? 32767 : 65535;
+      else denom = info.signed ? 2147483647 : 4294967295;
+    }
 
     for (var i = 0; i < count; i++) {
       var base = offset + i * stride;
       for (var c = 0; c < componentCount; c++) {
         var at = base + c * typeSize;
-        var value;
-        if (!isUnsigned && typeSize === 4) {
-          value = view.getFloat32(at, true);
-        } else if (typeSize === 1) {
-          value = view.getUint8(at) / 255;
-        } else if (typeSize === 2) {
-          value = view.getUint16(at, true) / 65535;
-        } else {
-          value = 0;
-        }
-        out[i * componentCount + c] = value;
+        out[i * componentCount + c] = readComponent(view, at, info, normalized, denom);
       }
     }
     return out;
+  }
+
+  /**
+   * Ein Wert aus dem Puffer, in der Deutung, die WebGL ihm gibt.
+   *
+   * Ganzzahlige Typen ohne `normalized` bleiben roh: So liest auch die GPU.
+   * Ein Attribut, das die Engine unnormalisiert an einen float-Shader gibt,
+   * wird dort per Konvertierung zum Zahlenwert — genau das passiert hier.
+   */
+  function readComponent(view, at, info, normalized, denom) {
+    if (info.half) return readHalf(view, at);
+    if (info.bytes === 4 && !info.int) return view.getFloat32(at, true);
+    if (info.bytes === 1) {
+      var b = info.signed ? view.getInt8(at) : view.getUint8(at);
+      return normalized ? b / denom : b;
+    }
+    if (info.bytes === 2) {
+      var s = info.signed ? view.getInt16(at, true) : view.getUint16(at, true);
+      return normalized ? s / denom : s;
+    }
+    var l = info.signed ? view.getInt32(at, true) : view.getUint32(at, true);
+    return normalized ? l / denom : l;
   }
 
   /**
@@ -1009,8 +1487,10 @@
       var posView = null;
       for (var l = 0; l < call.layouts.length; l++) {
         var lay = call.layouts[l];
-        if (lay.index === 0 && lay.size === 3 && lay.type === GL_FLOAT &&
-            lay.buffer && lay.buffer.__threedData) {
+        // Position darf quantisiert sein (HALF_FLOAT ist bei mobilen
+        // Engines verbreitet); nur ein unbekannter Typ scheidet aus.
+        if (lay.index === 0 && lay.size === 3 && typeInfo(lay.type) &&
+            lay.divisor === 0 && lay.buffer && lay.buffer.__threedData) {
           posView = lay;
           break;
         }
@@ -1112,7 +1592,13 @@
     var color3Layout = null, tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
-      if (used[cand.index] || cand.type !== GL_FLOAT) continue;
+      // Kein Typ-Filter mehr: Quantisierte Attribute sind Geometrie wie
+      // jede andere. `readAttribute` deutet den Typ (siehe ATTRIB_TYPES).
+      if (used[cand.index] || !typeInfo(cand.type)) continue;
+      // Instanz-Attribute gehoeren NICHT zu den Vertexdaten: Sie gelten je
+      // Instanz, nicht je Vertex (`vertexAttribDivisor > 0`). Wer sie als
+      // Vertexattribut liest, verschiebt Normale und UVs gegeneinander.
+      if (cand.divisor > 0) continue;
       // Zwei VEC2-Attribute sind zwei UV-Ebenen, keine Doppelung: Modelle
       // mit Lightmap oder Detailtextur tragen beide. Vorher wurde die
       // zweite stillschweigend verworfen.
@@ -1277,8 +1763,52 @@
       source: 'webgl-buffer',
       meshCount: read.length,
       droppedTriangles: dropped,
-      drawCount: recorder.drawCount
+      drawCount: recorder.drawCount,
+      // Instanz-Aufrufe: Wie oft wurde mehrfach gezeichnet? Die Zahl ist
+      // eine Aussage ueber die Szene; die Kopien selbst sind ohne Zugriff
+      // auf die Uniforms nicht rekonstruierbar.
+      instanceDraws: recorder.instanceDraws || 0,
+      instanceCount: recorder.instanceCount || 0
     };
+  }
+
+  /**
+   * Pixel als PNG kodieren.
+   *
+   * Warum PNG und nicht rohe RGBA-Bytes: `GlbBuilder` erwartet unter
+   * `imageMime` einen der glTF-Mimes. `image/png` ist der einzige, den der
+   * Browser ohne Fremdbibliothek erzeugen kann — Canvas liefert
+   * `toDataURL('image/png')` als Base64. Rohe RGBA waere kleiner als
+   * dekodiertes PNG, aber als `image/vnd.…` nicht standardkonform und von
+   * keinem Betrachter zu oeffnen.
+   *
+   * Asynchron, weil Canvas-Kodierung ein eigener Task ist. Deshalb bekommt
+   * der Payload die Textur erst ueber den Promise-Pfad in
+   * `__THREED_exportWebGLBuffers`.
+   */
+  function encodeTexturePng(texture, callback) {
+    try {
+      if (!texture || !texture.bytes || !texture.width || !texture.height) {
+        callback(null);
+        return;
+      }
+      var canvas = document.createElement('canvas');
+      canvas.width = texture.width;
+      canvas.height = texture.height;
+      var ctx = canvas.getContext('2d');
+      if (!ctx) { callback(null); return; }
+      var imgData = ctx.createImageData(texture.width, texture.height);
+      imgData.data.set(texture.bytes);
+      ctx.putImageData(imgData, 0, 0);
+      // PNG statt JPEG: verlustfrei. Die Textur wird nicht neu kompressioniert,
+      // und ein Alpha-Kanal bleibt erhalten.
+      var url = canvas.toDataURL('image/png');
+      var comma = url.indexOf(',');
+      if (comma < 0) { callback(null); return; }
+      callback({ base64: url.substring(comma + 1), mime: 'image/png' });
+    } catch (e) {
+      callback(null);
+    }
   }
 
   function buildPayload() {
@@ -1432,6 +1962,36 @@
     }
     if (!payload) return 'no-geometry';
 
+    // Textur anhaengen, falls eine erfasst wurde. Die Kodierung ist
+    // asynchron (Canvas), die Bruecke synchron — deshalb wird der Payload
+    // erst im Rueckruf abgeschickt. Ist keine Textur da, geht er sofort
+    // raus: Der haeufige Fall darf nicht auf einen Timer warten.
+    if (!capturedTexture) {
+      return sendPayload(bridge, payload);
+    }
+    // Der Rueckruf laeuft synchron (Canvas kodiert im selben Task) und wird
+    // in jedem Fall genau einmal gerufen — auch wenn die Kodierung
+    // scheitert, dann mit null. Geometrie ist wichtiger als die Textur:
+    // Der Payload geht immer raus.
+    try {
+      encodeTexturePng(capturedTexture, function (encoded) {
+        if (encoded) {
+          payload.imageBase64 = encoded.base64;
+          payload.imageMime = encoded.mime;
+        }
+        sendPayload(bridge, payload);
+      });
+    } catch (e) {
+      return sendPayload(bridge, payload);
+    }
+    return 'payload-sent';
+  };
+
+  /**
+   * Payload an die Bruecke geben und die Aufzeichnung zuruecksetzen.
+   * Ausgelagert, damit der Textur-Pfad denselben Abschluss benutzt.
+   */
+  function sendPayload(bridge, payload) {
     try {
       bridge.onGeometryPayload(JSON.stringify(payload));
       // Nach erfolgreicher Übergabe zurücksetzen: Die aufgezeichneten Puffer
@@ -1444,5 +2004,5 @@
     } catch (e) {
       return 'error: ' + e.message;
     }
-  };
+  }
 })();

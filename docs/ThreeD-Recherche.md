@@ -71,6 +71,7 @@
 50. [Splat-Modelle ohne Endung](#50-splat-modelle-ohne-endung)
 51. [Ein Format, das niemand kannte](#51-ein-format-das-niemand-kannte)
 52. [Gemeldete Metadaten, die nie ankamen](#52-gemeldete-metadaten-die-nie-ankamen)
+53. [Die Client-Side-Capture: was WebGL preisgibt](#53-die-client-side-capture-was-webgl-preisgibt)
 
 ---
 
@@ -3995,6 +3996,180 @@ Grenze der Bibliothek, keine Lücke bei uns; sie wird nicht vorgetäuscht.
 | leeres `metadata` | nicht gemeldet | kein `extras: {}` |
 | `asset.copyright` (Babylon) | nicht möglich | nicht möglich (Bibliothek) |
 | JS-Tests | 68 | 71 |
+
+## 53. Die Client-Side-Capture: was WebGL preisgibt
+
+Anlass war die Frage, wie weit die Puffer-Rekonstruktion (Strategie E) bei
+**obfuskierten** Viewern trägt: Assets hinter XOR/AES, verpackt in eigene
+Binärformate, entschlüsselt im JS oder WASM, mit Split-Buffers, Instancing
+und Shader-Transformationen. Die Antwort ist eine Grenze, die man kennen
+muss, und vier Lücken, die man schließen kann.
+
+### 53.1 Die Grenze, die bleibt
+
+Wer im Browser zeichnet, muss seine Geometrie früher oder später an die GPU
+geben. `bufferData`/`bufferSubData` sehen dabei **die Klartextbytes** — jede
+Entschlüsselung im JS oder WASM liegt davor. Die Obfuskation der *Übertragung*
+ist damit für diesen Pfad gegenstandslos; sie schützt den Netzwerkpfad, nicht
+den GPU-Pfad.
+
+Was **nicht** zu holen ist:
+
+| Verfahren | Warum es bleibt |
+|---|---|
+| Geometrie erst im Vertex-Shader erzeugt | Im Puffer steht eine Instanz oder billige Platzhalter; der Shader rechnet die Form |
+| Compute/Transform-Feedback (WebGPU) | Die Schreibpuffer sind nicht per `bufferData` sichtbar |
+| Vollständig serverseitig gerendert | Es gibt keine Puffer im Browser |
+| Nur `drawArrays` mit programmatisch erzeugten Variablen | Kein Puffer, kein Mesh |
+
+Diese Fälle werden **gemeldet**, nicht übertragen (siehe 53.6).
+
+### 53.2 Der belegte Befund: FLOAT war die einzige Sprache
+
+`readAttribute` kannte drei Typen — `FLOAT` sowie `UNSIGNED_BYTE` und
+`UNSIGNED_SHORT`, die es pauschal als normalisiert las. Für jeden anderen Typ
+galt `typeSize = 4`, also Float32. `readUnit` verwarf zusätzlich alles, was
+nicht `FLOAT` war.
+
+Quantisierte Geometrie ist aber der Normalfall: `SHORT`-Normalen (Kompressoren,
+mobile Engines), `HALF_FLOAT`-UVs, `BYTE`-Farben. Gemessen an einer
+SHORT-Normale (0, 0, 32767 = 1.0):
+
+```
+vorher:  typeSize 4  -> getFloat32(0) = 0        (und der Typ-Filter
+         verwarf das Attribut ohnehin)
+nachher: typeSize 2, normalized -> 32767/32767 = 1
+```
+
+`HALF_FLOAT` war schlimmer: Das Attribut kam an, aber jedes zweite Byte war
+ein halber Wert — der Stride passte nicht.
+
+**Lösung:** eine Typtabelle nach der WebGL-Spec (Breite, vorzeichenbehaftet,
+Gleitkomma), `readHalf` für IEEE-754-half, und `normalized` wird ab jetzt
+mitgeschrieben statt geraten. Unnormalisierte Ganzzahlen bleiben roh — so
+liest auch die GPU.
+
+### 53.3 Der belegte Befund: Instancing fehlte vollständig
+
+`drawElementsInstanced` und `drawArraysInstanced` wurden nicht abgefangen.
+Gemessen: `recorder.drawCount` blieb nach `drawElementsInstanced(…, 7)` bei
+**0**. Ein Viewer, der seine Bauteile instanziert zeichnet — Vegetation,
+Zäune, Gebäude, jede Wiederholung — lieferte damit nichts, und zwar ohne
+Fehlermeldung: Der Export lief, fand keine Zeichen-Einheit und fiel auf den
+alten Ein-Puffer-Weg zurück.
+
+Ebenso fehlte `vertexAttribDivisor`. Ein Puffer mit Divisor 1 gilt **je
+Instanz**; ohne die Angabe wurde er als Vertexattribut gelesen und dann
+verworfen (zu kurz) oder — schlimmer — verschob Normale und Positionen
+gegeneinander.
+
+**Lösung:** beide Zeichenaufrufe werden abgefangen und gezählt, `divisor`
+wird je Attribut mitgeschrieben und in `readUnit` übersprungen. Wie oft
+gezeichnet wurde, steht als `instanceDraws`/`instanceCount` im Payload.
+
+### 53.4 Die Grenze beim Instancing — ehrlich benannt
+
+Die **Position je Instanz** liegt in einem Instanz-Attribut oder einer
+Uniform. Warum sie nicht rekonstruiert wird:
+
+- Das Instanz-Attribut ist ein Vektor je Instanz, keine Matrix. Aus
+  `(100, 0, 0), (200, 0, 0)` lässt sich die Transformation nicht ableiten —
+  ob es eine Verschiebung, ein Pivot oder eine Skalierung ist, steht nirgends.
+- Die Uniform-Matrix (`uniformMatrix4fv`) ist im JS-Kontext sichtbar, aber
+  **zeitlich** an den Draw-Call gebunden. Der Aufruf erfolgt vor dem
+  Zeichnen, oft mehrmals je Frame (Schattenpass, Hauptpass), und ohne
+  Programmbindung ist nicht zu entscheiden, welche der gebundenen Matrizen
+  das Modell verschiebt.
+
+Deshalb wird die **gezeichnete Geometrie** übertragen (richtig, nur einmal),
+und die Zahl der Instanzen als Aussage mitgegeben. Eine erfundene
+Vervielfachung wäre schlechter als die ehrliche eine Kopie.
+
+### 53.5 Der belegte Befund: Texturen kamen nie an
+
+`GlbBuilder` liest `imageBase64`/`imageMime` und bettet das Bild ein — der
+JS-Pfad füllte die Felder nie. Gemessen: Nach `texImage2D` enthielt der
+Payload kein einziges Texturfeld.
+
+**Lösung:** `texImage2D` und `texSubImage2D` werden erfasst, aber nur
+
+- `TEXTURE_2D`, Ebene 0,
+- `texSubImage2D` nur ohne Versatz (ein Teil-Update ist ein Ausschnitt),
+- `RGBA`/`UNSIGNED_BYTE` als Pixelpuffer,
+
+und die **erste** Textur gewinnt: Sie ist in praktisch allen Engines die
+Basisfarbe. Eine spätere ist meist die Normal Map; sie in dasselbe Feld zu
+schreiben, ersetzte die Farbe durch eine Normalenkarte.
+
+Bildquellen (`ImageBitmap`, `Image`, `Canvas`) werden über ein 2D-Canvas
+zurückgelesen. Zwei Grenzen dabei:
+
+- Ein **tainted canvas** (Bild ohne CORS von fremder Domain) lässt sich nicht
+  auslesen. Das ist eine Browser-Sicherheitsgrenze; sie wird als
+  `textureBlocked` gemeldet.
+- `FLIP_Y` kehrt die Zeilenlage um. Wird sie ignoriert, steht das Modell
+  kopf — sichtbar, aber ohne erkennbare Ursache. Der Zustand wird
+  mitgeschrieben und beim Zurücklesen angewandt.
+
+### 53.6 Die belegten Befunde an den Puffern selbst
+
+**`bufferSubData` schrieb ins falsche Ziel.** Der Code nahm immer
+`__threedBoundBuffer` (ARRAY_BUFFER). Ein streamender Viewer, der seine
+Indizes mit `bufferSubData(ELEMENT_ARRAY_BUFFER, 0, …)` nachfüllt, schrieb
+damit in die **Vertexdaten**. Gemessen: statt `[0,1,2,1,3,2]` kamen sechs
+Nullen an, und die Positionsbytes gehörten dem Indexfeld. Jetzt entscheidet
+das Ziel.
+
+**VAOs wurden nicht abgefangen.** Ein VAO speichert die Attribut-Bindungen;
+WebGL2-Engines setzen ihr Layout einmal hinein und binden es je Mesh nur
+noch. `attribBindings` beschrieb damit nur den zuletzt gebundenen Zustand —
+der erste Zeichenaufruf hatte gar kein Layout. Gemessen: von zwei Meshes kam
+nur das zweite (3 statt 6 Vertices).
+
+Beim Bau dieser Erweiterung bin ich selbst in die Falle gegangen:
+`createVertexArray` setzte den Zustand auf das neue VAO. Das tut die Spec
+**nicht** — Anlegen bindet nicht. Der Fehler kostete die Bindungen des
+zuletzt benutzten VAO und fiel erst im Test „zwei Meshes in eigenen VAOs"
+auf. Der Test dazu bleibt als Gegenprobe im Bestand.
+
+### 53.7 Was nicht erfasst wird (und warum)
+
+| Nicht erfasst | Grund |
+|---|---|
+| `compressedTexImage2D` | Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC). Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine externen Abhängigkeiten". Gemeldet über `textureBlocked`. |
+| Uniform-Matrizen | Siehe 53.4 — zeitlich gebunden, ohne Programmbindung nicht zuzuordnen. |
+| Shader/Uniforms allgemein | Der Vertrag der Rekonstruktion ist Geometrie plus Basistextur. Alles darüber wäre eine Nachbildung des Renderers, nicht eine Messung. |
+| `WebAssembly.Memory` | Nur auf ausdrückliche Konfiguration. Ein Hook auf den gesamten linearen Speicher ist ein Performance-Risiko ersten Grades und liefert ohne Kenntnis des WASM-Moduls keine Zuordnung. |
+| `OffscreenCanvas` in Workern | Der Patch hängt an `HTMLCanvasElement.prototype.getContext`; ein Worker hat einen eigenen globalen Kontext ohne dieses Objekt. Siehe 53.8. |
+
+### 53.8 Offene Grenzen dieser Runde
+
+- **Worker/OffscreenCanvas:** Nicht abgedeckt. Der Hook müsste in jedem
+  Worker separat installiert werden (`importScripts` einer Host-Funktion oder
+  ein injizierter Kopf). Das ist ein eigener Schritt mit eigener
+  Testbarkeit — und der Worker-Kontext teilt keinen Speicher mit dem
+  Hauptthread.
+- **CSP und Sandboxing:** Eine Seite mit strikter CSP kann das injizierte
+  Skript blockieren; ein `<iframe sandbox>` ohne `allow-scripts` erst gar
+  nicht ausführen. Dann greift nur der Netzwerkpfad.
+- **WebGPU:** `GPUBuffer`-Schreibvorgänge (`writeBuffer`) sind ein anderer
+  Pfad. Noch nicht abgedeckt; die Struktur der Erweiterung (Typtabelle,
+  Divisor, Textur) ließe sich übertragen.
+
+### 53.9 Stand
+
+| Bereich | vorher | jetzt |
+|---|---|---|
+| Attribut-Typen | FLOAT + 2 (pauschal normalisiert) | alle 7 nach Spec |
+| `normalized` | verworfen | mitgeschrieben und angewandt |
+| `HALF_FLOAT` | als Float32 gelesen | korrekt dekodiert |
+| `drawElementsInstanced` | nicht abgefangen (drawCount 0) | erfasst, Zahl im Payload |
+| `vertexAttribDivisor` | unbekannt | Attribut wird übersprungen |
+| VAO | nicht abgefangen | Zustand je VAO |
+| `bufferSubData` | immer in ARRAY_BUFFER | nach Ziel |
+| Texturen | nie | erste TEXTURE_2D als PNG |
+| FLIP_Y | unbekannt | mitgeschrieben |
+| JS-Tests | 71 | 85 |
 
 ---
 

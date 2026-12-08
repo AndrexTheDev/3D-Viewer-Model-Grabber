@@ -261,6 +261,25 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `Payload v2 mit Instanz-Angaben wird verarbeitet`() {
+        // Der Rekonstruktionspfad schickt seit Runde 53 `instanceDraws` und
+        // `instanceCount` mit: Wie oft wurde mehrfach gezeichnet? Die
+        // Kopien selbst sind nicht rekonstruierbar, die Angabe ist es.
+        // Sie darf den Aufbau nicht stoeren — ein unbekanntes Feld ist
+        // keine Fehlerquelle.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2], "instanceDraws":3, "instanceCount":12,
+              "meshCount":1, "droppedTriangles":0 }
+        """.trimIndent()
+        val glb = GlbBuilder.fromHookPayload(payload, "https://x")
+        assertNotNull(glb)
+        val stats = GlbParser.parse(glb!!)
+        assertEquals(3L, stats.vertexCount)
+        assertEquals(1L, stats.triangleCount)
+    }
+
+    @Test
     fun `unvollstaendige Payload ergibt null`() {
         assertNull(GlbBuilder.fromHookPayload("{}", "https://x"))
         assertNull(GlbBuilder.fromHookPayload("kein json", "https://x"))
