@@ -140,7 +140,19 @@ object ModelVerdict {
             null
         }
 
+        // Die Bytes zuerst, die MIME-Angabe danach.
+        //
+        // Der Befund: Hier stand die Ablehnung nach MIME **vor** der
+        // Signaturpruefung. Ein echter GLB, den ein Server mit falschem
+        // Content-Type ausliefert, wurde damit verworfen — und das ist kein
+        // Ausnahmefall: `image/png`, `text/plain` und
+        // `application/octet-stream` sind bei CDNs und Hobby-Servern
+        // ueblich, weil die Endung unbekannt ist. Der Content-Type ist eine
+        // Behauptung des Servers; der GLB-Header ist die Datei selbst.
+        sniffed?.let { return Result(true, it, Reason.NONE) }
+
         // Ausdrücklich kein Modell: Skripte, Stylesheets, Bilder, Fonts …
+        // Erst greifen, wenn die Bytes nichts Erkennbares sagen.
         if (mime.startsWith("text/css") || mime.startsWith("application/javascript") ||
             mime.startsWith("text/javascript") || mime.startsWith("image/") ||
             mime.startsWith("font/") || mime.startsWith("audio/") ||
@@ -149,7 +161,6 @@ object ModelVerdict {
             return Result(false, "", Reason.NOT_A_MODEL_TYPE)
         }
 
-        sniffed?.let { return Result(true, it, Reason.NONE) }
         fromUrl?.let { return Result(true, it, Reason.NONE) }
 
         // MIME kann ein Modell benennen, auch wenn die Bytes unbekannt sind

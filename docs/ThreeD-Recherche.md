@@ -51,6 +51,7 @@
 30. [Was der Exporteur still wegwirft](#30-was-der-exporteur-still-wegwirft)
 31. [Der Weg vom GLB bis zur Anzeige](#31-der-weg-vom-glb-bis-zur-anzeige)
 32. [Zustand, Zeit und Glaube an die Datei](#32-zustand-zeit-und-glaube-an-die-datei)
+33. [Der Content-Type ist eine Behauptung](#33-der-content-type-ist-eine-behauptung)
 
 ---
 
@@ -2796,6 +2797,65 @@ Werte von außen.
 | Kotlin-Tests | 630 | (siehe CI) |
 
 ---
+
+## 33. Der Content-Type ist eine Behauptung
+
+### 33.1 Was im Kopf der Antwort steht
+
+Bevor eine Antwort als Modell in der Bibliothek landet, prüft
+`ModelVerdict.check` drei Dinge: den Anfang der Bytes, die Endung der URL
+und den `Content-Type`. Die Reihenfolge dieser drei entscheidet, welche
+Antwort durchkommt.
+
+Sie stand so: HTML-Prüfung, dann **Ablehnung nach Content-Type**, dann die
+Signatur der Bytes, dann die Endung. Ein echter GLB, ausgeliefert mit
+`Content-Type: image/png`, wurde damit verworfen — nicht weil er kein
+Modell war, sondern weil der Server etwas Falsches über ihn behauptet
+hatte.
+
+### 33.2 Wie oft das vorkommt
+
+Häufig genug, um es ernst zu nehmen. Der `Content-Type` kommt aus einer
+Tabelle im Server, aus der Endung der Datei oder aus dem, was ein CDN
+geraten hat. Für `.glb` steht in vielen Tabellen nichts, und dann wird
+`application/octet-stream` gesetzt — harmlos, weil der Filter das
+durchließt. Es gibt aber auch Server, die statische Dateien pauschal als
+`image/png` ausliefern, und Reverse-Proxys, die den Typ der letzten Datei
+in der Kette weiterreichen. Die Datei ist in allen Fällen dieselbe.
+
+### 33.3 Die Bytes sind die Datei
+
+Ein GLB beginnt mit den vier Bytes `glTF`, ein PNG mit den acht Bytes
+`\x89PNG\r\n\x1a\n`. Die eine Angabe ist nachprüfbar, die andere
+behauptet. Wenn beide sich widersprechen, gewinnt die nachprüfbare.
+
+Nach der Umstellung gilt: erst die Signatur der Bytes. Ist sie da, ist die
+Antwort ein Modell — unabhängig davon, was der Server behauptet. Erst wenn
+die Bytes nichts Erkennbares sagen, greift die Content-Type-Ablehnung
+(Skripte, Stylesheets, Bilder, Fonts, Medien), und danach die Endung.
+
+### 33.4 Was dabei nicht aufgeweicht wird
+
+Die Umstellung verschiebt nur eine Grenze, sie öffnet keine. Ein Bild
+bleibt ein Bild: ein PNG mit `Content-Type: image/png` wird weiterhin
+abgelehnt, weil seine Bytes nicht als Modell erkennbar sind und der Typ
+den Befund bestätigt. Auch HTML bleibt vorn — eine Anmeldeseite mit
+`Content-Type: image/png` fällt weiterhin über die HTML-Prüfung heraus,
+und zwar bevor irgendetwas anderes gefragt wird.
+
+Bewusst festgehalten ist der Fall „PNG, Endung `.glb`, Typ
+`application/octet-stream`": Er wird angenommen. Das ist die Regel, keine
+Lücke — ein CDN, das Modelle ohne Typ ausliefert, gibt es, einen Viewer,
+der seine Texturen als `.glb` ausliefert, nicht.
+
+### 33.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| GLB mit falschem Content-Type | verworfen | angenommen |
+| PNG mit `image/png` | verworfen | verworfen |
+| HTML mit `image/png` | verworfen | verworfen |
+| Tests für die Reihenfolge | keine | 8 |
 
 ---
 
