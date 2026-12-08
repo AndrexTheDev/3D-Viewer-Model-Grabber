@@ -580,6 +580,10 @@ object StringsDe : Strings {
     override fun bridgeWebglDroppedTrianglesFmt(count: Int) =
         "${count} Dreiecke fehlen: Sie zeigten auf Vertices, die im Puffer " +
             "nicht existieren. Der Rest ist vollstaendig."
+    override fun bridgeWebglSkippedMeshesFmt(count: Int) =
+        "${count} Bauteile fehlen: Die Szene hat mehr Meshes, als in einem " +
+            "Durchgang aufgezeichnet werden koennen. Lade die Seite neu und " +
+            "exportiere erneut — oder sichere das Modell ueber die Netzwerk-Sicherung."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }

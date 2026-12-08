@@ -577,6 +577,7 @@
     recorder.tooManyDraws = false;
     recorder.oversize = false;
     recorder.drawCount = 0;
+    recorder.skippedDraws = 0;
     capturedTexture = null;
     capturedModelMatrix = null;
     pendingTextures = 0;
@@ -657,6 +658,9 @@
     if (!count) return;
     if (drawCalls.length >= MAX_DRAW_CALLS) {
       recorder.tooManyDraws = true;
+      // Wie viele Aufrufe fielen weg? Das ist die Zahl, die der Nutzer
+      // erfahren muss — "es fehlt etwas" ohne Zahl ist keine Auskunft.
+      recorder.skippedDraws = (recorder.skippedDraws || 0) + 1;
       return;
     }
     // Layout-Schnappschuss: welches Attribut lag auf welchem Puffer?
@@ -703,8 +707,21 @@
   /** Der Kontext, dessen Bindung fuer recordDraw gerade gilt. */
   var recordingGl = null;
 
-  /** Bis zu so viele Zeichenaufrufe werden unterschieden. */
-  var MAX_DRAW_CALLS = 16;
+  /**
+   * Bis zu so viele Zeichenaufrufe werden unterschieden.
+   *
+   * Der Befund: Der Wert war 16. Eine Szene mit zwanzig Bauteilen — ein
+   * Regal, ein Gebaeude mit Fenstern, ein Fahrzeug mit Raedern — verlor
+   * damit vier Meshes, **ohne dass es jemand erfuhr**: `tooManyDraws` wurde
+   * gesetzt, aber nie in den Payload geschrieben. Gemessen: 20 Meshes
+   * gezeichnet, meshCount 16.
+   *
+   * Ein hoeheres Limit ist billig (je Aufruf werden nur Layout-Referenzen
+   * gehalten, keine Bytes), aber es ist keine Loesung fuer unbegrenzte
+   * Szenen. Deshalb beides: mehr Platz UND eine Meldung, wenn es nicht
+   * reicht.
+   */
+  var MAX_DRAW_CALLS = 256;
 
   function installOn(gl) {
     if (!gl || gl.__threedPatched) return;
@@ -2065,7 +2082,10 @@
       // eine Aussage ueber die Szene; die Kopien selbst sind ohne Zugriff
       // auf die Uniforms nicht rekonstruierbar.
       instanceDraws: recorder.instanceDraws || 0,
-      instanceCount: recorder.instanceCount || 0
+      instanceCount: recorder.instanceCount || 0,
+      // Wie viele Zeichenaufrufe fielen wegen des Limits weg? Ohne diese
+      // Zahl war der Verlust unsichtbar (siehe MAX_DRAW_CALLS).
+      skippedDraws: recorder.skippedDraws || 0
     };
   }
 

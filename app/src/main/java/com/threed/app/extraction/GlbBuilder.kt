@@ -420,7 +420,16 @@ object GlbBuilder {
     data class HookResult(
         val glb: ByteArray,
         val meshCount: Int = 1,
-        val droppedTriangles: Int = 0
+        val droppedTriangles: Int = 0,
+        /**
+         * Zeichenaufrufe, die wegen `MAX_DRAW_CALLS` nicht aufgezeichnet
+         * wurden. Jeder entspricht einem Mesh, das in der Datei fehlt.
+         *
+         * Der Befund: Der Wert wurde im Skript gesetzt, aber nie
+         * uebertragen — ein Export mit 256 statt 300 Meshes sah aus wie ein
+         * vollstaendiger. Jetzt steht die Zahl im Payload und wird gemeldet.
+         */
+        val skippedDraws: Int = 0
     )
 
     fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
@@ -461,6 +470,8 @@ object GlbBuilder {
                 glb = glb,
                 meshCount = (root["meshCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 1,
                 droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                skippedDraws = (root["skippedDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0
             )
         } catch (_: Exception) {

@@ -97,7 +97,18 @@ object BridgeMessages {
          * Beim Zusammenfuehren der WebGL-Puffer sind Dreiecke weggefallen,
          * weil sie auf nicht vorhandene Vertices zeigten. Detail: Anzahl.
          */
-        WEBGL_DROPPED_TRIANGLES
+        WEBGL_DROPPED_TRIANGLES,
+
+        /**
+         * Beim Aufzeichnen der WebGL-Puffer sind Zeichenaufrufe
+         * weggefallen, weil das Limit erreicht war. Jeder entspricht einem
+         * Mesh, das in der Datei fehlt. Detail: Anzahl.
+         *
+         * Der Befund: Der Zaehler war im Skript vorhanden, wurde aber nie
+         * uebertragen — ein Export mit 256 statt 300 Meshes sah wie ein
+         * vollstaendiger aus.
+         */
+        WEBGL_SKIPPED_MESHES
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -198,5 +209,7 @@ object BridgeMessages {
             Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_DROPPED_TRIANGLES ->
                 t.bridgeWebglDroppedTrianglesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_SKIPPED_MESHES ->
+                t.bridgeWebglSkippedMeshesFmt(value.toIntOrNull() ?: 0)
         }
 }

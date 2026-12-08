@@ -113,4 +113,28 @@ class ParserFieldCoverageTest {
         assertTrue(messages.contains("WEBGL_DROPPED_TRIANGLES"))
         assertTrue(messages.contains("bridgeWebglDroppedTrianglesFmt"))
     }
+
+    @Test
+    fun `der Verlust durch das Zeichenaufruf-Limit wird gemeldet`() {
+        // Der Befund: MAX_DRAW_CALLS war 16, `tooManyDraws` wurde gesetzt,
+        // aber nie in den Payload geschrieben — 20 Meshes gezeichnet,
+        // 16 geliefert, kein Wort darueber. Geprueft wird die ganze Kette,
+        // weil jede Station fuer sich richtig aussehen kann: das Skript
+        // zaehlt, der Parser liest, die Bruecke meldet.
+        // Die Skripte liegen nicht unter src/main/java; `source()` sucht
+        // dort. Deshalb hier ein eigener Pfad.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript zaehlt die uebersprungenen Aufrufe",
+            hooks.contains("skippedDraws"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld", builder.contains("skippedDraws"))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es", bridge.contains("WEBGL_SKIPPED_MESHES"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert", messages.contains("WEBGL_SKIPPED_MESHES"))
+    }
 }

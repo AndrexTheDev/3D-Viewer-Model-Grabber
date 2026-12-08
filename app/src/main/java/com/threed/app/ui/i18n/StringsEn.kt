@@ -549,6 +549,10 @@ object StringsEn : Strings {
     override fun bridgeWebglDroppedTrianglesFmt(count: Int) =
         "$count triangles are missing: they pointed at vertices that do not " +
             "exist in the buffer. The rest is complete."
+    override fun bridgeWebglSkippedMeshesFmt(count: Int) =
+        "$count parts are missing: the scene has more meshes than can be " +
+            "recorded in one pass. Reload the page and export again — or " +
+            "save the model via network capture."
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
 }

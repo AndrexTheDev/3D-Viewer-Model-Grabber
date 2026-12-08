@@ -1189,3 +1189,47 @@ test('Puffer: gleiche Matrix bleibt ein Mesh (Materialgruppen)', () => {
   assert.strictEqual(p.meshCount, 1, 'eine Matrix, ein Mesh');
   assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'beide Gruppen in einem Mesh');
 });
+
+// ---------------------------------------------------------------------
+// Das Zeichenaufruf-Limit
+//
+// Der Befund: MAX_DRAW_CALLS war 16. Eine Szene mit zwanzig Bauteilen
+// verlor vier Meshes — und erfuhr es nicht: `tooManyDraws` wurde gesetzt,
+// aber nie in den Payload geschrieben.
+// ---------------------------------------------------------------------
+
+/** Zeichnet n Meshes, jedes mit eigenem Puffer. */
+function drawManyMeshes(gl, n) {
+  for (let i = 0; i < n; i++) {
+    upload(gl, 34962, new Float32Array([i, 0, 0, i + 1, 0, 0, i, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    upload(gl, 34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(3, 3, 5123, 0);
+  }
+}
+
+test('Limit: zwanzig Meshes kommen alle an', () => {
+  // Mit dem alten Limit von 16 kamen 16 an. Zwanzig Bauteile sind keine
+  // grosse Szene — ein Regal, ein Gebaeude mit Fenstern.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  drawManyMeshes(gl, 20);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 20, 'alle zwanzig');
+  assert.strictEqual(p.skippedDraws, 0, 'nichts uebersprungen');
+});
+
+test('Limit: ueber dem Limit wird die Zahl der fehlenden Meshes gemeldet', () => {
+  // Gegenprobe: Ein Limit muss es geben (Speicher), aber ein Verlust darf
+  // nicht unsichtbar sein. Geprueft wird die Zahl, nicht nur das Flag.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  drawManyMeshes(gl, 260);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.tooManyDraws, true, 'Limit erreicht');
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 256, 'das Limit');
+  assert.strictEqual(p.skippedDraws, 4, 'genau die vier fehlenden');
+  assert.strictEqual(p.meshCount + p.skippedDraws, 260, 'die Summe stimmt');
+});

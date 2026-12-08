@@ -432,6 +432,12 @@ interface Strings {
      */
     fun bridgeWebglDroppedTrianglesFmt(count: Int): String
 
+    /**
+     * Beim Aufzeichnen sind Zeichenaufrufe weggefallen (Limit erreicht).
+     * Platzhalter: Anzahl der fehlenden Meshes.
+     */
+    fun bridgeWebglSkippedMeshesFmt(count: Int): String
+
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
 }

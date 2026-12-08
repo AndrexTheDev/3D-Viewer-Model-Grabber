@@ -73,6 +73,7 @@
 52. [Gemeldete Metadaten, die nie ankamen](#52-gemeldete-metadaten-die-nie-ankamen)
 53. [Die Client-Side-Capture: was WebGL preisgibt](#53-die-client-side-capture-was-webgl-preisgibt)
 54. [Drei Fehler im eigenen Code der letzten Runde](#54-drei-fehler-im-eigenen-code-der-letzten-runde)
+55. [Sechzehn Meshes — und kein Wort darüber](#55-sechzehn-meshes--und-kein-wort-darüber)
 
 ---
 
@@ -4310,6 +4311,77 @@ der die Sache *vereinfacht*, prüft nicht mehr die Sache.
 | Puffer mit zwei Matrizen | ein Mesh, zweites Bauteil am Ursprung | zwei Meshes |
 | Materialgruppen gleicher Matrix | ein Mesh | ein Mesh (Gegenprobe) |
 | JS-Tests | 92 | 97 |
+
+## 55. Sechzehn Meshes — und kein Wort darüber
+
+### 55.1 Der Befund
+
+`MAX_DRAW_CALLS` stand auf 16. Eine Szene mit zwanzig Bauteilen — ein
+Regal, ein Gebäude mit Fenstern, ein Fahrzeug mit Rädern — verlor damit
+vier Meshes.
+
+Gemessen:
+
+```
+20 Meshes gezeichnet  ->  drawCount 20
+aufgezeichnet         ->  16 (Limit)
+meshCount im Payload  ->  16
+tooManyDraws          ->  true     ← gesetzt, aber nirgends gelesen
+```
+
+Der Zähler war also **vorhanden** und wurde **nie übertragen**. Das ist die
+Fehlerart aus Kapitel 49: Die Schicht weiß es, sagt es aber nicht weiter.
+Der Export sah wie ein vollständiger aus.
+
+### 55.2 Warum 16 zu wenig ist
+
+Sechzehn Zeichenaufrufe sind keine große Szene. Eine materialgetrennte
+Darstellung erzeugt leicht zwei Aufrufe je Objekt; ein Möbelstück mit
+Holz-, Stoff- und Metallteil belegt drei. Ein Regal mit fünf Fächern ist
+damit am Limit.
+
+### 55.3 Die Lösung — beide Hälften
+
+**Mehr Platz:** 256 Aufrufe. Das ist billig: Je Aufruf werden nur
+Layout-Referenzen gehalten, keine Bytes. Die Bytes hängen am Puffer
+(`MAX_PAYLOAD_BYTES`, 24 MB) und sind davon unberührt.
+
+**Und eine Meldung, wenn es nicht reicht:** `skippedDraws` zählt die
+Aufrufe, die das Limit verworfen hat, und steht im Payload:
+
+```
+260 Meshes  ->  meshCount 256, skippedDraws 4, Summe 260  ✓
+```
+
+In Kotlin liest `GlbBuilder` das Feld, `JsBridge` meldet
+`WEBGL_SKIPPED_MESHES` mit der Zahl, die Oberfläche übersetzt:
+
+> „4 Bauteile fehlen: Die Szene hat mehr Meshes, als in einem Durchgang
+> aufgezeichnet werden können. Lade die Seite neu und exportiere erneut —
+> oder sichere das Modell über die Netzwerk-Sicherung."
+
+Ein höheres Limit allein wäre keine Lösung: Irgendwo muss die Grenze sein
+(WebView-Speicher), und dann muss der Verlust sichtbar sein.
+
+### 55.4 Die Lehre
+
+Ein gesetzter Zähler ist keine Meldung. Bei der Prüfung war die Frage nicht
+„funktioniert das Limit?", sondern **„wird es jemandem gesagt, wenn es
+greift?"** — und die Antwort stand im Code als Flag ohne Leser.
+
+Der neue Test prüft die ganze Kette (Skript zählt → Parser liest → Brücke
+meldet → Text existiert). Jede Station für sich kann richtig aussehen; der
+Fehler lag zwischen zweien.
+
+### 55.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Meshes in einer Szene | 16 | 256 |
+| Verlust bei Überschreitung | unsichtbar | `skippedDraws` im Payload |
+| Meldung | keine | `WEBGL_SKIPPED_MESHES` mit Zahl |
+| Test der Kette | keiner | Skript → Parser → Brücke → Text |
+| JS-Tests | 97 | 99 |
 
 ---
 

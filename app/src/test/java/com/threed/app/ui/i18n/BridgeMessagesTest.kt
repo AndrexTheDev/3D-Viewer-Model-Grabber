@@ -114,4 +114,16 @@ class BridgeMessagesTest {
             }
         }
     }
+    @Test
+    fun `fehlende Meshes nennen ihre Anzahl`() {
+        // Der Befund: Der Zaehler war im Skript vorhanden, wurde aber nie
+        // uebertragen. Ein Export mit 256 statt 300 Meshes sah wie ein
+        // vollstaendiger aus. Die Meldung muss die Zahl nennen — "es fehlt
+        // etwas" ohne Zahl ist keine Auskunft.
+        val de = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_MESHES, "44", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_MESHES, "44", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("44"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("44"))
+        assertFalse("deutsche Fassung auf Englisch?", en.contains("Bauteile"))
+    }
 }

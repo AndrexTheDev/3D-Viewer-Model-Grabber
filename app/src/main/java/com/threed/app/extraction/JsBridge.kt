@@ -333,6 +333,14 @@ class JsBridge(
                         result.droppedTriangles.toString()
                     )
                 }
+                // Zeichenaufrufe, die das Limit nicht mehr erreicht hat:
+                // Jeder ist ein Mesh, das in der Datei fehlt.
+                if (result.skippedDraws > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_SKIPPED_MESHES,
+                        result.skippedDraws.toString()
+                    )
+                }
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.WEBGL_FAILED, e.message.orEmpty())
             }
