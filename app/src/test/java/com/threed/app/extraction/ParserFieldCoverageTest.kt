@@ -189,4 +189,24 @@ class ParserFieldCoverageTest {
         assertTrue("Meldung existiert",
             messages.contains("WEBGL_PAYLOAD_TRUNCATED"))
     }
+
+    @Test
+    fun `instanzierte Kopien werden gemeldet statt erfunden`() {
+        // Der Befund: Das Skript schrieb `instanceCount` in den Payload,
+        // gelesen hat es niemand. Ein Aufruf mit 2 Instanzen ergab ein
+        // GLB mit einer Kopie — das Modell sah aus wie ein Einzelstueck.
+        //
+        // Die Kopien werden NICHT geraten: Wie der Shader ein
+        // Instanz-Attribut verwendet, steht nicht in den Puffern. Der
+        // Verlust wird benannt.
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest die Instanzzahl",
+            builder.contains("\"instanceCount\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_INSTANCES_FLATTENED"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_INSTANCES_FLATTENED"))
+    }
 }

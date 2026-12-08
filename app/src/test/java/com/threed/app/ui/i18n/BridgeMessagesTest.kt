@@ -167,4 +167,20 @@ class BridgeMessagesTest {
         assertTrue("englische Fassung sagt nicht, dass etwas fehlt: $en",
             en.contains("incomplete"))
     }
+    @Test
+    fun `instanzierte Kopien nennen ihre Anzahl`() {
+        // Der Befund: `instanceCount` stand im Payload, wurde aber nie
+        // gelesen. Ein instanzierter Zeichenaufruf mit 2 Instanzen ergab
+        // ein Modell mit einer Kopie — ohne Meldung.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED, "12", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED, "12", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("12"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("12"))
+        assertTrue("deutsche Fassung nennt die Kopien nicht: $de",
+            de.contains("Kopien"))
+        assertTrue("englische Fassung nennt die copies nicht: $en",
+            en.contains("copies"))
+    }
 }

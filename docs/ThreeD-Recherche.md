@@ -4770,4 +4770,61 @@ MB statt Bytes, weil „25165824" niemand liest und „25 MB" jeder versteht.
 
 ---
 
+## 62. Instanzierte Kopien versickerten im Payload
+
+### 62.1 Befund
+
+Das Skript zählte bei jedem `drawElementsInstanced`/`drawArraysInstanced`
+zwei Werte: `instanceDraws` und `instanceCount`. Beide standen im Payload.
+
+Gelesen hat sie **niemand**. `GlbBuilder` kannte die Felder nicht, `HookResult`
+hatte sie nicht, `JsBridge` meldete nichts. Gemessen an einem Dreieck mit
+zwei Instanzen:
+
+```
+instanceDraws: 1   instanceCount: 2
+Positionen:    [0,0,0, 1,0,0, 0,1,0]      — ein Dreieck
+```
+
+Die zweite Kopie fehlte. Das Modell sah aus wie ein Einzelstück, und nichts
+sagte, dass es zwei sein sollten.
+
+### 62.2 Warum die Kopien nicht einfach verdoppelt werden
+
+Weil das Raten wäre. Ein Instanz-Attribut ist ein `VEC3`, `VEC4` oder
+`MAT4` — was der Shader damit macht, steht im Shader, und den liest niemand.
+Die drei üblichen Deutungen:
+
+| Attribut | Shader benutzt es als | Ergebnis bei Raten |
+|---|---|---|
+| `VEC3` | Translation | Kopien an der richtigen Stelle |
+| `VEC3` | Farbe | Kopien am Ursprung, alle bunt |
+| `MAT4` | Modellmatrix | Kopien am Ursprung, falsch skaliert |
+
+Zwei von drei Deutungen erzeugen Kopien, die **wie echte aussehen und an der
+falschen Stelle stehen**. Der Verlust ist sichtbar (ein Teil fehlt), das
+Erfundene ist es nicht. Nach der Regel „im Zweifel die Zuordnung wählen,
+deren Fehler sichtbar und korrigierbar ist" bleibt es beim Melden.
+
+### 62.3 Die Lösung
+
+`HookResult.instanceCount` liest den Wert, `JsBridge` meldet
+`WEBGL_INSTANCES_FLATTENED`, wenn mehr als eine Instanz gezeichnet wurde. Die
+Meldung nennt die Zahl und sagt, warum die Kopien fehlen.
+
+Der nächste Schritt wäre, die Instanz-Attribute *mit* den Puffern
+aufzuzeichnen und den Shader zu lesen — dann lässt sich die Semantik belegen
+statt raten. Das ist ein eigener Auftrag.
+
+### 62.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawArraysInstanced(…, 2)` | 1 Kopie, keine Meldung | 1 Kopie, Meldung mit Zahl |
+| nicht instanzierte Szene | kein Feld | kein Feld (Gegenprobe) |
+| Kotlin liest `instanceCount` | nein | ja |
+| JS-Tests | 114 | 114 (unverändert) |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

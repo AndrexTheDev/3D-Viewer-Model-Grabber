@@ -126,7 +126,17 @@ object BridgeMessages {
          * Der Befund: Bei teilweiser Ueberschreitung schwieg der Export —
          * ein unvollstaendiges Modell sah vollstaendig aus.
          */
-        WEBGL_PAYLOAD_TRUNCATED
+        WEBGL_PAYLOAD_TRUNCATED,
+
+        /**
+         * Die Szene zeichnet Kopien per Instanzierung; der Export enthaelt
+         * die Form nur einmal. Detail: Anzahl der Instanzen.
+         *
+         * Der Befund: `instanceCount` stand im Payload, wurde aber nie
+         * gelesen — ein instanzierter Aufruf mit 2 Instanzen ergab ein
+         * Modell mit einer.
+         */
+        WEBGL_INSTANCES_FLATTENED
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -233,5 +243,7 @@ object BridgeMessages {
                 t.bridgeWebglSkippedPrimitivesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_PAYLOAD_TRUNCATED ->
                 t.bridgeWebglPayloadTruncatedFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_INSTANCES_FLATTENED ->
+                t.bridgeWebglInstancesFlattenedFmt(value.toIntOrNull() ?: 0)
         }
 }

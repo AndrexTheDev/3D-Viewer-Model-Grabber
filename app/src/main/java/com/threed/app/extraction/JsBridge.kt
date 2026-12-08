@@ -352,6 +352,16 @@ class JsBridge(
                 }
                 // Bytes jenseits der Groessengrenze: Ein Teil des Modells
                 // fehlt. Gemeldet in MB, weil die Zahl sonst niemand liest.
+                // Instanzierte Kopien: Der Rekonstruktionspfad legt nur
+                // eine ab. Die Zahl nennt, wie viele es eigentlich sind.
+                // Bisher las sie niemand — `instanceCount` stand im
+                // Payload und versickerte.
+                if (result.instanceCount > 1) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED,
+                        result.instanceCount.toString()
+                    )
+                }
                 if (result.droppedBytes > 0) {
                     val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
                     pushMessage(

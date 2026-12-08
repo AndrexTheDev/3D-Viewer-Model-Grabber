@@ -449,7 +449,23 @@ object GlbBuilder {
          * gemessen: erster Puffer gezeichnet, zweiter mit 25 MB
          * verworfen, Status 'payload-sent', keine Meldung.
          */
-        val droppedBytes: Long = 0L
+        val droppedBytes: Long = 0L,
+        /**
+         * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
+         *
+         * Der Befund: Das Skript zaehlte `instanceDraws` und
+         * `instanceCount` in den Payload — gelesen hat sie niemand. Ein
+         * instanzierter Zeichenaufruf mit 2 Instanzen ergab ein GLB mit
+         * einem Dreieck: Die zweite Kopie fehlte, ohne Meldung.
+         *
+         * Warum nicht einfach verdoppeln: Wie der Vertex-Shader ein
+         * Instanz-Attribut verwendet (Verschiebung? Farbe? Matrix?) steht
+         * im Shader, und den liest niemand. Aus einem VEC3-Attribut eine
+         * Translation zu *raten* waere schlimmer als der Verlust: Es
+         * entstehen Kopien an falschen Stellen, die wie echte aussehen.
+         * Deshalb wird der Verlust gemeldet, nicht erfunden.
+         */
+        val instanceCount: Int = 0
     )
 
     fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
@@ -496,7 +512,9 @@ object GlbBuilder {
                 skippedPrimitives = (root["skippedPrimitives"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 droppedBytes = (root["droppedBytes"] as? JsonPrimitive)?.content
-                    ?.toLongOrNull() ?: 0L
+                    ?.toLongOrNull() ?: 0L,
+                instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0
             )
         } catch (_: Exception) {
             null

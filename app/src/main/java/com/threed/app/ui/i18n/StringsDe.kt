@@ -591,6 +591,10 @@ object StringsDe : Strings {
     override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
         "Das Modell ist unvollstaendig: Rund ${megabytes} MB Geometrie passten " +
             "nicht in einen Durchgang (Grenze 24 MB). Das Uebrige ist gespeichert."
+    override fun bridgeWebglInstancesFlattenedFmt(count: Int) =
+        "Die Ansicht zeichnet ${count} Kopien desselben Bauteils. Gespeichert " +
+            "ist es einmal: Wie der Shader die Kopien platziert, steht nicht " +
+            "in den Puffern."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }

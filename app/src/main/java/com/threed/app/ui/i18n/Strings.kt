@@ -450,6 +450,12 @@ interface Strings {
      */
     fun bridgeWebglPayloadTruncatedFmt(megabytes: Int): String
 
+    /**
+     * Die Szene zeichnet Kopien per Instanzierung, der Export enthaelt die
+     * Form nur einmal. Platzhalter: Anzahl der Instanzen.
+     */
+    fun bridgeWebglInstancesFlattenedFmt(count: Int): String
+
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
 }
