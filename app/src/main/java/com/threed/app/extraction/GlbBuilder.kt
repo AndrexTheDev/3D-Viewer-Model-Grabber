@@ -651,9 +651,14 @@ object GlbBuilder {
             // statt an seiner Stelle, das Dreieck ist verbogen, und es gab
             // keine Meldung. Bei lauter NaN kollabiert das Modell zu einem
             // Punkt, und isValid() sagt weiterhin "gueltig".
+            // Nur EINMAL parsen: Der Wert steht schon in `positions`. Ein
+            // zweiter Lesevorgang koennte einen anderen Zaehler ergeben, wenn
+            // sich das Feld dazwischen aendert — und `?: positions` haette
+            // den Fehler verdeckt statt ihn zu zeigen.
             val unbrauchbar = IntArray(1)
+            parseFloatArray(root["positions"], unbrauchbar, 0)
             val geometry = Geometry(
-                positions = parseFloatArray(root["positions"], unbrauchbar, 0) ?: positions,
+                positions = positions,
                 normals = parseFloatArray(root["normals"]),
                 uvs = parseFloatArray(root["uvs"]),
                 uvs2 = parseFloatArray(root["uvs2"]),
