@@ -272,7 +272,7 @@ object BridgeMessages {
                 t.bridgeWebglFilteredQuadsFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_TEXTURE_BLOCKED -> t.bridgeWebglTextureBlocked
             Kind.WEBGL_DROPPED_BUFFERS ->
-                t.bridgeWebglDroppedBuffersFmt(value)
+                t.bridgeWebglDroppedBuffersFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }
