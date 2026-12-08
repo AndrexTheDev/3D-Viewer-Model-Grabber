@@ -469,6 +469,20 @@ interface Strings {
      * Textur kam ohne Texturkoordinaten an, alle Verlustfelder standen
      * auf 0.
      */
+    /**
+     * Skinning-Attribute (JOINTS_0/WEIGHTS_0), die im Puffer lagen und
+     * nicht ins GLB kamen.
+     *
+     * Eigene Meldung, weil die Ursache eine andere ist als bei
+     * [bridgeWebglDroppedAttributesFmt]: Dort fehlte ein Attribut fuer
+     * einen Teil der Bauteile, hier ist es absichtlich verworfen worden —
+     * ein GLB ohne Skelett kann damit nichts anfangen, und als Farbe
+     * geschrieben war es falsch. Gemessen (Kapitel 86): Ein JOINTS_0 zaehlte
+     * als "Texturkoordinaten, Normalen oder Farben", obwohl er keins von
+     * beidem ist. Der Satz beschrieb damit einen Sachverhalt, der nicht
+     * stimmte.
+     */
+    fun bridgeWebglSkinningDroppedFmt(count: Int): String
     fun bridgeWebglDroppedAttributesFmt(count: Int): String
 
     /**

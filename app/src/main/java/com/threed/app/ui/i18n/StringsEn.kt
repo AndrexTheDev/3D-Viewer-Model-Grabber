@@ -557,6 +557,18 @@ object StringsEn : Strings {
         "$count lines or points are missing: this view draws strokes, not " +
             "surfaces, so they cannot be represented as a triangle mesh. The " +
             "model may be shown as a wireframe."
+    override fun bridgeWebglSkinningDroppedFmt(count: Int) =
+        if (count == 1) {
+            "The model was prepared for skeletal animation: its joint indices " +
+                "(JOINTS_0) and/or weights (WEIGHTS_0) were present in the " +
+                "buffer but could not be carried over — without a skeleton a " +
+                "half-filled mapping would have been wrong. What is saved is " +
+                "the rigid pose."
+        } else {
+            "$count parts were prepared for skeletal animation. Their joint " +
+                "indices and weights could not be carried over because the " +
+                "export contains no skeleton. What is saved is the rigid pose."
+        }
     override fun bridgeWebglDroppedAttributesFmt(count: Int) =
         if (count == 1) {
             "Part of the model arrived without texture coordinates, normals or " +

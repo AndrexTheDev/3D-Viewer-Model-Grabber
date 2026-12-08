@@ -163,6 +163,13 @@ object BridgeMessages {
 
         /** Attribute, die nur ein Teil der Einheiten hatte. */
         WEBGL_DROPPED_ATTRIBUTES
+
+        /**
+         * JOINTS_0/WEIGHTS_0 lagen im Puffer und kamen nicht ins GLB.
+         * Getrennt von [WEBGL_DROPPED_ATTRIBUTES], weil die Ursache eine
+         * andere ist (Kapitel 86).
+         */
+        WEBGL_SKINNING_DROPPED
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -278,6 +285,8 @@ object BridgeMessages {
                 t.bridgeWebglDroppedBuffersFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_DROPPED_ATTRIBUTES ->
                 t.bridgeWebglDroppedAttributesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_SKINNING_DROPPED ->
+                t.bridgeWebglSkinningDroppedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }

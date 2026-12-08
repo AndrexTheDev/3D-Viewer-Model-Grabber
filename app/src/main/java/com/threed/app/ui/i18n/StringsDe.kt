@@ -588,6 +588,19 @@ object StringsDe : Strings {
         "${count} Linien oder Punkte fehlen: Diese Ansicht zeichnet keine " +
             "Flaechen, sondern Striche. Als Dreiecksnetz lassen sie sich nicht " +
             "abbilden. Moeglicherweise ist das Modell als Drahtgitter dargestellt."
+    override fun bridgeWebglSkinningDroppedFmt(count: Int) =
+        if (count == 1) {
+            "Das Modell war fuer eine Knochenanimation vorbereitet: Seine " +
+                "Knochenzuordnung (JOINTS_0) und/oder seine Gewichte " +
+                "(WEIGHTS_0) lagen im Puffer, konnten aber nicht uebernommen " +
+                "werden — ohne Skelett haette eine halbe Zuordnung falsch " +
+                "gewirkt. Gespeichert ist die starre Pose."
+        } else {
+            "$count Bauteile waren fuer eine Knochenanimation vorbereitet. " +
+                "Ihre Knochenzuordnung und Gewichte konnten nicht uebernommen " +
+                "werden, weil der Export kein Skelett enthaelt. Gespeichert " +
+                "ist die starre Pose."
+        }
     override fun bridgeWebglDroppedAttributesFmt(count: Int) =
         if (count == 1) {
             "Ein Teil des Modells kam ohne Texturkoordinaten, Normalen oder " +

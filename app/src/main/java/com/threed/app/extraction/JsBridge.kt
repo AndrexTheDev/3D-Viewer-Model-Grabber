@@ -392,6 +392,13 @@ class JsBridge(
                         result.droppedAttributes.toString()
                     )
                 }
+                // Knochenzuordnung/Gewichte: eigene Ursache, eigene Meldung.
+                if (result.skinningDropped > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_SKINNING_DROPPED,
+                        result.skinningDropped.toString()
+                    )
+                }
                 // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
                 // Ursache verschweigen (siehe HookResult.droppedBuffers).
                 if (result.droppedBuffers > 0) {

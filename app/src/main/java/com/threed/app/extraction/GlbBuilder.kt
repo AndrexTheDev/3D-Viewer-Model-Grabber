@@ -536,6 +536,18 @@ object GlbBuilder {
          */
         val droppedAttributes: Int = 0,
         /**
+         * Skinning-Attribute (JOINTS_0/WEIGHTS_0), die im Puffer lagen und
+         * nicht ins GLB kamen.
+         *
+         * Eigene Zahl, weil die Ursache eine andere ist: Dort fehlte ein
+         * Attribut fuer einen Teil der Bauteile, hier wird es absichtlich
+         * verworfen — ein GLB ohne Skelett kann damit nichts anfangen, und
+         * als Vertexfarbe geschrieben war es falsch (Kapitel 85). Die
+         * gemeinsame Meldung sagte dazu "Texturkoordinaten, Normalen oder
+         * Farben" und beschrieb damit etwas, das nicht stimmte (Kapitel 86).
+         */
+        val skinningDropped: Int = 0,
+        /**
          * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
          *
          * Der Befund: Das Skript zaehlte `instanceDraws` und
@@ -637,6 +649,8 @@ object GlbBuilder {
                 droppedBuffers = (root["droppedBuffers"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 droppedAttributes = (root["droppedAttributes"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                skinningDropped = (root["skinningDropped"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,

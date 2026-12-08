@@ -2456,8 +2456,13 @@
     // Skelett und ohne Animation kann damit nichts anfangen, und als Farbe
     // geschrieben war es falsch. Es wird aber gezaehlt — sonst waere der
     // Verlust still, und genau das war der Befund.
-    if (jointLayout && !colorLayout) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
-    if (weightLayout && !colorLayout) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    // Eigener Zaehler, nicht `droppedAttributes`: Dort landen Attribute, die
+    // fuer einen TEIL der Bauteile fehlten. Hier ist die Ursache eine
+    // andere — absichtlich verworfen, weil ein GLB ohne Skelett damit
+    // nichts anfangen kann (Kapitel 86, gemessen: die Meldung sprach von
+    // "Texturkoordinaten, Normalen oder Farben", obwohl es Knochen waren).
+    if (jointLayout && !colorLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    if (weightLayout && !colorLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
@@ -2756,6 +2761,8 @@
       // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
       // (halb gefuellt waere falsch), aber gezaehlt.
       droppedAttributes: recorder.droppedAttributes || 0,
+      // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
+      skinningDropped: recorder.skinningDropped || 0,
       // Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
       //
       // Der Befund: Der Filter lief (recorder.filteredQuads), aber der
@@ -3067,8 +3074,8 @@
     // Verworfene Skinning-Attribute zaehlen: Ein GLB ohne Skelett kann mit
     // JOINTS_0/WEIGHTS_0 nichts anfangen, aber der Verlust darf nicht still
     // sein (Kapitel 85).
-    if (jointBinding && !colorBinding) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
-    if (weightBinding && !colorBinding) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (jointBinding && !colorBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    if (weightBinding && !colorBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
@@ -3177,6 +3184,8 @@
       // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
       // (halb gefuellt waere falsch), aber gezaehlt.
       droppedAttributes: recorder.droppedAttributes || 0,
+      // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
+      skinningDropped: recorder.skinningDropped || 0,
       filteredQuads: recorder.filteredQuads || 0,
       textureBlocked: !!recorder.textureBlocked,
       compressedTextures: recorder.compressedTextures || 0

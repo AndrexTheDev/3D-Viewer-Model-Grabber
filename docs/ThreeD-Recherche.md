@@ -6436,4 +6436,81 @@ Skinning-Ausnahme ⇒ 2 rot.
 
 ---
 
+## 86. Die Meldung, die etwas Falsches sagte
+
+### 86.1 Der Befund
+
+Kapitel 85 hat Skinning-Attribute erkannt und verworfen — mit einem
+Zähler, der gut aussah: `droppedAttributes` erhöht, Meldung erscheint,
+alles gemeldet. Nur stimmte der **Text** nicht. Er lautet (Kapitel 60):
+
+> „Ein Teil des Modells kam ohne Texturkoordinaten, Normalen oder Farben
+> an: Diese Angaben lagen nicht für alle Bauteile vor […]"
+
+Ein verworfenes `JOINTS_0` ist aber kein Fall von „nicht für alle
+Bauteile vorhanden". Es lag vollständig vor, für jeden Vertex — es wurde
+**absichtlich nicht übernommen**, weil ein GLB ohne Skelett nichts damit
+anfangen kann. Der Satz nennt drei mögliche Ursachen, und keine davon
+trifft zu:
+
+| Teil der Meldung | stimmt bei `JOINTS_0`? |
+|---|---|
+| „Texturkoordinaten, Normalen oder Farben" | nein, es sind Knochen |
+| „lagen nicht für alle Bauteile vor" | nein, sie lagen für alle vor |
+| „eine halb gefüllte Ebene wäre falsch" | nein, das Problem ist ein anderes |
+
+Das ist unangenehmer als ein fehlender Zähler. Ein **falscher** Satz ist
+schlechter als kein Satz: Er schickt den Suchenden in die falsche
+Richtung — wer „Texturkoordinaten" liest, prüft die UV-Ebenen und nicht
+das Skelett.
+
+### 86.2 Warum ein eigenes Feld und nicht ein anderer Text
+
+Man könnte die Meldung allgemeiner formulieren („einige Angaben fehlen"),
+aber dann sagt sie nichts mehr. Die Entscheidung aus Kapitel 60 war
+ausdrücklich *ursachengerecht* — und zwei verschiedene Ursachen brauchen
+zwei Texte. Also ein eigenes Feld, auf demselben Weg wie alle anderen:
+
+| Stufe | Name | Datei |
+|---|---|---|
+| Recorder | `recorder.skinningDropped` | `hooks.js` |
+| Payload (v1 **und** v2) | `skinningDropped` | `hooks.js` |
+| Parser | `HookResult.skinningDropped` | `GlbBuilder.kt` |
+| Bridge | `Kind.WEBGL_SKINNING_DROPPED` | `JsBridge.kt`, `BridgeMessages.kt` |
+| Text | `bridgeWebglSkinningDroppedFmt` | `StringsDe.kt`, `StringsEn.kt` |
+
+Der neue Text nennt Ursache **und** Ergebnis:
+
+> „Das Modell war für eine Knochenanimation vorbereitet: Seine
+> Knochenzuordnung (JOINTS_0) und/oder seine Gewichte (WEIGHTS_0) lagen im
+> Puffer, konnten aber nicht übernommen werden — ohne Skelett hätte eine
+> halbe Zuordnung falsch gewirkt. Gespeichert ist die starre Pose."
+
+Der letzte Satz ist der wichtigste. Der Nutzer soll nicht rätseln, ob das
+Modell kaputt ist: Es ist in Ordnung, es steht nur still.
+
+### 86.3 Was der Test festhält
+
+Zwei Tests halten nicht nur fest, *dass* eine Meldung erscheint, sondern
+was sie sagen darf und was nicht:
+
+- Sie muss „Knochen" und „Gewichte" nennen (englisch „joint", „weights").
+- Sie darf **nicht** „Texturkoordinaten" oder „colours" enthalten — genau
+  das war der Fehler.
+- Sie muss das Ergebnis nennen („starre Pose" / „rigid pose").
+- Sie muss sich bei gleicher Zahl vom alten Text unterscheiden, sonst wäre
+  die Trennung nur im Code vorhanden und nicht in der Anzeige.
+
+### 86.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `JOINTS_0` verworfen | `droppedAttributes` 1, Text über Texturkoordinaten | `skinningDropped` 1, Text über Knochen |
+| `WEIGHTS_0` verworfen | dito | dito |
+| `droppedAttributes` | — | zählt nur noch echte Teilverluste |
+| JS-Tests | 166 | 166 (Feld umgestellt) |
+| Kotlin `BridgeMessagesTest` | 17 | 19 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

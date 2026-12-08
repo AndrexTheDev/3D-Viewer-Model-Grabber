@@ -2622,7 +2622,10 @@ test('JOINTS_0 wird nicht als Vertexfarbe gelesen', () => {
     const p = JSON.parse(calls.geometry[0]);
     const wo = webgl2 ? 'v2' : 'v1';
     assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
-    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+    // Eigener Zaehler: Ein verworfenes JOINTS_0 ist keine fehlende
+    // Texturkoordinate (Kapitel 86).
+    assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+    assert.ok(!p.droppedAttributes, `${wo}: nicht als Attributverlust gezaehlt`);
   }
 });
 
@@ -2682,7 +2685,8 @@ test('WEIGHTS_0 wird nicht als Vertexfarbe gelesen', () => {
       const p = JSON.parse(calls.geometry[0]);
       const wo = `${webgl2 ? 'v2' : 'v1'} ${werte.join(',')}`;
       assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
-      assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+      assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+      assert.ok(!p.droppedAttributes, `${wo}: nicht als Attributverlust gezaehlt`);
     }
   }
 });

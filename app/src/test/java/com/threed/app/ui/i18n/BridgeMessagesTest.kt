@@ -275,4 +275,49 @@ class BridgeMessagesTest {
         assertNotEquals("Einzahl und Mehrzahl sind gleich: $de1 / $de2", de1, de2)
         assertNotEquals("Einzahl und Mehrzahl sind gleich: $en1 / $en2", en1, en2)
     }
+
+    @Test
+    fun `verworfene Knochen haben eine eigene Meldung`() {
+        // Der Befund (Kapitel 86): Ein verworfenes JOINTS_0/WEIGHTS_0 zaehlte
+        // als `droppedAttributes`, und die Meldung dazu sagt "lag nicht fuer
+        // alle Bauteile vor: Texturkoordinaten, Normalen oder Farben". Ein
+        // Knochenindex ist keins davon — der Satz beschrieb etwas, das nicht
+        // stimmte. Jetzt gibt es eine eigene Ursache mit eigenem Wortlaut.
+        val de1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "1", StringsDe)
+        val en1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "1", StringsEn)
+        // Die Meldung muss die Ursache nennen: Knochen/Gewichte, nicht Farben.
+        assertTrue("deutsche Fassung nennt die Knochen nicht: $de1",
+            de1.contains("Knochen"))
+        assertTrue("deutsche Fassung nennt die Gewichte nicht: $de1",
+            de1.contains("Gewichte"))
+        assertTrue("englische Fassung nennt die Knochen nicht: $en1",
+            en1.contains("joint"))
+        assertTrue("englische Fassung nennt die Gewichte nicht: $en1",
+            en1.contains("weights"))
+        // Und sie darf nicht behaupten, es fehlten Texturkoordinaten oder
+        // Farben — genau das war der Fehler.
+        assertFalse("deutsche Fassung spricht von Texturkoordinaten: $de1",
+            de1.contains("Texturkoordinaten"))
+        assertFalse("englische Fassung spricht von Farben: $en1",
+            en1.contains("colours"))
+        // Sie muss sagen, was gespeichert ist: die starre Pose.
+        assertTrue("deutsche Fassung nennt das Ergebnis nicht: $de1",
+            de1.contains("starre Pose"))
+        assertTrue("englische Fassung nennt das Ergebnis nicht: $en1",
+            en1.contains("rigid pose"))
+    }
+
+    @Test
+    fun `die Skinning-Meldung ist von der Attributmeldung verschieden`() {
+        // Sonst waere die Trennung nur im Code, nicht in der Anzeige.
+        for (count in listOf("1", "3")) {
+            val skin = BridgeMessages.text(
+                BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, count, StringsDe)
+            val attr = BridgeMessages.text(
+                BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, count, StringsDe)
+            assertNotEquals("gleicher Text bei $count: $skin", skin, attr)
+        }
+    }
 }
