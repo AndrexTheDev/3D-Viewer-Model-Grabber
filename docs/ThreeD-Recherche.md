@@ -6513,4 +6513,103 @@ was sie sagen darf und was nicht:
 
 ---
 
+## 87. Die Bedingung, die ihren Grund verloren hatte
+
+### 87.1 Der Befund
+
+Kapitel 86 hat dem Skinning-Verlust ein eigenes Feld gegeben. Eine
+Bedingung blieb dabei stehen, und sie war jetzt falsch:
+
+```js
+if (jointLayout && !colorLayout) recorder.skinningDropped++;
+if (weightLayout && !colorLayout) recorder.skinningDropped++;
+```
+
+Gemessen mit einer echten Farbe an Index 3 **und** einem Gewicht an
+Index 7 — beide Wege:
+
+```
+v1  Farbe@3 + WEIGHTS@7  ->  colors [0.2,0.4,0.6,1], skinningDropped 0
+v2  Farbe@3 + WEIGHTS@7  ->  colors [0.2,0.4,0.6,1], skinningDropped 0
+v1  Farbe@3 + JOINTS@8   ->  colors [0.2,0.4,0.6,1], skinningDropped 0
+```
+
+Das Gewicht wird verworfen — es kommt weder in die Datei noch in einen
+Zähler. Derselbe stille Verlust wie in Kapitel 60, 80 und 84, ein Kapitel
+später als der Fix, der ihn beseitigen sollte.
+
+### 87.2 Warum die Bedingung einmal richtig war
+
+`!colorLayout` war kein Zufall, sondern eine Notlösung: Solange Skinning
+in **`droppedAttributes`** zählte, hätte ein zweiter Zähler für dasselbe
+Layout doppelt gezählt — einmal als verworfene Farbe, einmal als
+verworfene Knochen. Die Bedingung verhinderte genau das.
+
+Mit dem eigenen Feld in Kapitel 86 ist dieser Grund **entfallen**, die
+Bedingung aber geblieben. Sie schützt jetzt nichts mehr und verdeckt einen
+echten Verlust. Das ist die allgemeine Form: **Eine Bedingung, die aus
+einem Grund entstand, der später wegfällt, wird zur Fehlerquelle.** Sie
+sieht weiterhin plausibel aus, weil sie einmal plausibel war.
+
+### 87.3 Derselbe Fehler, andere Stelle
+
+Im Hauptweg steckte die Prüfung nicht als `if`-Bedingung, sondern **in der
+Bedingung des Farbe-Zweigs**:
+
+```js
+} else if (!colorLayout && !hasWeightShape(cand, vertexCount)) {
+  colorLayout = cand;                 // Farbe
+} else if (!colorLayout) {
+  if (!weightLayout) weightLayout = cand;   // Gewicht — nie erreicht
+}
+```
+
+Ist `colorLayout` schon gesetzt, springt der erste Zweig nicht — und der
+zweite auch nicht, weil `!colorLayout` dort ebenfalls steht. Das
+Gewichts-Layout fällt durch **beide** Zweige. Gemessen:
+`Farbe@3 + WEIGHTS@7 -> skinningDropped 0`.
+
+Die beiden Wege hatten also denselben Fehler in zwei verschiedenen Formen:
+einmal als zusätzliche Bedingung, einmal als doppelte Verneinung in einer
+Zweigkette. Beide sind jetzt beseitigt:
+
+```js
+// Hauptweg
+} else if (hasWeightShape(cand, vertexCount)) {
+  if (!weightLayout) weightLayout = cand;   // unabhaengig von der Farbe
+} else if (!colorLayout) {
+  colorLayout = cand;
+}
+```
+
+### 87.4 Stand
+
+| Aufbau | vorher | jetzt (v1 **und** v2) |
+|---|---|---|
+| Farbe@3 + WEIGHTS@7 | Farbe, `skinningDropped` 0 | Farbe, `skinningDropped` 1 |
+| Farbe@3 + JOINTS@8 | Farbe, 0 | Farbe, 1 |
+| nur Farbe@3 | Farbe, 0 | Farbe, 0 (Gegenprobe) |
+| nur WEIGHTS@7 | keine Farbe, 1 | keine Farbe, 1 |
+| JS-Tests | 166 | 168 |
+
+Gegenproben: alte Bedingung wieder eingebaut ⇒ 1 rot; Zähler ohne Prüfung
+(immer) ⇒ 1 rot.
+
+### 87.5 Die Reihe
+
+| Kapitel | Was still verloren ging |
+|---|---|
+| 60 | Attribut, das nur ein Teil der Einheiten hatte |
+| 80 | dasselbe auf dem anderen Weg (v1) |
+| 84 | unlesbare VEC3-Farbe |
+| 86 | falscher Text zur richtigen Zahl |
+| 87 | Verlust neben einer echten Farbe |
+
+Fünf Kapitel für **einen** Zähler. Das ist keine Wiederholung, sondern
+derselbe Fehler in fünf Verkleidungen — und die Lehre ist jedes Mal
+dieselbe: Nach jedem Fix muss der Fall **kombiniert** mit dem vorherigen
+gemessen werden, nicht nur einzeln.
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

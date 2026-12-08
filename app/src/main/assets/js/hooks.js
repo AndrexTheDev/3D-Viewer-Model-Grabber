@@ -2426,13 +2426,17 @@
         } else if (hasJointShape(cand, vertexCount)) {
           // JOINTS_0 ohne Farbe: verworfen, aber nicht still (siehe unten).
           if (!jointLayout) jointLayout = cand;
-        } else if (!colorLayout && !hasWeightShape(cand, vertexCount)) {
-          colorLayout = cand;
-        } else if (!colorLayout) {
-          // Sieht wie Gewichte aus: keine Farbe. Wenn sonst nichts da ist,
-          // bleibt das Layout ungenutzt — das ist besser als eine erfundene
-          // Farbe, und es wird gezaehlt.
+        } else if (hasWeightShape(cand, vertexCount)) {
+          // Sieht wie Gewichte aus: keine Farbe — auch dann, wenn schon
+          // eine Farbe gefunden ist. Der Befund (Kapitel 87): Die Pruefung
+          // stand in der Bedingung des Farbe-Zweigs (`!colorLayout &&
+          // !hasWeightShape`). Lag eine echte Farbe vor, wurde der Zweig
+          // uebersprungen und das Gewichts-Layout fiel durch — ohne Zaehler.
+          // Gemessen: Farbe@3 + WEIGHTS@7 -> colors korrekt,
+          // skinningDropped 0.
           if (!weightLayout) weightLayout = cand;
+        } else if (!colorLayout) {
+          colorLayout = cand;
         }
       }
     }
@@ -2461,8 +2465,15 @@
     // andere — absichtlich verworfen, weil ein GLB ohne Skelett damit
     // nichts anfangen kann (Kapitel 86, gemessen: die Meldung sprach von
     // "Texturkoordinaten, Normalen oder Farben", obwohl es Knochen waren).
-    if (jointLayout && !colorLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
-    if (weightLayout && !colorLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    // Der Befund (Kapitel 87): Hier stand `&& !colorLayout`. Die Bedingung
+    // stammte aus der Zeit, als Skinning noch in `droppedAttributes`
+    // zaehlte — dort haette ein zweiter Zaehler fuer dasselbe Layout
+    // doppelt gezaehlt. Mit einem eigenen Feld ist sie falsch: Das
+    // JoINTS_0 wird AUCH dann verworfen, wenn eine echte Farbe daneben
+    // liegt, und der Verlust war dann still. Gemessen: Farbe an Index 3
+    // und JOINTS an 8 -> colors korrekt, skinningDropped 0.
+    if (jointLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    if (weightLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
@@ -3074,8 +3085,11 @@
     // Verworfene Skinning-Attribute zaehlen: Ein GLB ohne Skelett kann mit
     // JOINTS_0/WEIGHTS_0 nichts anfangen, aber der Verlust darf nicht still
     // sein (Kapitel 85).
-    if (jointBinding && !colorBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
-    if (weightBinding && !colorBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    // Ohne `!colorBinding`: siehe die Begruendung im Hauptweg. Das
+    // Skinning-Attribut wird unabhaengig davon verworfen, ob eine Farbe
+    // daneben liegt.
+    if (jointBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    if (weightBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
     if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;

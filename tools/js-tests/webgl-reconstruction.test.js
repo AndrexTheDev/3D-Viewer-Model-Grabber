@@ -2721,3 +2721,70 @@ test('eine echte Farbe neben Skinning-Attributen bleibt Farbe', () => {
     assert.ok(!p.droppedAttributes, `${wo}: kein Verlust gezaehlt`);
   }
 });
+
+test('Skinning-Verlust wird auch neben einer echten Farbe gemeldet', () => {
+  // Der Befund (Kapitel 87): Die Meldung hing an `!colorLayout` bzw.
+  // `!colorBinding`. Die Bedingung stammte aus der Zeit, als Skinning in
+  // `droppedAttributes` zaehlte — dort haette ein zweiter Zaehler doppelt
+  // gezaehlt. Seit Kapitel 86 gibt es ein eigenes Feld, die Bedingung war
+  // damit falsch: Lag eine echte Farbe daneben, wurde das Skinning-Attribut
+  // ebenso verworfen, aber nicht gezaehlt. Gemessen: Farbe@3 + WEIGHTS@7
+  // -> colors korrekt, skinningDropped 0.
+  for (const webgl2 of [true, false]) {
+    for (const art of ['gewicht', 'joint']) {
+      const { gl, state, calls } = startRecorder({ webgl2 });
+      const pb = gl.createBuffer();
+      gl.bindBuffer(34962, pb);
+      gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      const c = gl.createBuffer();
+      gl.bindBuffer(34962, c);
+      gl.bufferData(34962, new Float32Array([
+        0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+      ]));
+      gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+      const s = gl.createBuffer();
+      gl.bindBuffer(34962, s);
+      if (art === 'gewicht') {
+        gl.bufferData(34962, new Float32Array([
+          1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0
+        ]));
+        gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+      } else {
+        gl.bufferData(34962, new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]));
+        gl.vertexAttribPointer(8, 4, 5121, false, 4, 0);
+      }
+
+      state.sandbox.__THREED_exportWebGLBuffers();
+      const p = JSON.parse(calls.geometry[0]);
+      const wo = `${webgl2 ? 'v2' : 'v1'} ${art}`;
+      assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${wo}: Farbe gewinnt`);
+      assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust muss gemeldet werden`);
+      assert.ok(!p.droppedAttributes, `${wo}: nicht der allgemeine Zaehler`);
+    }
+  }
+});
+
+test('ohne Skinning-Attribut wird nichts gemeldet', () => {
+  // Gegenprobe: Sonst zaehlt die neue Bedingung jede Szene mit einer Farbe
+  // als Skinning-Verlust, und die Meldung waere dauerhaft falsch.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.colors, `${wo}: Farbe muss ankommen`);
+    assert.ok(!p.skinningDropped, `${wo}: kein Skinning-Verlust`);
+  }
+});
