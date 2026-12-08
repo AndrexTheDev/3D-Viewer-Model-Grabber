@@ -7260,4 +7260,102 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 
 ---
 
+## 95. Ein Zähler, der eine andere Frage beantwortet
+
+### 95.1 Der Befund
+
+Kapitel 94 hat den NaN-Verlust in `droppedAttributes` gemeldet. Der
+Meldungstext dazu lautet:
+
+> „$count Arten von Zusatzangaben (Texturkoordinaten, Normalen, Farben) …"
+
+Der Zähler zählt aber **Vorkommnisse**. Gemessen mit dem Recorder gegen
+eine WebGL-Attrappe:
+
+| Fall | `droppedAttributes` | Was der Text daraus macht |
+|---|---|---|
+| zwei Einheiten, die zweite mit einer NaN-Normale | 2 | „zwei Arten" — es ist **eine** Art |
+| Normale *und* UV mit NaN | 1 | „eine Art" — es sind **zwei** |
+| zwei Einheiten, eine ohne UV | 1 | „eine Art" — richtig, aus Zufall |
+
+Der zweite Fall ist der schlimmere: Der NaN-Zweig merkte sich mit
+`if (!nonFiniteLayout) nonFiniteLayout = cand;` nur das **erste** kaputte
+Layout. Das ist wörtlich derselbe Fehler wie in Kapitel 93, nur eine Ebene
+tiefer — damals stand die Prüfung am falschen Ort, jetzt sammelt sie zu
+wenig.
+
+### 95.2 Zwei Zahlen statt einer
+
+Ein Zähler kann nicht gleichzeitig „wie oft" und „wie viele verschiedene"
+beantworten. Also zwei:
+
+```js
+droppedAttributes:      recorder.droppedAttributes || 0,      // Vorkommnisse
+droppedAttributeKinds:  droppedKindCount(),                   // Arten
+```
+
+`markDropped('normalen')` merkt sich die Art in einem Objekt — zweimal
+dieselbe Art bleibt eine Art. Der Text liest die Artenzahl, das Log die
+Vorkommniszahl.
+
+Die Arten sind genau die, die der Text nennen darf: `normalen`,
+`texturkoordinaten`, `farben`, `tangenten`, `zweite-uv-ebene`. Die letzten
+beiden nannte der alte Text **gar nicht** — er behauptete, es gäbe nur
+drei.
+
+### 95.3 Drei weitere Fehler, die beim Umbau auffielen
+
+**Der NaN-Zweig sammelte nur das erste Layout.** Aus `nonFiniteLayout`
+wurde eine Liste; jedes kaputte Layout trägt seine Art bei.
+
+**Ein NaN-Layout wurde doppelt gezählt.** Im v2-Weg räumte der NaN-Zweig
+`uvLayout` nicht ab, die Prüfung darunter sah darum eine zweite, erfundene
+Ursache. Im v1-Weg wurde das Layout nicht als benutzt markiert, und
+`findBinding(2, 2, used)` fand **dasselbe** Layout als zweite UV-Ebene.
+Beide Wege zählten eine einzige kaputte UV-Ebene als zwei Vorkommnisse.
+
+**Der Tangenten-Zweig hatte gar keinen Zähler.** Bei Normalen und UVs
+stand die Prüfung „Layout da, Werte nicht lesbar" daneben, bei Tangenten
+fehlte sie in beiden Wegen — und im v2-Weg zusätzlich für **Farben**. Ein
+Tangenten-Puffer, der zu kurz ist, wird von `hasTangentShape` nicht als
+Tangente erkannt (die Heuristik liest die Werte, und die sind nicht da)
+und landet im Farbe-Zweig, wo dieselbe Länge fehlt. Gemessen: sechs
+Vertices, vier Tangenten-Vertices → weder `tangents` noch `colors`, und
+`droppedAttributes` **0**.
+
+### 95.4 Was die Tests gefunden haben, und was nicht
+
+Drei der fünf neuen JS-Tests waren zuerst falsch gebaut:
+
+1. Eine Tangente mit zwei Vertices — die Heuristik braucht mindestens
+   acht Werte, also wurde die Ebene gar nicht erst als Tangente geprüft.
+   Der Test maß einen anderen Fehler als den, den er beschreiben sollte.
+2. Eine Tangente mit `(0.7, 0, 0.7, 1)` — `hasTangentShape` verlangt auch
+   eine negative Richtung, sonst ist es eine Farbe. Die Ebene landete im
+   Farbe-Zweig.
+3. Eine Tangente für drei Vertices in einem Dreieck — das ist kein Fehler,
+   sondern der Normalfall.
+
+Erst der realistische Fall (sechs Vertices in der Einheit, vier im
+Tangenten-Puffer) traf die Lücke. Die Lehre aus Kapitel 94.6 gilt weiter:
+Eine Attrappe, die an einer anderen Prüfung scheitert, zeigt auf die
+falsche Stelle.
+
+### 95.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Arten im Text | Vorkommnisse | Arten (`droppedAttributeKinds`) |
+| Normale + UV mit NaN | 1 Art | 2 Arten |
+| zwei Einheiten, eine kaputte Normale | 2 Arten | 1 Art |
+| eine kaputte UV-Ebene | 2 Vorkommnisse | 1 |
+| Tangenten-Zweig ohne Zähler | still | gezählt |
+| Farb-Zweig ohne Zähler (v2) | still | gezählt |
+| Aufzählung im Text | 3 Arten | 5 Arten |
+| JS-Tests | 179 | 184 |
+| Kotlin `GlbBuilderTest` | 30 | 32 |
+| Kotlin `BridgeMessagesTest` | 20 | 22 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

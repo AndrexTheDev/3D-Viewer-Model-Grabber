@@ -79,6 +79,35 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `die Attributmeldung nennt alle Arten, die gezaehlt werden`() {
+        // Kapitel 95: Der Recorder verwirft auch Tangenten und die zweite
+        // UV-Ebene. Der Text nannte nur drei Arten ("Texturkoordinaten,
+        // Normalen, Farben") und behauptete damit, es gaebe nicht mehr.
+        val de1 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsDe)
+        val de2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "2", StringsDe)
+        val en2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "2", StringsEn)
+
+        listOf(de1, de2).forEach { text ->
+            assertTrue("Tangente fehlt: $text", text.contains("Tangenten"))
+            assertTrue("zweite UV-Ebene fehlt: $text", text.contains("UV-Ebene"))
+        }
+        assertTrue("en: tangents fehlt: $en2", en2.contains("tangents"))
+        assertTrue("en: second UV set fehlt: $en2", en2.contains("second UV set"))
+    }
+
+    @Test
+    fun `die Attributmeldung spricht von Arten, nicht von Vorkommnissen`() {
+        // Der zweite Teil desselben Fehlers: Der Zaehler im Payload war die
+        // Vorkommniszahl, der Text sagte "Arten". Seit Kapitel 95 bekommt
+        // der Text die Artenzahl; die Einzahl-Fassung darf darum nicht mehr
+        // "ein Teil des Modells" sagen (das klang nach einem Bauteil).
+        val de1 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsDe)
+        val de2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "2", StringsDe)
+        assertTrue("Einzahl nennt keine Art: $de1", de1.contains("Eine Zusatzangabe"))
+        assertTrue("Mehrzahl nennt keine Arten: $de2", de2.contains("2 Arten"))
+    }
+
+    @Test
     fun `unknown text passes through untouched`() {
         // Texte von der Seite selbst sind nicht von der App — sie werden
         // nicht uebersetzt und auch nicht verschluckt.

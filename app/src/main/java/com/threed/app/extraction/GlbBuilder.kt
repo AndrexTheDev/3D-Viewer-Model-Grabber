@@ -548,6 +548,20 @@ object GlbBuilder {
          */
         val droppedAttributes: Int = 0,
         /**
+         * Wie viele verschiedene ATTRIBUTARTEN verworfen wurden (Kapitel 95).
+         *
+         * [droppedAttributes] zaehlt Vorkommnisse, dieser Wert die Arten.
+         * Der Meldungstext nennt Arten ("Texturkoordinaten, Normalen oder
+         * Farben") und griff darum auf die falsche Zahl zu: Zwei Einheiten
+         * mit je einer kaputten Normale ergaben 2 und damit "zwei Arten von
+         * Zusatzangaben", obwohl es eine Art war.
+         *
+         * 0, wenn der Recorder das Feld nicht mitgeschickt hat (aeltere
+         * Payloads) — dann greift die Meldung auf [droppedAttributes]
+         * zurueck, statt "0 Arten" zu behaupten.
+         */
+        val droppedAttributeKinds: Int = 0,
+        /**
          * Skinning-Attribute (JOINTS_0/WEIGHTS_0), die im Puffer lagen und
          * nicht ins GLB kamen.
          *
@@ -704,6 +718,8 @@ object GlbBuilder {
                 droppedBuffers = (root["droppedBuffers"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 droppedAttributes = (root["droppedAttributes"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                droppedAttributeKinds = (root["droppedAttributeKinds"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 skinningDropped = (root["skinningDropped"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,

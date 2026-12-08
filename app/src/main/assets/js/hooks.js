@@ -482,9 +482,70 @@
     // KHR_texture_basisu (Basis Universal), das ist ein anderes Format.
     // Also: erkennen und melden.
     compressedTextures: 0,
-    drawCount: 0
+    drawCount: 0,
+    // Welche ATTRIBUTARTEN verworfen wurden — je Art hoechstens einmal.
+    //
+    // Der Befund (Kapitel 95): `droppedAttributes` zaehlt VORKOMMNISSE, der
+    // Meldungstext nennt aber ARTEN ("Texturkoordinaten, Normalen oder
+    // Farben"). Gemessen: ein NaN in einer einzigen Normale ergab 1, zwei
+    // Einheiten mit je einer NaN-Normale ergaben 2 — und "zwei Arten von
+    // Zusatzangaben" war gelogen, es war eine Art in zwei Einheiten. Noch
+    // schlimmer: Normale UND UV mit NaN ergaben ebenfalls 1 (der NaN-Zweig
+    // zaehlt je Einheit nur einmal, egal wie viele Attribute betroffen sind).
+    //
+    // Dieses Objekt zaehlt die Arten. `droppedAttributes` bleibt die Summe
+    // der Vorkommnisse — beide Zahlen sind wahr, sie beantworten
+    // verschiedene Fragen.
+    droppedKinds: {}
   };
   window.__THREED_GL_RECORDER__ = recorder;
+
+  /**
+   * Merkt sich, dass eine ATTRIBUTART verworfen wurde.
+   *
+   * Die Arten sind genau die, die der Meldungstext nennt (Normalen,
+   * Texturkoordinaten, Farben) plus die beiden, die der Text nicht nennt und
+   * darum auch nie behaupten darf: Tangenten und die zweite UV-Ebene.
+   *
+   * Getrennt von `droppedAttributes` gefuehrt, weil dieser Zaehler die ART
+   * nur einmal zaehlt: Zwei Einheiten mit derselben kaputten Normale sind
+   * ein Grund, nicht zwei.
+   */
+  function markDropped(kind) {
+    if (!kind) return;
+    if (!recorder.droppedKinds) recorder.droppedKinds = {};
+    recorder.droppedKinds[kind] = true;
+  }
+
+  /**
+   * Welche Art ein NaN-Layout ist — an seiner Breite erkannt.
+   *
+   * Die Zuordnung ist nicht in jedem Fall eindeutig: Ein VEC3 mit NaN ist
+   * entweder Normale oder RGB-Farbe, ein VEC4 Farbe oder Tangente. Beide
+   * landen unter 'farben' bzw. 'farben-oder-tangenten'? Nein — eine falsche
+   * Behauptung waere schlimmer als eine vorsichtige: VEC3/VEC4 heisst
+   * 'normalen-oder-farben' und wird im Text als moegliche Farbe genannt.
+   * Der Text nennt ohnehin alle Arten; entscheidend ist, dass eine
+   * unbekannte Breite NICHT still bleibt.
+   */
+  function nonFiniteKind(layout) {
+    if (!layout) return null;
+    if (layout.size === 2) return 'texturkoordinaten';
+    if (layout.size === 3) return 'normalen';
+    if (layout.size === 4) return 'farben';
+    return 'unbekannt';
+  }
+
+  /** Wie viele verschiedene Attributarten verworfen wurden. */
+  function droppedKindCount() {
+    var kinds = recorder.droppedKinds;
+    if (!kinds) return 0;
+    var n = 0;
+    for (var k in kinds) {
+      if (Object.prototype.hasOwnProperty.call(kinds, k) && kinds[k]) n++;
+    }
+    return n;
+  }
 
   function copyArrayBuffer(src) {
     if (!src) return null;
@@ -2430,7 +2491,11 @@
     var jointLayout = null, weightLayout = null;
     // Ein Layout, dessen Werte keine Zahlen sind: weder Normale noch Farbe
     // noch UV noch Tangente — verworfen und gezaehlt (Kapitel 93).
-    var nonFiniteLayout = null;
+    // Kapitel 95: eine LISTE, kein einzelnes Layout. Mit
+    // `if (!nonFiniteLayout)` wurde nur das ERSTE kaputte Layout gemerkt —
+    // gemessen: Normale UND UV mit NaN ergab eine Art statt zwei. Dieselbe
+    // Form von Fehler wie in Kapitel 93, eine Ebene tiefer.
+    var nonFiniteLayouts = [];
     var color3Layout = null, tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
@@ -2456,14 +2521,14 @@
         // unbrauchbar sind — dann ist das Attribut weder Normale noch
         // Farbe, und es wird gezaehlt.
         if (nonFiniteBroken(cand, 3, vertexCount)) {
-          if (!nonFiniteLayout) nonFiniteLayout = cand;
+          nonFiniteLayouts.push(cand);
         } else if (!normalLayout && hasNormalShape(cand, vertexCount)) normalLayout = cand;
         else if (!color3Layout) color3Layout = cand;
       }
       else if (cand.size === 2) {
         // Kapitel 93: auch eine UV-Ebene mit NaN ist unbrauchbar.
         if (nonFiniteBroken(cand, 2, vertexCount)) {
-          if (!nonFiniteLayout) nonFiniteLayout = cand;
+          nonFiniteLayouts.push(cand);
         } else if (!uvLayout) {
           uvLayout = cand;
         } else if (!uv2Layout) {
@@ -2511,7 +2576,7 @@
         if (nonFiniteBroken(cand, 4, vertexCount)) {
           // Kapitel 93: unbrauchbare Werte sind weder Farbe noch Tangente
           // noch Gewicht noch Knochen.
-          if (!nonFiniteLayout) nonFiniteLayout = cand;
+          nonFiniteLayouts.push(cand);
         } else if (!tangentLayout && hasTangentShape(cand, vertexCount) &&
             (!uvLayout || cand.index > uvLayout.index)) {
           tangentLayout = cand;
@@ -2535,7 +2600,10 @@
 
     var normals = normalLayout ? readAttribute(normalLayout, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
-    if (normalLayout && !normals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (normalLayout && !normals) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('normalen');
+    }
     var uvs = uvLayout ? readAttribute(uvLayout, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
     // Ein Layout war da, die Laenge passt aber nicht: Das Attribut wird
@@ -2545,7 +2613,15 @@
     // Dessen Puffer ist zu kurz fuer die ganze Einheit, also faellt das
     // Attribut fuer alle weg. Gemessen: zwei UV-Puffer zu je drei Vertices
     // in einer Einheit mit sechs Vertices -> uvs null, ohne Meldung.
-    if (uvLayout && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    // Kapitel 95: Das NaN-Layout raeumt `uvLayout` NICHT ab — die Pruefung
+    // hier sah darum eine zweite, erfundene Ursache ("Layout da, Laenge
+    // passt nicht") und zaehlte dasselbe Layout ein zweites Mal. Gemessen:
+    // eine UV-Ebene mit NaN ergab Vorkommnisse 2 statt 1, waehrend die
+    // Artenzahl mit 1 richtig blieb. Der Fehler war nur in der Summe.
+    if (uvLayout && !uvs && nonFiniteLayouts.indexOf(uvLayout) < 0) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('texturkoordinaten');
+    }
     var uvs2 = uv2Layout ? readAttribute(uv2Layout, 2, vertexCount) : null;
     if (uvs2 && uvs2.length !== vertexCount * 2) {
       uvs2 = null;
@@ -2554,6 +2630,7 @@
       // Gemessen: UV1 zu kurz, UV0 vollstaendig -> uvs2 null,
       // droppedAttributes 0 (der Rueckfallweg zaehlte 1).
       recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
     }
     // Der Befund (Kapitel 89): glTF verlangt, dass die UV-Ebenen lueckenlos
     // bei TEXCOORD_0 beginnen. Faellt die erste Ebene weg (zu kurzer Puffer)
@@ -2567,6 +2644,7 @@
     if (!uvs && uvs2) {
       uvs2 = null;
       recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
     }
     // Ein erkanntes JOINTS_0/WEIGHTS_0 wird nicht uebernommen: Ein GLB ohne
     // Skelett und ohne Animation kann damit nichts anfangen, und als Farbe
@@ -2587,11 +2665,43 @@
     if (jointLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     if (weightLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     // Ein Attribut mit NaN/Infinity: verworfen und gemeldet (Kapitel 93).
-    if (nonFiniteLayout) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    //
+    // Kapitel 95: Die Art haengt am Layout, nicht am Zaehler. Die Liste
+    // enthaelt JEDES kaputte Layout der Einheit, also traegt jedes seine
+    // eigene Art bei: 2 = UV, 3 = Normale oder Farbe, 4 = Farbe oder
+    // Tangente.
+    // Je kaputtem Layout ein Vorkommnis (wie bisher: der Zaehler zaehlt
+    // Layouts, nicht Einheiten) — und JEDE Art wird vermerkt.
+    if (nonFiniteLayouts.length) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + nonFiniteLayouts.length;
+      for (var nfl = 0; nfl < nonFiniteLayouts.length; nfl++) {
+        markDropped(nonFiniteKind(nonFiniteLayouts[nfl]));
+      }
+    }
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
+    // Der Befund (Kapitel 95): Diese Pruefung fehlte im v2-Weg, waehrend
+    // Normale und UV sie daneben hatten. Ein VEC4, das die
+    // Tangenten-Heuristik nicht als Tangente erkennt (zu kurzer Puffer!),
+    // landet im Farbe-Zweig — und `readAttribute` liefert dann `null`, weil
+    // derselbe Puffer zu kurz ist. Gemessen: 4 Tangenten-Vertices in einer
+    // Einheit mit 6 Vertices ergaben weder `tangents` noch `colors` und
+    // `droppedAttributes` 0. Der Verlust war vollstaendig still.
+    if (colorLayout && !colors) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('farben');
+    }
     var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
     if (tangents && tangents.length !== vertexCount * 4) tangents = null;
+    // Der Befund (Kapitel 95): Dieser Zweig hatte gar keinen Zaehler. Eine
+    // Tangente, die zu kurz gelesen wurde, verschwand still — bei Normalen
+    // und UVs stand die Pruefung daneben, hier fehlte sie. Gemessen: eine
+    // Einheit mit Tangenten-Layout, dessen Puffer zu kurz ist, ergab
+    // `tangents` fehlend und `droppedAttributes` 0.
+    if (tangentLayout && !tangents) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('tangenten');
+    }
     // RGB-Farbe auf RGBA erweitern: glTF erlaubt beides, der Builder
     // schreibt COLOR_0 als VEC4. Ohne Alpha waere der Puffer zu kurz.
     if (!colors && color3Layout) {
@@ -2766,11 +2876,26 @@
     // Nach der Maximalfidelity-Vorgabe darf kein Filter still arbeiten:
     // Der Verlust wird gezaehlt (Einheiten, die das Attribut hatten) und
     // ueber `droppedAttributes` gemeldet. Uebernommen wird weiter nichts.
-    if (!allUvs && someUvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
-    if (!allNormals && someNormals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
-    if (!allColors && someColors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
-    if (!allTangents && someTangents) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
-    if (!allUvs2 && someUvs2) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (!allUvs && someUvs) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('texturkoordinaten');
+    }
+    if (!allNormals && someNormals) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('normalen');
+    }
+    if (!allColors && someColors) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('farben');
+    }
+    if (!allTangents && someTangents) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('tangenten');
+    }
+    if (!allUvs2 && someUvs2) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
+    }
     // (Der Fall „eine Einheit, mehrere Puffer" wird schon in readUnit
     // gezaehlt; hier steht nur der Fall „mehrere Einheiten, teilweise
     // vorhanden".)
@@ -2891,7 +3016,16 @@
       droppedBuffers: recorder.droppedBuffers || 0,
       // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
       // (halb gefuellt waere falsch), aber gezaehlt.
+      //
+      // ACHTUNG (Kapitel 95): Das ist die Zahl der VORKOMMNISSE. Der
+      // Meldungstext nennt ARTEN und passte darum nicht — gemessen: zwei
+      // Einheiten mit je einer kaputten Normale ergaben 2 und damit "zwei
+      // Arten von Zusatzangaben", obwohl es eine Art war.
       droppedAttributes: recorder.droppedAttributes || 0,
+      // Wie viele verschiedene Attributarten wirklich verworfen wurden.
+      // Diese Zahl gehoert zum Text, `droppedAttributes` bleibt fuer die
+      // genaue Summe (und fuer die Meldung im Log).
+      droppedAttributeKinds: droppedKindCount(),
       // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
       skinningDropped: recorder.skinningDropped || 0,
       // Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
@@ -3091,34 +3225,48 @@
     // Faecher. Die Lage wirkt nur ueber die Reihenfolge, in der
     // vec3Kandidaten gefuellt wird (Index aufsteigend).
     var normalBinding = null, color3Binding = null;
-    var nonFiniteBinding = null;
+    // Kapitel 95: eine Liste, siehe Kommentar im v2-Zweig.
+    var nonFiniteBindings = [];
     for (var v3k = 0; v3k < vec3Kandidaten.length; v3k++) {
       // Kapitel 93: unbrauchbare Werte sind weder Normale noch Farbe.
       if (nonFiniteBroken(vec3Kandidaten[v3k], 3, vertexCount)) {
-        if (!nonFiniteBinding) nonFiniteBinding = vec3Kandidaten[v3k];
+        nonFiniteBindings.push(vec3Kandidaten[v3k]);
       } else if (hasNormalShape(vec3Kandidaten[v3k], vertexCount)) {
         if (!normalBinding) normalBinding = vec3Kandidaten[v3k];
       } else if (!color3Binding) {
         color3Binding = vec3Kandidaten[v3k];
       }
     }
-    if (!normalBinding && !color3Binding && !nonFiniteBinding && vec3Kandidaten.length > 0) {
+    if (!normalBinding && !color3Binding && !nonFiniteBindings.length && vec3Kandidaten.length > 0) {
       normalBinding = vec3Kandidaten[0];   // im Zweifel Normale (Doku 73.4)
     }
     var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
-    if (normalBinding && !normals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (normalBinding && !normals) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('normalen');
+    }
     if (normalBinding) used[normalBinding.index] = true;
 
     var uvBinding = findBinding(1, 2, used);
     // Kapitel 93: eine UV-Ebene mit NaN ist unbrauchbar.
+    //
+    // Kapitel 95: Sie wird trotzdem als BENUTZT markiert. Sonst fand
+    // `findBinding(2, 2, used)` gleich danach DASSELBE Layout als zweite
+    // UV-Ebene, verwarf es ein zweites Mal und zaehlte es ein zweites Mal.
+    // Gemessen: eine UV-Ebene mit NaN ergab v1 Vorkommnisse 2 statt 1 bei
+    // richtiger Artenzahl.
     if (uvBinding && nonFiniteBroken(uvBinding, 2, vertexCount)) {
-      nonFiniteBinding = nonFiniteBinding || uvBinding;
+      nonFiniteBindings.push(uvBinding);
+      used[uvBinding.index] = true;
       uvBinding = null;
     }
     var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
-    if (uvBinding && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (uvBinding && !uvs) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('texturkoordinaten');
+    }
     if (uvBinding) used[uvBinding.index] = true;
 
     // Zweite UV-Ebene (TEXCOORD_1).
@@ -3131,7 +3279,8 @@
     // oder gar nicht.
     var uv2Binding = findBinding(2, 2, used);
     if (uv2Binding && nonFiniteBroken(uv2Binding, 2, vertexCount)) {
-      nonFiniteBinding = nonFiniteBinding || uv2Binding;
+      nonFiniteBindings.push(uv2Binding);
+      used[uv2Binding.index] = true;
       uv2Binding = null;
     }
     var uvs2 = uv2Binding ? readAttribute(uv2Binding, 2, vertexCount) : null;
@@ -3142,8 +3291,12 @@
     if (!uvs && uvs2) {
       uvs2 = null;
       recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
     }
-    if (uv2Binding && !uvs2) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (uv2Binding && !uvs2) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
+    }
     if (uv2Binding) used[uv2Binding.index] = true;
 
     // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen
@@ -3195,7 +3348,7 @@
     for (var vk = 0; vk < vec4Kandidaten.length; vk++) {
       var kandidat = vec4Kandidaten[vk];
       if (nonFiniteBroken(kandidat, 4, vertexCount)) {
-        if (!nonFiniteBinding) nonFiniteBinding = kandidat;
+        nonFiniteBindings.push(kandidat);
       } else if (hasTangentShape(kandidat, vertexCount)) {
         if (!tangentBinding) tangentBinding = kandidat;
       } else if (hasJointShape(kandidat, vertexCount)) {
@@ -3218,7 +3371,7 @@
     // dieser Zweig colorBinding auf dasselbe Layout, und colors enthielt
     // wieder [0,0,0,0] (droppedAttributes 0).
     if (!colorBinding && !tangentBinding && !jointBinding && !weightBinding &&
-        !nonFiniteBinding && vec4Kandidaten.length > 0) {
+        !nonFiniteBindings.length && vec4Kandidaten.length > 0) {
       colorBinding = vec4Kandidaten[0];
     }
     // Eine VEC3-Farbe ist auch eine Farbe: glTF erlaubt COLOR_0 mit drei
@@ -3233,12 +3386,25 @@
     if (jointBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     if (weightBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
     // Kapitel 93: unbrauchbare Werte verworfen und gemeldet.
-    if (nonFiniteBinding) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (nonFiniteBindings.length) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + nonFiniteBindings.length;
+      for (var nfb = 0; nfb < nonFiniteBindings.length; nfb++) {
+        markDropped(nonFiniteKind(nonFiniteBindings[nfb]));
+      }
+    }
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
-    if (colorBinding && !colors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (colorBinding && !colors) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('farben');
+    }
     var tangents = tangentBinding ? readAttribute(tangentBinding, 4, vertexCount) : null;
     if (tangents && tangents.length !== vertexCount * 4) tangents = null;
+    // Dieselbe Luecke wie im v2-Zweig (Kapitel 95): kein Zaehler.
+    if (tangentBinding && !tangents) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('tangenten');
+    }
     if (tangentBinding) used[tangentBinding.index] = true;
     // RGB-Farbe auf RGBA erweitern (glTF erlaubt beides, der Builder
     // schreibt COLOR_0 als VEC4).
@@ -3252,6 +3418,7 @@
         // Gemeldet wird hier, nicht am VEC4-Zaehler oben: Dort haette
         // colorBinding auf ein VEC4 gezeigt, das es nicht gibt.
         recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+        markDropped('farben');
       }
       if (rgb3 && rgb3.length === vertexCount * 3) {
         colors = new Float32Array(vertexCount * 4);
@@ -3341,7 +3508,16 @@
       droppedBuffers: recorder.droppedBuffers || 0,
       // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
       // (halb gefuellt waere falsch), aber gezaehlt.
+      //
+      // ACHTUNG (Kapitel 95): Das ist die Zahl der VORKOMMNISSE. Der
+      // Meldungstext nennt ARTEN und passte darum nicht — gemessen: zwei
+      // Einheiten mit je einer kaputten Normale ergaben 2 und damit "zwei
+      // Arten von Zusatzangaben", obwohl es eine Art war.
       droppedAttributes: recorder.droppedAttributes || 0,
+      // Wie viele verschiedene Attributarten wirklich verworfen wurden.
+      // Diese Zahl gehoert zum Text, `droppedAttributes` bleibt fuer die
+      // genaue Summe (und fuer die Meldung im Log).
+      droppedAttributeKinds: droppedKindCount(),
       // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
       skinningDropped: recorder.skinningDropped || 0,
       filteredQuads: recorder.filteredQuads || 0,

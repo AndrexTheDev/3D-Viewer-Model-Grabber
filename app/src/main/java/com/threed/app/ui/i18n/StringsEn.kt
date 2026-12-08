@@ -581,15 +581,15 @@ object StringsEn : Strings {
         }
     override fun bridgeWebglDroppedAttributesFmt(count: Int) =
         if (count == 1) {
-            "Part of the model arrived without texture coordinates, normals or " +
-                "colours: that data was not present for every part, and a " +
-                "half-filled layer would be wrong. The model is plainer than the " +
-                "original at that point."
+            "One kind of extra data (texture coordinates, normals, colours, " +
+                "tangents or a second UV set) is missing: it was not present " +
+                "for every part, and a half-filled layer would be wrong. The " +
+                "model is plainer than the original at that point."
         } else {
-            "$count kinds of extra data (texture coordinates, normals, colours) " +
-                "were not present for every part and are missing. A half-filled " +
-                "layer would have been wrong. The model is plainer than the " +
-                "original at those points."
+            "$count kinds of extra data (texture coordinates, normals, " +
+                "colours, tangents, second UV set) were not present for every " +
+                "part and are missing. A half-filled layer would have been " +
+                "wrong. The model is plainer than the original at those points."
         }
     override fun bridgeWebglDroppedBuffersFmt(count: Int) =
         "The model is incomplete: $count buffers were not recorded " +

@@ -406,6 +406,36 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `die Artenzahl wird gelesen, nicht die Vorkommniszahl`() {
+        // Kapitel 95: Der Text nennt ARTEN, das Feld droppedAttributes zaehlt
+        // VORKOMMNISSE. Zwei Einheiten mit derselben kaputten Normale sind
+        // eine Art in zwei Vorkommnissen.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "droppedAttributes":2, "droppedAttributeKinds":1, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(2, result!!.droppedAttributes)
+        assertEquals("eine Art in zwei Vorkommnissen", 1, result.droppedAttributeKinds)
+    }
+
+    @Test
+    fun `ein altes Payload ohne Artenzahl meldet null Arten, nicht geraten`() {
+        // Gegenprobe: Fehlt das Feld (aelterer Recorder), darf daraus keine
+        // erfundene Zahl werden. Die Oberflaeche greift dann auf
+        // droppedAttributes zurueck.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "droppedAttributes":3, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(3, result!!.droppedAttributes)
+        assertEquals("unbekannt bleibt 0", 0, result.droppedAttributeKinds)
+    }
+
+    @Test
     fun `brauchbare Positionen melden nichts`() {
         // Gegenprobe: Sonst steht die Meldung bei jedem Modell.
         val payload = """

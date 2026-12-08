@@ -622,15 +622,21 @@ object StringsDe : Strings {
         }
     override fun bridgeWebglDroppedAttributesFmt(count: Int) =
         if (count == 1) {
-            "Ein Teil des Modells kam ohne Texturkoordinaten, Normalen oder " +
-                "Farben an: Diese Angaben lagen nicht fuer alle Bauteile vor, und " +
-                "eine halb gefuellte Ebene waere falsch. Das Modell ist an dieser " +
-                "Stelle schlichter als das Original."
+            // Der Zaehler nennt ARTEN, nicht Vorkommnisse (Kapitel 95) — und
+            // die Aufzaehlung muss vollstaendig sein: Der Recorder verwirft
+            // auch Tangenten und die zweite UV-Ebene, nicht nur die drei
+            // hier. Vorher behauptete der Text, es gaebe nur diese drei.
+            "Eine Zusatzangabe des Modells (Texturkoordinaten, Normalen, " +
+                "Farben, Tangenten oder eine zweite UV-Ebene) fehlt: Sie lag " +
+                "nicht fuer alle Bauteile vor, und eine halb gefuellte Ebene " +
+                "waere falsch. Das Modell ist an dieser Stelle schlichter als " +
+                "das Original."
         } else {
             "$count Arten von Zusatzangaben (Texturkoordinaten, Normalen, " +
-                "Farben) lagen nicht fuer alle Bauteile vor und fehlen. Eine halb " +
-                "gefuellte Ebene waere falsch gewesen. Das Modell ist an diesen " +
-                "Stellen schlichter als das Original."
+                "Farben, Tangenten, zweite UV-Ebene) lagen nicht fuer alle " +
+                "Bauteile vor und fehlen. Eine halb gefuellte Ebene waere " +
+                "falsch gewesen. Das Modell ist an diesen Stellen schlichter " +
+                "als das Original."
         }
     override fun bridgeWebglDroppedBuffersFmt(count: Int) =
         "Das Modell ist unvollstaendig: ${count} Puffer wurden nicht mehr " +

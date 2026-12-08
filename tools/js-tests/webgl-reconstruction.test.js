@@ -3109,3 +3109,156 @@ test('brauchbare Attribute bleiben bei der neuen Pruefung erhalten', () => {
     assert.ok(!p.droppedAttributes, `${wo}: kein Verlust`);
   }
 });
+
+test('zwei Einheiten mit derselben kaputten Normale sind EINE Art', () => {
+  // Der Befund (Kapitel 95): `droppedAttributes` zaehlt Vorkommnisse, der
+  // Meldungstext nennt ARTEN. Gemessen vor dem Fix: zwei Einheiten, die
+  // zweite mit einer NaN-Normale -> droppedAttributes 2, und die Meldung
+  // sagte "zwei Arten von Zusatzangaben". Es war eine Art in zwei Einheiten.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    gl.drawArrays(4, 0, 3);
+
+    const pb2 = gl.createBuffer();
+    gl.bindBuffer(34962, pb2);
+    gl.bufferData(34962, new Float32Array([5, 0, 0, 6, 0, 0, 5, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n2 = gl.createBuffer();
+    gl.bindBuffer(34962, n2);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, NaN, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributeKinds, 1, `${wo}: eine Art`);
+    assert.strictEqual(p.droppedAttributes, 2, `${wo}: zwei Vorkommnisse`);
+  }
+});
+
+test('Normale und UV mit NaN sind ZWEI Arten', () => {
+  // Der zweite Befund derselben Runde: Der NaN-Zweig merkte sich nur das
+  // ERSTE kaputte Layout (`if (!nonFiniteLayout)`). Gemessen: Normale mit
+  // NaN UND UV mit NaN ergaben eine Art statt zwei — derselbe Fehler wie in
+  // Kapitel 93, eine Ebene tiefer.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, NaN, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, NaN, 0, 0, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributeKinds, 2, `${wo}: zwei Arten`);
+  }
+});
+
+test('eine einzige kaputte UV-Ebene ist EIN Vorkommnis, nicht zwei', () => {
+  // Der dritte Befund: Das NaN-Layout raeumte `uvLayout` nicht ab (v2) bzw.
+  // markierte das Layout nicht als benutzt (v1). Danach fand die Pruefung
+  // fuer die ZWEITE UV-Ebene dasselbe Layout noch einmal und verwarf es ein
+  // zweites Mal. Gemessen: eine UV-Ebene mit NaN ergab Vorkommnisse 2.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, NaN, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: ein Vorkommnis`);
+    assert.strictEqual(p.droppedAttributeKinds, 1, `${wo}: eine Art`);
+  }
+});
+
+test('eine Tangente, deren Puffer zu kurz ist, wird gezaehlt', () => {
+  // Der Befund (Kapitel 95): Zwei Luecken auf einmal.
+  //
+  // Erstens hatte der Tangenten-Zweig in BEIDEN Wegen keinen Zaehler,
+  // waehrend Normale und UV daneben einen hatten.
+  //
+  // Zweitens fehlte im v2-Weg die Pruefung "Layout da, Werte nicht lesbar"
+  // fuer FARBEN. Ein Tangenten-Puffer, der zu kurz ist, wird von
+  // `hasTangentShape` nicht als Tangente erkannt (readAttribute liefert
+  // null) und landet darum im Farbe-Zweig — wo dieselbe Laenge fehlt und
+  // `colors` null wird. Gemessen vor dem Fix: weder `tangents` noch
+  // `colors`, und `droppedAttributes` 0.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    // Sechs Vertices in der Einheit ...
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 0, 0, 6, 0, 0, 5, 1, 0
+    ]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    // ... aber nur vier Vertices Tangenten-Daten. Die Form waere richtig
+    // (w = 1, negative Richtung), nur die Laenge nicht.
+    const t = gl.createBuffer();
+    gl.bindBuffer(34962, t);
+    gl.bufferData(34962, new Float32Array([
+      -0.7, 0, 0.7, 1, -0.7, 0, 0.7, 1, -0.7, 0, 0.7, 1, -0.7, 0, 0.7, 1
+    ]));
+    gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, 6);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.tangents, undefined, `${wo}: Tangente fehlt zu Recht`);
+    assert.ok(p.droppedAttributeKinds >= 1, `${wo}: Verlust nicht still`);
+  }
+});
+
+test('saubere Attribute zaehlen keine Art', () => {
+  // Gegenprobe: Sonst waere jede Meldung wahr und damit wertlos.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributeKinds, 0, `${wo}: keine Art`);
+    assert.strictEqual(p.droppedAttributes, 0, `${wo}: kein Vorkommnis`);
+  }
+});

@@ -387,9 +387,18 @@ class JsBridge(
                 // Attribute, die nur ein Teil der Einheiten hatte: nicht
                 // uebernommen (halb gefuellt waere falsch), aber gemeldet.
                 if (result.droppedAttributes > 0) {
+                    // Der Text nennt ARTEN, nicht Vorkommnisse (Kapitel 95).
+                    // Aeltere Payloads kennen das Feld nicht; dann bleibt die
+                    // Vorkommniszahl — besser als "0 Arten" bei einem
+                    // gemeldeten Verlust.
+                    val kinds = if (result.droppedAttributeKinds > 0) {
+                        result.droppedAttributeKinds
+                    } else {
+                        result.droppedAttributes
+                    }
                     pushMessage(
                         BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES,
-                        result.droppedAttributes.toString()
+                        kinds.toString()
                     )
                 }
                 // Knochenzuordnung/Gewichte: eigene Ursache, eigene Meldung.
