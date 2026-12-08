@@ -2466,7 +2466,22 @@
       indices: indices,
       doubleSided: true,
       source: 'webgl-buffer',
-      drawCount: recorder.drawCount
+      drawCount: recorder.drawCount,
+      // Verlustmeldungen auch auf diesem Weg.
+      //
+      // Der Befund: Dieser Rueckfallweg (Seiten ohne Attribut-Layout, etwa
+      // mit Vertex-Array-Objekten) schrieb nur `drawCount`. Gemessen: 300
+      // Zeichenaufrufe, davon 44 ueber dem Limit -> `skippedDraws` stand im
+      // Recorder, der Payload enthielt das Feld nicht, der Parser setzte 0.
+      // 44 fehlende Meshes, kein Wort. Die Verlustfelder wurden bei den
+      // anderen Meldungen (Kapitel 55, 58, 61, 62) nachgezogen — hier nicht.
+      meshCount: 1,
+      droppedTriangles: 0,
+      instanceDraws: recorder.instanceDraws || 0,
+      instanceCount: recorder.instanceCount || 0,
+      skippedDraws: recorder.skippedDraws || 0,
+      skippedPrimitives: recorder.skippedPrimitives || 0,
+      droppedBytes: recorder.droppedBytes || 0
     };
   }
 

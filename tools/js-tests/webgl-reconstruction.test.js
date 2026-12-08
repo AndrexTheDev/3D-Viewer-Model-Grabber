@@ -1556,3 +1556,55 @@ test('Groessengrenze: ohne Verlust bleibt das Feld null', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.droppedBytes, 0, 'kein Verlust');
 });
+
+// ---------------------------------------------------------------------
+// Der Rueckfallweg (v1): Seiten ohne Attribut-Layout
+// ---------------------------------------------------------------------
+
+/**
+ * WebGL ohne Layout-Zustand: `vertexAttribPointer` merkt sich nichts,
+ * es gibt nur einen Vertex-Array-Zustand, den der Hook nicht kennt.
+ * So verhalten sich Seiten, die ihre Attribute ausschliesslich in VAOs
+ * setzen — dann greift `splitUnits` nicht und der alte Weg laeuft.
+ */
+function createLayoutlessGl() {
+  const gl = createGl({ webgl2: true });
+  gl.vertexAttribPointer = function () { /* kein Layout */ };
+  return gl;
+}
+
+test('Rueckfallweg: Verlustmeldungen stehen auch im v1-Payload', () => {
+  // Der Befund: Dieser Weg schrieb nur `drawCount`. Gemessen: 300
+  // Zeichenaufrufe, davon 44 ueber dem Limit — `skippedDraws` stand im
+  // Recorder, der Payload enthielt das Feld nicht, der Parser setzte 0.
+  // 44 fehlende Meshes, kein Wort.
+  const gl = createLayoutlessGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+
+  for (let i = 0; i < 300; i++) gl.drawElements(4, 3, 5123, 0);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.skippedDraws > 0, true,
+    'Aufrufe ueber dem Limit werden gezaehlt');
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'der alte Weg ist erkennbar');
+  assert.ok(p.skippedDraws > 0, 'Verlust steht im Payload: ' + p.skippedDraws);
+  assert.strictEqual(typeof p.meshCount, 'number', 'Meshzahl ist gesetzt');
+});
+
+test('Rueckfallweg: ohne Verlust bleiben die Felder null', () => {
+  // Gegenprobe: Wer immer eine Meldung schickt, macht jede Meldung
+  // wertlos.
+  const gl = createLayoutlessGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1);
+  assert.strictEqual(p.skippedDraws, 0, 'kein Verlust');
+  assert.strictEqual(p.droppedBytes, 0);
+});

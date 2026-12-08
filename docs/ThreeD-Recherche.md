@@ -4827,4 +4827,71 @@ statt raten. Das ist ein eigener Auftrag.
 
 ---
 
+## 63. Der Rückfallweg meldete keinen Verlust
+
+### 63.1 Befund
+
+Neben dem Weg über Zeichen-Einheiten gibt es einen zweiten, älteren
+Rekonstruktionspfad (`v: 1`, `source: 'webgl-buffer'`). Er greift, wenn
+`splitUnits` nichts findet — also auf Seiten, die ihre Attribute
+ausschließlich in Vertex-Array-Objekten setzen und nie
+`vertexAttribPointer` im Hook-Zustand aufrufen.
+
+Dieser Weg schrieb nur `drawCount`. Gemessen an 300 Zeichenaufrufen:
+
+```
+skippedDraws im Recorder: 44
+Payload:                  v: 1, kein skippedDraws, kein meshCount
+Parser setzt:             meshCount = 1, skippedDraws = 0
+```
+
+44 fehlende Meshes, kein Wort. Dasselbe Muster wie in Kapitel 55, 58, 61
+und 62: Die Verlustfelder wurden bei jeder neuen Meldung nachgezogen — nur
+in diesem Zweig nicht.
+
+### 63.2 Warum das leicht übersehen wird
+
+Die beiden Zweige enden in **zwei** `return`-Anweisungen mit zwei fast
+gleichen Objekten. Wer ein Feld ergänzt, sieht nur den Zweig, den er gerade
+vor sich hat. Der zweite ist 250 Zeilen tiefer und wird von den meisten
+Tests nicht erreicht, weil die Testseiten Attribut-Layouts setzen.
+
+Eine Prüfung, die das systematisch findet: alle Felder des einen Payloads
+gegen den Parser halten. Genau so wurde dieser Befund gefunden — zwei Felder
+(`drawCount`, `instanceDraws`) tauchten im Parser nicht auf, die Suche nach
+dem Grund führte zum zweiten Zweig.
+
+### 63.3 Die Lösung
+
+Der v1-Payload bekommt dieselben Verlustfelder:
+
+```js
+meshCount: 1,
+droppedTriangles: 0,
+instanceDraws: recorder.instanceDraws || 0,
+instanceCount: recorder.instanceCount || 0,
+skippedDraws: recorder.skippedDraws || 0,
+skippedPrimitives: recorder.skippedPrimitives || 0,
+droppedBytes: recorder.droppedBytes || 0
+```
+
+`meshCount: 1` ist hier keine Schätzung: Dieser Weg baut **ein** Mesh aus
+einem Puffer. Bisher setzte der Parser denselben Wert als Vorgabe — jetzt
+steht er da, wo er hingehört.
+
+`drawCount` bleibt ohne Parser-Gegenstück: Es ist eine Zahl über die Szene,
+kein Verlust, und wird nicht gemeldet. Ein Feld, das nichts aussagt, muss
+niemand lesen.
+
+### 63.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| v1-Payload mit Verlust | kein Hinweis | `skippedDraws` gefüllt |
+| v1-Payload ohne Verlust | kein Hinweis | Werte 0 (Gegenprobe) |
+| Erreichbarkeit des Wegs | — | eigener Test mit layoutloser Attrappe |
+| JS-Tests | 114 | 116 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
