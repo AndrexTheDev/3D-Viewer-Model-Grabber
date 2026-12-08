@@ -68,6 +68,7 @@
 47. [VEC4 ist nicht eindeutig](#47-vec4-ist-nicht-eindeutig)
 48. [VEC3 ist auch nicht eindeutig](#48-vec3-ist-auch-nicht-eindeutig)
 49. [Ergebnis der Achse „Vollständigkeit des Exports“](#49-ergebnis-der-achse-vollständigkeit-des-exports)
+50. [Splat-Modelle ohne Endung](#50-splat-modelle-ohne-endung)
 
 ---
 
@@ -3799,6 +3800,63 @@ Der Engine-Pfad überträgt sie, weil dort die Szene vorliegt.
 | Kapitel | 40 | 49 |
 | Engine-Pfade, die Lichter melden | 1 von 3 | 3 von 3 |
 | Attribute im Puffer-Pfad | POSITION, NORMAL, TEXCOORD_0, COLOR_0 | + TEXCOORD_1, TANGENT |
+
+## 50. Splat-Modelle ohne Endung
+
+### 50.1 Was Splat-Viewer ausliefern
+
+Gaussian Splatting hat eigene Formate: `.splat` (reine 32-Byte-Sätze je
+Splat, kein Kopf), `.spz` (gzip-Container, innen `NGSP`) und `.ksplat`.
+Viewer wie Luma, SuperSplat und Polycam liefern sie oft **ohne Endung** aus
+— `/download?id=4711` statt `/model.spz`. Der Content-Type ist dann
+`application/octet-stream` oder fehlt ganz.
+
+### 50.2 Die Lücke
+
+`.splat` und `.spz` standen in `MODEL_EXTENSIONS`, aber nur die Endung
+entschied. `sniffFormat` kannte kein Splat-Format. Eine `.spz` ohne Endung
+fiel durch alle Zweige:
+
+```
+sniffFormat(bytes)  -> null
+hasModelExtension() -> false (keine Endung)
+MIME                -> kein model/
+=> UNKNOWN_FORMAT, verworfen
+```
+
+Das Modell wird also nicht extrahiert, obwohl die Bytes eindeutig sind.
+
+### 50.3 Was erkennbar ist — und was nicht
+
+`.spz` ist erkennbar: gzip-Kopf `1f 8b`, und entpackt beginnt der Inhalt mit
+`NGSP`. Geprüft werden nur die ersten vier Bytes nach dem Entpacken; die
+ganze Datei zu entpacken wäre bei einem 300-MB-Splat-Modell absurd.
+
+`.splat` ist **nicht** erkennbar: Das Format hat keinen Kopf, nur eine Folge
+gleich großer Sätze. Jede Bytefolge, deren Länge durch 32 teilbar ist,
+sieht so aus. Hier bleibt es bei der Endung — und das ist ehrlich, nicht
+bequem.
+
+Die Prüfung von „ist es ein gzip" allein wäre zu grob: Jede komprimierte
+Datei sähe dann wie ein Splat-Modell aus. Beides zusammen — gzip-Kopf und
+`NGSP` — ist eindeutig.
+
+### 50.4 Wo die Prüfung sitzt
+
+In `sniffFormat`, also vor der Endung. Damit greift sie in beiden Pfaden:
+`ModelVerdict.check` (Netzwerk-Download) und `JsBridge.onModelData`
+(WebView-Bytes). Ein Fehler im Entpacken wird abgefangen und als „kein SPZ"
+gewertet — die Funktion läuft für jede Antwort im Netzwerkverkehr.
+
+### 50.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `.spz` mit Endung | erkannt | erkannt |
+| `.spz` ohne Endung | verworfen | erkannt |
+| gewöhnliches gzip | — | kein Splat |
+| `.splat` ohne Endung | verworfen | verworfen (kein Kopf, ehrlich) |
+| Tests | 0 | 3 |
 
 ---
 

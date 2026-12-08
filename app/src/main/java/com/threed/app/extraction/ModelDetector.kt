@@ -168,6 +168,30 @@ object ModelDetector {
     }
 
     /**
+     * Ist der gzip-Inhalt ein SPZ?
+     *
+     * SPZ ist ein gzip-Container; entpackt beginnt er mit `NGSP`. Gelesen
+     * werden nur die ersten Bytes — genug für vier Buchstaben, ohne die
+     * ganze Datei zu entpacken. Schlägt das Entpacken fehl (kein gzip,
+     * kaputter Kopf), ist es kein SPZ.
+     */
+    private fun looksLikeSpz(bytes: ByteArray): Boolean = try {
+        java.util.zip.GZIPInputStream(bytes.inputStream()).use { gz ->
+            val head = ByteArray(4)
+            var read = 0
+            while (read < 4) {
+                val n = gz.read(head, read, 4 - read)
+                if (n <= 0) break
+                read += n
+            }
+            read == 4 && head[0] == 'N'.code.toByte() && head[1] == 'G'.code.toByte() &&
+                head[2] == 'S'.code.toByte() && head[3] == 'P'.code.toByte()
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
      * Format ausschließlich über Magic Bytes. Gibt null zurück, wenn
      * die Bytes zu keinem bekannten Format passen.
      */
@@ -200,6 +224,22 @@ object ModelDetector {
             return zipFormat(bytes) ?: "zip"
         }
         if (hasMagic(bytes, "Kaydara FBX Binary")) return "fbx"
+        // SPZ (Niantic-Gaussians): ein gzip-Container, innen `NGSP`.
+        //
+        // Der Befund: Das Format stand in MODEL_EXTENSIONS, hatte aber keine
+        // Signaturpruefung. Eine `.spz` ohne Endung — bei CDNs mit
+        // `/download?id=…` der Normalfall — fiel damit durch alle Zweige und
+        // wurde als "unbekannt" verworfen. Splat-Viewer liefern ihre Daten
+        // genau so aus.
+        //
+        // Geprueft wird der gzip-Kopf (1f 8b) und das entpackte Magic. Das
+        // Entpacken lohnt: Nur "gzip" als Antwort waere zu grob — jede
+        // komprimierte Datei saehe dann wie ein Splat-Modell aus.
+        if (bytes.size > 10 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte() &&
+            looksLikeSpz(bytes)
+        ) {
+            return "spz"
+        }
         // STL im ASCII-Format
         if (hasMagic(bytes, "solid ")) return "stl"
         if (hasMagic(bytes, "ply")) return "ply"
