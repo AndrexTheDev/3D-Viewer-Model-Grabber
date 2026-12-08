@@ -52,6 +52,7 @@
 31. [Der Weg vom GLB bis zur Anzeige](#31-der-weg-vom-glb-bis-zur-anzeige)
 32. [Zustand, Zeit und Glaube an die Datei](#32-zustand-zeit-und-glaube-an-die-datei)
 33. [Der Content-Type ist eine Behauptung](#33-der-content-type-ist-eine-behauptung)
+34. [Ein laufender Export ist nicht veraltet](#34-ein-laufender-export-ist-nicht-veraltet)
 
 ---
 
@@ -2856,6 +2857,64 @@ der seine Texturen als `.glb` ausliefert, nicht.
 | PNG mit `image/png` | verworfen | verworfen |
 | HTML mit `image/png` | verworfen | verworfen |
 | Tests für die Reihenfolge | keine | 8 |
+
+## 34. Ein laufender Export ist nicht veraltet
+
+### 34.1 Wann aufgeräumt wird
+
+`SceneExportStore` hält laufende Exporte in einer Map. Jeder Auftrag hält
+eine Datei offen. Bricht die Seite ab, ohne `finishSceneExport` zu rufen,
+bleibt beides liegen. Deshalb räumt `pruneStale` beim Start des nächsten
+Exports auf: alles, was älter ist als zehn Minuten, wird geschlossen und
+gelöscht.
+
+### 34.2 Das Alter ist die falsche Größe
+
+Gemessen wurde ab `startedAt`. Ein Export, der elf Minuten läuft und dabei
+regelmäßig Chunks schickt, war damit „veraltet" — und wurde mitten im
+Schreiben gelöscht. Die Folge: alle weiteren Chunks gingen ins Leere,
+`append` antwortete „Auftrag unbekannt", und am Ende fehlte die Datei.
+
+Ein großer Export braucht seine Zeit. Zehn Minuten können für ein Modell
+mit vier 8K-Texturen und dichter Geometrie knapp sein, wenn das Gerät
+gleichzeitig dekodiert. Die Frist ist kein Qualitätsmaß, sie soll nur
+Tote aufsammeln.
+
+### 34.3 Untätigkeit statt Alter
+
+Der Auftrag merkt sich jetzt den letzten Schreibvorgang
+(`lastWriteAt`), und aufgeräumt wird nach dessen Alter. Ein Export, der
+arbeitet, ist nicht veraltet — egal wie alt er ist. Veraltet ist, was
+nichts mehr schreibt.
+
+Der Unterschied ist nur eine Zeile, aber es ist derselbe Typ Fehler wie in
+Kapitel 32: Eine Größe, die plausibel aussieht, misst nicht das, was sie
+messen soll. Das Startdatum ist der nächstliegende Zeitstempel, nicht der
+richtige.
+
+### 34.4 Eine Grenze, die doppelt vergeben wurde
+
+`append` prüft die Gesamtgrenze über `totalWrittenBytes()` — die Summe
+über alle Aufträge, gelesen **ohne** den Lock des fremden Auftrags.
+`written` war zudem nicht `@Volatile`. Zwei parallel laufende Exporte
+konnten den Stand des anderen als veraltet lesen und dieselbe freie
+Restmenge beide für sich beanspruchen; die Gesamtgrenze wurde dann
+überschritten.
+
+Gelöst durch `@Volatile` auf `written`. Die Grenzprüfung liest bewusst
+ohne Lock — sie soll die Größenordnung kennen, nicht byte-genau sein; ein
+Lock über alle Aufträge würde `append` gegeneinander serialisieren. Aber
+ein dauerhaft als 0 gesehener Wert ist kein Schnappschuss, sondern ein
+Fehler.
+
+### 34.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Aufräumkriterium | Alter ab Start | Untätigkeit seit letztem Chunk |
+| `written` im Auftrag | ohne `@Volatile` | `@Volatile` |
+| laufender Export > 10 min | gelöscht | bleibt |
+| Tests für beide Fälle | keiner | 2 |
 
 ---
 

@@ -41,7 +41,23 @@ class SceneExportStore(
         val file: File
     ) {
         val startedAt: Long = System.currentTimeMillis()
+
+        /**
+         * Zeitpunkt des letzten Schreibvorgangs.
+         *
+         * Der Befund: Aufgeraeumt wurde nach [startedAt]. Ein grosser Export
+         * schickt aber ueber viele Minuten Chunks — wurde er dabei als
+         * veraltet geloescht, gingen alle weiteren Chunks verloren und der
+         * Export endete ohne Datei. Gemessen wird deshalb die Untaetigkeit,
+         * nicht das Alter.
+         */
+        @Volatile
+        internal var lastWriteAt: Long = startedAt
+
         internal val out = FileOutputStream(file)
+
+        /** Geschriebene Bytes; nur unter dem Lock dieses Auftrags lesen. */
+        @Volatile
         internal var written: Long = 0L
 
         @Volatile
@@ -67,7 +83,23 @@ class SceneExportStore(
      */
     internal fun dirForTest(): File = dir
 
-    /** Summe der bereits geschriebenen Bytes aller Aufträge. */
+    /**
+     * Sichtbar fuer die Tests: die Schreibmarke eines Auftrags setzen, ohne
+     * eine Minute zu warten. Geprueft wird damit, dass [pruneStale] die
+     * Untaetigkeit misst und nicht das Alter.
+     */
+    internal fun jobForTest(jobId: String): Job? = jobs[jobId]
+
+    /**
+     * Summe der bereits geschriebenen Bytes aller Aufträge.
+     *
+     * Der Wert ist ein Schnappschuss: `append` aktualisiert `written` unter
+     * dem Lock des jeweiligen Auftrags, hier wird ohne diesen Lock gelesen.
+     * Fuer die Grenzpruefung ist das bewusst so — sie soll die Groessen-
+     * ordnung kennen, nicht byte-genau sein. Deshalb ist `written`
+     * `@Volatile`: Ohne das koennte ein Thread den Stand eines anderen
+     * Auftrags dauerhaft als 0 sehen und die Gesamtgrenze doppelt vergeben.
+     */
     fun totalWrittenBytes(): Long = jobs.values.sumOf { it.written }
 
     /**
@@ -114,6 +146,7 @@ class SceneExportStore(
             try {
                 job.out.write(bytes)
                 job.written = next
+                job.lastWriteAt = System.currentTimeMillis()
             } catch (_: Exception) {
                 job.failed = true
                 job.failureReason = Failure.WRITE_ERROR
@@ -193,15 +226,22 @@ class SceneExportStore(
     }
 
     /**
-     * Räumt Aufträge auf, die älter als [staleMs] sind. Ohne das bleibt
-     * eine abgebrochene Seite eine offene Datei plus Speicherverbrauch
-     * zurück — niemand ruft mehr `finish`.
+     * Räumt Aufträge auf, die seit [staleMs] nichts mehr geschrieben haben.
+     *
+     * Ohne das bleibt eine abgebrochene Seite eine offene Datei plus
+     * Speicherverbrauch zurück — niemand ruft mehr `finish`.
+     *
+     * Der Befund: Gemessen wurde das Alter ab [Job.startedAt]. Ein grosser
+     * Export schickt aber ueber viele Minuten Chunks; wurde er waehrenddessen
+     * aufgeraeumt, gingen alle weiteren Chunks verloren und am Ende fehlte
+     * die Datei. Ein laufender Export ist nicht veraltet, auch wenn er alt
+     * ist — veraltet ist, was nichts mehr schreibt.
      */
     fun pruneStale(staleMs: Long): Int {
         val cutoff = System.currentTimeMillis() - staleMs
         var removed = 0
         jobs.entries.removeIf { entry ->
-            val stale = entry.value.startedAt < cutoff
+            val stale = entry.value.lastWriteAt < cutoff
             if (stale) {
                 synchronized(entry.value) {
                     try {

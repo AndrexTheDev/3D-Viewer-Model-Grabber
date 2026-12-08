@@ -110,6 +110,31 @@ class SceneExportStoreTest {
     }
 
     @Test
+    fun `pruning measures the last write, not the start`() {
+        // Der Befund: Aufgeraeumt wurde nach startedAt. Ein Export, der
+        // laenger als die Frist laeuft und dabei weiter Chunks schickt,
+        // wurde mitten im Schreiben geloescht — die restlichen Chunks gingen
+        // verloren, am Ende fehlte die Datei.
+        val store = store()
+        store.begin("job1", "threejs", 0, maxParallel = 4)!!
+        // Der Auftrag hat vor zwei Minuten zuletzt geschrieben.
+        store.jobForTest("job1")!!.lastWriteAt = System.currentTimeMillis() - 120_000
+
+        assertEquals(0, store.pruneStale(staleMs = 60_000))
+        assertEquals(1, store.activeCount)
+    }
+
+    @Test
+    fun `a silent job is pruned even if it is young`() {
+        // Gegenrichtung: Ohne Schreibvorgang ist die Schreibmarke der Start.
+        val store = store()
+        store.begin("job1", "threejs", 0, maxParallel = 4)!!
+        store.jobForTest("job1")!!.lastWriteAt = System.currentTimeMillis() - 120_000
+        assertEquals(1, store.pruneStale(staleMs = 60_000))
+        assertEquals(0, store.activeCount)
+    }
+
+    @Test
     fun `fresh jobs survive pruning`() {
         val store = store()
         store.begin("job1", "threejs", 0, maxParallel = 4)
