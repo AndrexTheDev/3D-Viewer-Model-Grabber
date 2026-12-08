@@ -62,6 +62,7 @@
 41. [Eine Prüfung, die nur eine Engine kennt](#41-eine-prüfung-die-nur-eine-engine-kennt)
 42. [Der Adapter verschwieg, was er nicht überträgt](#42-der-adapter-verschwieg-was-er-nicht-überträgt)
 43. [Eine Deklaration ist keine Beobachtung](#43-eine-deklaration-ist-keine-beobachtung)
+44. [Metadaten stehen an jeder Stelle](#44-metadaten-stehen-an-jeder-stelle)
 
 ---
 
@@ -3469,6 +3470,51 @@ Bytes vor der Behauptung** — damals beim Content-Type, hier bei
 | Lichter erkannt aus Erweiterungsobjekt | nein | ja |
 | Lichter erkannt aus Knoten | nein | ja |
 | falsche Verlustmeldung | möglich | ausgeschlossen |
+| Tests | 1 | 4 |
+
+## 44. Metadaten stehen an jeder Stelle
+
+### 44.1 `extras` ist kein Feld, es ist ein Muster
+
+glTF erlaubt an fast jedem Objekt ein Feld `extras` für beliebige Daten.
+Der three.js-Exporter benutzt es, um `userData` zu schreiben — und zwar an
+**jedem** Objekt, an dem `userData` hängt: Knoten, Mesh, Material, Textur,
+Animation, Accessor, Szene.
+
+### 44.2 Was geprüft wurde
+
+Der Parser kannte drei Stellen: `asset`, `nodes`, `meshes`.
+
+Eine Szene, deren einzige Metadaten an der Szene selbst stehen, hat
+`scenes[0].extras` — und wurde als „ohne Metadaten" gelesen. Genau dieser
+Fall ist bei three.js häufig: `scene.userData = { copyright: … }` ist die
+naheliegende Stelle für Herkunft, Autor und Lizenz, und `setExportSceneContent`
+meldet sie korrekt (der Traverse besucht die Szene mit). Der Parser war die
+Lücke, nicht die Meldung.
+
+Die Folge ist wieder eine **falsche Verlustmeldung**: „Metadaten
+verloren", obwohl sie in der Datei stehen.
+
+### 44.3 Alle Stellen
+
+Geprüft werden jetzt `asset`, `scenes`, `nodes`, `meshes`, `materials`,
+`textures`, `images`, `animations`, `skins` und `accessors` — jede über
+dieselbe Funktion, die eine fehlende Liste als „nichts" liest.
+
+Ein **leerer** Block zählt weiterhin nicht. `{"extras":{}}` entsteht bei
+jedem Objekt, das kein `userData` hat, sobald der Exporter einmal läuft;
+wertete man es als Metadatum, meldete die Treueprüfung bei jedem Export
+Metadaten und schlüge nie mehr an.
+
+### 44.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `extras` an asset/nodes/meshes | ja | ja |
+| `extras` an scenes | nein | ja |
+| `extras` an materials/textures/images | nein | ja |
+| `extras` an animations/skins/accessors | nein | ja |
+| leere `extras` | zählen nicht | zählen nicht |
 | Tests | 1 | 4 |
 
 ---

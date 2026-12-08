@@ -284,16 +284,40 @@ object GlbParser {
             } == true)
         val hasLights = declaredLights || hasLightObjects
 
-        // `extras` kann an drei Stellen stehen; alle drei zaehlen.
+        // `extras` ist das Feld, in das glTF beliebige Metadaten legt, und es
+        // steht nicht an drei Stellen, sondern an fast jeder.
+        //
+        // Der Befund: Geprueft wurden asset, nodes und meshes. Der
+        // three.js-Exporter schreibt `userData` aber an **jedes** Objekt,
+        // an dem es haengt — bei einer Szene also nach `scenes[0].extras`.
+        // Ein Modell, dessen einzige Metadaten an der Szene stehen
+        // (Herkuft, Autor, Lizenz), galt damit als "ohne Metadaten", und
+        // die Treuepruefung meldete einen Verlust, der keiner war.
+        //
         // Ein leerer Block ist kein Metadatum — `{"extras":{}}` entsteht
         // schnell und sagt nichts aus.
         val nonEmptyExtras: (kotlinx.serialization.json.JsonElement?) -> Boolean = { el ->
             el is JsonObject && el.keys.isNotEmpty()
         }
 
+        /**
+         * Steht in einer der Listen ein Objekt mit nicht-leerem `extras`?
+         * Eine Liste fehlt einfach, wenn es sie nicht gibt.
+         */
+        val anyExtras: (kotlinx.serialization.json.JsonArray?) -> Boolean = { list ->
+            list?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true
+        }
+
         val hasExtras = nonEmptyExtras(asset?.get("extras")) ||
-            (nodes?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true) ||
-            (meshes?.any { nonEmptyExtras((it as? JsonObject)?.get("extras")) } == true)
+            anyExtras(root.arrayOrNull("scenes")) ||
+            anyExtras(nodes) ||
+            anyExtras(meshes) ||
+            anyExtras(root.arrayOrNull("materials")) ||
+            anyExtras(root.arrayOrNull("textures")) ||
+            anyExtras(root.arrayOrNull("images")) ||
+            anyExtras(root.arrayOrNull("animations")) ||
+            anyExtras(skins) ||
+            anyExtras(root.arrayOrNull("accessors"))
 
         // Animationen/Skins/Morphs im Detail auswerten. Der reine Zaehler
         // unten bleibt fuer die Anzeige, die Bewertung entscheidet, ob die
