@@ -5680,4 +5680,98 @@ Das ist eine harte Grenze und keine Ausrede. Was daraus folgt:
 
 ---
 
+## 77. Der Puffer, der in Stücken gezeichnet wird
+
+### 77.1 Der Befund
+
+Ein Puffer, der in mehreren `drawArrays`-Aufrufen stückweise gezeichnet
+wird, ist das häufigste Muster **erzeugter** Geometrie: Chunk-Streaming,
+Worker-Threads, Text-Atlas, Terrain-Kacheln.
+
+```js
+gl.drawArrays(gl.TRIANGLES, 0, 3);   // Dreieck A, Vertices 0..2
+gl.drawArrays(gl.TRIANGLES, 3, 3);   // Dreieck B, Vertices 3..5
+```
+
+Gemessen:
+
+```
+positions: [0,0,0, 1,0,0, 0,1,0]          ← nur drei Vertices
+indices:   [0,1,2, 0,1,2]                 ← Dreieck A doppelt, B fehlt
+```
+
+Beide Aufrufe landen in **einer** Einheit (gleicher Puffer, gleicher
+Stride, gleiche Matrix) — das ist richtig. Aber `readUnit` kannte nur
+**einen** `arrays`-Bereich, den ersten:
+
+```js
+var arrayChunk = null;
+for (...) { if (chunk.kind === 'arrays') { arrayChunk = chunk; break; } }
+```
+
+Sein `first` wurde zur Basis für alles. Der zweite Bereich erzeugte seine
+Indizes 0..count-1 — relativ zu seinem *eigenen* `first`, also wieder ab
+null. Zwei Dreiecke, die auf verschiedene Vertices zeigen, wurden zu einem
+doppelten.
+
+### 77.2 Die Ironie
+
+Der Kommentar an dieser Stelle beschrieb den Fall bereits korrekt:
+
+> Ein Viewer, der einen gemeinsamen Puffer in Stücken zeichnet (häufig bei
+> erzeugter Geometrie), lieferte damit ein einziges unbrauchbares Mesh
+> statt mehrerer richtiger.
+
+Der Fix, der darunter stand, deckte aber nur den **ersten** Bereich ab. Die
+Diagnose war richtig, die Reparatur zu eng — und der Test dazu prüfte
+genau einen Aufruf.
+
+### 77.3 Der Fix
+
+Die Einheit umfasst jetzt den Bereich vom kleinsten `first` bis zum größten
+`first + count`. Jeder Bereich erzeugt seine Indizes relativ zu dieser
+gemeinsamen Basis:
+
+```js
+var spanFirst = Infinity, spanLast = 0;
+for (jeder arrays-Chunk) {
+  if (zu kurz fuer den Modus) { chunk.__threedTooShort = true; continue; }
+  spanFirst = min(spanFirst, first); spanLast = max(spanLast, first + count);
+}
+vertexBase = spanFirst; neededVertices = spanLast;
+// je Chunk:
+var firstOffset = chunk.first - vertexBase;
+seq = [firstOffset .. firstOffset + count - 1];
+```
+
+### 77.4 Die zwei Regeln, die zusammengehören
+
+Der erste Anlauf des Fixes brach Test 133 (Kapitel 71). Das ist eine
+nützliche Kollision, weil sie zeigt, dass zwei Aussagen gleichzeitig gelten
+müssen:
+
+1. **Ein zu kurzer Bereich wird übersprungen**, nicht die Einheit — ein
+   `drawArrays(TRIANGLES, 0, 2)` neben einem vollständigen Dreieck darf
+   das Dreieck nicht mitreißen.
+2. **Ist kein Bereich brauchbar, liefert die Einheit nichts** — sonst
+   greift der Rückfall „alle Vertices im Puffer", und aus zwei gezeichneten
+   Vertices wird ein Dreieck aus einem nie gezeichneten.
+
+Regel 1 allein lässt Kapitel 71 zurückkehren (gemessen: `positions
+[0,0,0, 5,0,0, 0,5,0]`, `indices [0,1,2]`). Regel 2 allein lässt 77.1
+zurückkehren. Beide zusammen sind der Fall:
+`arrayChunkTooSparse && spanNothingUsable`.
+
+### 77.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| Zwei Stücke, TRIANGLES | `[0,1,2,0,1,2]` | `[0,1,2,3,4,5]` |
+| Drei Stücke, gemischte Modi | Linie bei 0, Stück 3 fehlt | Dreieck+Linie+Dreieck getrennt |
+| Dreieck + zu kurzes Stück | `no-geometry` | Dreieck bleibt |
+| Einzelaufruf zu kurz | `no-geometry` | `no-geometry` (gehalten) |
+| JS-Tests | 143 | 146 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

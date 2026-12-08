@@ -2121,3 +2121,74 @@ test('ohne Grenzverlust bleibt der Puffer-Zaehler null', () => {
   assert.strictEqual(p.droppedBuffers, 0);
   assert.strictEqual(p.droppedBytes, 0);
 });
+
+test('ein stueckweise gezeichneter Puffer ergibt beide Dreiecke', () => {
+  // Der Befund: `readUnit` kannte nur EINEN drawArrays-Bereich
+  // (`arrayChunk`, Einzahl). Jeder weitere Bereich bekam seine Indizes
+  // relativ zu seinem eigenen `first`, also 0..count-1. Gemessen an sechs
+  // Vertices mit drawArrays(4,0,3) + drawArrays(4,3,3):
+  //   indices [0,1,2,0,1,2] statt [0,1,2,3,4,5]
+  // Das zweite Dreieck fehlte, das erste stand doppelt. Ein Puffer, der
+  // stueckweise gezeichnet wird, ist das haeufigste Muster erzeugter
+  // Geometrie (Chunk-Streaming, Worker, Text-Atlas).
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5]);
+  assert.strictEqual(p.positions.length, 18, 'beide Dreiecke');
+  assert.deepStrictEqual(p.positions.slice(9), [10, 0, 0, 11, 0, 0, 10, 1, 0]);
+});
+
+test('drei Stuecke in gemischten Modi bleiben getrennt', () => {
+  // Der Grenzfall: Erst ein Dreieck, dann eine Linie, dann wieder ein
+  // Dreieck — alles in einem Puffer. Jeder Bereich muss seinen eigenen
+  // Modus behalten und seine eigenen Indizes bekommen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,      // 0..2 Dreieck
+    5, 0, 0, 6, 0, 0,                // 3..4 Linie
+    20, 0, 0, 21, 0, 0, 20, 1, 0     // 5..7 Dreieck
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.drawArrays(1, 3, 2);
+  gl.drawArrays(4, 5, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 5, 6, 7]);
+  assert.deepStrictEqual(p.lines, [3, 4]);
+});
+
+test('ein zu kurzes Stueck verwirft die anderen nicht', () => {
+  // Gegenprobe zur Gegenprobe: Ein drawArrays mit zwei Vertices im
+  // Dreiecksmodus ist kein Dreieck — aber die beiden gueltigen Bereiche
+  // daneben muessen erhalten bleiben. Vorher brach die ganze Einheit ab.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    9, 9, 9, 8, 8, 8
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.drawArrays(4, 3, 2);          // zu kurz fuer ein Dreieck
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+  assert.strictEqual(p.positions.length, 9, 'kein ungezeichneter Vertex');
+});

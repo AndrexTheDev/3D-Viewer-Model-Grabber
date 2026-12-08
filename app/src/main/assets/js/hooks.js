@@ -2097,43 +2097,71 @@
     // Ein Viewer, der einen gemeinsamen Puffer in Stuecken zeichnet (haeufig
     // bei erzeugter Geometrie), lieferte damit ein einziges unbrauchbares
     // Mesh statt mehrerer richtiger.
-    var arrayChunk = null;
-    var arrayChunkTooSparse = false;
+    // ALLE drawArrays-Bereiche, nicht nur den ersten.
+    //
+    // Der Befund: Hier stand `arrayChunk` (Einzahl) — der erste Bereich
+    // bestimmte `vertexBase` fuer die ganze Einheit, und jeder weitere
+    // Bereich bekam seine Indizes relativ zu SEINEM `first`, also ab 0.
+    // Gemessen an sechs Vertices (zwei Dreiecke) mit
+    // drawArrays(4,0,3) + drawArrays(4,3,3): indices [0,1,2,0,1,2] statt
+    // [0,1,2,3,4,5] — das zweite Dreieck fehlte, das erste stand doppelt.
+    // Ein Puffer, der stueckweise gezeichnet wird, ist das haeufigste
+    // Muster erzeugter Geometrie (Chunk-Streaming, Worker, Text-Atlas).
+    //
+    // Die Einheit umfasst jetzt den Bereich vom kleinsten `first` bis zum
+    // groessten `first + count`; die Indizes jedes Bereichs sind relativ
+    // zu dieser gemeinsamen Basis.
+    var arrayChunks = [];
     for (var ac = 0; ac < unit.chunks.length; ac++) {
-      if (unit.chunks[ac].kind === 'arrays') { arrayChunk = unit.chunks[ac]; break; }
+      if (unit.chunks[ac].kind === 'arrays') arrayChunks.push(unit.chunks[ac]);
     }
-    if (arrayChunk) {
-      var firstVertex = Math.floor((arrayChunk.offset || 0));
-      var spanEnd = Math.min(maxVertices, firstVertex + (arrayChunk.count || 0));
-      // Zwei Vertices genuegen fuer eine Linie, drei fuer ein Dreieck.
-      //
-      // Der Befund: Hier stand `if (spanEnd - firstVertex >= 3)`. Bei einem
-      // Linienaufruf mit zwei Vertices wurde der Versatz deshalb
-      // IGNORIERT: `vertexBase` blieb 0, gelesen wurden die ersten beiden
-      // Vertices des Puffers statt der gezeichneten. Gemessen:
-      // drawArrays(LINES, 2, 2) lieferte die Positionen (0,0,0),(1,0,0)
-      // statt (50,0,0),(51,0,0).
-      var spanNeeded = arrayChunk.mode === 1 || arrayChunk.mode === 2 ||
-        arrayChunk.mode === 3 ? 2 : 3;
-      if (spanEnd - firstVertex >= spanNeeded) {
-        vertexBase = firstVertex;
-        neededVertices = spanEnd;
+    var hasArrays = arrayChunks.length > 0;
+    var arrayChunkTooSparse = false;
+    var spanNothingUsable = false;
+    if (hasArrays) {
+      var spanFirst = Infinity;
+      var spanLast = 0;
+      for (var ac2 = 0; ac2 < arrayChunks.length; ac2++) {
+        var acChunk = arrayChunks[ac2];
+        var acFirst = Math.floor(acChunk.offset || 0);
+        var acEnd = Math.min(maxVertices, acFirst + (acChunk.count || 0));
+        var acNeed = (acChunk.mode === 1 || acChunk.mode === 2 ||
+          acChunk.mode === 3) ? 2 : 3;
+        if (acEnd - acFirst < acNeed) {
+          // Diesen Bereich ueberspringen, nicht die ganze Einheit: Ein zu
+          // kurzer Aufruf sagt nichts ueber die anderen.
+          acChunk.__threedTooShort = true;
+          arrayChunkTooSparse = true;
+          continue;
+        }
+        if (acFirst < spanFirst) spanFirst = acFirst;
+        if (acEnd > spanLast) spanLast = acEnd;
       }
-      // Zu wenige Vertices fuer den Modus: nichts zeichnen.
-      //
-      // Der Befund: Bei drawArrays(TRIANGLES, 0, 2) — zwei gezeichnete
-      // Vertices, drei im Puffer — blieb `neededVertices` auf `maxVertices`
-      // (alle drei). Der Export enthielt ein Dreieck aus einem Vertex, der
-      // nie gezeichnet wurde. Gemessen: positions (0,0,0),(5,0,0),(0,5,0),
-      // indices [0,1,2]. Eine Flaeche, die es nicht gibt — genau der
-      // Fehlertyp, den die Linien-Runde abstellen sollte.
-      if (spanEnd - firstVertex < spanNeeded) {
-        arrayChunkTooSparse = true;
+      if (spanFirst !== Infinity) {
+        vertexBase = spanFirst;
+        neededVertices = spanLast;
+      } else {
+        // Kein einziger Bereich war lang genug fuer seinen Modus.
+        spanNothingUsable = true;
       }
     }
-
-    // Zu wenige Vertices fuer den Modus: nichts liefern (siehe oben).
-    if (arrayChunkTooSparse) return null;
+    // Zwei Regeln, die zusammengehoeren:
+    //
+    //   1. Ein zu kurzer Bereich wird uebersprungen, nicht die Einheit.
+    //      Vorher stand hier `if (arrayChunkTooSparse) return null;` — das
+    //      war richtig, solange es nur EINEN Bereich gab. Jetzt gibt es
+    //      mehrere, und ein zu kurzer Aufruf sagt nichts ueber die anderen.
+    //      Gemessen: Dreieck + zu kurzer Zweitaufruf ergab 'no-geometry',
+    //      obwohl das Dreieck vollstaendig gezeichnet war.
+    //
+    //   2. Ist KEIN Bereich brauchbar, liefert die Einheit nichts.
+    //      Ohne diese Sperre greift der Rueckfall „alle Vertices im
+    //      Puffer" — und aus einem Dreiecksaufruf mit zwei Vertices wird
+    //      ein Dreieck aus einem nie gezeichneten Vertex. Genau der
+    //      Befund aus Kapitel 71 kehrte zurueck, als ich (1) einbaute:
+    //      gemessen positions [0,0,0, 5,0,0, 0,5,0], indices [0,1,2] bei
+    //      drawArrays(TRIANGLES, 0, 2).
+    if (arrayChunkTooSparse && spanNothingUsable) return null;
 
     // Indizes je Materialgruppe lesen.
     //
@@ -2166,15 +2194,25 @@
       // Drahtgitter, das per drawArrays gezeichnet wird (haeufig bei
       // erzeugter Geometrie), verschwand vollstaendig.
       if (chunk.kind === 'arrays') {
-        // Indizes RELATIV zur Basis: `vertexBase` ist bereits der erste
-        // Vertex des Aufrufs (siehe arrayChunk oben), und der Leser
-        // (`readAttributeFrom`) verschiebt um denselben Wert. Absolute
-        // Indizes hier wuerden den Versatz doppelt anwenden — gemessen:
-        // drawArrays(TRIANGLES, 3, 3) ergab keinen Payload mehr, weil die
-        // Indizes 3..5 auf einen Bereich zeigten, der nach dem Versatz
-        // nicht mehr existiert.
+        // Indizes RELATIV zur gemeinsamen Basis (`vertexBase`), nicht zum
+        // eigenen `first` und nicht absolut.
+        //
+        // Der Befund: Hier standen die Indizes 0..count-1 je Bereich. Bei
+        // einem einzigen Bereich stimmt das, weil `vertexBase` sein `first`
+        // war. Bei mehreren Bereichen bekam jeder seine 0..count-1 —
+        // gemessen an drawArrays(4,0,3) + drawArrays(4,3,3):
+        // indices [0,1,2,0,1,2] statt [0,1,2,3,4,5]. Das zweite Dreieck
+        // fehlte, das erste stand doppelt.
+        //
+        // `firstOffset` ist der Abstand des Bereichsanfangs von der
+        // gemeinsamen Basis. Die absoluten Indizes 3..5 zeigen nach dem
+        // Versatz von `vertexBase` (= 0 hier) korrekt auf Vertex 3..5;
+        // der Leser (`readAttributeFrom`) verschiebt um `vertexBase`.
+        if (chunk.__threedTooShort) continue;
+        var firstOffset = Math.floor(chunk.offset || 0) - vertexBase;
+        if (firstOffset < 0) firstOffset = 0;
         var seq = [];
-        for (var si = 0; si < (chunk.count || 0); si++) seq.push(si);
+        for (var si = 0; si < (chunk.count || 0); si++) seq.push(firstOffset + si);
         appendTriangles(collected, seq, chunk.mode, lineIndices);
         continue;
       }
@@ -2198,7 +2236,7 @@
       // bekommt einen negativen vertexCount — gemessen:
       // drawArrays(TRIANGLES, 3, 3) ergab keinen Payload mehr.
       neededVertices = Math.min(
-        maxVertices, (arrayChunk ? vertexBase : 0) + maxIdx + 1);
+        maxVertices, (hasArrays ? vertexBase : 0) + maxIdx + 1);
     } else if (unit.hasOnlyNonTriangles && lineIndices.length < 2) {
       // Nur Punkte gezeichnet (oder Linien ohne brauchbare Paare): Das ist
       // kein Mesh. Ohne diese Sperre fiel die Einheit in den Rueckfallweg
@@ -2214,7 +2252,7 @@
 
     // Anzahl der benutzten Vertices: bei Indizes ergibt sie sich aus dem
     // groessten Index (ab 0), bei drawArrays aus first..first+count.
-    var vertexCount = arrayChunk ? (neededVertices - vertexBase) : neededVertices;
+    var vertexCount = hasArrays ? (neededVertices - vertexBase) : neededVertices;
     // Drei Vertices fuer Dreiecke, zwei fuer Linien.
     if (vertexCount < (indices ? 3 : 2)) return null;
 
