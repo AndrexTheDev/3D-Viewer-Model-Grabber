@@ -369,6 +369,16 @@
   var MAX_PAYLOAD_BYTES = 24 * 1024 * 1024;   // 24 MB Rohdaten
   var MAX_BUFFERS = 64;
 
+  // WebGL-Konstanten. Als Zahlen, weil sie in jeder Implementierung gleich
+  // sind (Spec, Tabelle 6.1) — und weil die Pruefung des Indextyps sie
+  // braucht, bevor irgendein Kontext existiert.
+  var GL_ARRAY_BUFFER = 34962;
+  var GL_ELEMENT_ARRAY_BUFFER = 34963;
+  var GL_FLOAT = 5126;
+  var GL_UNSIGNED_BYTE = 5121;
+  var GL_UNSIGNED_SHORT = 5123;
+  var GL_UNSIGNED_INT = 5125;
+
   var recorded = [];          // {buffer, data, target, usage}
   var recorder = {
     maxBytes: MAX_PAYLOAD_BYTES,
@@ -392,6 +402,11 @@
   function resetRecording() {
     recorded.length = 0;
     attribBindings.length = 0;
+    drawCalls.length = 0;
+    recorder.indexType = 0;
+    recorder.indexCount = 0;
+    recorder.droppedTriangles = 0;
+    recorder.tooManyDraws = false;
     recorder.oversize = false;
     recorder.drawCount = 0;
   }
@@ -418,7 +433,16 @@
    */
   function remember(gl, target, data, usage) {
     if (!data) return;
-    var buffer = gl && target === 34962 ? gl.__threedBoundBuffer : null;
+    // Welcher Puffer ist gebunden? Fuer ARRAY_BUFFER der Attribut-Puffer,
+    // fuer ELEMENT_ARRAY_BUFFER der Indexpuffer. Der Befund: Hier stand nur
+    // `target === 34962` — die Bytes des Indexpuffers wurden damit nie am
+    // Puffer-Objekt abgelegt, und die Mehr-Mesh-Rekonstruktion konnte die
+    // Indizes nicht lesen (`__threedData` fehlte).
+    var buffer = null;
+    if (gl) {
+      if (target === 34962) buffer = gl.__threedBoundBuffer;
+      else if (target === 34963) buffer = gl.__threedBoundElementBuffer;
+    }
     var size = data.byteLength || 0;
     if (size === 0) return;
 
@@ -443,13 +467,70 @@
     });
   }
 
+  /**
+   * Zeichenaufrufe in der Reihenfolge, in der sie passiert sind.
+   *
+   * Ein Eintrag haelt fest, welche Attribut-Layouts und welcher
+   * Indexpuffer zu diesem Zeitpunkt gebunden waren. Das ist die
+   * Information, die aus mehreren Puffern mehrere Meshes macht.
+   *
+   * Warum nicht einfach "alle Puffer aneinanderhaengen": Die Puffer
+   * enthalten auch Zwischenergebnisse (Postprocessing, Schatten,
+   * Simulationsdaten). Nur was gezeichnet wird, ist Geometrie der Szene.
+   */
+  var drawCalls = [];   // { kind, count, offset, type, layouts, indexBuffer }
+
+  function recordDraw(kind, count, offset, type) {
+    if (!count) return;
+    if (drawCalls.length >= MAX_DRAW_CALLS) {
+      recorder.tooManyDraws = true;
+      return;
+    }
+    // Layout-Schnappschuss: welches Attribut lag auf welchem Puffer?
+    var layouts = [];
+    for (var i = 0; i < attribBindings.length; i++) {
+      var b = attribBindings[i];
+      if (!b) continue;
+      layouts.push({
+        index: i,
+        size: b.size,
+        type: b.type,
+        stride: b.stride,
+        offset: b.offset,
+        buffer: b.buffer || null
+      });
+    }
+    var ib = (kind === 'elements')
+      ? (recordingGl ? recordingGl.__threedBoundElementBuffer : null)
+      : null;
+    drawCalls.push({
+      kind: kind,
+      count: count,
+      offset: offset || 0,
+      type: type || 0,
+      layouts: layouts,
+      indexBuffer: ib
+    });
+  }
+
+  // Nur fuer Tests: Die Aufzeichnung einsehen, ohne sie zu veraendern.
+  window.__THREED_DRAW_CALLS__ = drawCalls;
+
+  /** Der Kontext, dessen Bindung fuer recordDraw gerade gilt. */
+  var recordingGl = null;
+
+  /** Bis zu so viele Zeichenaufrufe werden unterschieden. */
+  var MAX_DRAW_CALLS = 16;
+
   function installOn(gl) {
     if (!gl || gl.__threedPatched) return;
     gl.__threedPatched = true;
+    recordingGl = gl;
 
     var origBufferData = gl.bufferData;
     var origBufferSubData = gl.bufferSubData;
     var origDrawElements = gl.drawElements;
+    var origDrawArraysAlready = null; // (nur zur Lesbarkeit)
     var origDrawArrays = gl.drawArrays;
     var origBindBuffer = gl.bindBuffer;
     var origVertexAttribPointer = gl.vertexAttribPointer;
@@ -471,6 +552,9 @@
             // kann (siehe oben).
             if (target === 34962) {
               gl.__threedBoundBuffer = buffer;
+            }
+            if (target === 34963) {
+              gl.__threedBoundElementBuffer = buffer;
             }
           }
         } catch (e) { /* ignore */ }
@@ -561,13 +645,29 @@
     }
 
     if (origDrawElements) {
-      gl.drawElements = function () {
+      gl.drawElements = function (mode, count, type, offset) {
+        // Der Indextyp steht im Aufruf — das ist die verlaessliche Quelle.
+        // Ohne ihn blieb nur Raten, und Raten liefert bei einem einzigen
+        // ungueltigen Index gar keine Indizes mehr (siehe indexValues).
+        try {
+          recorder.indexType = type;
+          recorder.indexCount = count;
+          // Was wurde gezeichnet? Das ist die einzige Stelle, an der die
+          // Zuordnung Puffer→Zeichenaufruf zweifelsfrei bekannt ist.
+          // Ohne sie bleibt nur "der letzte gebundene Puffer" — und damit
+          // kam bei mehreren Meshes nur das letzte an.
+          recordDraw('elements', count, offset, type);
+        } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawElements.apply(gl, arguments);
       };
     }
     if (origDrawArrays) {
-      gl.drawArrays = function () {
+      gl.drawArrays = function (mode, first, count) {
+        try {
+          recorder.indexType = 0;
+          recordDraw('arrays', count, first || 0, 0);
+        } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawArrays.apply(gl, arguments);
       };
@@ -623,6 +723,42 @@
     return new Float32Array(data, 0, count);
   }
 
+  /**
+   * Liest einen Indexpuffer als **vorzeichenlose Zahlen der richtigen Breite**.
+   *
+   * Der Befund: Der Typ wurde geraten — erst als Uint32 gelesen, und nur
+   * wenn der groesste Wert >= Vertexzahl war, als Uint16. Das scheitert an
+   * zwei Stellen:
+   *   - Ein ungueltiges Index in einem Uint16-Puffer hebt den U32-Maximalwert
+   *     ueber die Vertexzahl, und der U16-Zweig lehnt dann ebenfalls ab.
+   *     Ergebnis: **keine** Indizes statt "viele gueltige, eines kaputt".
+   *   - Zwei Uint16-Werte werden beim Lesen als Uint32 zu einem Wert
+   *     verklebt, wodurch die Pruefung zufaellig das Richtige tut — oder
+   *     auch nicht, je nach Zahlenlage.
+   *
+   * Der Typ steht im Puffertyp: WebGL erlaubt fuer Elementpuffer nur
+   * UNSIGNED_BYTE, UNSIGNED_SHORT und UNSIGNED_INT. Die Ansicht auf den
+   * Bytes ist damit eindeutig, und ein einzelner kaputter Index bleibt ein
+   * einzelner kaputter Index.
+   */
+  function indexValues(data, type) {
+    var bytes = data.byteLength;
+    if (type === GL_UNSIGNED_BYTE) {
+      var b8 = new Uint8Array(data, 0, Math.floor(bytes));
+      return { values: Array.prototype.slice.call(b8), width: 1 };
+    }
+    if (type === GL_UNSIGNED_INT && (bytes % 4) === 0 && bytes > 0) {
+      // Uint32 nur, wenn es nicht offensichtlich ein Uint16-Puffer ist:
+      // Bei Uint16 waeren ungerade Byte-Laengen selten, aber der Beweis
+      // ist der Aufruf von drawElements (siehe unten) — hier wird die
+      // Breite nur angenommen, wenn die andere Lesung unbrauchbar ist.
+      var u32 = new Uint32Array(data, 0, Math.floor(bytes / 4));
+      return { values: Array.prototype.slice.call(u32), width: 4 };
+    }
+    var u16 = new Uint16Array(data, 0, Math.floor(bytes / 2));
+    return { values: Array.prototype.slice.call(u16), width: 2 };
+  }
+
   function uintsFromBuffer(data) {
     var count = Math.floor(data.byteLength / 4);
     var out = new Uint32Array(count);
@@ -667,9 +803,8 @@
   // Beides wird zusammen ausgewertet; bei Widerspruch gewinnt das Layout.
   // ------------------------------------------------------------------
 
-  var GL_FLOAT = 5126;
-  var GL_UNSIGNED_BYTE = 5121;
-  var GL_UNSIGNED_SHORT = 5123;
+  // GL_*-Konstanten stehen oben im Aufzeichnungs-Abschnitt; hier werden sie
+  // nur benutzt.
 
   function bindingFor(index) {
     var b = attribBindings[index];
@@ -754,7 +889,251 @@
     return null;
   }
 
+  /**
+   * Zerlegt die Aufzeichnung in **Zeichen-Einheiten** (Meshes).
+   *
+   * Ein Eintrag entsteht je Zeichenaufruf mit eigenem Positionspuffer.
+   * Mehrere Zeichenaufrufe auf denselben Puffer (etwa je Materialgruppe)
+   * bleiben ein Mesh — sie unterscheiden sich nur in den Indizes, und ein
+   * Mesh mit getrennten Primitiven ist in glTF derselbe Knoten.
+   *
+   * @return {Array<{positions, normals, uvs, colors, indices, dropped}>}
+   */
+  function splitUnits() {
+    var units = [];
+    var byPositions = [];
+
+    for (var d = 0; d < drawCalls.length; d++) {
+      var call = drawCalls[d];
+      // Position: Layout an Index 0 des Zeichenaufrufs.
+      var posView = null;
+      for (var l = 0; l < call.layouts.length; l++) {
+        var lay = call.layouts[l];
+        if (lay.index === 0 && lay.size === 3 && lay.type === GL_FLOAT &&
+            lay.buffer && lay.buffer.__threedData) {
+          posView = lay;
+          break;
+        }
+      }
+      if (!posView) continue;
+
+      var unit = null;
+      for (var u = 0; u < byPositions.length; u++) {
+        if (byPositions[u].buffer === posView.buffer &&
+            byPositions[u].stride === (posView.stride || 12)) {
+          unit = byPositions[u];
+          break;
+        }
+      }
+      if (!unit) {
+        unit = {
+          buffer: posView.buffer,
+          stride: posView.stride || 12,
+          layouts: call.layouts,
+          indexBuffer: call.indexBuffer,
+          chunks: []      // je Zeichenaufruf: {offset, count}
+        };
+        byPositions.push(unit);
+        units.push(unit);
+      }
+      unit.chunks.push({ offset: call.offset || 0, count: call.count });
+      if (!unit.indexBuffer && call.indexBuffer) unit.indexBuffer = call.indexBuffer;
+    }
+
+    // Rueckfallebene: Seiten ohne Attribut-Layout (VAOs, kein
+    // vertexAttribPointer) haben keine Zeichen-Einheiten. Dort bleibt die
+    // alte Heuristik — aber nur dort.
+    if (units.length === 0) return null;
+    return units;
+  }
+
+  /**
+   * Liest ein Mesh aus einer Zeichen-Einheit.
+   *
+   * Bei `drawElements` zaehlt `count` **Indizes**, nicht Vertices: Der
+   * Vertexbereich ist durch die Indizes bestimmt, und die Zahl der Vertices
+   * ergibt sich aus dem groessten benutzten Index. Wer `count` als
+   * Vertexzahl nimmt, liest zu viele Vertices (Indexzahl > Vertexzahl) und
+   * bekommt Muell am Ende des Puffers.
+   */
+  function readUnit(unit) {
+    var posLayout = null;
+    for (var l = 0; l < unit.layouts.length; l++) {
+      if (unit.layouts[l].index === 0) { posLayout = unit.layouts[l]; break; }
+    }
+    if (!posLayout || !posLayout.buffer || !posLayout.buffer.__threedData) return null;
+
+    var byteLength = posLayout.buffer.__threedData.byteLength;
+    var stride = posLayout.stride || 12;
+    var maxVertices = Math.floor((byteLength - (posLayout.offset || 0)) / stride);
+    if (maxVertices < 3) return null;
+
+    // Indizes zuerst: Sie bestimmen, wie viele Vertices wirklich gebraucht
+    // werden.
+    var indices = null;
+    var neededVertices = maxVertices;
+    if (unit.indexBuffer && unit.indexBuffer.__threedData !== undefined) {
+      var type = recorder.indexType;
+      var read = indexValues(unit.indexBuffer.__threedData, type);
+      var all = read.values;
+      // Bei mehreren Zeichenaufrufen auf denselben Puffer: nur der
+      // ausgewaehlte Bereich gehoert zu diesem Mesh.
+      //
+      // `offset` in drawElements ist ein **Byte**-Offset (Spec), die
+      // Indexliste ist aber in **Elementen** indiziert. Der Fehler waere
+      // ein Faktor 2 bzw. 4: Aus [0,1,2,1,3,2] mit offset 12 wurde
+      // [2,1,3,2] statt [1,3,2] — und mit `start + count` als Laenge
+      // zusaetzlich ein Element zu weit. Deshalb: Byte-Offset durch die
+      // Elementbreite, Laenge in Elementen.
+      var start = Math.floor((unit.chunks[0].offset || 0) / read.width);
+      var length = 0;
+      for (var c = 0; c < unit.chunks.length; c++) length += unit.chunks[c].count;
+      var slice = (start === 0 && length >= all.length)
+        ? all.slice()
+        : all.slice(start, start + length);
+      if (slice.length >= 3) {
+        indices = slice;
+        var maxIdx = 0;
+        for (var m = 0; m < indices.length; m++) if (indices[m] > maxIdx) maxIdx = indices[m];
+        neededVertices = Math.min(maxVertices, maxIdx + 1);
+      }
+    }
+
+    var vertexCount = neededVertices;
+    if (vertexCount < 3) return null;
+
+    var positions = readAttribute(posLayout, 3, vertexCount);
+    if (!positions || positions.length !== vertexCount * 3) return null;
+
+    var used = {};
+    used[0] = true;
+
+    var normalLayout = null, uvLayout = null, colorLayout = null;
+    for (var nl = 0; nl < unit.layouts.length; nl++) {
+      var cand = unit.layouts[nl];
+      if (used[cand.index] || cand.type !== GL_FLOAT) continue;
+      if (cand.size === 3 && !normalLayout && cand.index !== 0) normalLayout = cand;
+      else if (cand.size === 2 && !uvLayout) uvLayout = cand;
+      else if (cand.size === 4 && !colorLayout) colorLayout = cand;
+    }
+
+    var normals = normalLayout ? readAttribute(normalLayout, 3, vertexCount) : null;
+    if (normals && normals.length !== vertexCount * 3) normals = null;
+    var uvs = uvLayout ? readAttribute(uvLayout, 2, vertexCount) : null;
+    if (uvs && uvs.length !== vertexCount * 2) uvs = null;
+    var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
+    if (colors && colors.length !== vertexCount * 4) colors = null;
+
+    return {
+      positions: positions,
+      normals: normals,
+      uvs: uvs,
+      colors: colors,
+      indices: indices,
+      vertexCount: vertexCount
+    };
+  }
+
+  /**
+   * Fuehrt Zeichen-Einheiten zu **einem** Payload zusammen.
+   *
+   * Die Indizes der zweiten Einheit muessen um die Vertexzahl der ersten
+   * verschoben werden — sonst zeigt Mesh B auf die Vertices von Mesh A.
+   * Genau das ist derselbe Fehlertyp wie beim Indexfilter: eine Zahl, die
+   * stimmt, solange es nur ein Mesh gibt.
+   *
+   * Fehlen einem Mesh die Normalen, werden fuer das *zusammengefuehrte*
+   * Modell keine geschrieben: Eine halb gefuellte Normalenliste wuerde in
+   * jedem Betrachter flache Flaechen mit falscher Beleuchtung ergeben.
+   * Die Information, dass Normalen fehlen, bleibt erhalten — sie fehlt
+   * dann eben fuer alle.
+   */
+  function mergeUnits(units) {
+    var read = [];
+    for (var i = 0; i < units.length; i++) {
+      var one;
+      try { one = readUnit(units[i]); } catch (e) { one = null; }
+      if (one) read.push(one);
+    }
+    if (read.length === 0) return null;
+
+    var totalVertices = 0;
+    for (var r = 0; r < read.length; r++) totalVertices += read[r].vertexCount;
+    if (totalVertices < 3) return null;
+
+    var positions = new Float32Array(totalVertices * 3);
+    var allNormals = true, allUvs = true, allColors = true;
+    for (var k = 0; k < read.length; k++) {
+      if (!read[k].normals) allNormals = false;
+      if (!read[k].uvs) allUvs = false;
+      if (!read[k].colors) allColors = false;
+    }
+    var normals = allNormals ? new Float32Array(totalVertices * 3) : null;
+    var uvs = allUvs ? new Float32Array(totalVertices * 2) : null;
+    var colors = allColors ? new Float32Array(totalVertices * 4) : null;
+    var indices = [];
+    var dropped = 0;
+    var vertexBase = 0;
+
+    for (var u = 0; u < read.length; u++) {
+      var unit = read[u];
+      positions.set(unit.positions, vertexBase * 3);
+      if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);
+      if (uvs && unit.uvs) uvs.set(unit.uvs, vertexBase * 2);
+      if (colors && unit.colors) colors.set(unit.colors, vertexBase * 4);
+
+      if (unit.indices) {
+        // Nur gueltige Dreiecke, dreiecksweise (siehe unten im alten Weg).
+        for (var t = 0; t + 2 < unit.indices.length; t += 3) {
+          var a0 = unit.indices[t], a1 = unit.indices[t + 1], a2 = unit.indices[t + 2];
+          if (a0 < unit.vertexCount && a1 < unit.vertexCount && a2 < unit.vertexCount) {
+            indices.push(a0 + vertexBase, a1 + vertexBase, a2 + vertexBase);
+          } else {
+            dropped++;
+          }
+        }
+      } else {
+        // Ohne Indizes: alle Vertices als Dreiecksliste
+        for (var v = 0; v + 2 < unit.vertexCount; v += 3) {
+          indices.push(vertexBase + v, vertexBase + v + 1, vertexBase + v + 2);
+        }
+      }
+      vertexBase += unit.vertexCount;
+    }
+
+    if (dropped > 0) recorder.droppedTriangles = dropped;
+    if (indices.length < 3) return null;
+
+    return {
+      v: 2,
+      name: (document.title || 'Extracted').substring(0, 80),
+      positions: Array.prototype.slice.call(positions),
+      normals: normals ? Array.prototype.slice.call(normals) : undefined,
+      uvs: uvs ? Array.prototype.slice.call(uvs) : undefined,
+      colors: colors ? Array.prototype.slice.call(colors) : undefined,
+      indices: indices,
+      doubleSided: true,
+      source: 'webgl-buffer',
+      meshCount: read.length,
+      droppedTriangles: dropped,
+      drawCount: recorder.drawCount
+    };
+  }
+
   function buildPayload() {
+    // --- Weg 1: Zeichen-Einheiten (mehrere Meshes) ---
+    // Greift, wenn die Seite ein Attribut-Layout setzt und zeichnet — also
+    // praktisch immer. Der alte Weg unten kennt nur *einen* Puffer und
+    // liefert bei mehreren Meshes nur das letzte.
+    var units = null;
+    try {
+      units = splitUnits();
+    } catch (e) { units = null; }
+    if (units && units.length > 0) {
+      var merged = mergeUnits(units);
+      if (merged) return merged;
+    }
+
     var vertexBuffers = recorded.filter(function (r) { return r.target === 34962; });
     var indexBuffers = recorded.filter(function (r) { return r.target === 34963; });
 
@@ -827,23 +1206,36 @@
     if (indexBuffers.length > 0) {
       indexBuffers.sort(function (a, b) { return b.data.byteLength - a.data.byteLength; });
       var ib = indexBuffers[0].data;
-      // Indextyp anhand der groessten Indexnummer bestimmen
-      var asU32 = uintsFromBuffer(ib);
-      var maxIdx = 0;
-      for (var i = 0; i < asU32.length; i++) if (asU32[i] > maxIdx) maxIdx = asU32[i];
-      if (maxIdx >= vertexCount) {
-        var asU16 = ushortsFromBuffer(ib);
-        maxIdx = 0;
-        for (var j = 0; j < asU16.length; j++) if (asU16[j] > maxIdx) maxIdx = asU16[j];
-        if (maxIdx < vertexCount) indices = Array.prototype.slice.call(asU16);
-      } else {
-        indices = Array.prototype.slice.call(asU32);
-      }
-      // Indizes auf gueltigen Bereich begrenzen
+      // Typ aus drawElements, sonst aus der Puffergroesse ableiten.
+      // (Siehe indexValues: Raten ueber den Maximalwert ist gescheitert.)
+      var read = indexValues(ib, recorder.indexType);
+      indices = read.values;
+      // Indizes auf gueltigen Bereich begrenzen — **dreiecksweise**.
+      //
+      // Der Befund: Hier stand
+      //   indices = indices.filter(function (v) { return v < vertexCount; });
+      // Ein einziges ungueltiges Index entfernt nur dieses eine Element und
+      // zieht damit **alle folgenden** eine Position nach vorn. Aus
+      //   [0,1,2, 3,999,5, 6,7,8]
+      // wird
+      //   [0,1,2, 3,5,6, 7,8,9]
+      // — die Dreiecke 2 und 3 zeigen danach auf falsche Vertices, und das
+      // Ergebnis ist eine verschobene, verbogene Oberflaeche. Kein Fehler,
+      // keine Meldung. Ein Dreieck ist die Einheit: Ist eines ungueltig,
+      // faellt es ganz weg, die anderen bleiben unveraendert.
       if (indices) {
-        indices = indices.filter(function (v) { return v < vertexCount; });
-        indices = indices.slice(0, indices.length - (indices.length % 3));
-        if (indices.length < 3) indices = null;
+        var kept = [];
+        var dropped = 0;
+        for (var t = 0; t + 2 < indices.length; t += 3) {
+          var a0 = indices[t], a1 = indices[t + 1], a2 = indices[t + 2];
+          if (a0 < vertexCount && a1 < vertexCount && a2 < vertexCount) {
+            kept.push(a0, a1, a2);
+          } else {
+            dropped++;
+          }
+        }
+        indices = kept.length >= 3 ? kept : null;
+        if (dropped > 0) recorder.droppedTriangles = dropped;
       }
     }
 

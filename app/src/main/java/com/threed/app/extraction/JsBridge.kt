@@ -242,13 +242,13 @@ class JsBridge(
     fun onGeometryPayload(payloadJson: String) {
         scope.launch(Dispatchers.IO) {
             try {
-                val glb = GlbBuilder.fromHookPayload(payloadJson, currentPageUrl)
-                if (glb == null) {
+                val result = GlbBuilder.fromHookPayloadDetailed(payloadJson, currentPageUrl)
+                if (result == null) {
                     pushError(BridgeMessages.Kind.WEBGL_BUILD_FAILED)
                     return@launch
                 }
                 repository.saveFromBytes(
-                    bytes = glb,
+                    bytes = result.glb,
                     sourceUrl = SourceUrl.build(
                         kind = SourceUrl.WEBGL_BUFFER,
                         engine = "webgl",
@@ -260,6 +260,16 @@ class JsBridge(
                     extractionSource = "webgl-buffer"
                 )
                 _savedCount.value = _savedCount.value + 1
+                // Ein Dreieck, das auf einen Vertex zeigt, den es nicht gibt,
+                // kann nicht gezeichnet werden. Es faellt weg — und der
+                // Nutzer soll es erfahren, statt eine still lueckenhafte
+                // Datei zu bekommen. Kein Fehler: das Modell ist brauchbar.
+                if (result.droppedTriangles > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_DROPPED_TRIANGLES,
+                        result.droppedTriangles.toString()
+                    )
+                }
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.WEBGL_FAILED, e.message.orEmpty())
             }

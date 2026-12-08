@@ -262,3 +262,97 @@ test('Rekonstruktion: nach dem Export ist die Aufzeichnung leer', () => {
   assert.strictEqual(state.sandbox.__THREED_exportWebGLBuffers(), 'payload-sent');
   assert.strictEqual(state.sandbox.__THREED_exportWebGLBuffers(), 'no-buffers');
 });
+
+test('Rekonstruktion: zwei Meshes mit verschiedenen Puffern kommen beide an', () => {
+  // Befund: buildPayload nahm genau EINEN Positionspuffer (den an
+  // Attribut 0) und EINEN Indexpuffer (den laengsten). Bei einer Szene mit
+  // zwei Meshes — jedes mit eigenem VBO und eigenem Indexpuffer, wie es
+  // praktisch jede Engine macht — kam damit nur das **letzte** Mesh an:
+  // der letzte Puffer an Attribut 0 ist der des zweiten Meshes, und der
+  // laengste Indexpuffer passt nicht mehr zur Vertexzahl des ersten.
+  // Ergebnis: ein Modell mit einem Drittel der Teile, ohne Fehlermeldung.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+
+  // Mesh A: 4 Vertices an x/y = 0..1
+  const a = new Float32Array([0,0,0, 1,0,0, 1,1,0, 0,1,0]);
+  upload(gl, 34962, a);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0,1,2, 0,2,3]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  // Mesh B: 3 Vertices bei x/y = 10..11
+  const b = new Float32Array([10,10,10, 11,10,10, 10,11,10]);
+  upload(gl, 34962, b);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0,1,2]));
+  gl.drawElements(3, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.positions.length / 3, 7,
+    'beide Meshes: 4 + 3 Vertices');
+  assert.ok(p.positions.includes(10), 'Mesh B ist enthalten');
+  assert.ok(p.positions.includes(1), 'Mesh A ist enthalten');
+  // Die Indizes sind zwei getrennte Bereiche — Mesh B braucht einen Versatz.
+  assert.strictEqual(p.indices.length, 9, 'zwei + ein Dreieck');
+});
+
+test('PROBE: zwei Draw-Calls mit verschiedenen Puffern', () => {
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  // Mesh A: 4 Vertices
+  const a = new Float32Array([0,0,0, 1,0,0, 1,1,0, 0,1,0]);
+  upload(gl, 34962, a);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ia = upload(gl, 34963, new Uint16Array([0,1,2, 0,2,3]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  // Mesh B: 3 Vertices, anderer Puffer
+  const b = new Float32Array([10,10,10, 11,10,10, 10,11,10]);
+  upload(gl, 34962, b);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = upload(gl, 34963, new Uint16Array([0,1,2]));
+  gl.drawElements(3, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  console.log('   vertices im Payload:', p.positions.length / 3);
+  console.log('   indices:', p.indices);
+  console.log('   erster Vertex:', p.positions.slice(0,3), ' letzter:', p.positions.slice(-3));
+});
+
+test('Rekonstruktion: ein ungueltiges Index verschiebt nicht die anderen Dreiecke', () => {
+  // Befund: indices.filter(v => v < vertexCount) entfernt ein einzelnes
+  // Element und zieht alle folgenden nach vorn. Aus
+  //   [0,1,2, 3,999,5, 6,7,8]
+  // wurde [0,1,2, 3,5,6, 7,8,9] — die Dreiecke 2 und 3 zeigten danach auf
+  // falsche Vertices. Ein Dreieck ist die Einheit: ganz oder gar nicht.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const data = new Float32Array(5 * 3);
+  for (let i = 0; i < 5; i++) {
+    data[i * 3] = i; data[i * 3 + 1] = i; data[i * 3 + 2] = 0;
+  }
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 99, 4]));
+  gl.drawElements(5, 6, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  // Nur das erste Dreieck ist vollstaendig gueltig.
+  assert.deepStrictEqual(p.indices, [0, 1, 2],
+    'das gueltige Dreieck bleibt, das kaputte faellt ganz weg');
+});
+
+test('Rekonstruktion: ein kaputtes Dreieck am Ende verfaelscht die davor nicht', () => {
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const data = new Float32Array(5 * 3);
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 0, 2, 3, 1, 3, 77]));
+  gl.drawElements(5, 9, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 0, 2, 3],
+    'die zwei gueltigen Dreiecke bleiben unveraendert');
+});

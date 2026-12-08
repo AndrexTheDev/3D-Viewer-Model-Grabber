@@ -37,7 +37,16 @@ object GlbBuilder {
     const val CHUNK_TYPE_BIN = 0x004E4942
 
     /** Vertragsversion zwischen hooks.js und App. */
-    const val PAYLOAD_VERSION = 1
+    /**
+     * Fassung des Payload-Formats.
+     *
+     * 1: ein Mesh (positions/normals/uvs/colors/indices)
+     * 2: wie 1, zusaetzlich `meshCount` und `droppedTriangles`. Die
+     *    Bytefelder sind unveraendert zusammengefuehrt (eine Position-Liste
+     *    ueber alle Meshes, Indizes mit Versatz) — eine aeltere App-Fassung
+     *    liest v2 deshalb ohne Aenderung und ohne Fehler.
+     */
+    const val PAYLOAD_VERSION = 2
 
     enum class ComponentType(val gltfValue: Int, val size: Int) {
         FLOAT(5126, 4),
@@ -368,7 +377,25 @@ object GlbBuilder {
      * und baut daraus ein GLB. Gibt null zurück, wenn die Payload
      * unvollständig oder ungültig ist.
      */
-    fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? {
+    /**
+     * Ergebnis eines Payloads: die GLB und was beim Zusammenfuehren
+     * aufgefallen ist.
+     *
+     * [droppedTriangles] und [meshCount] sind keine Zierde: Ein Export, bei
+     * dem Dreiecke weggefallen sind, ist nicht dasselbe wie einer, bei dem
+     * alles da ist — und der Nutzer soll das erfahren, statt eine still
+     * lueckenhafte Datei zu bekommen.
+     */
+    data class HookResult(
+        val glb: ByteArray,
+        val meshCount: Int = 1,
+        val droppedTriangles: Int = 0
+    )
+
+    fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
+        fromHookPayloadDetailed(payloadJson, pageUrl)?.glb
+
+    fun fromHookPayloadDetailed(payloadJson: String, pageUrl: String): HookResult? {
         return try {
             val root = kotlinx.serialization.json.Json
                 .parseToJsonElement(payloadJson) as? JsonObject ?: return null
@@ -396,7 +423,13 @@ object GlbBuilder {
                 },
                 imageMimeType = (root["imageMime"] as? JsonPrimitive)?.content
             )
-            build(geometry)
+            val glb = build(geometry)
+            HookResult(
+                glb = glb,
+                meshCount = (root["meshCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 1,
+                droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0
+            )
         } catch (_: Exception) {
             null
         }

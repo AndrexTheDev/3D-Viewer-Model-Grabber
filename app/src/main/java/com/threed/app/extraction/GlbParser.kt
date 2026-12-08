@@ -56,6 +56,17 @@ object GlbParser {
         val hasSkins: Boolean = false,
         val hasMorphTargets: Boolean = false,
         val hasCameras: Boolean = false,
+        /**
+         * Anzahl der Kameras.
+         *
+         * Der Befund: Der Parser kannte nur `hasCameras`, das Repository
+         * schrieb daraus `1` oder `0` in die Datenbank — und die
+         * Detailansicht zeigte "Kameras: ja". Ein Modell mit vier
+         * festgelegten Ansichten war damit von einem mit einer nicht zu
+         * unterscheiden. Die Zahl lag im JSON vor (`cameras`-Array) und
+         * wurde weggeworfen.
+         */
+        val cameraCount: Int = 0,
         val hasLights: Boolean = false,
         /**
          * Steht in Knoten, Meshes oder im Asset ein `extras`-Block?
@@ -290,6 +301,7 @@ object GlbParser {
             hasSkins = (skins?.size ?: 0) > 0,
             hasMorphTargets = hasMorph,
             hasCameras = (cameras?.size ?: 0) > 0,
+            cameraCount = cameras?.size ?: 0,
             hasLights = hasLights,
             hasExtras = hasExtras,
             compression = compression,

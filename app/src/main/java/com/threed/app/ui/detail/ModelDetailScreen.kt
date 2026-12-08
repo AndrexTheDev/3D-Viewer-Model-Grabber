@@ -539,7 +539,14 @@ private fun MetadataSection(model: ExtractedModelEntity) {
                 MetadataRow(t.animationChannels, model.animationChannelCount.toString())
             }
             if (model.hasSkins) {
-                MetadataRow(t.skins, if (model.jointCount > 0) model.jointCount.toString() else t.yes)
+                // Zahl der Skins, wenn es mehr als einer ist: Mehrere
+                // Skelette in einem Modell sind eine eigene Aussage.
+                val skinsText = when {
+                    (model.skinCount ?: 0) > 1 -> model.skinCount.toString()
+                    model.jointCount > 0 -> model.jointCount.toString()
+                    else -> t.yes
+                }
+                MetadataRow(t.skins, skinsText)
             }
             if (model.hasMorphTargets) {
                 MetadataRow(
@@ -557,12 +564,28 @@ private fun MetadataSection(model: ExtractedModelEntity) {
             }
         )
         MetadataRow(t.lights, if (model.hasLights) t.yes else t.no)
-        MetadataRow(t.cameras, if ((model.cameraCount ?: 0) > 0) t.yes else t.no)
+        // Zahl statt "ja": Ein Modell mit vier festgelegten Ansichten ist
+        // nicht dasselbe wie eines mit einer.
+        MetadataRow(
+            t.cameras,
+            when {
+                (model.cameraCount ?: 0) > 1 -> model.cameraCount.toString()
+                (model.cameraCount ?: 0) == 1 -> t.yes
+                else -> t.no
+            }
+        )
         model.gltfVersion?.let { MetadataRow(t.gltfVersion, it) }
         model.generator?.let { MetadataRow(t.generator, it) }
         model.copyright?.let { MetadataRow(t.copyright, it) }
+        if (model.hasExtras) MetadataRow(t.metadata, t.yes)
         model.extensionsUsed?.takeIf { it.isNotBlank() }?.let {
             MetadataRow(t.extensions, it.replace(",", ", "))
+        }
+        // Getrennt und hervorgehoben: Eine erforderliche Erweiterung, die
+        // der Betrachter nicht kennt, macht das Modell unoeffnbar. Wer nur
+        // eine gemeinsame Liste sieht, kann das nicht wissen.
+        model.extensionsRequired?.takeIf { it.isNotBlank() }?.let {
+            MetadataRow(t.extensionsRequired, it.replace(",", ", "))
         }
 
         Spacer(Modifier.height(24.dp))

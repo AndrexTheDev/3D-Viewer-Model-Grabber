@@ -48,6 +48,19 @@ data class ExtractedModelEntity(
     val hasSkins: Boolean = false,
     val hasMorphTargets: Boolean = false,
 
+    /**
+     * Anzahl der Skins (Rigging-Objekte).
+     *
+     * Der Befund: Der Parser kannte `skinCount`, die Entity nur
+     * `hasSkins`. Ein Modell mit vier unabhaengigen Skeletten war damit von
+     * einem mit einem nicht zu unterscheiden — und `hasSkins` beantwortet
+     * eine andere Frage als die Zahl.
+     */
+    val skinCount: Int? = null,
+
+    /** Steht im GLB ein nicht-leerer `extras`-Block (Metadaten)? */
+    val hasExtras: Boolean = false,
+
     /** Erkannte Kompression: draco / meshopt / ktx2 / none */
     val compression: String = "none",
 
@@ -84,8 +97,22 @@ data class ExtractedModelEntity(
     /** glTF-Generatorversion (asset.version) */
     val gltfVersion: String? = null,
 
+
     /** Verwendete glTF-Extensions (kommagetrennt) */
     val extensionsUsed: String? = null,
+
+    /**
+     * **Erforderliche** glTF-Extensions (kommagetrennt).
+     *
+     * Der Unterschied ist nicht akademisch: `extensionsUsed` heisst "kann
+     * vorkommen, ignoriere es notfalls", `extensionsRequired` heisst "ohne
+     * mich ist das Modell nicht darstellbar". Die App kannte nur die erste
+     * Liste — und damit war ein Modell, das ein Betrachter gar nicht
+     * oeffnen kann, von einem unproblematischen nicht zu unterscheiden.
+     * Die Information lag im GLB (`extensionsRequired`) und wurde
+     * verworfen.
+     */
+    val extensionsRequired: String? = null,
 
     /** Zeitpunkt der Extraktion */
     val extractedAt: Long = System.currentTimeMillis(),
