@@ -4620,4 +4620,100 @@ und merkt sich den letzten Aufruf.
 
 ---
 
+## 59. texSubImage2D: Argumente um eins verschoben
+
+### 59.1 Befund
+
+Ein vollständiger Textur-Upload über `texSubImage2D` — 2×2, RGBA, ohne
+Versatz — wurde nicht erfasst. Der Payload enthielt kein Bild,
+`textureCaptured` blieb leer.
+
+### 59.2 Ursache
+
+Die Signatur ist
+
+```
+texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels)
+```
+
+Der Hook las:
+
+```js
+rgbaFromPixels(a[9], a[4], a[5], a[7], a[8])
+```
+
+`a[9]` existiert nicht. `data` war immer `undefined`, `rgbaFromPixels` gab
+`null` zurück, und `rememberTexture` wurde nie gerufen. Zusätzlich waren
+Format und Typ vertauscht. Richtig ist
+`rgbaFromPixels(a[8], a[4], a[5], a[6], a[7])`.
+
+Bei der Bildquellen-Variante
+(`texSubImage2D(target, level, xoffset, yoffset, format, type, source)`) war
+die Breite aus `a[5]` gelesen — das ist der **Typ**, nicht die Breite. Die
+Quelle bringt ihre eigene mit.
+
+### 59.3 Warum das niemandem auffiel
+
+Beide Wege — Teil-Update und Voll-Update — taten still nichts. Ein Fehler,
+der immer passiert, sieht aus wie ein Merkmal: „Der Rekonstruktionspfad
+erfasst keine Texturen." Es gab keinen Fall, in dem es funktionierte und
+einen, in dem es nicht funktionierte, den man hätte vergleichen können.
+
+Der vierte Test der Texturreihe (`texImage2D` mit Pixeldaten) lief über den
+**anderen** Hook und deckte diesen Pfad nie ab.
+
+---
+
+## 60. FLIP_Y: Texturen standen kopf
+
+### 60.1 Befund
+
+`flipped` wurde bei jeder erfassten Textur gesetzt — beim Pixel-Upload, beim
+Teil-Upload und beim Bild-Upload. Gelesen wurde das Feld an keiner Stelle:
+nicht in `encodeTexturePng`, nicht in `GlbBuilder.kt`.
+
+Mit `gl.pixelStorei(UNPACK_FLIP_Y_WEBGL, true)` liegt die **erste** Zeile
+der Quelldaten im GPU-Puffer unten. Wer die Bytes unverändert in ein PNG
+schreibt, bettet die Textur kopfstehend ein. Das Ergebnis ist ein Modell,
+das von hinten richtig aussieht und von vorne falsch — mit Schriftzügen auf
+dem Kopf.
+
+### 60.2 Die Lösung
+
+`encodeTexturePng` spiegelt die Zeilen, bevor es das `ImageData` schreibt:
+
+```js
+for (var r = 0; r < rows; r++) {
+  var from = (rows - 1 - r) * rowBytes;
+  imgData.data.set(texture.bytes.subarray(from, from + rowBytes), r * rowBytes);
+}
+```
+
+Ohne die Spiegelung bleibt alles, wie es war. glTF kennt kein FLIP_Y: Die
+Bilddaten müssen in der Lage gespeichert werden, in der sie gelesen werden
+sollen.
+
+### 60.3 Wie der Test die Spiegelung beweist
+
+Ein Test, der nur prüft, **dass** eine Textur ankommt, merkt nicht, wenn sie
+kopfsteht. Die Testattrappe hält deshalb die Pixel fest, die zum Kodieren
+geschrieben werden (`canvas.__pixels`), und `document.__created` sammelt die
+erzeugten Elemente — sonst käme der Test an den Canvas nicht heran.
+
+Die Probe: drei Zeilen, rot/grün/blau, `FLIP_Y` an. Gespeichert werden muss
+blau/grün/rot. Die Gegenprobe mit `FLIP_Y` aus erwartet die ursprüngliche
+Reihenfolge.
+
+### 60.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `texSubImage2D` vollständig | nie erfasst | im Payload |
+| `texSubImage2D` Teilrechteck | nie erfasst | bewusst nicht als ganze Textur |
+| `UNPACK_FLIP_Y_WEBGL` an | Textur steht kopf | gespiegelt |
+| `UNPACK_FLIP_Y_WEBGL` aus | richtig | richtig (Gegenprobe) |
+| JS-Tests | 108 | 112 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

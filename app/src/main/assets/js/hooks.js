@@ -993,9 +993,23 @@
           // Nur ein vollstaendiger Upload ohne Versatz ist als *die*
           // Textur brauchbar. Ein Teil-Update (xoffset/yoffset > 0) wuerde
           // sonst als ganze Textur gelten — ein Ausschnitt statt des Bildes.
+          //
+          // Signaturen:
+          //   texSubImage2D(target, level, xoffset, yoffset, width, height,
+          //                 format, type, pixels)
+          //   texSubImage2D(target, level, xoffset, yoffset, format, type, source)
+          //
+          // Der Befund: Hier standen die Argumente um eins verschoben und
+          // Format/Typ vertauscht — `rgbaFromPixels(a[9], ..., a[7], a[8])`.
+          // `a[9]` gibt es nicht, also war `data` immer `undefined`, die
+          // Funktion gab `null` zurueck und die Textur wurde nie erfasst.
+          // Gemessen an einem vollstaendigen Upload (2x2, RGBA, x=y=0):
+          // `textureCaptured` blieb leer, der Payload enthielt kein Bild.
+          // Der Fehler konnte niemandem auffallen, weil beide Wege —
+          // Teil-Update und Voll-Update — still nichts taten.
           if (a[0] === GL_TEXTURE_2D && a[1] === 0 && a[2] === 0 && a[3] === 0) {
             if (typeof a[4] === 'number' && typeof a[5] === 'number') {
-              var rgba = rgbaFromPixels(a[9], a[4], a[5], a[7], a[8]);
+              var rgba = rgbaFromPixels(a[8], a[4], a[5], a[6], a[7]);
               if (rgba) {
                 rememberTexture({
                   width: a[4], height: a[5], bytes: rgba,
@@ -1003,7 +1017,8 @@
                 });
               }
             } else if (a[6]) {
-              captureImageSource(a[6], a[5]);
+              // Bildquelle: Breite steht in a[6], nicht in a[5].
+              captureImageSource(a[6], a[6] && a[6].width);
             }
           }
         } catch (e) { /* ignore */ }
@@ -2258,8 +2273,34 @@
       canvas.height = texture.height;
       var ctx = canvas.getContext('2d');
       if (!ctx) { callback(null); return; }
+      // Spiegeln, falls der Upload mit UNPACK_FLIP_Y_WEBGL lief.
+      //
+      // Der Befund: `flipped` wurde bei jeder erfassten Textur gesetzt —
+      // und nirgends gelesen. Weder hier noch auf der Kotlin-Seite. Mit
+      // FLIP_Y liegt die **erste** Zeile im GPU-Puffer unten; ohne die
+      // Spiegelung landet die Textur in der GLB kopfstehend. Sichtbar,
+      // aber erst nach dem Export, und dann ohne erkennbare Ursache:
+      // Ein Gesicht traegt die Augen am Kinn.
+      //
+      // glTF kennt kein FLIP_Y — die Bilddaten muessen in der Lage
+      // gespeichert werden, in der sie gelesen werden sollen.
+      var flipped = !!texture.flipped;
       var imgData = ctx.createImageData(texture.width, texture.height);
-      imgData.data.set(texture.bytes);
+      if (flipped) {
+        var rowBytes = texture.width * 4;
+        var rows = texture.height;
+        for (var r = 0; r < rows; r++) {
+          var from = (rows - 1 - r) * rowBytes;
+          var to = r * rowBytes;
+          imgData.data.set(
+            texture.bytes.subarray ? texture.bytes.subarray(from, from + rowBytes)
+              : Array.prototype.slice.call(texture.bytes, from, from + rowBytes),
+            to
+          );
+        }
+      } else {
+        imgData.data.set(texture.bytes);
+      }
       ctx.putImageData(imgData, 0, 0);
       // PNG statt JPEG: verlustfrei. Die Textur wird nicht neu kompressioniert,
       // und ein Alpha-Kanal bleibt erhalten.

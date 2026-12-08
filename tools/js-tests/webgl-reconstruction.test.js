@@ -1419,3 +1419,92 @@ test('Modus: TRIANGLES bleibt unveraendert', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.deepStrictEqual(p.indices, [0, 1, 2], 'wie uebergeben');
 });
+
+// ---------------------------------------------------------------------
+// Texturen: texSubImage2D und FLIP_Y
+// ---------------------------------------------------------------------
+
+test('texSubImage2D: ein vollstaendiger Upload kommt an', () => {
+  // Der Befund: Die Argumente standen um eins verschoben —
+  // rgbaFromPixels(a[9], ..., a[7], a[8]) statt (a[8], ..., a[6], a[7]).
+  // a[9] gibt es bei texSubImage2D nicht, also war `data` immer undefined
+  // und die Textur wurde nie erfasst. Gemessen an einem vollstaendigen
+  // Upload (2x2, RGBA, x=y=0): textureCaptured blieb leer.
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.texSubImage2D(3553, 0, 0, 0, 2, 2, 6408, 5121, new Uint8Array([
+    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255
+  ]));
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.textureCaptured, true,
+    'Textur wurde erfasst');
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.imageBase64, 'Bild muss im Payload stehen');
+});
+
+test('texSubImage2D: ein Teil-Update wird nicht als ganze Textur genommen', () => {
+  // Gegenprobe: Ein Upload in ein Teilrechteck (x=1, y=1) ist ein
+  // Ausschnitt. Wer ihn als ganze Textur speichert, liefert ein Bild, das
+  // an der falschen Stelle sitzt — und niemand sieht, dass es fehlt.
+  const gl = createTextureGl();
+  const { state } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.texSubImage2D(3553, 0, 1, 1, 2, 2, 6408, 5121, new Uint8Array(16));
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.textureCaptured, undefined,
+    'Teilrechteck ergibt kein vollstaendiges Bild');
+});
+
+test('FLIP_Y: die Zeilen werden beim Einbetten gespiegelt', () => {
+  // Der Befund: `flipped` wurde bei jeder Textur gesetzt und nirgends
+  // gelesen — weder im Skript noch in Kotlin. Mit UNPACK_FLIP_Y_WEBGL
+  // liegt die erste Zeile im Puffer unten. Ohne Spiegelung steht die
+  // Textur in der GLB kopf: Ein Gesicht traegt die Augen am Kinn.
+  const gl = createTextureGl();
+  const { state } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  // Drei Zeilen, eindeutig: rot, gruen, blau.
+  gl.pixelStorei(37440, true);
+  gl.texImage2D(3553, 0, 6408, 1, 3, 0, 6408, 5121,
+    new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]));
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+
+  // Die Pixel, die zum Kodieren geschrieben wurden, stehen am erzeugten
+  // Canvas (Attrappe haelt sie). Erwartet: umgekehrte Reihenfolge.
+  const canvases = state.dom.document.__created.filter((e) => e.__pixels);
+  assert.strictEqual(canvases.length, 1, 'ein Canvas wurde befuellt');
+  const got = Array.from(canvases[0].__pixels.data);
+  assert.deepStrictEqual(got, [
+    0, 0, 255, 255,   // blau (war zuletzt)
+    0, 255, 0, 255,   // gruen
+    255, 0, 0, 255    // rot (war zuerst)
+  ], 'Zeilen gespiegelt');
+});
+
+test('FLIP_Y aus: die Zeilen bleiben in der Reihenfolge', () => {
+  // Gegenprobe: Ohne FLIP_Y darf nicht gespiegelt werden — sonst steht
+  // jede Textur kopf, die es richtig gemacht hat.
+  const gl = createTextureGl();
+  const { state } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.pixelStorei(37440, false);
+  gl.texImage2D(3553, 0, 6408, 1, 3, 0, 6408, 5121,
+    new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]));
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const canvases = state.dom.document.__created.filter((e) => e.__pixels);
+  assert.strictEqual(canvases.length, 1);
+  const got = Array.from(canvases[0].__pixels.data);
+  assert.deepStrictEqual(got, [
+    255, 0, 0, 255,
+    0, 255, 0, 255,
+    0, 0, 255, 255
+  ], 'unveraendert');
+});
