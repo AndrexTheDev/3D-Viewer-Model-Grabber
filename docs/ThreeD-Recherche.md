@@ -7221,7 +7221,31 @@ unterscheidet, kostet eine ganze CI-Runde. Die Attrappen müssen **an der
 Längenprüfung vorbei** — sonst prüft der Test die Prüfung, nicht die
 Sache.
 
-### 94.7 Stand
+### 94.7 Eine Zahl, die niemand nachzog
+
+Beim Nachziehen der Testzahl fiel auf, dass die Angabe im README seit
+Pull Request #17 unverändert stand: **630**. Sie war damals richtig und
+blieb danach stehen, während die JS-Zahl in derselben Zeile mehrfach
+mitwuchs (92 → 179).
+
+Statisch gezählt — `@Test`-Annotationen unter `app/src/test`, 60 Dateien,
+kein `@Ignore`:
+
+```bash
+grep -rc "@Test" app/src/test/java --include=*.kt | awk -F: '{s+=$2} END {print s}'
+# 698 vor dieser Runde, 701 danach
+```
+
+Der erste Anlauf dieser Runde schrieb **633** ins README — 630 plus meine
+drei neuen Tests. Das war doppelt falsch: Die 630 war schon vorher zu
+klein, und die drei neuen Tests sind nur drei der 71 fehlenden.
+
+Die Lehre ist die alte: Eine Zahl, die niemand prüft, veraltet still. Die
+JS-Zahl daneben blieb richtig, weil `tools/js-tests/run.js` sie bei jedem
+Lauf ausgibt. Für die Kotlin-Zahl gibt es keinen solchen Ausdruck — sie
+entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
+
+### 94.8 Stand
 
 | Prüfung | vorher | jetzt |
 |---|---|---|
@@ -7231,7 +7255,7 @@ Sache.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 630 | 633 |
+| Kotlin gesamt | 698 | 701 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
