@@ -162,7 +162,7 @@ object BridgeMessages {
         WEBGL_DROPPED_BUFFERS,
 
         /** Attribute, die nur ein Teil der Einheiten hatte. */
-        WEBGL_DROPPED_ATTRIBUTES
+        WEBGL_DROPPED_ATTRIBUTES,
 
         /**
          * JOINTS_0/WEIGHTS_0 lagen im Puffer und kamen nicht ins GLB.
