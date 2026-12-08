@@ -2788,3 +2788,159 @@ test('ohne Skinning-Attribut wird nichts gemeldet', () => {
     assert.ok(!p.skinningDropped, `${wo}: kein Skinning-Verlust`);
   }
 });
+
+test('ohne erste UV-Ebene wird die zweite nicht allein exportiert', () => {
+  // Der Befund (Kapitel 89): glTF verlangt, dass UV-Ebenen lueckenlos bei
+  // TEXCOORD_0 beginnen. Faellt die erste Ebene weg (zu kurzer Puffer) und
+  // die zweite bleibt, entsteht eine Datei mit nur TEXCOORD_1 — die der
+  // Builder seit Kapitel 88 zu Recht ablehnt. Der Nutzer bekaeme dann GAR
+  // NICHTS statt eines Modells mit einer Textur. Gemessen: UV0 zu kurz
+  // (2 Vertices), UV1 vollstaendig -> uvs null, uvs2 gesetzt.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    // Ebene 0: nur zwei Vertices — zu kurz fuer drei.
+    const uv0 = gl.createBuffer();
+    gl.bindBuffer(34962, uv0);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    // Ebene 1: vollstaendig.
+    const uv1 = gl.createBuffer();
+    gl.bindBuffer(34962, uv1);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.uvs, undefined, `${wo}: erste Ebene ist weg`);
+    assert.strictEqual(
+      p.uvs2, undefined, `${wo}: zweite Ebene darf nicht allein stehen`);
+    assert.ok(p.droppedAttributes > 0, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('zwei vollstaendige UV-Ebenen bleiben beide', () => {
+  // Gegenprobe: Sonst wuerde die neue Regel jede zweite Ebene entfernen.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const uv0 = gl.createBuffer();
+    gl.bindBuffer(34962, uv0);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const uv1 = gl.createBuffer();
+    gl.bindBuffer(34962, uv1);
+    gl.bufferData(34962, new Float32Array([0.5, 0.5, 1, 0.5, 0.5, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.uvs, `${wo}: erste Ebene muss ankommen`);
+    assert.ok(p.uvs2, `${wo}: zweite Ebene muss ankommen`);
+    assert.ok(!p.droppedAttributes, `${wo}: kein Verlust`);
+  }
+});
+
+test('eine zu kurze zweite UV-Ebene wird gezaehlt', () => {
+  // Der Befund (Kapitel 89): Der Zaehler griff nur beim Wegfallen der
+  // ERSTEN Ebene. Gemessen: UV1 zu kurz, UV0 vollstaendig -> uvs2 null,
+  // droppedAttributes 0 (v1 zaehlte 1).
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const uv0 = gl.createBuffer();
+    gl.bindBuffer(34962, uv0);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const uv1 = gl.createBuffer();
+    gl.bindBuffer(34962, uv1);
+    gl.bufferData(34962, new Float32Array([0.5, 0.5, 1, 0.5]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.uvs, `${wo}: erste Ebene bleibt`);
+    assert.strictEqual(p.uvs2, undefined, `${wo}: zweite Ebene zu kurz`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine teilweise vorhandene zweite UV-Ebene wird gezaehlt', () => {
+  // Der Befund (Kapitel 89): Fuer die zweite UV-Ebene gab es `allUvs`-
+  // Logik, aber kein `someUvs2` — einer von fuenf Faellen hatte keinen
+  // Zeugen. Zwei Einheiten, eine mit vollstaendiger zweiter Ebene, die
+  // andere mit zu kurzem Puffer: uvs2 faellt fuer alle weg (richtig, eine
+  // halb gefuellte Ebene waere falsch), und niemand erfuhr es.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  function einheit(mitUv2, y) {
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, y, 0, 1, y, 0, 0, y + 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const u2 = gl.createBuffer();
+    gl.bindBuffer(34962, u2);
+    gl.bufferData(34962, mitUv2
+      ? new Float32Array([0.5, 0.5, 1, 0.5, 0.5, 1])
+      : new Float32Array([0, 0]));               // zu kurz fuer drei Vertices
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    const eb = gl.createBuffer();
+    gl.bindBuffer(34963, eb);
+    gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+  }
+  einheit(true, 0);
+  einheit(false, 10);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.uvs, 'erste Ebene muss ankommen');
+  assert.strictEqual(p.uvs2, undefined, 'halb gefuellte Ebene wird verworfen');
+  assert.strictEqual(p.droppedAttributes, 1, 'Verlust muss gemeldet werden');
+});
+
+test('zwei Einheiten mit zweiter UV-Ebene melden keinen Verlust', () => {
+  // Gegenprobe: Sonst zaehlt jede Szene mit zwei Einheiten einen Verlust.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  function einheit(y) {
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, y, 0, 1, y, 0, 0, y + 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const u2 = gl.createBuffer();
+    gl.bindBuffer(34962, u2);
+    gl.bufferData(34962, new Float32Array([0.5, 0.5, 1, 0.5, 0.5, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    const eb = gl.createBuffer();
+    gl.bindBuffer(34963, eb);
+    gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+  }
+  einheit(0);
+  einheit(10);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.uvs, 'erste Ebene da');
+  assert.ok(p.uvs2, 'zweite Ebene da');
+  assert.ok(!p.droppedAttributes, 'kein Verlust');
+});

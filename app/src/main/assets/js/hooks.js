@@ -2455,7 +2455,27 @@
     // in einer Einheit mit sechs Vertices -> uvs null, ohne Meldung.
     if (uvLayout && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var uvs2 = uv2Layout ? readAttribute(uv2Layout, 2, vertexCount) : null;
-    if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
+    if (uvs2 && uvs2.length !== vertexCount * 2) {
+      uvs2 = null;
+      // Der Befund (Kapitel 89): Der Zaehler darunter griff nur, wenn die
+      // ERSTE Ebene wegfiel. Eine zu kurze ZWEITE verschwand still.
+      // Gemessen: UV1 zu kurz, UV0 vollstaendig -> uvs2 null,
+      // droppedAttributes 0 (der Rueckfallweg zaehlte 1).
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    }
+    // Der Befund (Kapitel 89): glTF verlangt, dass die UV-Ebenen lueckenlos
+    // bei TEXCOORD_0 beginnen. Faellt die erste Ebene weg (zu kurzer Puffer)
+    // und die zweite bleibt, entstuende eine Datei mit nur TEXCOORD_1 — die
+    // der Builder seit Kapitel 88 zu Recht ablehnt. Dann bekaeme der Nutzer
+    // GAR NICHTS statt eines Modells mit einer Textur. Gemessen: UV0 zu
+    // kurz (2 Vertices), UV1 vollstaendig -> uvs null, uvs2 gesetzt.
+    // Die zweite Ebene faellt mit der ersten: Sie allein ist nicht
+    // darstellbar, und ein Umdeuten auf Ebene 0 waere falsch (die Werte
+    // gehoeren zur Lightmap, nicht zur Haupttextur).
+    if (!uvs && uvs2) {
+      uvs2 = null;
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    }
     // Ein erkanntes JOINTS_0/WEIGHTS_0 wird nicht uebernommen: Ein GLB ohne
     // Skelett und ohne Animation kann damit nichts anfangen, und als Farbe
     // geschrieben war es falsch. Es wird aber gezaehlt — sonst waere der
@@ -2626,10 +2646,15 @@
     var positions = new Float32Array(totalVertices * 3);
     var allNormals = true, allUvs = true, allUvs2 = true, allColors = true, allTangents = true;
     var someNormals = false, someUvs = false, someColors = false, someTangents = false;
+    // Der Befund (Kapitel 89): Fuer die zweite UV-Ebene gab es `allUvs2`,
+    // aber kein `someUvs2` — einer von fuenf Faellen hatte keinen Zeugen.
+    // Gemessen: zwei Einheiten, eine mit zweiter Ebene -> uvs2 null,
+    // droppedAttributes 0.
+    var someUvs2 = false;
     for (var k = 0; k < read.length; k++) {
       if (!read[k].normals) allNormals = false; else someNormals = true;
       if (!read[k].uvs) allUvs = false; else someUvs = true;
-      if (!read[k].uvs2) allUvs2 = false;
+      if (!read[k].uvs2) allUvs2 = false; else someUvs2 = true;
       if (!read[k].colors) allColors = false; else someColors = true;
       if (!read[k].tangents) allTangents = false; else someTangents = true;
     }
@@ -2651,6 +2676,7 @@
     if (!allNormals && someNormals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (!allColors && someColors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (!allTangents && someTangents) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (!allUvs2 && someUvs2) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     // (Der Fall „eine Einheit, mehrere Puffer" wird schon in readUnit
     // gezaehlt; hier steht nur der Fall „mehrere Einheiten, teilweise
     // vorhanden".)
@@ -3003,6 +3029,13 @@
     var uv2Binding = findBinding(2, 2, used);
     var uvs2 = uv2Binding ? readAttribute(uv2Binding, 2, vertexCount) : null;
     if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
+    // Dieselbe Regel auf diesem Weg (Kapitel 89): ohne erste Ebene keine
+    // zweite. Gemessen: UV0 zu kurz, UV1 vollstaendig -> uvs null,
+    // uvs2 gesetzt, und die Datei haette nur TEXCOORD_1.
+    if (!uvs && uvs2) {
+      uvs2 = null;
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    }
     if (uv2Binding && !uvs2) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (uv2Binding) used[uv2Binding.index] = true;
 

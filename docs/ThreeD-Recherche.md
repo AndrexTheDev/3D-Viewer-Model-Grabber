@@ -6685,4 +6685,90 @@ eine halbe Meldung.
 
 ---
 
+## 89. Der Fix, der die Datei abgelehnt hätte
+
+### 89.1 Der Befund kam aus dem eigenen Fix
+
+Kapitel 88 hat `uvs2` ohne `uvs` für ungültig erklärt — richtig, denn glTF
+verlangt lückenlose UV-Ebenen. Die Frage, die danach zu stellen war:
+**Kann der Recorder so einen Payload überhaupt liefern?** Gemessen, beide
+Wege, erste Ebene zu kurz (zwei Vertices statt drei), zweite vollständig:
+
+```
+v1  UV0 zu kurz + UV1 ok  ->  uvs: -, uvs2: da, dropped 1
+v2  UV0 zu kurz + UV1 ok  ->  uvs: -, uvs2: da, dropped 2
+```
+
+Ja. Und das heißt: Der neue `isValid()`-Test hätte diese Szenen **komplett
+abgelehnt**. Der Nutzer hätte nicht ein Modell mit einer Textur bekommen,
+sondern eine Fehlermeldung und **gar nichts**. Ein Fix, der eine ungültige
+Datei verhindert, kann auf diesem Weg schlimmer sein als der Fehler.
+
+### 89.2 Die Regel gehört in den Recorder
+
+Die zweite Ebene fällt mit der ersten — sie allein ist nicht darstellbar:
+
+```js
+if (!uvs && uvs2) {
+  uvs2 = null;
+  recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+}
+```
+
+Ein Umdeuten auf Ebene 0 wäre die Alternative, aber falsch: Die Werte
+gehören zur Lightmap, nicht zur Haupttextur. Sie auf Ebene 0 zu schieben
+zeigt die Lightmap als Haupttextur — sichtbar falsch, und schwer zu
+erkennen, weil das Modell „eine Textur hat".
+
+### 89.3 Die zwei stillen Ausgänge daneben
+
+Beim Nachmessen fielen zwei weitere Lücken auf, beide im Hauptweg:
+
+**a) Zu kurze zweite Ebene ohne Zähler.** Der Zähler stand nur am
+Wegfallen der **ersten** Ebene:
+
+```
+v1  UV1 zu kurz, UV0 ok  ->  uvs: da, uvs2: -, dropped 1
+v2  UV1 zu kurz, UV0 ok  ->  uvs: da, uvs2: -, dropped 0   <- still
+```
+
+**b) `someUvs2` gab es nicht.** In `mergeUnits` werden fünf Attribute
+darauf geprüft, ob sie in **jeder** Einheit liegen; für vier gab es ein
+`some…`-Gegenstück, für `uvs2` nicht:
+
+```js
+var allUvs2 = true;                                    // vorhanden
+var someUvs = false, someColors = false, …;            // someUvs2 fehlt
+if (!read[k].uvs2) allUvs2 = false;                    // kein else-Zweig
+```
+
+Zwei Einheiten, eine mit vollständiger zweiter Ebene, die andere mit zu
+kurzem Puffer — gemessen: `uvs2` fehlt (richtig), `droppedAttributes 0`
+(falsch).
+
+### 89.4 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| UV0 zu kurz, UV1 vollständig | `uvs2` allein → Builder lehnt ab | beide weg, gezählt |
+| UV1 zu kurz, UV0 vollständig (v2) | `uvs2` weg, **0** | `uvs2` weg, 1 |
+| zwei Einheiten, eine mit UV2 (v2) | `uvs2` weg, **0** | `uvs2` weg, 1 |
+| beide Ebenen vollständig | beide da | beide da (Gegenprobe) |
+| zwei Einheiten, beide mit UV2 | beide da | beide da (Gegenprobe) |
+| JS-Tests | 168 | 173 |
+
+Gegenproben: Regel „ohne erste keine zweite" entfernt ⇒ 1 rot; Regel
+löscht **immer** `uvs2` ⇒ 3 rot; `someUvs2`-Meldung entfernt ⇒ 1 rot;
+Meldung immer ⇒ 2 rot.
+
+### 89.5 Die Lehre
+
+Ein Fix am **Verbraucher** (Builder) verändert, was der **Erzeuger**
+(Recorder) liefern darf. Wer nur eine Seite ändert, verschiebt den Fehler:
+aus „ungültige Datei" wird „keine Datei". Beide Seiten gehören in dieselbe
+Runde — und die Frage „kann mein Erzeuger das erzeugen?" gehört **vor** den
+Fix, nicht danach.
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
