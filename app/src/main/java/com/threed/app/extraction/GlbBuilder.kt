@@ -522,6 +522,20 @@ object GlbBuilder {
          */
         val droppedBuffers: Int = 0,
         /**
+         * Attribute (UVs, Normalen, Farben, Tangenten), die im Puffer lagen,
+         * aber nicht in die GLB kamen.
+         *
+         * Der Befund: Die Regel „nur wenn JEDE Einheit das Attribut hat"
+         * ist richtig — eine halb gefuellte UV-Ebene setzt die fehlenden
+         * Einheiten auf (0,0), also auf die falsche Texturstelle. Sie
+         * arbeitete aber still: Gemessen an einer Einheit aus mehreren
+         * Zeichenaufrufen mit je eigenem UV-Puffer (sechs Vertices, zwei
+         * UV-Dreiergruppen) kamen die UVs nicht an, und alle acht
+         * Verlustfelder standen auf 0. Ein Modell mit Textur kommt dann
+         * ohne Texturkoordinaten an, und niemand sagt warum.
+         */
+        val droppedAttributes: Int = 0,
+        /**
          * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
          *
          * Der Befund: Das Skript zaehlte `instanceDraws` und
@@ -621,6 +635,8 @@ object GlbBuilder {
                 droppedBytes = (root["droppedBytes"] as? JsonPrimitive)?.content
                     ?.toLongOrNull() ?: 0L,
                 droppedBuffers = (root["droppedBuffers"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                droppedAttributes = (root["droppedAttributes"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,

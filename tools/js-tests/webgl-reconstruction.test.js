@@ -2241,3 +2241,75 @@ test('ohne Element-Chunk bleibt die Basis der drawArrays-Versatz', () => {
   assert.deepStrictEqual(p.positions, [50, 0, 0, 51, 0, 0, 50, 1, 0]);
   assert.deepStrictEqual(p.indices, [0, 1, 2]);
 });
+
+test('Attribute aus mehreren Puffern werden gezaehlt statt verschwiegen', () => {
+  // Der Befund: Eine Einheit aus mehreren Zeichenaufrufen mit JE EIGENEM
+  // UV-Puffer (die Layouts stammen vom ersten Aufruf, siehe Kapitel 77)
+  // verliert die UVs vollstaendig — die Laengenpruefung in readUnit
+  // schlaegt fehl, weil der erste UV-Puffer zu kurz fuer die ganze Einheit
+  // ist. Gemessen: sechs Vertices, zwei UV-Dreiergruppen -> uvs null, und
+  // alle acht Verlustfelder standen auf 0.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u1 = gl.createBuffer();
+  gl.bindBuffer(34962, u1);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 0, 3);
+  const u2 = gl.createBuffer();
+  gl.bindBuffer(34962, u2);
+  gl.bufferData(34962, new Float32Array([0.5, 0.5, 0.6, 0.5, 0.5, 0.6]));
+  gl.bindBuffer(34962, pb);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.bindBuffer(34962, u2);
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.uvs, undefined, 'halb gefuellt wird nicht uebernommen');
+  assert.ok(p.droppedAttributes > 0, 'der Verlust muss gezaehlt werden');
+});
+
+test('ein einheitlicher UV-Puffer bleibt ohne Meldung', () => {
+  // Gegenprobe: Wenn alle Stuecke denselben UV-Puffer benutzen, kommt das
+  // Attribut an — und der Zaehler bleibt null. Sonst meldet jeder Export
+  // einen Verlust, und die Meldung wird ignoriert.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 1, 0, 0, 1,
+    0.5, 0.5, 0.6, 0.5, 0.5, 0.6
+  ]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.bindBuffer(34962, pb);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.bindBuffer(34962, u);
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.uvs.length, 12);
+  // FLOAT32-Praezision: 0.6 wird als 0.6000000238 gespeichert.
+  const nahe = (a, b) => Math.abs(a - b) < 1e-6;
+  const erwartet = [0.5, 0.5, 0.6, 0.5, 0.5, 0.6];
+  p.uvs.slice(6).forEach((v, i) =>
+    assert.ok(nahe(v, erwartet[i]), `uv[${i}] = ${v}, erwartet ${erwartet[i]}`));
+  assert.strictEqual(p.droppedAttributes, 0);
+});

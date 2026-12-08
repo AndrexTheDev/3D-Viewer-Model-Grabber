@@ -588,6 +588,18 @@ object StringsDe : Strings {
         "${count} Linien oder Punkte fehlen: Diese Ansicht zeichnet keine " +
             "Flaechen, sondern Striche. Als Dreiecksnetz lassen sie sich nicht " +
             "abbilden. Moeglicherweise ist das Modell als Drahtgitter dargestellt."
+    override fun bridgeWebglDroppedAttributesFmt(count: Int) =
+        if (count == 1) {
+            "Ein Teil des Modells kam ohne Texturkoordinaten, Normalen oder " +
+                "Farben an: Diese Angaben lagen nicht fuer alle Bauteile vor, und " +
+                "eine halb gefuellte Ebene waere falsch. Das Modell ist an dieser " +
+                "Stelle schlichter als das Original."
+        } else {
+            "$count Arten von Zusatzangaben (Texturkoordinaten, Normalen, " +
+                "Farben) lagen nicht fuer alle Bauteile vor und fehlen. Eine halb " +
+                "gefuellte Ebene waere falsch gewesen. Das Modell ist an diesen " +
+                "Stellen schlichter als das Original."
+        }
     override fun bridgeWebglDroppedBuffersFmt(count: Int) =
         "Das Modell ist unvollstaendig: ${count} Puffer wurden nicht mehr " +
             "aufgezeichnet (Grenze 64 je Durchgang). Das Uebrige ist gespeichert."

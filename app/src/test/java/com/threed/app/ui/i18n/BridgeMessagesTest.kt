@@ -2,6 +2,7 @@ package com.threed.app.ui.i18n
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -248,5 +249,30 @@ class BridgeMessagesTest {
             en.contains("64"))
         assertFalse("deutsche Fassung spricht von MB: $de", de.contains("MB"))
         assertFalse("englische Fassung spricht von MB: $en", en.contains("MB"))
+    }
+
+    @Test
+    fun `fehlende Zusatzangaben nennen den Grund`() {
+        // Der Befund: Die Regel "nur uebernehmen, wenn jede Einheit das
+        // Attribut hat" ist richtig, arbeitete aber still. Ein Modell mit
+        // Textur kam ohne Texturkoordinaten an, alle Verlustfelder standen
+        // auf 0. Die Meldung muss sagen, WAS fehlt und WARUM es nicht
+        // halb gefuellt wurde.
+        val de1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsDe)
+        val en1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsEn)
+        val de2 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "3", StringsDe)
+        val en2 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "3", StringsEn)
+        assertTrue("deutsche Fassung nennt den Grund nicht: $de1",
+            de1.contains("Bauteile"))
+        assertTrue("englische Fassung nennt den Grund nicht: $en1",
+            en1.contains("every part"))
+        assertTrue("Einzahl-Fassung nennt keine Anzahl im Plural: $de2",
+            de2.contains("3"))
+        assertNotEquals("Einzahl und Mehrzahl sind gleich: $de1 / $de2", de1, de2)
+        assertNotEquals("Einzahl und Mehrzahl sind gleich: $en1 / $en2", en1, en2)
     }
 }

@@ -461,6 +461,17 @@ interface Strings {
     fun bridgeWebglDroppedBuffersFmt(count: Int): String
 
     /**
+     * Attribute (UV, Normale, Farbe, Tangente), die im Puffer lagen, aber
+     * nicht in die Datei kamen.
+     *
+     * Der Befund: Die Regel „nur uebernehmen, wenn jede Einheit das
+     * Attribut hat" ist richtig, arbeitete aber still. Ein Modell mit
+     * Textur kam ohne Texturkoordinaten an, alle Verlustfelder standen
+     * auf 0.
+     */
+    fun bridgeWebglDroppedAttributesFmt(count: Int): String
+
+    /**
      * Die Szene zeichnet Kopien per Instanzierung, der Export enthaelt die
      * Form nur einmal. Platzhalter: Anzahl der Instanzen.
      */

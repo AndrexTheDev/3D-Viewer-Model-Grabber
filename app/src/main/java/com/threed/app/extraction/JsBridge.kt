@@ -384,6 +384,14 @@ class JsBridge(
                         result.compressedTextures.toString()
                     )
                 }
+                // Attribute, die nur ein Teil der Einheiten hatte: nicht
+                // uebernommen (halb gefuellt waere falsch), aber gemeldet.
+                if (result.droppedAttributes > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES,
+                        result.droppedAttributes.toString()
+                    )
+                }
                 // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
                 // Ursache verschweigen (siehe HookResult.droppedBuffers).
                 if (result.droppedBuffers > 0) {

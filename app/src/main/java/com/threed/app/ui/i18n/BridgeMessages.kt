@@ -159,7 +159,10 @@ object BridgeMessages {
         WEBGL_COMPRESSED_TEXTURES,
 
         /** Anzahlgrenze: Puffer, die nicht mehr aufgezeichnet wurden. */
-        WEBGL_DROPPED_BUFFERS
+        WEBGL_DROPPED_BUFFERS,
+
+        /** Attribute, die nur ein Teil der Einheiten hatte. */
+        WEBGL_DROPPED_ATTRIBUTES
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -273,6 +276,8 @@ object BridgeMessages {
             Kind.WEBGL_TEXTURE_BLOCKED -> t.bridgeWebglTextureBlocked
             Kind.WEBGL_DROPPED_BUFFERS ->
                 t.bridgeWebglDroppedBuffersFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_DROPPED_ATTRIBUTES ->
+                t.bridgeWebglDroppedAttributesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }

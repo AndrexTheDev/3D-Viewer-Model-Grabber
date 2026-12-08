@@ -5852,4 +5852,79 @@ Commit gemessen habe statt danach.
 
 ---
 
+## 79. Das Attribut, das für alle wegfiel
+
+### 79.1 Der Befund
+
+Ein Modell mit Textur kam ohne Texturkoordinaten an — und alle acht
+Verlustfelder standen auf 0:
+
+```
+droppedTriangles=0 droppedBytes=0 skippedDraws=0 skippedPrimitives=0
+filteredQuads=0 textureBlocked=false compressedTextures=0 droppedBuffers=0
+uvs: FEHLEN
+```
+
+Der Aufbau, der das auslöst: ein Positionspuffer mit sechs Vertices, in
+zwei Stücken gezeichnet, mit **je eigenem UV-Puffer**:
+
+```js
+gl.drawArrays(4, 0, 3);   // UV-Puffer U1 (drei UVs)
+gl.drawArrays(4, 3, 3);   // UV-Puffer U2 (drei UVs, andere Werte)
+```
+
+### 79.2 Die Ursache
+
+Die beiden Aufrufe teilen den Positionspuffer, also landen sie nach Kapitel
+77 in **einer** Einheit. Die Einheit trägt aber nur *ein* Layout-Set — das
+des ersten Aufrufs:
+
+```js
+uvLayout = U1        // drei UVs, also sechs Werte
+vertexCount = 6      // die ganze Einheit
+readAttribute(uvLayout, 2, 6)   // braucht zwölf Werte, U1 hat sechs
+  -> null
+```
+
+`readAttribute` liefert korrekt nichts, weil der Puffer zu kurz ist. Das
+Ergebnis ist ebenfalls richtig — was falsch war, ist das **Schweigen**: Ein
+Attribut war vorhanden, wurde verworfen, und keine Zahl nannte es.
+
+### 79.3 Zwei verschiedene Stille
+
+Beim Nachgehen fanden sich zwei getrennte Wege, auf denen ein Attribut
+verschwinden kann, und beide waren stumm:
+
+1. **Eine Einheit, mehrere Puffer** (dieses Kapitel): Das Layout stammt vom
+   ersten Aufruf und ist zu kurz für die ganze Einheit. Der Verlust
+   entsteht in `readUnit`.
+2. **Mehrere Einheiten, teilweise vorhanden**: `mergeUnits` übernimmt ein
+   Attribut nur, wenn *jede* Einheit es hat — sonst bliebe die Ebene halb
+   gefüllt, und die fehlenden Einheiten bekämen UV (0,0), also die falsche
+   Texturstelle. Die Regel ist richtig, der Verlust war still.
+
+Beide zählen jetzt in `droppedAttributes`.
+
+### 79.4 Warum nicht einfach übernehmen
+
+Die naheliegende Reaktion wäre, den UV-Puffer U2 doch zu lesen. Das geht
+nicht: Das Attribut-Layout ist Teil der Einheit, nicht des Aufrufs. Um zwei
+verschiedene UV-Puffer in einer Einheit zu unterstützen, müsste jede Einheit
+in Aufrufe zerfallen — dann wären es zwei Meshes mit je drei Vertices, und
+die Geometrie wäre zerschnitten. Das ist ein eigener Umbau, kein Fix, und
+er würde die Fallback-Pfade treffen, die auf ganzen Einheiten arbeiten.
+
+Die ehrliche Zwischenlösung: nicht übernehmen (halb gefüllt wäre falsch),
+aber sagen.
+
+### 79.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| Sechs Vertices, zwei UV-Puffer (3+3) | `uvs` fehlt, keine Meldung | `uvs` fehlt, `droppedAttributes: 1`, Meldung |
+| Nur ein UV-Puffer für alle Stücke | UVs kommen an | UVs kommen an, Zähler 0 (Gegenprobe) |
+| JS-Tests | 148 | 150 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

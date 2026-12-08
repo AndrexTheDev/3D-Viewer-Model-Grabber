@@ -557,6 +557,18 @@ object StringsEn : Strings {
         "$count lines or points are missing: this view draws strokes, not " +
             "surfaces, so they cannot be represented as a triangle mesh. The " +
             "model may be shown as a wireframe."
+    override fun bridgeWebglDroppedAttributesFmt(count: Int) =
+        if (count == 1) {
+            "Part of the model arrived without texture coordinates, normals or " +
+                "colours: that data was not present for every part, and a " +
+                "half-filled layer would be wrong. The model is plainer than the " +
+                "original at that point."
+        } else {
+            "$count kinds of extra data (texture coordinates, normals, colours) " +
+                "were not present for every part and are missing. A half-filled " +
+                "layer would have been wrong. The model is plainer than the " +
+                "original at those points."
+        }
     override fun bridgeWebglDroppedBuffersFmt(count: Int) =
         "The model is incomplete: $count buffers were not recorded " +
             "(limit 64 per pass). The rest is saved."

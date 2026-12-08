@@ -2351,8 +2351,17 @@
 
     var normals = normalLayout ? readAttribute(normalLayout, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
+    if (normalLayout && !normals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var uvs = uvLayout ? readAttribute(uvLayout, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
+    // Ein Layout war da, die Laenge passt aber nicht: Das Attribut wird
+    // verworfen. Der haeufigste Grund ist der, der auch hier stand — die
+    // Einheit umfasst mehrere Zeichenaufrufe mit EIGENEN Attributpuffern
+    // (siehe Kapitel 77), und `unit.layouts` stammt vom ersten Aufruf.
+    // Dessen Puffer ist zu kurz fuer die ganze Einheit, also faellt das
+    // Attribut fuer alle weg. Gemessen: zwei UV-Puffer zu je drei Vertices
+    // in einer Einheit mit sechs Vertices -> uvs null, ohne Meldung.
+    if (uvLayout && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     var uvs2 = uv2Layout ? readAttribute(uv2Layout, 2, vertexCount) : null;
     if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
@@ -2506,13 +2515,35 @@
 
     var positions = new Float32Array(totalVertices * 3);
     var allNormals = true, allUvs = true, allUvs2 = true, allColors = true, allTangents = true;
+    var someNormals = false, someUvs = false, someColors = false, someTangents = false;
     for (var k = 0; k < read.length; k++) {
-      if (!read[k].normals) allNormals = false;
-      if (!read[k].uvs) allUvs = false;
+      if (!read[k].normals) allNormals = false; else someNormals = true;
+      if (!read[k].uvs) allUvs = false; else someUvs = true;
       if (!read[k].uvs2) allUvs2 = false;
-      if (!read[k].colors) allColors = false;
-      if (!read[k].tangents) allTangents = false;
+      if (!read[k].colors) allColors = false; else someColors = true;
+      if (!read[k].tangents) allTangents = false; else someTangents = true;
     }
+    // Teilweise vorhandene Attribute: NICHT uebernehmen, aber MELDEN.
+    //
+    // Der Befund: Die Regel „nur wenn JEDE Einheit das Attribut hat" ist
+    // richtig — eine halb gefuellte UV-Ebene setzt die fehlenden Einheiten
+    // auf (0,0) und damit auf die falsche Texturstelle. Aber sie arbeitete
+    // still: Gemessen an zwei Einheiten mit je eigenem UV-Puffer (die
+    // Layouts gehoeren je Einheit, siehe splitUnits) verschwanden die UVs
+    // vollstaendig, und alle acht Verlustfelder standen auf 0. Ein Modell
+    // mit Textur kommt dann ohne Texturkoordinaten an, und niemand sagt
+    // warum.
+    //
+    // Nach der Maximalfidelity-Vorgabe darf kein Filter still arbeiten:
+    // Der Verlust wird gezaehlt (Einheiten, die das Attribut hatten) und
+    // ueber `droppedAttributes` gemeldet. Uebernommen wird weiter nichts.
+    if (!allUvs && someUvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (!allNormals && someNormals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (!allColors && someColors) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (!allTangents && someTangents) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    // (Der Fall „eine Einheit, mehrere Puffer" wird schon in readUnit
+    // gezaehlt; hier steht nur der Fall „mehrere Einheiten, teilweise
+    // vorhanden".)
     var normals = allNormals ? new Float32Array(totalVertices * 3) : null;
     var uvs = allUvs ? new Float32Array(totalVertices * 2) : null;
     // Zweite UV-Ebene nur, wenn JEDE Einheit eine hat — eine teilweise
@@ -2628,6 +2659,9 @@
       // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
       // Rundungsfehler aus, 6 fehlende Puffer nicht.
       droppedBuffers: recorder.droppedBuffers || 0,
+      // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
+      // (halb gefuellt waere falsch), aber gezaehlt.
+      droppedAttributes: recorder.droppedAttributes || 0,
       // Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
       //
       // Der Befund: Der Filter lief (recorder.filteredQuads), aber der
@@ -2875,6 +2909,9 @@
       // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
       // Rundungsfehler aus, 6 fehlende Puffer nicht.
       droppedBuffers: recorder.droppedBuffers || 0,
+      // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
+      // (halb gefuellt waere falsch), aber gezaehlt.
+      droppedAttributes: recorder.droppedAttributes || 0,
       filteredQuads: recorder.filteredQuads || 0,
       textureBlocked: !!recorder.textureBlocked,
       compressedTextures: recorder.compressedTextures || 0
