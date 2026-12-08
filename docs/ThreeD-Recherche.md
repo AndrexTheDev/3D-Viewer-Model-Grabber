@@ -56,6 +56,7 @@
 35. [Eine Prüfung außerhalb des Locks ist keine Prüfung](#35-eine-prüfung-außerhalb-des-locks-ist-keine-prüfung)
 36. [Prüfen und Verbrauchen müssen ein Schritt sein](#36-prüfen-und-verbrauchen-müssen-ein-schritt-sein)
 37. [Zwei Meldungen, ein Objekt](#37-zwei-meldungen-ein-objekt)
+38. [Wer zuhört, muss vorher da sein](#38-wer-zuhört-muss-vorher-da-sein)
 
 ---
 
@@ -3123,6 +3124,60 @@ den aktuellen Stand sieht.
 | `prune` | Schnappschuss + `remove` | `remove(key, entry)` |
 | zwei gleichzeitige Meldungen | Felder gingen verloren | beide bleiben |
 | Tests | 6 | 8 |
+
+## 38. Wer zuhört, muss vorher da sein
+
+### 38.1 Der Ablauf beim Entpacken
+
+Ein komprimiertes Modell (Draco, Meshopt, Basis) wird im WebView entpackt,
+weil dort die Dekoder liegen. Die App übergibt die Datei als Base64, das
+JS-Skript meldet über die Brücke zurück, ob es geklappt hat. Dazwischen
+liegt ein Warten: `awaitDecodeResult(jobId)`.
+
+Die Reihenfolge stand so: Auftrag im WebView starten, auf den Startbefehl
+warten, **dann** den Wartenden eintragen.
+
+### 38.2 Was in dem Fenster passiert
+
+Ist die Datei klein oder liegt sie schon im Cache, kann das JS-Skript noch
+im selben Task fertig werden und `onDecodeFinished` aufrufen, bevor der
+Aufrufer sich eingetragen hat. `signalDecode` sucht dann den Wartenden,
+findet keinen und tut — nichts. Die Antwort ist weg.
+
+Der Aufrufer wartet danach bis zum Zeitlimit auf ein Ergebnis, das längst
+da war. Nachgestellt mit demselben Ablauf: Antwort vor dem Eintragen →
+`TIMEOUT`. Der Nutzer sieht „Zeitüberschreitung beim Entpacken", obwohl das
+Modell entpackt und gespeichert ist.
+
+### 38.3 Der Start als Lambda
+
+`awaitDecodeResult(jobId, start)` trägt zuerst ein und ruft dann `start()`.
+Ein Ergebnis kann damit nicht mehr vorbeikommen, bevor jemand zuhört.
+
+Beim Aufräumen wird jetzt `remove(jobId, waiter)` benutzt statt `remove(jobId)`:
+Sonst könnte ein zweiter Auftrag, der dieselbe `jobId` benutzt, den
+Wartenden des ersten entfernen.
+
+### 38.4 Warum hier kein echter Nebenläufigkeitstest steht
+
+Ein Unit-Test dafür bräuchte ein WebView und ein Repository — beides gibt es
+im Test nicht, und ein Ersatz würde nur den Ersatz prüfen. Geprüft wird
+deshalb die Reihenfolge im Quelltext: Eintragen vor Start. Der Test ist
+gegen die alte und die neue Fassung gegengeprüft: alt meldet Fehler, neu
+nicht.
+
+Das ist schwächer als ein Verhaltenstest, und das steht hier so. Es ist
+stärker als nichts: Die alte Fassung kann nicht zurückkommen, ohne dass der
+Test rot wird.
+
+### 38.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Wartender eintragen | nach dem Start | vor dem Start |
+| sofortige Antwort | verloren → Zeitüberschreitung | wird empfangen |
+| Aufräumen | `remove(jobId)` | `remove(jobId, waiter)` |
+| Test | keiner | 2 (Quelltext-Wächter) |
 
 ---
 

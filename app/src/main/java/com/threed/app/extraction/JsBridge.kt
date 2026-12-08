@@ -376,13 +376,25 @@ class JsBridge(
      * Wartet auf das Ergebnis des Entpackens eines bestimmten Auftrags.
      * Läuft aus, wenn das JS nie antwortet (Aufrufer setzt ein Zeitlimit).
      */
-    suspend fun awaitDecodeResult(jobId: String): Boolean {
+    suspend fun awaitDecodeResult(jobId: String, start: () -> Unit): Boolean {
         val waiter = kotlinx.coroutines.CompletableDeferred<Boolean>()
         decodeWaiters[jobId] = waiter
         return try {
+            // Der Befund: Gestartet wurde VOR dem Eintragen des Wartenden.
+            // Antwortet das JS sofort — bei einer kleinen Datei der
+            // Normalfall —, lief signalDecode ins Leere, und der Aufrufer
+            // wartete bis zum Zeitlimit auf ein Ergebnis, das schon da war.
+            // Der Nutzer sah „Zeitueberschreitung beim Entpacken", obwohl
+            // das Modell entpackt war.
+            //
+            // Deshalb kommt der Start als Lambda: Er laeuft erst, wenn der
+            // Wartende eingetragen ist.
+            start()
             waiter.await()
         } finally {
-            decodeWaiters.remove(jobId)
+            // Nur den eigenen Wartenden entfernen: Ein zweiter Auftrag mit
+            // derselben jobId darf nicht weggeraeumt werden.
+            decodeWaiters.remove(jobId, waiter)
         }
     }
 
