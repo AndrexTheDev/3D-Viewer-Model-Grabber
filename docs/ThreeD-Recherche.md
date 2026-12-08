@@ -5201,4 +5201,65 @@ einzelne Textur geht.
 
 ---
 
+## 70. drawArrays war für Linien ein Totalverlust
+
+### 70.1 Befund
+
+Nachdem Linien als eigenes Primitiv funktionierten (Kapitel 67), blieb eine
+Lücke: **per `drawArrays` gezeichnete Linien kamen gar nicht an.**
+
+`readUnit` übersprang jeden Index-Chunk, der nicht `elements` war:
+
+```js
+if (chunk.kind !== 'elements') continue;
+```
+
+Bei Dreiecken fiel das nicht auf: Der Rückfall „ohne Indizes = alle
+Vertices" traf oft dasselbe Ergebnis. Bei Linien war es Totalverlust —
+gemessen:
+
+```
+drawArrays(GL_LINES, 0, 4)  →  Status 'no-geometry'
+```
+
+Ein Drahtgitter, das per `drawArrays` gezeichnet wird (häufig bei erzeugter
+Geometrie), verschwand vollständig.
+
+### 70.2 Die Lösung, und zwei Folgefehler
+
+`drawArrays`-Chunks liefern die Indizes selbst (`0..count-1`). Beim Einbau
+zeigten sich zwei Fehler, die an der Grenze zwischen alter und neuer
+Berechnung lagen:
+
+1. **Doppelter Versatz.** Die Indizes aus `drawArrays` sind *relativ* zu
+   `first`, weil `readAttributeFrom` bereits um `vertexBase` verschiebt.
+   Absolute Indizes (`first + i`) verschoben doppelt: `drawArrays(TRIANGLES,
+   3, 3)` ergab plötzlich keinen Payload mehr. Die Indizes sind jetzt
+   relativ.
+2. **`neededVertices` aus relativen Indizes.** Die Formel `maxIdx + 1` gilt
+   nur ohne Versatz. Jetzt `vertexBase + maxIdx + 1`.
+
+### 70.3 Zwei Untergrenzen, die für Linien zu streng waren
+
+| Stelle | vorher | jetzt |
+|---|---|---|
+| `mergeUnits`: `totalVertices < 3` | eine Linie = kein Modell | 2, wenn Linien vorhanden |
+| `readUnit`: `spanEnd - first >= 3` | `first` ignoriert bei 2 Vertices | 2 für die Linienmodi |
+
+Der zweite war besonders unangenehm: Bei `drawArrays(LINES, 2, 2)` blieb
+`vertexBase` auf 0, gelesen wurden also die **ersten** beiden Vertices des
+Puffers statt der gezeichneten — (0,0,0),(1,0,0) statt (50,0,0),(51,0,0).
+Ein Modell an der richtigen Stelle, mit dem falschen Inhalt.
+
+### 70.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawArrays(LINES, 0, 4)` | `no-geometry` | zwei Linien |
+| `drawArrays(LINES, 2, 2)` | falsche Vertices | nur der gezeichnete Bereich |
+| `drawArrays(TRIANGLES, 3, 3)` | richtig | richtig (Gegenprobe) |
+| JS-Tests | 127 | 130 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

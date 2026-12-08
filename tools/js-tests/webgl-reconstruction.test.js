@@ -1804,3 +1804,56 @@ test('komprimierte Textur: ohne Upload bleibt der Zaehler null', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.compressedTextures, 0);
 });
+
+test('drawArrays mit LINES: die Linien kommen an', () => {
+  // Der Befund: In `readUnit` stand `if (chunk.kind !== 'elements')
+  // continue;`. Damit wurde jeder drawArrays-Aufruf bei den Indizes
+  // uebersprungen. Fuer Dreiecke fiel das nicht auf (der Rueckfall "alle
+  // Vertices" trifft oft dasselbe) — fuer Linien war es Totalverlust:
+  // Gemessen ergab drawArrays(LINES, 0, 4) den Status 'no-geometry'. Ein
+  // Drahtgitter, das per drawArrays gezeichnet wird (haeufig bei erzeugter
+  // Geometrie), verschwand vollstaendig.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(1, 0, 4);          // GL_LINES, vier Vertices = zwei Linien
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.lines, [0, 1, 2, 3], 'zwei Linien');
+  assert.strictEqual(p.indices, null, 'keine erfundenen Flaechen');
+});
+
+test('drawArrays mit LINES und first: nur der gezeichnete Bereich', () => {
+  // Gegenprobe zur Verschiebung: Die Indizes aus drawArrays sind relativ zu
+  // `first`. Wer sie absolut eintraegt, wendet den Versatz doppelt an.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0,
+    50, 0, 0, 51, 0, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(1, 2, 2);          // GL_LINES ab Vertex 2
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [50, 0, 0, 51, 0, 0], 'nur ab Vertex 2');
+  assert.deepStrictEqual(p.lines, [0, 1], 'relativ zur Basis');
+});
+
+test('drawArrays mit TRIANGLES bleibt bei den gezeichneten Vertices', () => {
+  // Der Fall aus Kapitel 57 darf sich nicht aendern: `first` bestimmt den
+  // Vertexbereich, und die Indizes sind relativ dazu.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    100, 0, 0, 101, 0, 0, 100, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [100, 0, 0, 101, 0, 0, 100, 1, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2], 'relativ zur Basis');
+});

@@ -2044,7 +2044,17 @@
     if (arrayChunk) {
       var firstVertex = Math.floor((arrayChunk.offset || 0));
       var spanEnd = Math.min(maxVertices, firstVertex + (arrayChunk.count || 0));
-      if (spanEnd - firstVertex >= 3) {
+      // Zwei Vertices genuegen fuer eine Linie, drei fuer ein Dreieck.
+      //
+      // Der Befund: Hier stand `if (spanEnd - firstVertex >= 3)`. Bei einem
+      // Linienaufruf mit zwei Vertices wurde der Versatz deshalb
+      // IGNORIERT: `vertexBase` blieb 0, gelesen wurden die ersten beiden
+      // Vertices des Puffers statt der gezeichneten. Gemessen:
+      // drawArrays(LINES, 2, 2) lieferte die Positionen (0,0,0),(1,0,0)
+      // statt (50,0,0),(51,0,0).
+      var spanNeeded = arrayChunk.mode === 1 || arrayChunk.mode === 2 ||
+        arrayChunk.mode === 3 ? 2 : 3;
+      if (spanEnd - firstVertex >= spanNeeded) {
         vertexBase = firstVertex;
         neededVertices = spanEnd;
       }
@@ -2070,6 +2080,29 @@
     var lineIndices = [];
     for (var ci = 0; ci < unit.chunks.length; ci++) {
       var chunk = unit.chunks[ci];
+      // drawArrays: Es gibt keinen Indexpuffer — die Indizes sind der
+      // Vertexbereich first..first+count.
+      //
+      // Der Befund: Hier stand `if (chunk.kind !== 'elements') continue;`.
+      // Damit wurde jeder drawArrays-Aufruf bei den Indizes uebersprungen.
+      // Fuer Dreiecke fiel das nicht auf (der Rueckfall "alle Vertices"
+      // trifft oft dasselbe). Fuer Linien war es Totalverlust: Gemessen
+      // ergab drawArrays(LINES, 0, 4) den Status 'no-geometry' — ein
+      // Drahtgitter, das per drawArrays gezeichnet wird (haeufig bei
+      // erzeugter Geometrie), verschwand vollstaendig.
+      if (chunk.kind === 'arrays') {
+        // Indizes RELATIV zur Basis: `vertexBase` ist bereits der erste
+        // Vertex des Aufrufs (siehe arrayChunk oben), und der Leser
+        // (`readAttributeFrom`) verschiebt um denselben Wert. Absolute
+        // Indizes hier wuerden den Versatz doppelt anwenden — gemessen:
+        // drawArrays(TRIANGLES, 3, 3) ergab keinen Payload mehr, weil die
+        // Indizes 3..5 auf einen Bereich zeigten, der nach dem Versatz
+        // nicht mehr existiert.
+        var seq = [];
+        for (var si = 0; si < (chunk.count || 0); si++) seq.push(si);
+        appendTriangles(collected, seq, chunk.mode, lineIndices);
+        continue;
+      }
       if (chunk.kind !== 'elements') continue;
       var ibData = chunk.indexBuffer && chunk.indexBuffer.__threedData;
       if (ibData === undefined || ibData === null) continue;
@@ -2085,7 +2118,12 @@
       var maxIdx = 0;
       var scan = collected.concat(lineIndices);
       for (var m = 0; m < scan.length; m++) if (scan[m] > maxIdx) maxIdx = scan[m];
-      neededVertices = Math.min(maxVertices, maxIdx + 1);
+      // Bei drawArrays sind die Indizes RELATIV zu `vertexBase`; der
+      // Bereich endet also bei base + maxIdx. Wer nur maxIdx nimmt,
+      // bekommt einen negativen vertexCount — gemessen:
+      // drawArrays(TRIANGLES, 3, 3) ergab keinen Payload mehr.
+      neededVertices = Math.min(
+        maxVertices, (arrayChunk ? vertexBase : 0) + maxIdx + 1);
     } else if (unit.hasOnlyNonTriangles && lineIndices.length < 2) {
       // Nur Punkte gezeichnet (oder Linien ohne brauchbare Paare): Das ist
       // kein Mesh. Ohne diese Sperre fiel die Einheit in den Rueckfallweg
@@ -2299,7 +2337,17 @@
 
     var totalVertices = 0;
     for (var r = 0; r < read.length; r++) totalVertices += read[r].vertexCount;
-    if (totalVertices < 3) return null;
+    // Eine Linie hat zwei Vertices, ein Dreieck drei.
+    //
+    // Der Befund: Hier stand `if (totalVertices < 3) return null;`. Eine
+    // Szene aus einer einzigen Linie (zwei Vertices) fiel damit weg, obwohl
+    // `readUnit` sie durchlaesst und glTF sie darstellen kann. Gemessen:
+    // drawArrays(LINES, 2, 2) ergab keinen Payload.
+    var hasAnyLine = false;
+    for (var rl = 0; rl < read.length; rl++) {
+      if (read[rl].lineIndices) { hasAnyLine = true; break; }
+    }
+    if (totalVertices < (hasAnyLine ? 2 : 3)) return null;
 
     var positions = new Float32Array(totalVertices * 3);
     var allNormals = true, allUvs = true, allUvs2 = true, allColors = true, allTangents = true;
