@@ -57,6 +57,7 @@
 36. [Prüfen und Verbrauchen müssen ein Schritt sein](#36-prüfen-und-verbrauchen-müssen-ein-schritt-sein)
 37. [Zwei Meldungen, ein Objekt](#37-zwei-meldungen-ein-objekt)
 38. [Wer zuhört, muss vorher da sein](#38-wer-zuhört-muss-vorher-da-sein)
+39. [Auch eine Obergrenze braucht ein Schloss](#39-auch-eine-obergrenze-braucht-ein-schloss)
 
 ---
 
@@ -3178,6 +3179,58 @@ Test rot wird.
 | sofortige Antwort | verloren → Zeitüberschreitung | wird empfangen |
 | Aufräumen | `remove(jobId)` | `remove(jobId, waiter)` |
 | Test | keiner | 2 (Quelltext-Wächter) |
+
+## 39. Auch eine Obergrenze braucht ein Schloss
+
+### 39.1 Die Grenze
+
+`SceneExportStore.begin` lässt höchstens vier Exporte gleichzeitig zu. Der
+Grund ist handfest: Jeder Auftrag hält eine `FileOutputStream` offen. Mehr
+parallel heißt mehr offene Dateien, mehr Speicher und ein Gerät, das
+gleichzeitig vier große GLBs schreibt.
+
+Geprüft wurde `jobs.size >= maxParallel`, eingetragen wurde danach:
+
+```
+if (jobs.size >= maxParallel) { … return null }
+val job = Job(…)
+jobs[jobId] = job
+```
+
+### 39.2 Zwei Aufrufe, ein Stand
+
+Die Methode ist eine `@JavascriptInterface`-Methode. Sie darf aus mehreren
+Kontexten gleichzeitig kommen — ein Viewer mit mehreren Frames, ein Worker,
+eine Seite, die zwei Exporte anstößt. Zwei Aufrufe, die zwischen Prüfung und
+Eintrag liegen, sehen denselben `size` und werden beide angenommen.
+
+Nachgestellt mit zwölf Aufträgen und einer Grenze von vier: alle zwölf
+lesen `size = 0` und kommen durch. Nach der Reparatur sind es genau vier.
+
+Die Folge im Betrieb ist nicht nur ein vollerer Speicher: Bei fünf offenen
+Dateien und vier vorgesehenen ist die Grenze wirkungslos, und auf Geräten
+mit knappem Dateideskriptor-Kontingent schlägt das Öffnen der fünften fehl —
+mit einer Ausnahme mitten im Export.
+
+### 39.3 Das Schloss liegt nur um die Strecke
+
+Der Lock umschließt Prüfung **und** Eintrag, nicht das Schreiben. Das ist
+wichtig: `append` läuft für jeden Chunk, und ein Lock über alle Aufträge
+würde die Exporte gegeneinander serialisieren. Die kritische Strecke ist
+hier nur eine Map-Größe und ein Eintrag — sie ist im Vergleich zum Schreiben
+verschwindend kurz.
+
+Zusätzlich wird der Dateiname jetzt aus derselben Uhr gebildet wie die
+Zeitstempel (`clock()` statt `System.currentTimeMillis()`), damit Tests mit
+vorgestellter Zeit auch eindeutige Namen bekommen.
+
+### 39.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Grenze in `begin` | `size` prüfen, dann eintragen | unter einem Lock |
+| zwölf Aufrufe, Grenze vier | zwölf angenommen | vier |
+| Test | keiner | 1 (zwölf Threads, Latch) |
 
 ---
 

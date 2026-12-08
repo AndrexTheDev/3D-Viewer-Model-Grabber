@@ -148,6 +148,31 @@ class SceneExportStoreTest {
     }
 
     @Test
+    fun `parallel starts never exceed the limit`() {
+        // Der Befund: begin() prueft jobs.size und traegt danach ein — zwei
+        // Aufrufe konnten denselben Stand sehen und beide angenommen werden.
+        // Jeder Auftrag haelt eine Datei offen; bei maxParallel = 4 waren es
+        // dann mehr, und die Grenze ist genau dafuer da.
+        val store = store()
+        val start = java.util.concurrent.CountDownLatch(1)
+        val accepted = java.util.concurrent.atomic.AtomicInteger(0)
+        val threads = (1..12).map { i ->
+            Thread {
+                start.await()
+                if (store.begin("job$i", "threejs", 0, maxParallel = 4) != null) {
+                    accepted.incrementAndGet()
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        start.countDown()
+        threads.forEach { it.join() }
+
+        assertEquals("Genau vier Auftraege duerfen gleichzeitig laufen", 4, accepted.get())
+        assertEquals(4, store.activeCount)
+    }
+
+    @Test
     fun `abortAll cleans everything up`() {
         val store = store()
         val a = store.begin("a", "threejs", 0, maxParallel = 4)!!

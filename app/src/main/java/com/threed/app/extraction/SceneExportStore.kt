@@ -111,16 +111,30 @@ class SceneExportStore(
      */
     fun begin(jobId: String, engine: String, expectedBytes: Long, maxParallel: Int): Job? {
         if (!dir.exists()) dir.mkdirs()
-        // Nie mehr als maxParallel gleichzeitig — jeder Auftrag hält eine Datei offen.
-        if (jobs.size >= maxParallel) {
-            lastRefusal = Failure.TOO_MANY
-            return null
+        // Nie mehr als maxParallel gleichzeitig — jeder Auftrag hält eine
+        // Datei offen.
+        //
+        // Der Befund: Geprueft wurde `jobs.size >= maxParallel`, eingetragen
+        // wurde danach. Zwei Aufrufe (die Bruecke darf aus mehreren Frames
+        // gleichzeitig kommen) sahen denselben Stand und wurden beide
+        // angenommen; bei maxParallel = 1 waren es zwei offene Dateien.
+        //
+        // Pruefung und Eintrag liegen jetzt unter einem Lock, das nur fuer
+        // diese kurze Strecke gehalten wird — nicht fuer das Schreiben.
+        synchronized(beginLock) {
+            if (jobs.size >= maxParallel) {
+                lastRefusal = Failure.TOO_MANY
+                return null
+            }
+            val file = File(dir, "export_${clock()}_$jobId.part")
+            val job = Job(jobId, engine, expectedBytes, file, clock)
+            jobs[jobId] = job
+            return job
         }
-        val file = File(dir, "export_${System.currentTimeMillis()}_$jobId.part")
-        val job = Job(jobId, engine, expectedBytes, file, clock)
-        jobs[jobId] = job
-        return job
     }
+
+    /** Nur fuer die Strecke Pruefung + Eintrag in [begin]; nie beim Schreiben. */
+    private val beginLock = Any()
 
     /** Grund der letzten Ablehnung (für die Meldung an den Nutzer). */
     @Volatile
