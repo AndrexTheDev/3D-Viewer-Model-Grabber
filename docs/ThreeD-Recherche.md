@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 709 |
+| Kotlin gesamt | 698 | 710 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -7355,6 +7355,108 @@ falsche Stelle.
 | JS-Tests | 179 | 184 |
 | Kotlin `GlbBuilderTest` | 30 | 32 |
 | Kotlin `BridgeMessagesTest` | 20 | 22 |
+
+---
+
+## 96. Die Zahl neben dem Zähler
+
+### 96.1 Der Befund
+
+Kapitel 95 hat gezeigt, dass ein Zähler und sein Text zwei verschiedene
+Fragen beantworten können. Diese Runde sucht nach dem Muster — und zwar
+systematisch, nicht durch Hinsehen.
+
+Zuerst eine Aufzählung: welche `recorder`-Felder werden **gesetzt**, und
+welche stehen im **Payload**?
+
+```python
+set_fields     = re.findall(r'recorder\.(\w+)\s*=', js)
+payload_fields = re.findall(r'^      (\w+):', js, re.M)
+```
+
+Vier Felder werden gesetzt und stehen nicht im Payload: `droppedKinds`
+(der neue Zähler aus 95, wird über `droppedKindCount()` gelesen),
+`indexCount`, `modelMatrixCaptured`, `oversize` und `tooManyDraws`.
+Davon ist `tooManyDraws` redundant (`skippedDraws` deckt es ab), und
+`oversize` wirkt über `droppedBytes`. Kein Fehler.
+
+Dann die zweite Richtung: welche Payload-Felder schreiben ein **Literal**,
+obwohl daneben ein Zähler steht?
+
+```python
+re.match(r'\s*(\w+):\s*(0|false|null),?', line)   # Zaehlerfelder mit Literal
+```
+
+Eine Zeile blieb übrig — und sie war falsch.
+
+### 96.2 Der Rückfallweg schrieb eine feste 0
+
+```js
+meshCount: 1,
+droppedTriangles: 0,          // <— hier
+```
+
+Direkt darüber zählt derselbe Weg:
+
+```js
+if (dropped > 0) recorder.droppedTriangles = dropped;
+```
+
+Der Zähler wurde also gesetzt, und der Payload ignorierte ihn. Gemessen mit
+acht Vertices und vier Dreiecken, davon zwei ungültig:
+
+| | vorher | jetzt |
+|---|---|---|
+| `indices` | `[0,1,2,6,7,8]` | `[0,1,2,6,7,8]` |
+| `droppedTriangles` | **0** | 2 |
+
+Die Geometrie war korrekt — zwei Dreiecke fielen weg, zwei blieben. Nur die
+Meldung „Dreiecke fehlen" erschien nie. Ein Fehler, der sich in der Datei
+nicht sieht, sondern nur darin, dass niemand etwas sagt.
+
+### 96.3 Ein Text, der Bauteile erfindet
+
+Der zweite Fund kam aus derselben Frage, eine Ebene höher: Zählt der Text
+dasselbe wie sein Zähler?
+
+`skinningDropped` wird an vier Stellen erhöht, je einmal für JOINTS_0 und
+WEIGHTS_0. Der Text sagt:
+
+> „$count **Bauteile** waren für eine Knochenanimation vorbereitet."
+
+Gemessen:
+
+| Fall | `skinningDropped` | Text sagt |
+|---|---|---|
+| ein Bauteil, JOINTS_0 | 1 | „ein Bauteil" — richtig |
+| ein Bauteil, JOINTS + WEIGHTS getrennt | **2** | „zwei Bauteile" — es ist **eines** |
+| zwei Bauteile, eines mit JOINTS | **2** | „zwei Bauteile" — es ist **eines** |
+
+Im zweiten Fall liegen beide Attribute im selben Bauteil, und der Zähler
+zählt sie einzeln. Im dritten Fall hat das zweite Bauteil gar keine
+Knochenangabe — der Zähler zählt es trotzdem mit, weil `readUnit` je
+Einheit zählt und das Layout in beiden Einheiten gesetzt war.
+
+Der Zähler ist nicht falsch: „zwei Angaben verworfen" ist die genauere
+Aussage als „ein Bauteil betroffen". Falsch war das **Nomen** im Text.
+
+### 96.4 Was ich nicht geändert habe
+
+Man könnte den Zähler auf „betroffene Bauteile" umstellen. Dagegen spricht,
+dass die Einheit dann von der Zählstelle abhinge — ein Bauteil mit zwei
+Attributen wäre eine Einheit, ein Bauteil mit einem ebenfalls. Die
+Attributzahl ist die Zahl, die man im Puffer sieht. Der Text wurde
+angepasst, nicht der Zähler.
+
+### 96.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Payload-Felder mit Literal statt Zähler | 2 | 1 (`drawCount`-Init, korrekt) |
+| `droppedTriangles` im Rückfallweg | immer 0 | der Zähler |
+| Skinning-Text | „$count Bauteile" | „$count Knochen-Angaben" |
+| JS-Tests | 184 | 186 |
+| Kotlin `BridgeMessagesTest` | 22 | 23 |
 
 ---
 

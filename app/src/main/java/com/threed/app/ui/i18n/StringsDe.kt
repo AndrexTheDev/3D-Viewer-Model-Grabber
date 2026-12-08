@@ -615,10 +615,15 @@ object StringsDe : Strings {
                 "werden — ohne Skelett haette eine halbe Zuordnung falsch " +
                 "gewirkt. Gespeichert ist die starre Pose."
         } else {
-            "$count Bauteile waren fuer eine Knochenanimation vorbereitet. " +
-                "Ihre Knochenzuordnung und Gewichte konnten nicht uebernommen " +
-                "werden, weil der Export kein Skelett enthaelt. Gespeichert " +
-                "ist die starre Pose."
+            // Der Zaehler zaehlt ATTRIBUTE, nicht Bauteile (Kapitel 96).
+            // Gemessen: EIN Bauteil mit getrennter Knochenzuordnung und
+            // getrennten Gewichten ergab `skinningDropped` 2 — der Text
+            // behauptete daraufhin "2 Bauteile", und der Nutzer suchte ein
+            // zweites Mesh, das es nicht gab.
+            "$count Knochen-Angaben (Knochenzuordnung und/oder Gewichte) " +
+                "konnten nicht uebernommen werden, weil der Export kein " +
+                "Skelett enthaelt. Ohne Skelett haette eine halbe Zuordnung " +
+                "falsch gewirkt. Gespeichert ist die starre Pose."
         }
     override fun bridgeWebglDroppedAttributesFmt(count: Int) =
         if (count == 1) {

@@ -575,9 +575,13 @@ object StringsEn : Strings {
                 "half-filled mapping would have been wrong. What is saved is " +
                 "the rigid pose."
         } else {
-            "$count parts were prepared for skeletal animation. Their joint " +
-                "indices and weights could not be carried over because the " +
-                "export contains no skeleton. What is saved is the rigid pose."
+            // The counter counts ATTRIBUTES, not parts (chapter 96): one part
+            // with a separate joint mapping and separate weights gave
+            // `skinningDropped` 2, and the text claimed two parts.
+            "$count bone attributes (joint indices and/or weights) could not " +
+                "be carried over because the export contains no skeleton. " +
+                "Without a skeleton a half-filled mapping would look wrong. " +
+                "What is saved is the rigid pose."
         }
     override fun bridgeWebglDroppedAttributesFmt(count: Int) =
         if (count == 1) {

@@ -3262,3 +3262,62 @@ test('saubere Attribute zaehlen keine Art', () => {
     assert.strictEqual(p.droppedAttributes, 0, `${wo}: kein Vorkommnis`);
   }
 });
+
+test('der Rueckfallweg meldet verworfene Dreiecke', () => {
+  // Der Befund (Kapitel 96): Der Rueckfallweg (Seiten ohne Attribut-Layout,
+  // etwa mit Vertex-Array-Objekten) zaehlte die verworfenen Dreiecke in
+  // `recorder.droppedTriangles` und schrieb in den Payload trotzdem die
+  // feste 0. Gemessen: acht Vertices, vier Dreiecke, davon zwei ungueltig
+  // -> `indices` enthielt korrekt zwei Dreiecke, `droppedTriangles` war 0,
+  // die Meldung "Dreiecke fehlen" erschien nie.
+  const { gl, state, calls } = startRecorder({ webgl2: false });
+
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  // ZWOELF Vertices: Der Rueckfallweg leitet `vertexCount` aus dem
+  // groessten Positionspuffer ab, und die Indizes muessen in diesen
+  // Bereich passen. Mit acht Vertices fielen zu viele Dreiecke weg, und
+  // der Test mass die Puffergroesse statt den Zaehler.
+  const positions = [];
+  for (let v = 0; v < 12; v++) positions.push(v, 0, 0);
+  gl.bufferData(34962, new Float32Array(positions));
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  // Vier Dreiecke; das zweite (3,99,5) und das vierte (9,88,77) zeigen auf
+  // Vertices, die es nicht gibt.
+  gl.bufferData(34963, new Uint16Array([
+    0, 1, 2, 3, 99, 5, 6, 7, 8, 9, 88, 77
+  ]));
+  // KEIN drawElements: dann gibt es keine Zeichen-Einheit, und der
+  // Rueckfallweg uebernimmt.
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'der Rueckfallweg muss greifen');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 6, 7, 8], 'zwei gueltige Dreiecke');
+  assert.strictEqual(p.droppedTriangles, 2, 'zwei verworfene Dreiecke gemeldet');
+});
+
+test('der Hauptweg meldet ebenso viele Dreiecke wie er verwirft', () => {
+  // Gegenprobe zum Test darueber: Der Hauptweg zaehlt schon immer richtig.
+  // Waere er es nicht, waere der Befund oben kein Rueckfallweg-Fehler.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  // ZWOELF Vertices: Der Rueckfallweg leitet `vertexCount` aus dem
+  // groessten Positionspuffer ab, und die Indizes muessen in diesen
+  // Bereich passen. Mit acht Vertices fielen zu viele Dreiecke weg, und
+  // der Test mass die Puffergroesse statt den Zaehler.
+  const positions = [];
+  for (let v = 0; v < 12; v++) positions.push(v, 0, 0);
+  gl.bufferData(34962, new Float32Array(positions));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, new Uint16Array([0, 1, 2, 3, 99, 5, 6, 7, 8, 9, 88, 77]));
+  gl.drawElements(4, 12, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedTriangles, 2, 'gleiche Zahl wie im Rueckfallweg');
+});

@@ -3496,7 +3496,14 @@
       // 44 fehlende Meshes, kein Wort. Die Verlustfelder wurden bei den
       // anderen Meldungen (Kapitel 55, 58, 61, 62) nachgezogen — hier nicht.
       meshCount: 1,
-      droppedTriangles: 0,
+      // Der Befund (Kapitel 96): Hier stand eine feste 0. Der Zaehler
+      // darueber (Zeile ~3468) setzt `recorder.droppedTriangles`, aber
+      // dieser Payload schrieb das Literal — gemessen: acht Vertices, vier
+      // Dreiecke davon zwei ungueltig -> `indices` enthielt korrekt zwei
+      // Dreiecke, `droppedTriangles` war 0, und die Meldung "Dreiecke
+      // fehlen" erschien nie. Der Verlust war still, obwohl der Zaehler
+      // direkt daneben stand.
+      droppedTriangles: recorder.droppedTriangles || 0,
       instanceDraws: recorder.instanceDraws || 0,
       instanceCount: recorder.instanceCount || 0,
       skippedDraws: recorder.skippedDraws || 0,

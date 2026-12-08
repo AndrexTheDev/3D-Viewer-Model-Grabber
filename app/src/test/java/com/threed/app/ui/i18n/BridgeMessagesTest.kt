@@ -108,6 +108,23 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `die Knochenmeldung zaehlt Angaben, nicht Bauteile`() {
+        // Kapitel 96: Der Zaehler `skinningDropped` zaehlt Attribute. Ein
+        // einziges Bauteil mit getrennter Knochenzuordnung und getrennten
+        // Gewichten ergab 2 — der Text behauptete "2 Bauteile", und der
+        // Nutzer suchte ein zweites Mesh, das es nicht gab.
+        val de2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "2", StringsDe)
+        val en2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "2", StringsEn)
+
+        assertTrue("deutsche Fassung spricht von Bauteilen: $de2", !de2.contains("Bauteile"))
+        assertTrue("deutsche Fassung nennt die Angaben nicht: $de2",
+            de2.contains("Knochen-Angaben"))
+        assertTrue("englische Fassung spricht von parts: $en2", !en2.contains("parts"))
+        assertTrue("englische Fassung nennt die Angaben nicht: $en2",
+            en2.contains("bone attributes"))
+    }
+
+    @Test
     fun `unknown text passes through untouched`() {
         // Texte von der Seite selbst sind nicht von der App — sie werden
         // nicht uebersetzt und auch nicht verschluckt.
