@@ -1503,6 +1503,17 @@
    * @return {Float32Array|null} komponentenweise, Laenge = count * size
    */
   function readAttribute(binding, componentCount, count) {
+    return readAttributeFrom(binding, componentCount, count, 0);
+  }
+
+  /**
+   * Wie `readAttribute`, aber ab einem Vertex-Versatz.
+   *
+   * Gebraucht fuer `drawArrays(first, count)`: Der Vertexbereich beginnt
+   * bei `first`, nicht bei 0. Ohne diesen Versatz las das Modell die
+   * falschen Vertices (siehe readUnit).
+   */
+  function readAttributeFrom(binding, componentCount, count, startVertex) {
     if (!binding || !binding.buffer || !binding.buffer.__threedData) return null;
     var data = binding.buffer.__threedData;
     var size = binding.size || componentCount;
@@ -1521,7 +1532,7 @@
     // ist nicht dasselbe wie "Stride absichtlich 0": Auch dann gilt
     // derselbe Wert, die Formel ist also in beiden Faellen richtig.
     var stride = binding.stride || (size * typeSize);
-    var offset = binding.offset || 0;
+    var offset = (binding.offset || 0) + (startVertex || 0) * (binding.stride || (size * typeSize));
     var needed = offset + stride * (count - 1) + size * typeSize;
     if (needed > data.byteLength) return null;
 
@@ -1783,6 +1794,30 @@
     // werden.
     var indices = null;
     var neededVertices = maxVertices;
+    var vertexBase = 0;   // erster benutzter Vertex (bei drawArrays)
+
+    // drawArrays ohne Indexpuffer: `first` und `count` bestimmen den
+    // Vertexbereich.
+    //
+    // Der Befund: `first` wurde in recordDraw abgelegt, aber nie benutzt.
+    // Gemessen an sechs Vertices mit `drawArrays(MODE, 3, 3)`: Es kamen
+    // alle sechs, statt der drei ab Index 3 — also die falschen plus die
+    // richtigen, verschmolzen zu einem Modell, das so nie gezeichnet wurde.
+    // Ein Viewer, der einen gemeinsamen Puffer in Stuecken zeichnet (haeufig
+    // bei erzeugter Geometrie), lieferte damit ein einziges unbrauchbares
+    // Mesh statt mehrerer richtiger.
+    var arrayChunk = null;
+    for (var ac = 0; ac < unit.chunks.length; ac++) {
+      if (unit.chunks[ac].kind === 'arrays') { arrayChunk = unit.chunks[ac]; break; }
+    }
+    if (arrayChunk) {
+      var firstVertex = Math.floor((arrayChunk.offset || 0));
+      var spanEnd = Math.min(maxVertices, firstVertex + (arrayChunk.count || 0));
+      if (spanEnd - firstVertex >= 3) {
+        vertexBase = firstVertex;
+        neededVertices = spanEnd;
+      }
+    }
 
     // Indizes je Materialgruppe lesen.
     //
@@ -1818,10 +1853,12 @@
       neededVertices = Math.min(maxVertices, maxIdx + 1);
     }
 
-    var vertexCount = neededVertices;
+    // Anzahl der benutzten Vertices: bei Indizes ergibt sie sich aus dem
+    // groessten Index (ab 0), bei drawArrays aus first..first+count.
+    var vertexCount = arrayChunk ? (neededVertices - vertexBase) : neededVertices;
     if (vertexCount < 3) return null;
 
-    var positions = readAttribute(posLayout, 3, vertexCount);
+    var positions = readAttributeFrom(posLayout, 3, vertexCount, vertexBase);
     if (!positions || positions.length !== vertexCount * 3) return null;
 
     var used = {};

@@ -1306,3 +1306,34 @@ test('Indizes: Offset in einem einzelnen Puffer bleibt korrekt', () => {
   assert.strictEqual(p.meshCount, 1, 'ein Mesh, zwei Gruppen');
   assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'Offset in Elementen gerechnet');
 });
+
+test('drawArrays: first bestimmt den Vertexbereich', () => {
+  // Der Befund: `first` wurde in recordDraw abgelegt, aber nie benutzt.
+  // Gemessen an sechs Vertices mit drawArrays(MODE, 3, 3): Es kamen alle
+  // sechs — die falschen plus die richtigen, verschmolzen zu einem Modell,
+  // das so nie gezeichnet wurde.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    100, 0, 0, 101, 0, 0, 100, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [100, 0, 0, 101, 0, 0, 100, 1, 0],
+    'nur die drei ab Index 3');
+});
+
+test('drawArrays: ohne first beginnt es bei null', () => {
+  // Gegenprobe: Der haeufige Fall (first = 0) darf sich nicht aendern.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});

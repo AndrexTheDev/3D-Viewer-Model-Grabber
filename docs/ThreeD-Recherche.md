@@ -75,6 +75,7 @@
 54. [Drei Fehler im eigenen Code der letzten Runde](#54-drei-fehler-im-eigenen-code-der-letzten-runde)
 55. [Sechzehn Meshes — und kein Wort darüber](#55-sechzehn-meshes--und-kein-wort-darüber)
 56. [Zwei Befunde am selben Kommentar](#56-zwei-befunde-am-selben-kommentar)
+57. [`first` wurde gespeichert und nie benutzt](#57-first-wurde-gespeichert-und-nie-benutzt)
 
 ---
 
@@ -4455,6 +4456,56 @@ Eine Korrektur an einem Kommentar ist keine Prüfung des restlichen Satzes.
 | gemischte Indextypen (U16/U32) | U32 als U16 gelesen, Mesh weg | je Aufruf gelesen |
 | ein Indexpuffer mit Byte-Offset | richtig | richtig (Gegenprobe) |
 | JS-Tests | 99 | 102 |
+
+## 57. `first` wurde gespeichert und nie benutzt
+
+### 57.1 Der Befund
+
+`drawArrays(mode, first, count)` zeichnet ab Vertex `first`. Der Rekorder
+schrieb den Wert brav in den Zeichenaufruf (`recordDraw('arrays', count,
+first, 0)`) — und `readUnit` las ihn nie.
+
+Gemessen an sechs Vertices, drei bei x = 0 und drei bei x = 100:
+
+```
+gl.drawArrays(gl.TRIANGLES, 3, 3)      // nur die zweiten drei
+positions vorher  [0,0,0, 1,0,0, 0,1,0, 100,0,0, 101,0,0, 100,1,0]
+positions nachher [100,0,0, 101,0,0, 100,1,0]
+```
+
+Vorher kamen **alle sechs**: die falschen plus die richtigen, verschmolzen
+zu einem Modell, das so nie gezeichnet wurde. Das ist schlimmer als ein
+fehlendes Mesh — es ist ein falsches, und es sieht gültig aus.
+
+Ein Viewer, der einen gemeinsamen Puffer in Stücken zeichnet (bei erzeugter
+Geometrie, Batching, gepackten Atlasdaten häufig), lieferte damit ein
+einziges unbrauchbares Mesh statt mehrerer richtiger.
+
+### 57.2 Die Lösung
+
+`readUnit` bestimmt den Vertexbereich getrennt nach Aufrufart:
+
+| Aufruf | Vertexbereich |
+|---|---|
+| `drawElements` | `0 … maxIndex + 1` (die Indizes bestimmen ihn) |
+| `drawArrays` | `first … first + count` |
+
+Dafür gibt es `readAttributeFrom(binding, size, count, startVertex)` — dieselbe
+Leseroutine, nur mit einem Vertex-Versatz. Wichtig: Der Versatz wird **auf
+den Puffer-Offset** gerechnet (`offset + startVertex * stride`), nicht auf
+die Vertexzahl. Bei interleaved Daten wäre alles andere um den Faktor
+Stride falsch.
+
+Der haeufige Fall `first = 0` bleibt unveraendert — die Gegenprobe steht im
+Test.
+
+### 57.3 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawArrays(mode, 0, count)` | richtig | richtig (Gegenprobe) |
+| `drawArrays(mode, first, count)` | alle Vertices ab 0 | ab `first` |
+| JS-Tests | 102 | 104 |
 
 ---
 
