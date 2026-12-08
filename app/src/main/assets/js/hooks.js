@@ -694,6 +694,15 @@
       type: type || 0,
       layouts: layouts,
       indexBuffer: ib,
+      // Der Indextyp gilt JE AUFRUF.
+      //
+      // Der Befund: Er stand nur global in `recorder.indexType`, also
+      // zuletzt gesetzter Wert. Zeichnet ein Viewer ein grosses Mesh mit
+      // UNSIGNED_INT und danach ein kleines mit UNSIGNED_SHORT, wurde der
+      // U32-Puffer als U16 gelesen. Gemessen: Aus [0,1,2] (12 Byte) wurde
+      // [0,0,1,0,2,0], geschnitten [0,0,1] — zwei Vertices, das Mesh fiel
+      // ganz weg (meshCount 1 statt 2), ohne Meldung.
+      indexType: type || 0,
       // Die Modellmatrix gilt **je Zeichenaufruf**: Viewer setzen sie
       // zwischen zwei Meshes neu. Sie hier einzufrieren ist der einzige
       // Zeitpunkt, an dem die Zuordnung Matrix→Mesh feststeht.
@@ -1728,7 +1737,17 @@
       // Die Matrix steht schon im Schluessel (siehe oben); hier nur
       // uebernehmen, falls die Einheit noch keine hat.
       if (!unit.modelMatrix && callMatrix) unit.modelMatrix = callMatrix;
-      unit.chunks.push({ offset: call.offset || 0, count: call.count });
+      // Jede Materialgruppe bringt ihren eigenen Indexpuffer und ihren
+      // eigenen Typ mit. Der Befund: Hier stand nur `offset` und `count`,
+      // und der Indexpuffer der Einheit war der erste — eine zweite
+      // Materialgruppe mit eigenem Indexpuffer fiel damit still weg.
+      unit.chunks.push({
+        offset: call.offset || 0,
+        count: call.count,
+        indexBuffer: call.indexBuffer || null,
+        indexType: call.indexType || 0,
+        kind: call.kind
+      });
       if (!unit.indexBuffer && call.indexBuffer) unit.indexBuffer = call.indexBuffer;
     }
 
@@ -1764,31 +1783,39 @@
     // werden.
     var indices = null;
     var neededVertices = maxVertices;
-    if (unit.indexBuffer && unit.indexBuffer.__threedData !== undefined) {
-      var type = recorder.indexType;
-      var read = indexValues(unit.indexBuffer.__threedData, type);
-      var all = read.values;
-      // Bei mehreren Zeichenaufrufen auf denselben Puffer: nur der
-      // ausgewaehlte Bereich gehoert zu diesem Mesh.
-      //
-      // `offset` in drawElements ist ein **Byte**-Offset (Spec), die
-      // Indexliste ist aber in **Elementen** indiziert. Der Fehler waere
-      // ein Faktor 2 bzw. 4: Aus [0,1,2,1,3,2] mit offset 12 wurde
-      // [2,1,3,2] statt [1,3,2] — und mit `start + count` als Laenge
-      // zusaetzlich ein Element zu weit. Deshalb: Byte-Offset durch die
-      // Elementbreite, Laenge in Elementen.
-      var start = Math.floor((unit.chunks[0].offset || 0) / read.width);
-      var length = 0;
-      for (var c = 0; c < unit.chunks.length; c++) length += unit.chunks[c].count;
-      var slice = (start === 0 && length >= all.length)
-        ? all.slice()
-        : all.slice(start, start + length);
-      if (slice.length >= 3) {
-        indices = slice;
-        var maxIdx = 0;
-        for (var m = 0; m < indices.length; m++) if (indices[m] > maxIdx) maxIdx = indices[m];
-        neededVertices = Math.min(maxVertices, maxIdx + 1);
-      }
+
+    // Indizes je Materialgruppe lesen.
+    //
+    // Der Befund: Hier wurde EIN Indexpuffer mit EINEM globalen Typ
+    // gelesen und der Bereich aus dem Offset des ersten Chunks gebildet.
+    // Das setzt voraus, dass alle Zeichenaufrufe einer Einheit denselben
+    // Indexpuffer benutzen — was fuer Materialgruppen eines Meshes stimmt
+    // und sonst nicht:
+    //   - eine zweite Gruppe mit **eigenem** Indexpuffer fiel still weg
+    //     (gemessen: indices [0,1,2] statt [0,1,2,3,4,5]),
+    //   - ein U32-Puffer wurde als U16 gelesen, wenn der naechste Aufruf
+    //     U16 meldete (gemessen: meshCount 1 statt 2, Mesh ganz verloren).
+    //
+    // Jeder Chunk traegt daher seinen eigenen Puffer und Typ. Der
+    // Byte-Offset wird durch die Elementbreite geteilt — `offset` in
+    // drawElements ist ein Byte-Wert (Spec), die Indexliste ist in
+    // Elementen indiziert.
+    var collected = [];
+    for (var ci = 0; ci < unit.chunks.length; ci++) {
+      var chunk = unit.chunks[ci];
+      if (chunk.kind !== 'elements') continue;
+      var ibData = chunk.indexBuffer && chunk.indexBuffer.__threedData;
+      if (ibData === undefined || ibData === null) continue;
+      var chunkRead = indexValues(ibData, chunk.indexType);
+      var start = Math.floor((chunk.offset || 0) / chunkRead.width);
+      var part = chunkRead.values.slice(start, start + (chunk.count || 0));
+      for (var pi = 0; pi < part.length; pi++) collected.push(part[pi]);
+    }
+    if (collected.length >= 3) {
+      indices = collected;
+      var maxIdx = 0;
+      for (var m = 0; m < indices.length; m++) if (indices[m] > maxIdx) maxIdx = indices[m];
+      neededVertices = Math.min(maxVertices, maxIdx + 1);
     }
 
     var vertexCount = neededVertices;

@@ -1233,3 +1233,76 @@ test('Limit: ueber dem Limit wird die Zahl der fehlenden Meshes gemeldet', () =>
   assert.strictEqual(p.skippedDraws, 4, 'genau die vier fehlenden');
   assert.strictEqual(p.meshCount + p.skippedDraws, 260, 'die Summe stimmt');
 });
+
+// ---------------------------------------------------------------------
+// Indizes je Materialgruppe
+//
+// Zwei Befunde am selben Ort. Der Kommentar an splitUnits behauptete,
+// Materialgruppen eines Meshes wuerden zusammengefasst — bei getrennten
+// Indexpuffern oder gemischten Indextypen stimmte das nicht.
+// ---------------------------------------------------------------------
+
+test('Indizes: eine zweite Materialgruppe mit eigenem Indexpuffer kommt an', () => {
+  // Der Befund: `unit.indexBuffer` nahm nur den ersten Puffer, und gelesen
+  // wurde ausschliesslich aus ihm. Gemessen: indices [0,1,2] statt
+  // [0,1,2,3,4,5] — die halbe Geometrie fehlte, ohne Meldung.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  // Ein Vertexpuffer, zwei Materialgruppen mit je eigenem Indexpuffer
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    5, 0, 0, 6, 0, 0, 5, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  gl.drawElements(3, 3, 5123, 0);
+  upload(gl, 34963, new Uint16Array([3, 4, 5]));
+  gl.drawElements(3, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'beide Gruppen');
+  assert.strictEqual(p.positions.length / 3, 6, 'alle sechs Vertices');
+});
+
+test('Indizes: gemischte Indextypen werden je Aufruf gelesen', () => {
+  // Der Befund: `recorder.indexType` war EIN globaler Wert, also der des
+  // letzten Aufrufs. Zeichnet ein Viewer erst ein grosses Mesh mit
+  // UNSIGNED_INT und dann ein kleines mit UNSIGNED_SHORT, wurde der
+  // U32-Puffer als U16 gelesen: Aus [0,1,2] (12 Byte) wurde
+  // [0,0,1,0,2,0], geschnitten [0,0,1] — zwei Vertices, Mesh weg.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  // Erstes Mesh: U32-Indizes
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint32Array([0, 1, 2]));
+  gl.drawElements(3, 3, 5125, 0);
+  // Zweites Mesh: U16-Indizes — setzte vorher den globalen Typ
+  upload(gl, 34962, new Float32Array([5, 0, 0, 6, 0, 0, 5, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  gl.drawElements(3, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 2, 'beide Meshes');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'mit Versatz, beide korrekt');
+});
+
+test('Indizes: Offset in einem einzelnen Puffer bleibt korrekt', () => {
+  // Gegenprobe: Der Umbau darf den alten Fall nicht brechen — mehrere
+  // Zeichenaufrufe auf EINEN Indexpuffer mit Byte-Offset.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    5, 0, 0, 6, 0, 0, 5, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 4, 5]));
+  gl.drawElements(3, 3, 5123, 0);        // erste drei
+  gl.drawElements(3, 3, 5123, 6);        // Byte-Offset 6 = Index 3
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 1, 'ein Mesh, zwei Gruppen');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'Offset in Elementen gerechnet');
+});

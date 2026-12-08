@@ -74,6 +74,7 @@
 53. [Die Client-Side-Capture: was WebGL preisgibt](#53-die-client-side-capture-was-webgl-preisgibt)
 54. [Drei Fehler im eigenen Code der letzten Runde](#54-drei-fehler-im-eigenen-code-der-letzten-runde)
 55. [Sechzehn Meshes — und kein Wort darüber](#55-sechzehn-meshes--und-kein-wort-darüber)
+56. [Zwei Befunde am selben Kommentar](#56-zwei-befunde-am-selben-kommentar)
 
 ---
 
@@ -4382,6 +4383,78 @@ Fehler lag zwischen zweien.
 | Meldung | keine | `WEBGL_SKIPPED_MESHES` mit Zahl |
 | Test der Kette | keiner | Skript → Parser → Brücke → Text |
 | JS-Tests | 97 | 99 |
+
+## 56. Zwei Befunde am selben Kommentar
+
+An `splitUnits` stand (seit Kapitel 54 berichtigt) der Satz, mehrere
+Zeichenaufrufe auf denselben Puffer seien Materialgruppen eines Meshes. Nach
+der Korrektur der Modellmatrix blieb der **Rest** des Satzes ungeprüft: dass
+die Gruppen auch ihre Indizes richtig einbringen. Sie taten es nicht.
+
+### 56.1 Eine zweite Materialgruppe fiel weg
+
+`unit.indexBuffer` nahm den ersten Indexpuffer der Einheit, und `readUnit`
+las ausschließlich aus ihm. Die zweite Gruppe mit eigenem Puffer wurde
+damit nie gelesen.
+
+Gemessen — ein Vertexpuffer, zwei Gruppen, zwei Indexpuffer:
+
+```
+indices vorher   [0,1,2]            ← die halbe Geometrie
+indices nachher  [0,1,2,3,4,5]
+```
+
+Ohne Fehlermeldung: Der Payload war gültig, es fehlte nur die Hälfte.
+
+### 56.2 Der Indextyp war global
+
+`recorder.indexType` war **ein** Wert für den ganzen Kontext — der des
+zuletzt ausgeführten Aufrufs. Zeichnet ein Viewer erst ein großes Mesh mit
+`UNSIGNED_INT` und danach ein kleines mit `UNSIGNED_SHORT`, wurde der
+U32-Puffer als U16 gelesen:
+
+```
+U32-Puffer [0,1,2]  = 12 Byte
+als U16 gelesen     = [0,0,1,0,2,0]
+geschnitten (3)     = [0,0,1]  →  maxIndex 1  →  2 Vertices
+readUnit            →  null    →  das ganze Mesh fehlt
+```
+
+Gemessen: `meshCount 1` statt 2. Ein Index über 65535 macht daraus
+zusätzlich einen falschen Wert (70000 → 4464) — dann bleiben zwar Dreiecke,
+sie zeigen aber auf die falschen Vertices.
+
+### 56.3 Die Lösung
+
+Jeder Chunk trägt jetzt, was zu **seinem** Zeichenaufruf gehört:
+
+```js
+unit.chunks.push({ offset, count, indexBuffer, indexType, kind });
+```
+
+`readUnit` liest je Chunk aus dessen eigenem Puffer mit dessen eigenem Typ,
+teilt den Byte-Offset durch die Elementbreite und hängt alle Teile aneinander.
+Der alte Fall — mehrere Aufrufe auf **einen** Indexpuffer mit Byte-Offset —
+bleibt gültig; die Gegenprobe steht im Test.
+
+### 56.4 Die Lehre
+
+Zweimal derselbe Fehler wie in Kapitel 49 und 54: Ein Kommentar behauptete
+eine Gleichheit („Materialgruppen, ein Mesh"), und die Prüfung, die er
+beschrieb, fehlte. Nach der Korrektur des *einen* Teils (Modellmatrix)
+blieb der *andere* Teil (Indizes) ungeprüft — weil der Test nur den Fall
+prüfte, den der Kommentar nannte.
+
+Eine Korrektur an einem Kommentar ist keine Prüfung des restlichen Satzes.
+
+### 56.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| zweite Gruppe mit eigenem Indexpuffer | fiel weg | kommt an |
+| gemischte Indextypen (U16/U32) | U32 als U16 gelesen, Mesh weg | je Aufruf gelesen |
+| ein Indexpuffer mit Byte-Offset | richtig | richtig (Gegenprobe) |
+| JS-Tests | 99 | 102 |
 
 ---
 
