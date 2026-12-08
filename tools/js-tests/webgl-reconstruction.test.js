@@ -1049,3 +1049,143 @@ test('Vollbild-Quad: ein echtes flaches Modell bleibt erhalten', () => {
   assert.strictEqual(p.meshCount, 1, 'das Modell bleibt');
   assert.strictEqual(p.positions.length, 12, 'alle vier Vertices');
 });
+
+// ---------------------------------------------------------------------
+// Modellmatrix: Spiegelung und nicht-gleichfoermige Skalierung
+//
+// Beide Befunde stammen aus dem eigenen Code der letzten Runde. Der alte
+// Test prueft nur eine Verschiebung — bei der ist beides folgenlos.
+// ---------------------------------------------------------------------
+
+/**
+ * Flaechennormale des ersten Dreiecks, in Indexreihenfolge gerechnet.
+ *
+ * Die erste Fassung dieser Hilfe rechnete mit den Vertices 0,1,2 in
+ * Pufferreihenfolge und ignorierte die Indizes — sie haette einen Fehler
+ * beim Winding nie gezeigt.
+ */
+function faceNormalZ(positions, indices) {
+  const A = [positions[indices[0] * 3], positions[indices[0] * 3 + 1]];
+  const B = [positions[indices[1] * 3], positions[indices[1] * 3 + 1]];
+  const C = [positions[indices[2] * 3], positions[indices[2] * 3 + 1]];
+  const abx = B[0] - A[0], aby = B[1] - A[1];
+  const acx = C[0] - A[0], acy = C[1] - A[1];
+  return abx * acy - aby * acx;
+}
+
+test('Matrix: Spiegelung dreht die Indizes um', () => {
+  // Der Befund: applyModelMatrix spiegelte die Positionen, liess die
+  // Indizes aber stehen. Damit drehte sich das Winding: Die Vorderseite
+  // zeigte nach innen, das Modell sah von aussen wie ein Loch aus.
+  // Nachgemessen: Flaechennormale vorher +1, nach der Spiegelung -1.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  // Spiegelung an x: x -> -x, Determinante -1
+  drawWithMatrix(gl, 'modelMatrix', [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, -1, 0, 0, 0, 1, 0], 'gespiegelt');
+  assert.deepStrictEqual(p.indices, [0, 2, 1], 'Indizes getauscht');
+  assert.ok(faceNormalZ(p.positions, p.indices) > 0, 'Vorderseite bleibt vorn');
+});
+
+test('Matrix: ohne Spiegelung bleiben die Indizes', () => {
+  // Gegenprobe: Ein Tausch ohne Spiegelung wuerde jedes normale Modell
+  // umdrehen — der schlimmere Fehler.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawWithMatrix(gl, 'modelMatrix', [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2], 'unveraendert');
+  assert.ok(faceNormalZ(p.positions, p.indices) > 0, 'Vorderseite vorn');
+});
+
+test('Matrix: Normalen folgen der inversen Transponierten', () => {
+  // Der Befund: Normalen wurden mit dem 3x3-Teil transformiert. Bei
+  // nicht-gleichfoermiger Skalierung ist das falsch — nachgemessen 36,9
+  // Grad Abweichung fuer die Normale (1,1,0) bei Skalierung x*2.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  const stride = 24;
+  // Die Normale MUSS ein Einheitsvektor sein — (1,1,0) ist keiner, und
+  // hasNormalShape ordnet ein solches VEC3 als Farbe ein. Nachgerechnet:
+  // 1/sqrt(2) = 0.7071.
+  const q = Math.SQRT1_2;
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, q, q, 0,
+    1, 0, 0, q, q, 0,
+    0, 1, 0, q, q, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  // x mit 2 skalieren
+  const loc = gl.getUniformLocation({}, 'modelMatrix');
+  gl.uniformMatrix4fv(loc, false, new Float32Array([2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+  gl.drawElements(3, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  // inverse Transponierte von diag(2,1,1) = diag(1/2,1,1);
+  // (1,1,0) -> (0.5,1,0), normiert (0.4472, 0.8944, 0)
+  assert.ok(Math.abs(p.normals[0] - 0.4472) < 0.001, 'x-Anteil: ' + p.normals[0]);
+  assert.ok(Math.abs(p.normals[1] - 0.8944) < 0.001, 'y-Anteil: ' + p.normals[1]);
+});
+
+// ---------------------------------------------------------------------
+// Derselbe Puffer, mehrere Bauteile
+//
+// Der Befund stammt aus dem eigenen Kommentar der letzten Runde: "Mehrere
+// Zeichenaufrufe auf denselben Puffer sind Materialgruppen eines Meshes —
+// und haben dieselbe Modellmatrix." Der zweite Halbsatz ist falsch.
+// ---------------------------------------------------------------------
+
+function twoTrianglesOneBuffer(gl, matrixA, matrixB) {
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    100, 0, 0, 101, 0, 0, 100, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 4, 5]));
+  const loc = gl.getUniformLocation({}, 'modelMatrix');
+  gl.uniformMatrix4fv(loc, false, new Float32Array(matrixA));
+  gl.drawElements(3, 3, 5123, 0);
+  gl.uniformMatrix4fv(loc, false, new Float32Array(matrixB));
+  gl.drawElements(3, 3, 5123, 6);
+}
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const SHIFT_Y10 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 10, 0, 1];
+
+test('Puffer: derselbe Puffer mit zwei Matrizen sind zwei Bauteile', () => {
+  // Ein Viewer stellt dieselbe Bank dreimal auf: derselbe Puffer, drei
+  // Zeichenaufrufe, drei Modellmatrizen. Vorher galt die Matrix des ersten
+  // Aufrufs fuer alle — gemessen blieb das zweite Dreieck bei y=0 statt y=10.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  twoTrianglesOneBuffer(gl, IDENTITY, SHIFT_Y10);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 2, 'zwei Bauteile');
+  assert.ok(p.positions.includes(10), 'Verschiebung des zweiten Bauteils angekommen');
+  // Das zweite Dreieck liegt bei y=10..11
+  const last = p.positions.slice(-9);
+  assert.deepStrictEqual(last, [100, 10, 0, 101, 10, 0, 100, 11, 0]);
+});
+
+test('Puffer: gleiche Matrix bleibt ein Mesh (Materialgruppen)', () => {
+  // Gegenprobe: Ohne sie wuerde jede Materialgruppe ein eigenes Mesh —
+  // ein Modell mit hundert Kopien, und die Vertexzahl verhundertfacht.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  twoTrianglesOneBuffer(gl, IDENTITY, IDENTITY);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 1, 'eine Matrix, ein Mesh');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'beide Gruppen in einem Mesh');
+});

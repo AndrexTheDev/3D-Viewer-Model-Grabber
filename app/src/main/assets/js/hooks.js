@@ -1606,6 +1606,23 @@
   }
 
   /**
+   * Sind zwei Modellmatrizen gleich? (Beide null gilt als gleich.)
+   *
+   * Zahlengleichheit mit kleiner Toleranz: Ein Viewer rechnet die Matrix
+   * jeden Frame neu, und Float-Rundung wuerde sonst jede Materialgruppe
+   * zu einem eigenen Mesh machen — ein Modell mit hundert Kopien.
+   */
+  function sameMatrix(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (Math.abs(a[i] - b[i]) > 1e-5) return false;
+    }
+    return true;
+  }
+
+  /**
    * Zerlegt die Aufzeichnung in **Zeichen-Einheiten** (Meshes).
    *
    * Ein Eintrag entsteht je Zeichenaufruf mit eigenem Positionspuffer.
@@ -1658,9 +1675,24 @@
       }
 
       var unit = null;
+      // Der Schluessel enthaelt die Modellmatrix.
+      //
+      // Der Befund: Hier stand nur Puffer + Stride, und der Kommentar
+      // darunter behauptete "mehrere Zeichenaufrufe auf denselben Puffer
+      // sind Materialgruppen eines Meshes und haben dieselbe Modellmatrix".
+      // Das stimmt nicht immer: Ein Viewer kann denselben Puffer fuer
+      // mehrere Bauteile an verschiedenen Stellen benutzen (eine Bank, drei
+      // Mal aufgestellt). Gemessen: Zwei Dreiecke in einem Puffer, das
+      // zweite mit y+10 — es blieb bei y=0, weil die Matrix des ersten
+      // Aufrufs fuer beide galt.
+      //
+      // Materialgruppen *eines* Meshes haben tatsaechlich dieselbe Matrix;
+      // sie werden durch den Schluessel weiterhin zusammengefasst.
+      var callMatrix = call.modelMatrix || null;
       for (var u = 0; u < byPositions.length; u++) {
         if (byPositions[u].buffer === posView.buffer &&
-            byPositions[u].stride === (posView.stride || 12)) {
+            byPositions[u].stride === (posView.stride || 12) &&
+            sameMatrix(byPositions[u].modelMatrix, callMatrix)) {
           unit = byPositions[u];
           break;
         }
@@ -1676,10 +1708,9 @@
         byPositions.push(unit);
         units.push(unit);
       }
-      // Die erste Matrix einer Einheit gilt fuer das ganze Mesh. Mehrere
-      // Zeichenaufrufe auf denselben Puffer sind Materialgruppen **eines**
-      // Meshes — und haben dieselbe Modellmatrix.
-      if (!unit.modelMatrix && call.modelMatrix) unit.modelMatrix = call.modelMatrix;
+      // Die Matrix steht schon im Schluessel (siehe oben); hier nur
+      // uebernehmen, falls die Einheit noch keine hat.
+      if (!unit.modelMatrix && callMatrix) unit.modelMatrix = callMatrix;
       unit.chunks.push({ offset: call.offset || 0, count: call.count });
       if (!unit.indexBuffer && call.indexBuffer) unit.indexBuffer = call.indexBuffer;
     }
@@ -1859,6 +1890,45 @@
    * in der Matrix steht: Das Modell waere an der richtigen Stelle, aber
    * falsch beleuchtet.
    */
+  /**
+   * Determinante der oberen 3x3-Matrix.
+   *
+   * Das Vorzeichen sagt, ob die Modellmatrix die Orientierung umkehrt
+   * (Spiegelung). In dem Fall dreht sich das Winding der Dreiecke, und sie
+   * muessen umgestellt werden — sonst zeigt die Vorderseite nach innen.
+   */
+  function det3(m) {
+    return m[0] * (m[5] * m[10] - m[6] * m[9]) -
+      m[4] * (m[1] * m[10] - m[2] * m[9]) +
+      m[8] * (m[1] * m[6] - m[2] * m[5]);
+  }
+
+  /**
+   * Inverse Transponierte der oberen 3x3-Matrix.
+   *
+   * Die richtige Transformation fuer Normalen. Der Befund: Hier wurde nur
+   * der 3x3-Teil angewandt und normiert. Bei gleichfoermiger Skalierung ist
+   * das folgenlos, bei einer **nicht** gleichfoermigen nicht: Skaliert die
+   * Matrix x mit 2, kommt aus der Normale (1,1,0) mit dem alten Weg
+   * (0.894, 0.447, 0) statt (0.447, 0.894, 0) — nachgemessen 36,9 Grad
+   * falsch. Die Beleuchtung zeigt dann in eine andere Richtung als die
+   * Oberflaeche.
+   */
+  function normalMatrix3(m) {
+    // Adjunkte (transponierte Kofaktoren) = Inverse * Determinante.
+    // Da normiert wird, genuegt die Adjunkte.
+    var a0 = m[5] * m[10] - m[6] * m[9];
+    var a1 = m[6] * m[8] - m[4] * m[10];
+    var a2 = m[4] * m[9] - m[5] * m[8];
+    var a3 = m[2] * m[9] - m[1] * m[10];
+    var a4 = m[0] * m[10] - m[2] * m[8];
+    var a5 = m[1] * m[8] - m[0] * m[9];
+    var a6 = m[1] * m[6] - m[2] * m[5];
+    var a7 = m[2] * m[4] - m[0] * m[6];
+    var a8 = m[0] * m[5] - m[1] * m[4];
+    return [a0, a1, a2, a3, a4, a5, a6, a7, a8];
+  }
+
   function applyModelMatrix(positions, normals, m, vertexCount) {
     if (!m || m.length !== 16) return { positions: positions, normals: normals };
     var outP = new Float32Array(vertexCount * 3);
@@ -1871,13 +1941,15 @@
     var outN = null;
     if (normals) {
       outN = new Float32Array(vertexCount * 3);
+      // Inverse Transponierte statt der Matrix selbst — siehe normalMatrix3.
+      // Die Adjunkte ist das Transponierte davon bis auf den Faktor
+      // Determinante, und der faellt beim Normieren heraus.
+      var nm = normalMatrix3(m);
       for (var n = 0; n < vertexCount; n++) {
         var nx = normals[n * 3], ny = normals[n * 3 + 1], nz = normals[n * 3 + 2];
-        // Nur der 3x3-Teil, danach normieren: Eine Skalierung in der Matrix
-        // wuerde die Normale sonst verkuerzen.
-        var tx = m[0] * nx + m[4] * ny + m[8] * nz;
-        var ty = m[1] * nx + m[5] * ny + m[9] * nz;
-        var tz = m[2] * nx + m[6] * ny + m[10] * nz;
+        var tx = nm[0] * nx + nm[3] * ny + nm[6] * nz;
+        var ty = nm[1] * nx + nm[4] * ny + nm[7] * nz;
+        var tz = nm[2] * nx + nm[5] * ny + nm[8] * nz;
         var len = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
         outN[n * 3] = tx / len;
         outN[n * 3 + 1] = ty / len;
@@ -1930,6 +2002,14 @@
         var moved = applyModelMatrix(unit.positions, unit.normals, unit.modelMatrix, unit.vertexCount);
         unit.positions = moved.positions;
         if (moved.normals) unit.normals = moved.normals;
+        // Spiegelung: Die Determinante ist negativ, also kehrt sich die
+        // Orientierung um und das Winding der Dreiecke dreht sich mit. Wer
+        // nichts tut, liefert ein Modell, dessen Vorderseite nach innen
+        // zeigt — es sieht von aussen wie ein Loch aus, oder die
+        // Beleuchtung liegt verkehrt. Gemessen an einer Spiegelung an x:
+        // Die Flaechennormale des Dreiecks zeigte vorher +z, danach -z.
+        // Die Korrektur ist billig: zwei Indizes je Dreieck tauschen.
+        if (det3(unit.modelMatrix) < 0) unit.flipWinding = true;
       }
       positions.set(unit.positions, vertexBase * 3);
       if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);
@@ -1943,7 +2023,13 @@
         for (var t = 0; t + 2 < unit.indices.length; t += 3) {
           var a0 = unit.indices[t], a1 = unit.indices[t + 1], a2 = unit.indices[t + 2];
           if (a0 < unit.vertexCount && a1 < unit.vertexCount && a2 < unit.vertexCount) {
-            indices.push(a0 + vertexBase, a1 + vertexBase, a2 + vertexBase);
+            // Bei gespiegelter Modellmatrix die Reihenfolge tauschen,
+            // damit die Vorderseite vorn bleibt.
+            if (unit.flipWinding) {
+              indices.push(a0 + vertexBase, a2 + vertexBase, a1 + vertexBase);
+            } else {
+              indices.push(a0 + vertexBase, a1 + vertexBase, a2 + vertexBase);
+            }
           } else {
             dropped++;
           }

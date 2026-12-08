@@ -72,6 +72,7 @@
 51. [Ein Format, das niemand kannte](#51-ein-format-das-niemand-kannte)
 52. [Gemeldete Metadaten, die nie ankamen](#52-gemeldete-metadaten-die-nie-ankamen)
 53. [Die Client-Side-Capture: was WebGL preisgibt](#53-die-client-side-capture-was-webgl-preisgibt)
+54. [Drei Fehler im eigenen Code der letzten Runde](#54-drei-fehler-im-eigenen-code-der-letzten-runde)
 
 ---
 
@@ -4222,6 +4223,93 @@ löschen — der schlimmere Fehler.
 | Texturen | nie | erste TEXTURE_2D als PNG |
 | FLIP_Y | unbekannt | mitgeschrieben |
 | JS-Tests | 71 | 92 |
+
+## 54. Drei Fehler im eigenen Code der letzten Runde
+
+Die Prüfung der eigenen Erweiterung brachte drei Befunde — alle erst durch
+Tests sichtbar, die einen Fall prüfen, den der erste Test nicht abdeckte.
+Das ist die Lehre dieser Runde: **Ein Test für den Normalfall prüft nicht
+die Randfälle derselben Funktion.**
+
+### 54.1 Eine Spiegelung dreht die Indizes um
+
+`applyModelMatrix` spiegelte die Positionen und ließ die Indizes stehen.
+Damit kehrt sich das Winding der Dreiecke um: Die Vorderseite zeigt nach
+innen, das Modell sieht von außen wie ein Loch aus.
+
+Gemessen an einer Spiegelung an x, Dreieck `(0,0,0),(1,0,0),(0,1,0)`:
+
+```
+Positionen vorher  (0,0,0) (1,0,0) (0,1,0)   Flächennormale +z
+Positionen nachher (0,0,0) (-1,0,0) (0,1,0)  Flächennormale -z   ← falsch
+Indizes getauscht  [0,2,1]                    Flächennormale +z
+```
+
+**Lösung:** Ist die Determinante der oberen 3×3-Matrix negativ, werden je
+Dreieck zwei Indizes getauscht. Die Determinante ist die richtige Bedingung,
+nicht „irgendein negativer Eintrag": Eine Drehung um 90° hat negative
+Einträge und Determinante +1 — ihr Winding bleibt richtig.
+
+### 54.2 Normalen brauchen die inverse Transponierte
+
+`applyModelMatrix` transformierte Normalen mit dem oberen 3×3-Teil und
+normierte danach. Bei gleichförmiger Skalierung ist das folgenlos; bei einer
+**nicht** gleichförmigen nicht. Nachgemessen für die Normale
+`(0.7071, 0.7071, 0)` bei Skalierung x·2:
+
+| Weg | Ergebnis | Winkel zur richtigen |
+|---|---|---|
+| 3×3-Teil + normieren | (0.894, 0.447, 0) | **36,9°** daneben |
+| inverse Transponierte | (0.447, 0.894, 0) | richtig |
+
+36,9° Beleuchtungsfehler sind sichtbar: Die Fläche liegt flach, die
+Helligkeit wandert an die falsche Kante.
+
+**Lösung:** Die Adjunkte der 3×3-Matrix (das ist die inverse Transponierte
+bis auf den Faktor Determinante, der beim Normieren herausfällt).
+
+### 54.3 Derselbe Puffer, zwei Bauteile
+
+Der Kommentar an `splitUnits` behauptete:
+
+> Mehrere Zeichenaufrufe auf denselben Puffer sind Materialgruppen **eines**
+> Meshes — und haben dieselbe Modellmatrix.
+
+Der erste Halbsatz stimmt. Der zweite ist falsch: Ein Viewer kann denselben
+Puffer für mehrere Bauteile an verschiedenen Stellen benutzen (eine Bank,
+drei Mal aufgestellt). Weil der Schlüssel nur Puffer und Stride enthielt,
+galt die Matrix des ersten Aufrufs für alle.
+
+Gemessen: Zwei Dreiecke in einem Puffer, das zweite mit y+10 — es blieb bei
+y=0. `meshCount` war 1 statt 2.
+
+**Lösung:** Die Modellmatrix gehört in den Schlüssel, mit Toleranz 1e-5
+(ein Viewer rechnet sie jeden Frame neu; exakte Gleichheit würde jede
+Materialgruppe zu einem eigenen Mesh machen). Materialgruppen mit gleicher
+Matrix bleiben weiterhin ein Mesh — die Gegenprobe steht im Test.
+
+### 54.4 Die Lehre
+
+Dreimal war der eigene Kommentar die Fehlerquelle — dieselbe Beobachtung wie
+in Kapitel 49.2, jetzt im neuen Code. Der Kommentar in 54.3 hätte die
+Prüfung ersetzt, die er beschrieb. **Ein Kommentar ist keine Prüfung** —
+auch nicht, wenn er vom selben Autor stammt und plausibel klingt.
+
+Dazu eine methodische Lehre: Die erste Fassung des Testhelfers für die
+Flächennormale rechnete mit den Vertices 0,1,2 in Pufferreihenfolge und
+ignorierte die Indizes. Sie hätte den Winding-Fehler nie gezeigt. Ein Helfer,
+der die Sache *vereinfacht*, prüft nicht mehr die Sache.
+
+### 54.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Spiegelung | Winding gedreht | Indizes getauscht |
+| Drehung/positive Determinante | richtig | richtig (Gegenprobe) |
+| nicht-gleichförmige Skalierung (Normalen) | 36,9° falsch | inverse Transponierte |
+| Puffer mit zwei Matrizen | ein Mesh, zweites Bauteil am Ursprung | zwei Meshes |
+| Materialgruppen gleicher Matrix | ein Mesh | ein Mesh (Gegenprobe) |
+| JS-Tests | 92 | 97 |
 
 ---
 
