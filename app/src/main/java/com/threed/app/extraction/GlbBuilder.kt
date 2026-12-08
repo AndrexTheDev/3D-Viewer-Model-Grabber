@@ -638,7 +638,12 @@ object GlbBuilder {
             val version = (root["v"] as? JsonPrimitive)?.content?.toIntOrNull() ?: PAYLOAD_VERSION
             if (version > PAYLOAD_VERSION) return null
 
-            val positions = parseFloatArray(root["positions"]) ?: return null
+            // Der Zaehler entsteht VOR dem ersten Parsen: Sonst muesste ich
+            // die Positionen ein zweites Mal lesen, nur um sie zu zaehlen
+            // (der Fehler aus Kapitel 91).
+            val unbrauchbar = IntArray(1)
+            val positions = parseFloatArray(root["positions"], unbrauchbar, 0)
+                ?: return null
             // Eine Linie braucht sechs Zahlen (zwei Vertices), ein Dreieck
             // neun. Die Untergrenze richtet sich nach dem Inhalt.
             val hasLines = (parseIntArray(root["lines"])?.size ?: 0) >= 2
@@ -656,12 +661,11 @@ object GlbBuilder {
             // statt an seiner Stelle, das Dreieck ist verbogen, und es gab
             // keine Meldung. Bei lauter NaN kollabiert das Modell zu einem
             // Punkt, und isValid() sagt weiterhin "gueltig".
-            // Nur EINMAL parsen: Der Wert steht schon in `positions`. Ein
-            // zweiter Lesevorgang koennte einen anderen Zaehler ergeben, wenn
-            // sich das Feld dazwischen aendert — und `?: positions` haette
-            // den Fehler verdeckt statt ihn zu zeigen.
-            val unbrauchbar = IntArray(1)
-            parseFloatArray(root["positions"], unbrauchbar, 0)
+            // Nur EINMAL parsen: Das Ergebnis oben gilt fuer Geometrie UND
+            // Zaehler. Ein zweiter Lesevorgang koennte einen anderen Zaehler
+            // ergeben, wenn sich das Feld dazwischen aendert — und
+            // `?: positions` haette den Fehler verdeckt statt ihn zu zeigen
+            // (Kapitel 91).
             val geometry = Geometry(
                 positions = positions,
                 // Kapitel 94: Auch die uebrigen Attribute zaehlen mit. Ein
@@ -752,7 +756,12 @@ object GlbBuilder {
                 out[i] = wert
             }
         }
-        if (nonFinite != null) nonFinite[slot] = kaputt
+        // ADDIEREN, nicht setzen. Alle Aufrufer teilen sich denselben Slot;
+        // mit `=` gewann das zuletzt gelesene Attribut, und ein NaN in einer
+        // Normale verschwand wieder, sobald die Farben sauber waren. Der
+        // Test `unbrauchbare Werte in mehreren Attributen ...` hat genau
+        // das gefunden (3 erwartet, 2 bekommen).
+        if (nonFinite != null) nonFinite[slot] += kaputt
         return out
     }
 

@@ -382,6 +382,23 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `ein sauberes spaeteres Attribut loescht den Zaehler nicht`() {
+        // Der Fehler: `nonFinite[slot] = kaputt` statt `+=`. Alle Attribute
+        // teilen sich Slot 0, also gewann das ZULETZT gelesene — die Farben.
+        // Ein NaN in der Normale war damit wieder unsichtbar, sobald die
+        // Farben in Ordnung waren. Genau diese Reihenfolge.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "normals":[0,0,1, null,0,1, 0,0,1],
+              "colors":[1,0,0, 0,1,0, 0,0,1], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals("saubere Farben duerfen den Normale-Fund nicht loeschen",
+            1, result!!.nonFiniteValues)
+    }
+
+    @Test
     fun `brauchbare Positionen melden nichts`() {
         // Gegenprobe: Sonst steht die Meldung bei jedem Modell.
         val payload = """

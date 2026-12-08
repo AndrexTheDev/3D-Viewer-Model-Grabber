@@ -7168,15 +7168,50 @@ Das ist die nützliche Eigenschaft dieser Testform: Sie hält eine Aussage
 beiden Seiten um. Ein Test, der nur „enthält Wert" prüfte, wäre bei der
 alten Fassung ebenfalls grün gewesen.
 
-### 94.5 Stand
+### 94.5 Der Test hat einen zweiten Fehler gefunden
+
+Der erste Anlauf dieser Runde war grün im Klammerprüfer und rot in CI. Die
+Ursache stand seit Kapitel 91 im Code und fiel bei einem einzigen Attribut
+nicht auf:
+
+```kotlin
+if (nonFinite != null) nonFinite[slot] = kaputt   // setzen
+```
+
+Alle fünf Attribute übergeben **denselben Slot** (`0`). Mit `=` gewann
+also das zuletzt gelesene Attribut — die Farben. Ein `NaN` in einer
+Normale, ein `NaN` in den UVs: beide wurden korrekt gezählt und im
+nächsten Aufruf wieder gelöscht. Der Zähler war damit nicht „zu klein",
+sondern er zeigte auf ein beliebiges Attribut, nämlich das letzte.
+
+Correct ist `+=`:
+
+```kotlin
+if (nonFinite != null) nonFinite[slot] += kaputt
+```
+
+Bemerkenswert ist, **welcher** Test das gefunden hat: nicht die paarweise
+Prüfung „NaN in einer Normale wird gezählt" (die war grün — die Normale
+war das vorletzte Attribut, und nach ihr kam nur noch `colors`, das im
+Test fehlte und damit `null` zurückgab, ohne den Zähler anzufassen). Rot
+wurde erst `unbrauchbare Werte in mehreren Attributen werden zusammen
+gezaehlt`, weil dort drei Werte in zwei Attributen lagen und der letzte
+Aufruf einen davon überschrieb.
+
+Die Lehre: Ein Zähler, den mehrere Quellen füllen, braucht einen Test mit
+**mehr als einer** Quelle. Ein Test pro Quelle beweist nur, dass die
+letzte Quelle ankommt.
+
+### 94.6 Stand
 
 | Prüfung | vorher | jetzt |
 |---|---|---|
 | `NaN` in Positionen | gezählt | gezählt |
 | `NaN` in Normalen/UVs/Tangenten/Farben | **still zu 0.0** | gezählt |
+| Zähler bei mehreren Attributen | letztes Attribut gewann | Summe |
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
-| Kotlin `GlbBuilderTest` | 27 | 29 |
+| Kotlin `GlbBuilderTest` | 27 | 30 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
