@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Ein im Browser erkanntes Modell (noch nicht gespeichert). */
@@ -66,22 +67,69 @@ class JsBridge(
     val savedCount: StateFlow<Int> = _savedCount.asStateFlow()
 
     /**
+     * Zaehlt ein gespeichertes Modell hoch — atomar.
+     *
+     * Der Befund: Hier stand an fuenf Stellen
+     *   _savedCount.value = _savedCount.value + 1
+     * Alle fuenf laufen in `Dispatchers.IO`, und bis zu MAX_PARALLEL_JOBS
+     * Exporte duerfen gleichzeitig laufen. `value = value + 1` ist ein
+     * Lesen, Addieren und Schreiben in zwei Schritten: Enden zwei Exporte
+     * im selben Moment, lesen beide denselben alten Wert und schreiben
+     * beide denselben neuen — ein Inkrement geht verloren.
+     *
+     * Was daran haengt: `BrowserScreen` beobachtet den Zaehler und zeigt
+     * bei einer Erhoehung die Meldung „gespeichert" **und** schiesst das
+     * Vorschaubild. Ein verlorenes Inkrement heisst also: Ein Modell ist in
+     * der Bibliothek, aber niemand sagt es, und es bekommt kein Bild.
+     *
+     * `update` ist die atomare Variante (compare-and-set in einer
+     * Schleife); der Nebeneffekt laeuft nur, wenn das Update greift.
+     */
+    private fun countSaved() {
+        _savedCount.update { it + 1 }
+    }
+
+    /**
      * URLs, die bereits in der Bibliothek liegen. Die Oberfläche zeigt sie
      * als „gespeichert" an, statt sie erneut übertragen zu lassen.
      */
     private val _savedUrls = MutableStateFlow<Set<String>>(emptySet())
     val savedUrls: StateFlow<Set<String>> = _savedUrls.asStateFlow()
 
-    /** Markiert eine URL als gespeichert (nach erfolgreichem Download). */
+    /**
+     * Markiert eine URL als gespeichert (nach erfolgreichem Download).
+     *
+     * `update` statt `value = value + …`: Zwei parallele Downloads koennen
+     * im selben Moment fertig werden. Ohne Atomaritaet liest der zweite den
+     * alten Satz, haengt seine URL an und ueberschreibt damit die URL des
+     * ersten — die erscheint in der Liste dann als *nicht* gespeichert und
+     * wird erneut uebertragen.
+     */
     fun markSaved(url: String) {
         if (url.isBlank()) return
-        _savedUrls.value = _savedUrls.value + normalizedKey(url)
+        val key = normalizedKey(url)
+        _savedUrls.update { it + key }
     }
 
-    /** Zustand nach einem Seitenwechsel zurücksetzen. */
+    /**
+     * Zustand nach einem Seitenwechsel zurücksetzen.
+     *
+     * Der Befund: Hier stand ein direktes Schreiben in die Flows —
+     *   _savedUrls.value = emptySet()
+     * Aufgerufen wird das aus `onPageStarted` (UI-Thread), waehrend
+     * `markSaved` und `pushError` aus `Dispatchers.IO` kommen. Ein
+     * gleichzeitiger Download kann seinen Eintrag zwischen „leeren" und
+     * „veroeffentlichen" schreiben — der Reset ist dann weg, und die neue
+     * Seite zeigt Modelle der alten als „schon gespeichert".
+     *
+     * `update` schliesst das Fenster nicht ganz (ein Eintrag einer alten
+     * Seite kann immer noch nach dem Reset ankommen), aber es macht den
+     * Reset selbst atomar: Es gibt keinen Moment, in dem ein Leser einen
+     * halb geleerten Zustand sieht.
+     */
     fun resetDetected() {
-        _detected.value = emptyList()
-        _savedUrls.value = emptySet()
+        _detected.update { emptyList() }
+        _savedUrls.update { emptySet() }
     }
 
     /**
@@ -130,7 +178,7 @@ class JsBridge(
                         "${outcome.packedSiblings}"
                     )
                 }
-                _savedCount.value = _savedCount.value + 1
+                countSaved()
             } catch (e: ModelRepository.DownloadException) {
                 // Ehrlich benennen, was fehlt, statt "Speichern fehlgeschlagen".
                 if (e.reason == ModelRepository.DownloadException.Reason.MISSING_SIBLINGS) {
@@ -197,7 +245,7 @@ class JsBridge(
                     format = "glb",
                     extractionSource = "scene-export"
                 )
-                _savedCount.value = _savedCount.value + 1
+                countSaved()
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
             }
@@ -215,16 +263,31 @@ class JsBridge(
         // standen sie im Erkannt-Panel und liessen sich als unoeffnbarer
         // Eintrag speichern.
         if (ModelDetector.isSiblingFile(url)) return
-        val existing = _detected.value
-        // Duplikat über die normalisierte URL erkennen (Query-Reihenfolge,
-        // Cache-Buster und Fragmente unterscheiden sich sonst unnötig)
-        if (existing.any { it.normalizedKey == normalizedKey(url) }) return
         // Format nachbessern: hooks.js sendet bei unbekannter Endung "" —
         // dann aus URL/MIME ableiten, sonst bleibt es bei "unbekannt".
         val fmt = format.ifBlank {
             if (ModelDetector.hasModelExtension(url)) ModelDetector.formatFromUrl(url) else "unbekannt"
         }
-        _detected.value = existing + DetectedModel(url, fmt, source)
+        val key = normalizedKey(url)
+        // Dublettenpruefung und Eintrag in EINEM update.
+        //
+        // Der Befund: Hier stand `val existing = _detected.value`, danach die
+        // Dublettenpruefung, danach `_detected.value = existing + neu`. Zwei
+        // gleichzeitige Aufrufe (mehrere Frames, ein Worker, ein zweiter
+        // Iframe) lasen denselben Stand; der zweite ueberschrieb den ersten,
+        // und das zuerst erkannte Modell verschwand wieder aus dem Panel.
+        // Bei gleicher URL kam der Eintrag doppelt.
+        //
+        // `update` fuehrt Pruefung und Aenderung unter einem Lock aus. Die
+        // Pruefung muss deshalb in die Lambda: Ausserhalb waere sie wieder
+        // nur eine Momentaufnahme.
+        _detected.update { existing ->
+            if (existing.any { it.normalizedKey == key }) {
+                existing
+            } else {
+                existing + DetectedModel(url, fmt, source)
+            }
+        }
     }
 
     /** Schlüssel, der dieselbe Datei trotz Cache-Buster erkennt. */
@@ -259,7 +322,7 @@ class JsBridge(
                     format = "glb",
                     extractionSource = "webgl-buffer"
                 )
-                _savedCount.value = _savedCount.value + 1
+                countSaved()
                 // Ein Dreieck, das auf einen Vertex zeigt, den es nicht gibt,
                 // kann nicht gezeichnet werden. Es faellt weg — und der
                 // Nutzer soll es erfahren, statt eine still lueckenhafte
@@ -313,13 +376,25 @@ class JsBridge(
      * Wartet auf das Ergebnis des Entpackens eines bestimmten Auftrags.
      * Läuft aus, wenn das JS nie antwortet (Aufrufer setzt ein Zeitlimit).
      */
-    suspend fun awaitDecodeResult(jobId: String): Boolean {
+    suspend fun awaitDecodeResult(jobId: String, start: () -> Unit): Boolean {
         val waiter = kotlinx.coroutines.CompletableDeferred<Boolean>()
         decodeWaiters[jobId] = waiter
         return try {
+            // Der Befund: Gestartet wurde VOR dem Eintragen des Wartenden.
+            // Antwortet das JS sofort — bei einer kleinen Datei der
+            // Normalfall —, lief signalDecode ins Leere, und der Aufrufer
+            // wartete bis zum Zeitlimit auf ein Ergebnis, das schon da war.
+            // Der Nutzer sah „Zeitueberschreitung beim Entpacken", obwohl
+            // das Modell entpackt war.
+            //
+            // Deshalb kommt der Start als Lambda: Er laeuft erst, wenn der
+            // Wartende eingetragen ist.
+            start()
             waiter.await()
         } finally {
-            decodeWaiters.remove(jobId)
+            // Nur den eigenen Wartenden entfernen: Ein zweiter Auftrag mit
+            // derselben jobId darf nicht weggeraeumt werden.
+            decodeWaiters.remove(jobId, waiter)
         }
     }
 
@@ -634,10 +709,10 @@ class JsBridge(
                     }
                 )
                 if (isDecoded) {
-                    _savedCount.value = _savedCount.value + 1
+                    countSaved()
                     signalDecode(jobId, true)
                 } else {
-                    _savedCount.value = _savedCount.value + 1
+                    countSaved()
                 }
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
@@ -681,8 +756,13 @@ class JsBridge(
     val errorCount: kotlinx.coroutines.flow.StateFlow<Int> = _errorCount.asStateFlow()
 
     fun pushMessage(message: String) {
-        _messages.value = (_messages.value + message).takeLast(5)
-        _messageCount.value = _messageCount.value + 1
+        // Beides atomar: Die Oberflaeche haengt an BEIDEN — der Text kommt
+        // aus der Liste, die Ausloesung aus dem Zaehler (sonst bliebe eine
+        // zweite gleiche Meldung unsichtbar). Nicht-atomar konnte der
+        // Zaehler hochgehen, waehrend die Liste den Text des anderen
+        // Aufrufs trug.
+        _messages.update { (it + message).takeLast(5) }
+        _messageCount.update { it + 1 }
     }
 
     /** Meldet einen bekannten Fall (siehe [localized]). */
@@ -691,8 +771,8 @@ class JsBridge(
     }
 
     fun pushError(message: String) {
-        _errors.value = (_errors.value + message).takeLast(5)
-        _errorCount.value = _errorCount.value + 1
+        _errors.update { (it + message).takeLast(5) }
+        _errorCount.update { it + 1 }
     }
 
     /**
@@ -769,9 +849,11 @@ class JsBridge(
 
     private fun mayAccessDecoderAssets(): Boolean {
         if (!BridgeTrust.mayAccessAppAssets(currentPageUrl, appAssetGrantOpen)) return false
-        if (!BridgeTrust.consumeGrant(decoderAssetsGranted.get(), decoderGrantLimit)) return false
-        decoderAssetsGranted.incrementAndGet()
-        return true
+        // Pruefung und Verbrauch in einem Schritt. Vorher stand hier
+        // consumeGrant(...) gefolgt von incrementAndGet() — dazwischen
+        // konnten mehrere Threads dasselbe Kontingent sehen (siehe
+        // BridgeTrust.takeGrant).
+        return BridgeTrust.takeGrant(decoderAssetsGranted, decoderGrantLimit)
     }
 
     /** Aktuelle Seiten-URL (wird vom WebViewClient gesetzt). */
@@ -779,6 +861,6 @@ class JsBridge(
     var currentPageUrl: String = ""
 
     fun clearDetected() {
-        _detected.value = emptyList()
+        _detected.update { emptyList() }
     }
 }

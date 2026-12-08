@@ -775,18 +775,19 @@ private suspend fun saveDetectedModel(
             // Auf das Ergebnis warten (mit Zeitlimit), parallel zum Start im WebView
             val result = withTimeoutOrNull(DECODE_TIMEOUT_MS) {
                 kotlinx.coroutines.coroutineScope {
-                    val started = kotlinx.coroutines.CompletableDeferred<Boolean>()
-                    launch(kotlinx.coroutines.Dispatchers.Main) {
-                        val ok = webViewClient.decodeCompressedGlbAsync(
-                            view = webView,
-                            base64Glb = base64,
-                            jobId = jobId,
-                            name = saved.name
-                        )
-                        started.complete(ok)
+                    // Der Wartende wird VOR dem Start eingetragen: Sonst
+                    // kann die Antwort des JS vorbeikommen, bevor jemand
+                    // zuhoert — bei kleinen Dateien der Normalfall.
+                    bridge.awaitDecodeResult(jobId) {
+                        launch(kotlinx.coroutines.Dispatchers.Main) {
+                            webViewClient.decodeCompressedGlbAsync(
+                                view = webView,
+                                base64Glb = base64,
+                                jobId = jobId,
+                                name = saved.name
+                            )
+                        }
                     }
-                    if (!started.await()) return@coroutineScope false
-                    bridge.awaitDecodeResult(jobId)
                 }
             }
 

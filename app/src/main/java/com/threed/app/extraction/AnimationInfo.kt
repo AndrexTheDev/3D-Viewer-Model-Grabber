@@ -68,6 +68,16 @@ object AnimationInfo {
     /** Obergrenze für die Dauer-Auswertung: mehr Keyframes liest niemand. */
     private const val MAX_SAMPLES_FOR_DURATION = 20_000
 
+    /**
+     * Ab wann eine Dauer als unbrauchbar gilt.
+     *
+     * Sechs Stunden. Nicht weil es so etwas nicht gibt, sondern weil ein
+     * Animationszyklus in einem Betrachter nie so lang ist — und weil ein
+     * Wert darueber in aller Regel ein Einheiten- oder Datenfehler in der
+     * Datei ist. Dann ist „unbekannt" die ehrliche Antwort.
+     */
+    private const val MAX_PLAUSIBLE_SECONDS = 6.0 * 60 * 60
+
     data class Result(
         /** Anzahl der `animations`-Einträge. */
         val animationCount: Int = 0,
@@ -224,12 +234,39 @@ object AnimationInfo {
      * Die tatsaechlichen Zeitstempel liegen im BIN-Chunk, den diese
      * Auswertung bewusst nicht liest (die Bytes sind im JSON nicht da).
      */
+    /**
+     * Dauer eines Animations-Samplers.
+     *
+     * Der Befund: Hier stand `return max` — der **Endzeitpunkt** der
+     * Keyframes, nicht die Dauer. Der Input-Accessor eines Samplers beginnt
+     * zwar in aller Regel bei 0 (die Spec verlangt aufsteigende Zeiten,
+     * aber keinen Startpunkt), doch eine Animation, die bei t=5 s beginnt
+     * und bei t=8 s endet, ist 3 s lang und nicht 8 s.
+     *
+     * Dazu kam ein zweiter Punkt: Der Wert wurde ungeprueft uebernommen.
+     * `max` ist ein Feld aus der Datei — steht dort ein unsinniger Wert
+     * (etwa 1e9 oder negativ), zeigte die Detailansicht „277778 Stunden"
+     * oder eine negative Dauer. Die Anzeige glaubte der Datei.
+     *
+     * Beides wird jetzt behandelt: `min` abziehen, und ein Wert ausserhalb
+     * des Plausiblen ist kein Messwert, sondern ein fehlender.
+     */
     private fun accessorDuration(accessor: JsonObject?): Double? {
         if (accessor == null) return null
         val count = (accessor["count"] as? JsonPrimitive)?.longOrNull ?: return null
         if (count <= 0 || count > MAX_SAMPLES_FOR_DURATION) return null
-        val max = (accessor["max"] as? JsonArray)?.firstOrNull() as? JsonPrimitive
-        return max?.contentOrNull?.toDoubleOrNull()
+        val bounds = accessor["max"] as? JsonArray ?: return null
+        val max = (bounds.firstOrNull() as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+            ?: return null
+        val min = (accessor["min"] as? JsonArray)
+            ?.firstOrNull()?.let { (it as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() }
+            ?: 0.0
+        val span = max - min
+        // Plausibilitaet: Eine Animation dauert nicht negativ und nicht
+        // Wochen. Ist der Wert unbrauchbar, gilt die Dauer als unbekannt —
+        // eine erfundene Zahl ist schlechter als keine.
+        if (!span.isFinite() || span < 0.0 || span > MAX_PLAUSIBLE_SECONDS) return null
+        return span
     }
 
     private fun JsonObject.arrayOrNull(key: String): JsonArray? = this[key] as? JsonArray

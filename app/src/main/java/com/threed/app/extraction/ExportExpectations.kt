@@ -81,15 +81,25 @@ class ExportExpectations {
         hadTextures: Boolean,
         hadMorphTargets: Boolean
     ): Boolean {
-        val existing = entries[jobId] ?: return false
-        entries[jobId] = existing.copy(
-            expected = existing.expected.copy(
-                hadMaterials = hadMaterials,
-                hadTextures = hadTextures,
-                hadMorphTargets = hadMorphTargets
+        // compute statt lesen-setzen: setExportContent und
+        // setExportSceneContent kommen als zwei dicht aufeinander folgende
+        // Brueckenaufrufe. Jeder schreibt das ganze Expected-Objekt; ohne
+        // gemeinsamen Lock ueberschreibt der zweite die Felder des ersten,
+        // und die Treuepruefung hat fuer diese Felder nichts mehr zu
+        // vergleichen.
+        var found = false
+        entries.compute(jobId) { _, existing ->
+            if (existing == null) return@compute null
+            found = true
+            existing.copy(
+                expected = existing.expected.copy(
+                    hadMaterials = hadMaterials,
+                    hadTextures = hadTextures,
+                    hadMorphTargets = hadMorphTargets
+                )
             )
-        )
-        return true
+        }
+        return found
     }
 
     /**
@@ -107,15 +117,19 @@ class ExportExpectations {
         hadCameras: Boolean,
         hadMetadata: Boolean
     ): Boolean {
-        val existing = entries[jobId] ?: return false
-        entries[jobId] = existing.copy(
-            expected = existing.expected.copy(
-                hadLights = hadLights,
-                hadCameras = hadCameras,
-                hadMetadata = hadMetadata
+        var found = false
+        entries.compute(jobId) { _, existing ->
+            if (existing == null) return@compute null
+            found = true
+            existing.copy(
+                expected = existing.expected.copy(
+                    hadLights = hadLights,
+                    hadCameras = hadCameras,
+                    hadMetadata = hadMetadata
+                )
             )
-        )
-        return true
+        }
+        return found
     }
 
     /** Holt und entfernt die Erwartung — ein Export wird nur einmal geprueft. */
@@ -127,9 +141,15 @@ class ExportExpectations {
      * @return Anzahl der entfernten Eintraege
      */
     fun prune(now: Long): Int {
-        val expired = entries.filterValues { it.expiresAt <= now }.keys
-        expired.forEach { entries.remove(it) }
-        return expired.size
+        var removed = 0
+        // Atomar je Eintrag: Der Schnappschuss aus filterValues kann einen
+        // Eintrag nennen, den take() inzwischen geholt hat — remove() auf
+        // einen frisch erneuerten Eintrag wuerde dann eine gueltige
+        // Erwartung loeschen.
+        entries.forEach { (key, entry) ->
+            if (entry.expiresAt <= now && entries.remove(key, entry)) removed++
+        }
+        return removed
     }
 
     /** Nur fuer Tests und Diagnose. */

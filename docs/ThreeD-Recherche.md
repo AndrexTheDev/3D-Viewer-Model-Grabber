@@ -50,6 +50,15 @@
 29. [Abdeckung: alle Viewer, alle Informationen](#29-abdeckung-alle-viewer-alle-informationen)
 30. [Was der Exporteur still wegwirft](#30-was-der-exporteur-still-wegwirft)
 31. [Der Weg vom GLB bis zur Anzeige](#31-der-weg-vom-glb-bis-zur-anzeige)
+32. [Zustand, Zeit und Glaube an die Datei](#32-zustand-zeit-und-glaube-an-die-datei)
+33. [Der Content-Type ist eine Behauptung](#33-der-content-type-ist-eine-behauptung)
+34. [Ein laufender Export ist nicht veraltet](#34-ein-laufender-export-ist-nicht-veraltet)
+35. [Eine Prüfung außerhalb des Locks ist keine Prüfung](#35-eine-prüfung-außerhalb-des-locks-ist-keine-prüfung)
+36. [Prüfen und Verbrauchen müssen ein Schritt sein](#36-prüfen-und-verbrauchen-müssen-ein-schritt-sein)
+37. [Zwei Meldungen, ein Objekt](#37-zwei-meldungen-ein-objekt)
+38. [Wer zuhört, muss vorher da sein](#38-wer-zuhört-muss-vorher-da-sein)
+39. [Auch eine Obergrenze braucht ein Schloss](#39-auch-eine-obergrenze-braucht-ein-schloss)
+40. [Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung“](#40-ergebnis-der-achse-nebenläufigkeit-und-ablaufsteuerung)
 
 ---
 
@@ -2379,7 +2388,7 @@ verlässliche Mittel dagegen.
 
 | Schicht | vorher | jetzt |
 |---|---|---|
-| JS-Skripte | `node --check` | 50 Tests in nachgebauter Seite, in der CI |
+| JS-Skripte | `node --check` | 51 Tests in nachgebauter Seite, in der CI |
 | Engines mit Szenen-Export | 2 | 3 (+ PlayCanvas), Fähigkeiten werden gemeldet |
 | Puffer-Rekonstruktion | Position + Indizes | + Normalen, UVs, Farben, interleaved |
 | Szene-Suche (Three.js) | Globals + nie gefülltes Array | Ereignis, verschachtelt, `model-viewer` |
@@ -2691,7 +2700,588 @@ erst bei mehreren Objekten auffällt.** Bei einem einzigen Mesh mit
 | JS-Tests | 46 | 50 |
 | Kotlin-Tests | 620 | 630 |
 
+
+## 32. Zustand, Zeit und Glaube an die Datei
+
+Die Kapitel 29–31 haben Datenwege geprüft: kommt alles an, wird alles
+gespeichert, wird alles gezeigt. Dieses Kapitel prüft etwas anderes, das
+man nicht auf einer Zeichnung sieht: **was passiert, wenn zwei Dinge
+gleichzeitig passieren** — und **was passiert, wenn die Datei lügt.**
+
+### 32.1 Ein Inkrement, das verloren geht
+
+An fünf Stellen stand:
+
+```kotlin
+_savedCount.value = _savedCount.value + 1
+```
+
+Alle fünf laufen in `Dispatchers.IO`, und bis zu `MAX_PARALLEL_JOBS`
+Exporte dürfen gleichzeitig laufen. Das ist ein Lesen, Addieren und
+Schreiben in zwei Schritten:
+
+```
+Thread A liest 5
+Thread B liest 5          ← dazwischen
+Thread B schreibt 6
+Thread A schreibt 6       ← 7 erreicht niemand
+```
+
+Zwei gleichzeitig fertige Exporte, ein verlorenes Inkrement.
+
+**Was daran hängt:** `BrowserScreen` beobachtet den Zähler und zeigt bei
+jeder Erhöhung die Meldung „gespeichert" **und** schießt das Vorschaubild.
+Ein verlorenes Inkrement heißt also: Das Modell liegt in der Bibliothek,
+aber niemand sagt es, und es bekommt kein Bild.
+
+**Lösung:** `MutableStateFlow.update` (compare-and-set in einer Schleife).
+Dieselbe Behandlung für `_savedUrls`, `_messages`, `_errors`,
+`_messageCount` und `_errorCount` — alle sechs waren betroffen.
+
+`resetDetected()` (UI-Thread bei `onPageStarted`) schreibt jetzt ebenfalls
+per `update`, damit es keinen Moment gibt, in dem ein Leser einen halb
+geleerten Zustand sieht.
+
+### 32.2 Eine Signaturliste ohne Grenze
+
+`hooks.js` merkt sich übertragene Inhalte, damit dasselbe Modell nicht
+zweimal über die Brücke geht (~80 Zeichen je Eintrag). Die Liste hatte
+**keine Obergrenze** — in einem Viewer mit Ladevorgängen im Sekundentakt
+sind das nach Stunden hunderttausend Einträge, im Speicher des Nutzers.
+
+Jetzt: `MAX_SIGNATURES = 20000`, und beim Überschreiten wird geleert. Ein
+doppelt übertragenes Modell ist höchstens unnötig, kein Fehler.
+
+### 32.3 Die Dauer war der Endzeitpunkt
+
+```kotlin
+val max = (accessor["max"] as? JsonArray)?.firstOrNull()
+return max?.contentOrNull?.toDoubleOrNull()
+```
+
+Der Input-Accessor einer Animation enthält **Zeitstempel**. Sein `max` ist
+der letzte Zeitstempel — nicht die Dauer. Eine Animation von t=5 s bis
+t=8 s ist 3 s lang; die App zeigte 8 s.
+
+Die Spec verlangt aufsteigende Zeiten, aber keinen Startpunkt bei 0. Der
+Fehler fällt nur bei Animationen auf, die nicht bei 0 beginnen — und das
+sind genau die, die aus einer Teilmenge einer größeren Animation
+exportiert wurden.
+
+### 32.4 Die Datei log
+
+`max` ist ein Feld aus der Datei. Es wurde ungeprüft übernommen — stand
+dort `1e9`, zeigte die Detailansicht **„277778 Stunden"**. Stand dort ein
+Wert kleiner als `min`, war die Dauer negativ.
+
+Ein Wert außerhalb des Plausiblen ist kein Messwert, sondern ein
+fehlender. Die Grenze liegt bei sechs Stunden: nicht weil es so etwas
+nicht gibt, sondern weil ein Animationszyklus in einem Betrachter nie so
+lang ist und ein größerer Wert in aller Regel ein Einheiten- oder
+Datenfehler ist. Dann ist „unbekannt" die ehrliche Antwort — eine
+erfundene Zahl ist schlechter als keine.
+
+### 32.5 Die Regel dahinter
+
+Beide Teile dieses Kapitels haben dieselbe Form: **Ein Wert, der
+plausibel aussieht, wird nicht geprüft.** Ein `Int`, der hochgezählt wird,
+sieht richtig aus. Ein `Double` aus der Datei sieht wie eine Messung aus.
+Beides stimmt nur unter Bedingungen, die niemand aufgeschrieben hatte —
+keine Parallelität, und eine Datei, die die Wahrheit sagt.
+
+Die Gegenmaßnahmen sind entsprechend altmodisch: Atomare Operationen für
+geteilten Zustand, Grenzen für wachsende Listen, Plausibilitätsprüfung für
+Werte von außen.
+
+### 32.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Zustandsupdates in `JsBridge` | 6 × read-modify-write | atomar über `update` |
+| Signaturliste in `hooks.js` | ohne Grenze | 20 000, dann geleert |
+| Animationsdauer | Endzeitpunkt, ungeprüft | Spanne, plausibilitätsgeprüft |
+| JS-Tests | 50 | 51 |
+| Kotlin-Tests | 630 | (siehe CI) |
+
 ---
+
+## 33. Der Content-Type ist eine Behauptung
+
+### 33.1 Was im Kopf der Antwort steht
+
+Bevor eine Antwort als Modell in der Bibliothek landet, prüft
+`ModelVerdict.check` drei Dinge: den Anfang der Bytes, die Endung der URL
+und den `Content-Type`. Die Reihenfolge dieser drei entscheidet, welche
+Antwort durchkommt.
+
+Sie stand so: HTML-Prüfung, dann **Ablehnung nach Content-Type**, dann die
+Signatur der Bytes, dann die Endung. Ein echter GLB, ausgeliefert mit
+`Content-Type: image/png`, wurde damit verworfen — nicht weil er kein
+Modell war, sondern weil der Server etwas Falsches über ihn behauptet
+hatte.
+
+### 33.2 Wie oft das vorkommt
+
+Häufig genug, um es ernst zu nehmen. Der `Content-Type` kommt aus einer
+Tabelle im Server, aus der Endung der Datei oder aus dem, was ein CDN
+geraten hat. Für `.glb` steht in vielen Tabellen nichts, und dann wird
+`application/octet-stream` gesetzt — harmlos, weil der Filter das
+durchließt. Es gibt aber auch Server, die statische Dateien pauschal als
+`image/png` ausliefern, und Reverse-Proxys, die den Typ der letzten Datei
+in der Kette weiterreichen. Die Datei ist in allen Fällen dieselbe.
+
+### 33.3 Die Bytes sind die Datei
+
+Ein GLB beginnt mit den vier Bytes `glTF`, ein PNG mit den acht Bytes
+`\x89PNG\r\n\x1a\n`. Die eine Angabe ist nachprüfbar, die andere
+behauptet. Wenn beide sich widersprechen, gewinnt die nachprüfbare.
+
+Nach der Umstellung gilt: erst die Signatur der Bytes. Ist sie da, ist die
+Antwort ein Modell — unabhängig davon, was der Server behauptet. Erst wenn
+die Bytes nichts Erkennbares sagen, greift die Content-Type-Ablehnung
+(Skripte, Stylesheets, Bilder, Fonts, Medien), und danach die Endung.
+
+### 33.4 Was dabei nicht aufgeweicht wird
+
+Die Umstellung verschiebt nur eine Grenze, sie öffnet keine. Ein Bild
+bleibt ein Bild: ein PNG mit `Content-Type: image/png` wird weiterhin
+abgelehnt, weil seine Bytes nicht als Modell erkennbar sind und der Typ
+den Befund bestätigt. Auch HTML bleibt vorn — eine Anmeldeseite mit
+`Content-Type: image/png` fällt weiterhin über die HTML-Prüfung heraus,
+und zwar bevor irgendetwas anderes gefragt wird.
+
+Bewusst festgehalten ist der Fall „PNG, Endung `.glb`, Typ
+`application/octet-stream`": Er wird angenommen. Das ist die Regel, keine
+Lücke — ein CDN, das Modelle ohne Typ ausliefert, gibt es, einen Viewer,
+der seine Texturen als `.glb` ausliefert, nicht.
+
+### 33.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| GLB mit falschem Content-Type | verworfen | angenommen |
+| PNG mit `image/png` | verworfen | verworfen |
+| HTML mit `image/png` | verworfen | verworfen |
+| Tests für die Reihenfolge | keine | 8 |
+
+## 34. Ein laufender Export ist nicht veraltet
+
+### 34.1 Wann aufgeräumt wird
+
+`SceneExportStore` hält laufende Exporte in einer Map. Jeder Auftrag hält
+eine Datei offen. Bricht die Seite ab, ohne `finishSceneExport` zu rufen,
+bleibt beides liegen. Deshalb räumt `pruneStale` beim Start des nächsten
+Exports auf: alles, was älter ist als zehn Minuten, wird geschlossen und
+gelöscht.
+
+### 34.2 Das Alter ist die falsche Größe
+
+Gemessen wurde ab `startedAt`. Ein Export, der elf Minuten läuft und dabei
+regelmäßig Chunks schickt, war damit „veraltet" — und wurde mitten im
+Schreiben gelöscht. Die Folge: alle weiteren Chunks gingen ins Leere,
+`append` antwortete „Auftrag unbekannt", und am Ende fehlte die Datei.
+
+Ein großer Export braucht seine Zeit. Zehn Minuten können für ein Modell
+mit vier 8K-Texturen und dichter Geometrie knapp sein, wenn das Gerät
+gleichzeitig dekodiert. Die Frist ist kein Qualitätsmaß, sie soll nur
+Tote aufsammeln.
+
+### 34.3 Untätigkeit statt Alter
+
+Der Auftrag merkt sich jetzt den letzten Schreibvorgang
+(`lastWriteAt`), und aufgeräumt wird nach dessen Alter. Ein Export, der
+arbeitet, ist nicht veraltet — egal wie alt er ist. Veraltet ist, was
+nichts mehr schreibt.
+
+Der Unterschied ist nur eine Zeile, aber es ist derselbe Typ Fehler wie in
+Kapitel 32: Eine Größe, die plausibel aussieht, misst nicht das, was sie
+messen soll. Das Startdatum ist der nächstliegende Zeitstempel, nicht der
+richtige.
+
+### 34.4 Eine Grenze, die doppelt vergeben wurde
+
+`append` prüft die Gesamtgrenze über `totalWrittenBytes()` — die Summe
+über alle Aufträge, gelesen **ohne** den Lock des fremden Auftrags.
+`written` war zudem nicht `@Volatile`. Zwei parallel laufende Exporte
+konnten den Stand des anderen als veraltet lesen und dieselbe freie
+Restmenge beide für sich beanspruchen; die Gesamtgrenze wurde dann
+überschritten.
+
+Gelöst durch `@Volatile` auf `written`. Die Grenzprüfung liest bewusst
+ohne Lock — sie soll die Größenordnung kennen, nicht byte-genau sein; ein
+Lock über alle Aufträge würde `append` gegeneinander serialisieren. Aber
+ein dauerhaft als 0 gesehener Wert ist kein Schnappschuss, sondern ein
+Fehler.
+
+### 34.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Aufräumkriterium | Alter ab Start | Untätigkeit seit letztem Chunk |
+| `written` im Auftrag | ohne `@Volatile` | `@Volatile` |
+| laufender Export > 10 min | gelöscht | bleibt |
+| Tests für beide Fälle | keiner | 2 |
+| Uhr im Store | `System` fest verdrahtet | als Parameter, in Tests ersetzbar |
+
+Der erste Test für diese Änderung war falsch herum: Er stellte einen
+Auftrag ein, der seit zwei Minuten nicht mehr schrieb, und erwartete, dass
+er die Frist von einer Minute überlebt. Er hätte also genau das
+Bestehenbleiben verlangt, das den Fehler ausmacht. Aufgefallen ist das
+erst im CI, nicht beim Schreiben.
+
+Der Grund war die Not: Ohne eine steuerbare Zeit blieb nur, Zeitstempel
+über Reflexion zu fälschen — und dabei verliert man das Gefühl dafür, was
+der Test eigentlich behauptet. Jetzt bekommt der Store seine Uhr als
+Parameter. Die Tests stellen die Zeit vor, statt sie zu fälschen.
+
+## 35. Eine Prüfung außerhalb des Locks ist keine Prüfung
+
+### 35.1 Was `onDetectedModel` tut
+
+Jedes erkannte Modell — aus dem Netzwerk, aus dem DOM-Scan, aus einem
+Hook — landet über `onDetectedModel` im Erkannt-Panel. Die Methode prüft,
+ob die URL schon drin ist, und trägt sie sonst ein. Die Prüfung verhindert,
+dass dasselbe Modell mehrfach erscheint, wenn drei Quellen es gleichzeitig
+melden; das ist der Normalfall, nicht die Ausnahme.
+
+Sie stand so:
+
+```
+val existing = _detected.value
+if (existing.any { … }) return
+_detected.value = existing + neu
+```
+
+Lesen, Prüfen, Schreiben — drei Schritte, kein Lock dazwischen.
+
+### 35.2 Was schiefgeht
+
+Zwei Aufrufe kurz hintereinander lesen denselben Stand. Beide finden ihre
+URL nicht, beide schreiben. Der zweite Schreibvorgang geht von `existing`
+aus, das den Eintrag des ersten nicht enthält — und überschreibt ihn.
+
+Das Modell, das zuerst erkannt wurde, ist damit **weg**. Es liegt in der
+Liste der Bytes, es hätte gespeichert werden können, aber das Panel zeigt
+es nicht mehr. Bei gleicher URL entstehen umgekehrt zwei Einträge, weil
+beide Prüfungen ins Leere liefen.
+
+Dass das in der Praxis auftritt, liegt an den Quellen: Ein Modell wird oft
+gleichzeitig vom Netzwerk-Hook und vom DOM-Scan gemeldet, und ein Viewer
+mit mehreren Frames hat mehrere JS-Kontexte.
+
+### 35.3 Die Prüfung gehört in die Lambda
+
+`MutableStateFlow.update` wiederholt die Änderung, bis sie greift. Der
+Witz ist aber nicht das Wiederholen, sondern dass die Lambda den
+**aktuellen** Stand sieht. Deshalb muss die Dublettenprüfung mit hinein:
+
+```
+_detected.update { existing ->
+    if (existing.any { it.normalizedKey == key }) existing
+    else existing + DetectedModel(url, fmt, source)
+}
+```
+
+Steht die Prüfung davor und nur das Schreiben in der Lambda, ist nichts
+gewonnen — dann entscheidet weiter ein Schnappschuss. Genau das prüft der
+Test: nicht „benutzt `update`", sondern „prüft innerhalb von `update`".
+
+### 35.4 Dieselbe Form, dritter Fall
+
+Kapitel 32 zeigte das verlorene Inkrement, Kapitel 34 die falsche
+Zeitspanne, dieses Kapitel die Prüfung auf einem Schnappschuss. Alle drei
+sind derselbe Fehler in verschiedener Kleidung: **Es gibt einen Moment, in
+dem der Zustand gelesen wird und ein anderer, in dem er geschrieben wird,
+und niemand hält die beiden zusammen.**
+
+Die Reparatur ist jedes Mal gleich klein. Sie zu finden ist die Arbeit.
+
+### 35.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Dublettenprüfung in `onDetectedModel` | auf Schnappschuss | in der `update`-Lambda |
+| `clearDetected` | `value = emptyList()` | `update` |
+| gleichzeitige Meldung zweier Quellen | ein Modell ging verloren | beide bleiben |
+| Test auf „Prüfung in der Lambda" | keiner | 1 |
+
+## 36. Prüfen und Verbrauchen müssen ein Schritt sein
+
+### 36.1 Was das Kontingent schützt
+
+`getDecoderAsset` liefert der Seite die Draco- und Basis-Dekoder der App —
+rund 770 KB, die niemand von außen auslesen soll. Deshalb gibt es ein
+Kontingent: höchstens acht Abrufe pro Seitenaufruf, und nur, wenn der
+Browser den Entpack-Job geöffnet hat. `decode_glb.js` fragt sie einmalig
+ab; das Kontingent deckt Sonderfälle ab.
+
+### 36.2 Zwei Schritte, ein Fenster
+
+Die Prüfung stand so:
+
+```
+if (!BridgeTrust.consumeGrant(decoderAssetsGranted.get(), limit)) return false
+decoderAssetsGranted.incrementAndGet()
+```
+
+`consumeGrant` prüft `used < limit`, verbraucht aber nichts. Das Erhöhen
+kommt eine Zeile später. `shouldInterceptRequest` läuft auf einem
+Hintergrund-Thread und kann eine Seite mit mehreren Abrufen gleichzeitig
+befragen; alle lesen dasselbe `used`, alle bestehen die Prüfung.
+
+Mit einem Kontingent von eins und zwei gleichzeitigen Anfragen gehen beide
+durch — der Zähler steht danach auf zwei. Belegt ist das nicht durch einen
+echten Thread-Test, sondern durch die Struktur: Zwei Schritte, zwischen
+denen der Zustand gelesen und geschrieben wird, haben ein Fenster. Ob es
+in der Praxis getroffen wird, hängt vom Timing ab; dass es existiert,
+nicht.
+
+### 36.3 `getAndIncrement`
+
+Ein Zähler, der seinen alten Wert zurückgibt und dabei atomar erhöht, macht
+aus zwei Schritten einen:
+
+```
+fun takeGrant(counter: AtomicInteger, limit: Int): Boolean =
+    counter.getAndIncrement() < limit
+```
+
+Die Entscheidung fällt auf einem Wert, den kein anderer Thread mehr ändern
+kann. Ein verbrauchtes Kontingent bleibt verbraucht, auch wenn der Abruf
+danach scheitert — das ist gewollt: Das Kontingent zählt Versuche, nicht
+Erfolge.
+
+`consumeGrant` ist entfallen. Es hatte keinen Aufrufer mehr; eine Funktion,
+die nur prüft und nichts verbraucht, ist genau die Falle, die hier
+zugeschnappt ist.
+
+### 36.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Kontingent | prüfen, dann erhöhen | `getAndIncrement` |
+| zwei gleichzeitige Abrufe bei Kontingent 1 | beide erlaubt | einer |
+| `consumeGrant` | öffentlich, prüft nur | entfernt |
+| Tests | 3 | 4 (einer mit 8 Threads) |
+
+## 37. Zwei Meldungen, ein Objekt
+
+### 37.1 Warum es zwei Meldungen sind
+
+Was eine Szene enthielt, bevor exportiert wurde, kommt in zwei Schritten aus
+der Seite. `setExportExpectation` meldet Animation und Rigging — das weiß
+der Viewer sofort. `setExportContent` und `setExportSceneContent` melden
+Material, Texturen, Morph Targets sowie Lichter, Kameras und Metadaten —
+das weiß er erst, wenn er die Szene durchlaufen hat.
+
+Drei Meldungen, ein Eintrag. Jede ergänzt nur ihre Felder.
+
+### 37.2 Der Fehler im Ergänzen
+
+Ergänzt wurde so:
+
+```
+val existing = entries[jobId] ?: return false
+entries[jobId] = existing.copy(expected = existing.expected.copy(…))
+```
+
+Lesen, kopieren, zurückschreiben — und das Zurückschreiben enthält **alle**
+Felder, auch die, die dieser Aufruf gar nicht kennt. Die drei Meldungen
+kommen als Brückenaufrufe in rascher Folge; kommen zwei davon ins Gehege,
+schreibt die zweite auf dem Stand von vor der ersten und löscht deren
+Felder.
+
+Nachgestellt: `augment` und `augmentScene` lesen denselben Eintrag,
+`augmentScene` schreibt zuerst, `augment` schreibt danach seinen
+Schnappschuss — die Licht- und Kameraangabe ist weg. Die Treueprüfung hat
+für diese Felder dann nichts mehr zu vergleichen und meldet keinen Verlust.
+Ein Fehler, der sich als „alles in Ordnung" tarnt, ist der schlimmste Fall:
+Der Export ist unvollständig, und niemand sagt es.
+
+### 37.3 `compute`
+
+`ConcurrentHashMap.compute` führt Lesen und Schreiben unter dem Lock des
+Eintrags aus. Die Änderung sieht damit garantiert den aktuellen Stand — die
+Felder der anderen Meldung bleiben stehen.
+
+`prune` hat dieselbe Form gehabt: ein Schnappschuss aus `filterValues`,
+danach einzelne `remove`-Aufrufe. Das konnte einen Eintrag löschen, der
+inzwischen erneuert worden war. Jetzt wird je Eintrag atomar entfernt
+(`remove(key, entry)` — nur wenn der Eintrag noch derselbe ist).
+
+### 37.4 Was daran systematisch ist
+
+Kapitel 32, 35 und dieses hier sind derselbe Fehler in drei Formen: ein
+Zustand, der gelesen und später geschrieben wird, ohne dass beide Schritte
+zusammengehalten werden. Bei einem Zähler verliert man ein Inkrement, bei
+einer Prüfung einen Eintrag, bei einem Objekt Felder. Die Reparatur ist
+immer dieselbe: den Lese- und Schreibschritt in eine Operation legen, die
+den aktuellen Stand sieht.
+
+### 37.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `augment` / `augmentScene` | lesen, kopieren, schreiben | `compute` |
+| `prune` | Schnappschuss + `remove` | `remove(key, entry)` |
+| zwei gleichzeitige Meldungen | Felder gingen verloren | beide bleiben |
+| Tests | 6 | 8 |
+
+## 38. Wer zuhört, muss vorher da sein
+
+### 38.1 Der Ablauf beim Entpacken
+
+Ein komprimiertes Modell (Draco, Meshopt, Basis) wird im WebView entpackt,
+weil dort die Dekoder liegen. Die App übergibt die Datei als Base64, das
+JS-Skript meldet über die Brücke zurück, ob es geklappt hat. Dazwischen
+liegt ein Warten: `awaitDecodeResult(jobId)`.
+
+Die Reihenfolge stand so: Auftrag im WebView starten, auf den Startbefehl
+warten, **dann** den Wartenden eintragen.
+
+### 38.2 Was in dem Fenster passiert
+
+Ist die Datei klein oder liegt sie schon im Cache, kann das JS-Skript noch
+im selben Task fertig werden und `onDecodeFinished` aufrufen, bevor der
+Aufrufer sich eingetragen hat. `signalDecode` sucht dann den Wartenden,
+findet keinen und tut — nichts. Die Antwort ist weg.
+
+Der Aufrufer wartet danach bis zum Zeitlimit auf ein Ergebnis, das längst
+da war. Nachgestellt mit demselben Ablauf: Antwort vor dem Eintragen →
+`TIMEOUT`. Der Nutzer sieht „Zeitüberschreitung beim Entpacken", obwohl das
+Modell entpackt und gespeichert ist.
+
+### 38.3 Der Start als Lambda
+
+`awaitDecodeResult(jobId, start)` trägt zuerst ein und ruft dann `start()`.
+Ein Ergebnis kann damit nicht mehr vorbeikommen, bevor jemand zuhört.
+
+Beim Aufräumen wird jetzt `remove(jobId, waiter)` benutzt statt `remove(jobId)`:
+Sonst könnte ein zweiter Auftrag, der dieselbe `jobId` benutzt, den
+Wartenden des ersten entfernen.
+
+### 38.4 Warum hier kein echter Nebenläufigkeitstest steht
+
+Ein Unit-Test dafür bräuchte ein WebView und ein Repository — beides gibt es
+im Test nicht, und ein Ersatz würde nur den Ersatz prüfen. Geprüft wird
+deshalb die Reihenfolge im Quelltext: Eintragen vor Start. Der Test ist
+gegen die alte und die neue Fassung gegengeprüft: alt meldet Fehler, neu
+nicht.
+
+Das ist schwächer als ein Verhaltenstest, und das steht hier so. Es ist
+stärker als nichts: Die alte Fassung kann nicht zurückkommen, ohne dass der
+Test rot wird.
+
+### 38.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Wartender eintragen | nach dem Start | vor dem Start |
+| sofortige Antwort | verloren → Zeitüberschreitung | wird empfangen |
+| Aufräumen | `remove(jobId)` | `remove(jobId, waiter)` |
+| Test | keiner | 2 (Quelltext-Wächter) |
+
+## 39. Auch eine Obergrenze braucht ein Schloss
+
+### 39.1 Die Grenze
+
+`SceneExportStore.begin` lässt höchstens vier Exporte gleichzeitig zu. Der
+Grund ist handfest: Jeder Auftrag hält eine `FileOutputStream` offen. Mehr
+parallel heißt mehr offene Dateien, mehr Speicher und ein Gerät, das
+gleichzeitig vier große GLBs schreibt.
+
+Geprüft wurde `jobs.size >= maxParallel`, eingetragen wurde danach:
+
+```
+if (jobs.size >= maxParallel) { … return null }
+val job = Job(…)
+jobs[jobId] = job
+```
+
+### 39.2 Zwei Aufrufe, ein Stand
+
+Die Methode ist eine `@JavascriptInterface`-Methode. Sie darf aus mehreren
+Kontexten gleichzeitig kommen — ein Viewer mit mehreren Frames, ein Worker,
+eine Seite, die zwei Exporte anstößt. Zwei Aufrufe, die zwischen Prüfung und
+Eintrag liegen, sehen denselben `size` und werden beide angenommen.
+
+Nachgestellt mit zwölf Aufträgen und einer Grenze von vier: alle zwölf
+lesen `size = 0` und kommen durch. Nach der Reparatur sind es genau vier.
+
+Die Folge im Betrieb ist nicht nur ein vollerer Speicher: Bei fünf offenen
+Dateien und vier vorgesehenen ist die Grenze wirkungslos, und auf Geräten
+mit knappem Dateideskriptor-Kontingent schlägt das Öffnen der fünften fehl —
+mit einer Ausnahme mitten im Export.
+
+### 39.3 Das Schloss liegt nur um die Strecke
+
+Der Lock umschließt Prüfung **und** Eintrag, nicht das Schreiben. Das ist
+wichtig: `append` läuft für jeden Chunk, und ein Lock über alle Aufträge
+würde die Exporte gegeneinander serialisieren. Die kritische Strecke ist
+hier nur eine Map-Größe und ein Eintrag — sie ist im Vergleich zum Schreiben
+verschwindend kurz.
+
+Zusätzlich wird der Dateiname jetzt aus derselben Uhr gebildet wie die
+Zeitstempel (`clock()` statt `System.currentTimeMillis()`), damit Tests mit
+vorgestellter Zeit auch eindeutige Namen bekommen.
+
+### 39.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Grenze in `begin` | `size` prüfen, dann eintragen | unter einem Lock |
+| zwölf Aufrufe, Grenze vier | zwölf angenommen | vier |
+| Test | keiner | 1 (zwölf Threads, Latch) |
+
+## 40. Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung"
+
+Runden 31 bis 39 haben neun Fehler derselben Familie gefunden. Sie sehen
+verschieden aus, sind aber **ein** Fehler: Ein Zustand wird gelesen und
+später geschrieben, und zwischen beiden Schritten kann ein anderer Schreiber
+dasselbe tun.
+
+| Kapitel | Stelle | Folge im Betrieb |
+|---|---|---|
+| 32 | `JsBridge`: sechs Zähler und Listen | Modell gespeichert, aber nicht gemeldet; kein Vorschaubild |
+| 32 | `hooks.js`: Signaturliste ohne Grenze | WebView-Speicher wächst über die Sitzung |
+| 32 | `accessorDuration` | Animation zeigt Endzeitpunkt statt Dauer |
+| 33 | `ModelVerdict` | echter GLB mit falschem Content-Type verworfen |
+| 34 | `SceneExportStore.pruneStale` | laufender Export nach zehn Minuten gelöscht |
+| 35 | `onDetectedModel` | gleichzeitig erkanntes Modell verschwindet aus dem Panel |
+| 36 | `takeGrant` | Dekoder-Kontingent überschritten |
+| 37 | `ExportExpectations` | Inhaltsmeldungen löschen sich gegenseitig |
+| 38 | `awaitDecodeResult` | Erfolg wird als Zeitüberschreitung gemeldet |
+| 39 | `begin` | Parallelgrenze wirkungslos |
+
+Vier davon (33, 34, 38, 39) hätten in der Oberfläche als Fehlermeldung
+gestanden, die etwas Falsches behauptet: „Zeitüberschreitung", obwohl der
+Export fertig war; „kein Modell", obwohl die Datei in Ordnung war. Genau
+das ist bei einer App, die Modelle **exakt** extrahieren soll, der
+teuerste Fall: Der Nutzer sucht den Fehler beim Viewer statt bei der App.
+
+### 40.1 Die Regel
+
+Für jeden geteilten Zustand gilt: **Lesen und Schreiben in einer Operation,
+die den aktuellen Stand sieht.**
+
+- `MutableStateFlow.update` statt `value = value + 1`.
+- `compute` statt lesen-kopieren-schreiben.
+- `getAndIncrement` statt prüfen-dann-erhöhen.
+- Ein Lock um Prüfung und Eintrag, nicht um das Schreiben.
+- Und wo Kohärenz nicht nötig ist (die Gesamtgröße über alle Exporte):
+  `@Volatile` plus ein Kommentar, der sagt, dass es ein Schnappschuss ist.
+
+Dazu zwei Regeln, die nichts mit Nebenläufigkeit zu tun haben, aber in
+dieser Achse zweimal gegriffen haben: **Zeit messen, was gemeint ist**
+(Untätigkeit statt Alter, Spanne statt Endpunkt) und **Bytes vor
+Behauptungen** (die Datei sagt, was sie ist; der Content-Type nicht).
+
+### 40.2 Was bewusst offen bleibt
+
+`entries[jobId] = Entry(…)` in `register` ist kein Lesen-Schreiben, sondern
+das Setzen eines vollständigen Objekts — kein Befund. `totalWrittenBytes`
+liest ohne globalen Lock; das ist dokumentiert und für eine Grenzprüfung
+ausreichend. Beides ist geprüft und so gelassen worden.
 
 ---
 

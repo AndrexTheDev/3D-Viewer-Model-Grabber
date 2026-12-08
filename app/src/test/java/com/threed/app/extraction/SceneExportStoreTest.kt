@@ -110,11 +110,66 @@ class SceneExportStoreTest {
     }
 
     @Test
+    fun `pruning measures the last write, not the start`() {
+        // Der Befund: Aufgeraeumt wurde nach startedAt. Ein Export, der
+        // laenger als die Frist laeuft und dabei weiter Chunks schickt,
+        // wurde mitten im Schreiben geloescht — die restlichen Chunks gingen
+        // verloren, am Ende fehlte die Datei.
+        var now = 0L
+        val store = SceneExportStore(tmp.newFolder("export"), clock = { now })
+        store.begin("job1", "threejs", 0, maxParallel = 4)!!
+
+        now = 9 * 60_000            // neun Minuten alter Export
+        store.append("job1", "x".toByteArray())   // schreibt gerade eben
+        now += 60_000               // Frist 10 min, Stille 1 min
+
+        assertEquals(0, store.pruneStale(staleMs = 10 * 60_000))
+        assertEquals(1, store.activeCount)
+    }
+
+    @Test
+    fun `a job that stopped writing is pruned after the deadline`() {
+        var now = 0L
+        val store = SceneExportStore(tmp.newFolder("export"), clock = { now })
+        store.begin("job1", "threejs", 0, maxParallel = 4)!!
+        store.append("job1", "x".toByteArray())
+
+        now = 11 * 60_000           // seit elf Minuten nichts geschrieben
+        assertEquals(1, store.pruneStale(staleMs = 10 * 60_000))
+        assertEquals(0, store.activeCount)
+    }
+
+    @Test
     fun `fresh jobs survive pruning`() {
         val store = store()
         store.begin("job1", "threejs", 0, maxParallel = 4)
         assertEquals(0, store.pruneStale(staleMs = 60_000))
         assertEquals(1, store.activeCount)
+    }
+
+    @Test
+    fun `parallel starts never exceed the limit`() {
+        // Der Befund: begin() prueft jobs.size und traegt danach ein — zwei
+        // Aufrufe konnten denselben Stand sehen und beide angenommen werden.
+        // Jeder Auftrag haelt eine Datei offen; bei maxParallel = 4 waren es
+        // dann mehr, und die Grenze ist genau dafuer da.
+        val store = store()
+        val start = java.util.concurrent.CountDownLatch(1)
+        val accepted = java.util.concurrent.atomic.AtomicInteger(0)
+        val threads = (1..12).map { i ->
+            Thread {
+                start.await()
+                if (store.begin("job$i", "threejs", 0, maxParallel = 4) != null) {
+                    accepted.incrementAndGet()
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        start.countDown()
+        threads.forEach { it.join() }
+
+        assertEquals("Genau vier Auftraege duerfen gleichzeitig laufen", 4, accepted.get())
+        assertEquals(4, store.activeCount)
     }
 
     @Test

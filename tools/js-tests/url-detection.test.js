@@ -199,3 +199,17 @@ test('Erkennung: fetch-Hook überlebt eine Seite ohne fetch', () => {
   assert.strictEqual(typeof state.sandbox.__THREED_exportWebGLBuffers, 'function', 'Pufferpfad da');
   assert.ok(calls, 'Brücke vorhanden');
 });
+
+test('Signaturliste waechst nicht unbegrenzt', () => {
+  // Befund: sentSignatures hatte keine Grenze. Jede erkannte Antwort
+  // hinterliess ~80 Zeichen; im WebView lebt das im Speicher des Nutzers.
+  const src = H.readScript('hooks.js');
+  assert.ok(src.includes('MAX_SIGNATURES'),
+    'die Signaturliste braucht eine Grenze');
+  // Und sie muss beim Ueberschreiten tatsaechlich geleert werden, nicht nur
+  // eine Zahl deklarieren.
+  assert.ok(/sentSignatureCount\s*>=\s*MAX_SIGNATURES/.test(src),
+    'die Grenze muss geprueft werden');
+  assert.ok(/sentSignatures\s*=\s*Object\.create\(null\)/.test(src),
+    'beim Erreichen muss die Liste zurueckgesetzt werden');
+});
