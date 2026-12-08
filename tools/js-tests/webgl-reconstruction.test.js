@@ -1010,3 +1010,42 @@ test('OffscreenCanvas im Hauptthread wird aufgezeichnet', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.positions.length, 9, 'die drei Vertices');
 });
+
+test('Vollbild-Quad aus dem Postprocessing wird gefiltert', () => {
+  // Der Befund: Ein Viewer mit Postprocessing zeichnet Quads, die den
+  // Bildschirm abdecken (Bloom, Tonemap, FXAA). Sie landeten als "Mesh" im
+  // Modell — gemessen: Wuerfel + Blit-Quad ergab meshCount 2 und ein
+  // flaches Quad zwischen -1 und 1.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  // Blit-Quad: vier Vertices, Clip-Koordinaten
+  upload(gl, 34962, new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 1, 3, 2]));
+  gl.drawElements(4, 6, 5123, 0);
+  // Das eigentliche Modell
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 1, 3, 2]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 1, 'nur das Modell');
+  assert.ok(!p.positions.includes(-1), 'kein Quad bei -1');
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
+});
+
+test('Vollbild-Quad: ein echtes flaches Modell bleibt erhalten', () => {
+  // Gegenprobe: Nicht jedes vierseitige Mesh ist ein Blit-Quad. Wer zu
+  // grosszuegig filtert, loescht Geometrie — der schlimmere Fehler.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 0.5, 0, 1, 0.5, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 1, 3, 2]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 1, 'das Modell bleibt');
+  assert.strictEqual(p.positions.length, 12, 'alle vier Vertices');
+});

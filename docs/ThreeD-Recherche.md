@@ -4155,6 +4155,28 @@ Beim Bau dieser Erweiterung bin ich selbst in die Falle gegangen:
 zuletzt benutzten VAO und fiel erst im Test „zwei Meshes in eigenen VAOs"
 auf. Der Test dazu bleibt als Gegenprobe im Bestand.
 
+### 53.6a Vollbild-Quads: was kein Modell ist
+
+Postprocessing zeichnet Quads, die den Bildschirm abdecken — Bloom,
+Tonemap, FXAA, Schatten-Blit. Sie sind echte Zeichenaufrufe mit echtem
+Vertexpuffer, und sie landeten als „Mesh" im Modell. Gemessen: Ein Würfel
+plus ein Blit-Quad ergab `meshCount: 2` und ein flaches Quad zwischen -1
+und 1.
+
+Das Kriterium ist die Signatur eines Blit-Quads, nicht ein Name:
+
+- genau **vier** Vertices im Puffer,
+- ihre xy-Koordinaten spannen exakt `[-1,-1]` bis `[1,1]` auf (Toleranz
+  0,01, weil viele Engines 0,9999 schreiben).
+
+Ein echtes Modell mit vier Vertices in genau dieser Lage wäre selbst flach
+und bildschirmfüllend — die Verwechslung ist dann unschädlich. Gefiltert
+wird gezählt (`recorder.filteredQuads`), nicht verschwiegen.
+
+Die Gegenprobe steht im Test: Ein flaches Modell mit vier Vertices bei
+`(0,0)…(1,0.5)` bleibt erhalten. Zu großzügig filtern hieße Geometrie
+löschen — der schlimmere Fehler.
+
 ### 53.7 Was nicht erfasst wird (und warum)
 
 | Nicht erfasst | Grund |
@@ -4196,9 +4218,10 @@ auf. Der Test dazu bleibt als Gegenprobe im Bestand.
 | `bufferSubData` | immer in ARRAY_BUFFER | nach Ziel |
 | Modell-Matrix | nie erfasst | je Zeichenaufruf, Name aus `getUniformLocation` |
 | OffscreenCanvas (Hauptthread) | nicht gepatcht | gepatcht |
+| Vollbild-Quad (Postprocessing) | als Mesh im Modell | gefiltert, gezaehlt |
 | Texturen | nie | erste TEXTURE_2D als PNG |
 | FLIP_Y | unbekannt | mitgeschrieben |
-| JS-Tests | 71 | 90 |
+| JS-Tests | 71 | 92 |
 
 ---
 

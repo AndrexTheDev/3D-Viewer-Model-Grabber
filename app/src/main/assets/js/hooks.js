@@ -1573,6 +1573,39 @@
   }
 
   /**
+   * Sieht dieser Zeichenaufruf wie ein Vollbild-Quad aus?
+   *
+   * Sechs Indizes (zwei Dreiecke) auf vier Vertices, deren xy-Koordinaten
+   * genau [-1,-1] und [1,1] aufspannen — das ist die Signatur eines
+   * Blit-Quads. Ein echtes Modell mit vier Vertices in genau dieser Lage
+   * waere selbst flach und bildschirmfuellend; die Verwechslung ist dann
+   * unschaedlich, weil beide dasselbe darstellen.
+   */
+  function isLikelyFullscreenQuad(posView, call) {
+    try {
+      var data = posView.buffer.__threedData;
+      var stride = posView.stride || 12;
+      var offset = posView.offset || 0;
+      var count = Math.floor((data.byteLength - offset) / stride);
+      if (count !== 4) return false;
+      var view = new DataView(data);
+      var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (var i = 0; i < 4; i++) {
+        var at = offset + i * stride;
+        var x = view.getFloat32(at, true);
+        var y = view.getFloat32(at + 4, true);
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+      // Toleranz: Ein Blit-Quad wird oft mit 0.9999 statt 1.0 gebaut.
+      return Math.abs(minX + 1) < 0.01 && Math.abs(maxX - 1) < 0.01 &&
+        Math.abs(minY + 1) < 0.01 && Math.abs(maxY - 1) < 0.01;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
    * Zerlegt die Aufzeichnung in **Zeichen-Einheiten** (Meshes).
    *
    * Ein Eintrag entsteht je Zeichenaufruf mit eigenem Positionspuffer.
@@ -1601,6 +1634,28 @@
         }
       }
       if (!posView) continue;
+
+      // Vollbild-Quad filtern.
+      //
+      // Der Befund: Ein Viewer mit Postprocessing zeichnet einen oder
+      // mehrere Quads, die den ganzen Bildschirm abdecken (Bloom, Tonemap,
+      // FXAA, Schatten-Blit). Sie liegen in einem eigenen Puffer mit Clip-
+      // Koordinaten (-1..1) und vier Vertices — und landeten als "Mesh" im
+      // Modell. Gemessen: Ein Wuerfel plus ein Postprocessing-Quad ergab
+      // meshCount 2 und ein zusaetzliches flaches Quad zwischen -1 und 1,
+      // das im Modell nichts zu suchen hat.
+      //
+      // Kriterium: GENAU vier Vertices, deren xy in [-1,1] liegt, und die
+      // den Bereich [(-1,-1) .. (1,1)] aufspannen. Das ist die Form eines
+      // Blit-Quads. Ein Modell mit vier Vertices in diesem Bereich ist
+      // denkbar — dann ist das Quad aber ein flaches Modell, und der
+      // Unterschied ist ohne Renderziel nicht zu treffen. Deshalb: nur
+      // filtern, wenn der Puffer VIER Vertices hat (nicht mehr).
+      if (call.count === 6 && call.kind === 'elements' &&
+          isLikelyFullscreenQuad(posView, call)) {
+        recorder.filteredQuads = (recorder.filteredQuads || 0) + 1;
+        continue;
+      }
 
       var unit = null;
       for (var u = 0; u < byPositions.length; u++) {
