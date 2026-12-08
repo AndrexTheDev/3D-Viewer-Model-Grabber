@@ -1608,3 +1608,141 @@ test('Rueckfallweg: ohne Verlust bleiben die Felder null', () => {
   assert.strictEqual(p.skippedDraws, 0, 'kein Verlust');
   assert.strictEqual(p.droppedBytes, 0);
 });
+
+// ---------------------------------------------------------------------
+// Stille Filter
+// ---------------------------------------------------------------------
+
+test('Blit-Quad: die verworfene Flaeche wird gezaehlt und gemeldet', () => {
+  // Der Befund: `recorder.filteredQuads` wurde bei jedem erkannten
+  // Vollbild-Quad erhoeht — der Zaehler erreichte weder Payload noch
+  // Oberflaeche. Nach der Maximalfidelity-Vorgabe darf ein Filter nicht
+  // still arbeiten: Wer ein flaches Modell mit vier Vertices in [-1,1]
+  // exportiert, soll erfahren, dass es als Blit-Quad eingeordnet wurde.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+
+  // Ein Quad ueber [-1,1]^2 — die Signatur eines Blits: VIER Vertices im
+  // Puffer (die Erkennung prueft die Pufferlaenge, nicht die Indexzahl),
+  // sechs Indizes. Mit sechs Vertices im Puffer greift sie bewusst nicht:
+  // dann koennte es ein flaches Modell sein.
+  upload(gl, 34962, new Float32Array([
+    -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 0, 2, 3]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  // Ein echtes Dreieck dazu. Ohne es besteht die Szene nur aus dem
+  // gefilterten Quad: Dann gibt es keine Zeichen-Einheit, der alte Weg v1
+  // greift — und der Test prueft die falsche Stelle. (Beim ersten Anlauf
+  // war genau das der Fall: Der Test blieb gruen, auch als der v2-Payload
+  // den Wert fest auf 0 setzte.)
+  upload(gl, 34962, new Float32Array([0, 0, 0, 2, 0, 0, 0, 3, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  // Der Filter laeuft beim Export (in splitUnits), nicht beim Zeichnen —
+  // vor dem Export ist der Zaehler daher leer.
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 2, 'der Hauptweg ist aktiv');
+  assert.strictEqual(p.filteredQuads, 1, 'Zahl steht im Payload');
+});
+
+test('Blit-Quad: ohne Verwurf ist der Zaehler null', () => {
+  // Gegenprobe: Wer immer eine Meldung schickt, macht jede wertlos.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.filteredQuads, 0);
+  assert.strictEqual(p.textureBlocked, false);
+});
+
+test('gesperrte Textur (CORS): der Grund steht im Payload', () => {
+  // Der Befund: `textureBlocked` wurde gesetzt, wenn `getImageData` an
+  // einem getainteten Canvas scheiterte (Bild von fremder Adresse ohne
+  // CORS), und von niemandem gelesen. Der Nutzer bekam ein Modell ohne
+  // Textur und keinen Grund — die haeufigste Ursache fuer "Textur fehlt"
+  // bei fremden Modell-Hostern.
+  const gl = createTextureGl();
+  const img = { width: 2, height: 2, src: 'https://cdn.example/x.png' };
+  const { bridge, calls } = H.createBridge();
+  const canvas = { getContext: (t) => (t === '2d' ? null : gl), style: {} };
+  const state = H.runScript({
+    script: H.readScript('hooks.js'),
+    bridge,
+    domOptions: {
+      title: 'l', readyState: 'complete', taintedCanvas: true,
+      canvases: [canvas]
+    },
+    filename: 'hooks.js', installFetch: false
+  });
+  drawTriangle(gl);
+
+  gl.texImage2D(3553, 0, 6408, 6408, 5121, img);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.textureBlocked, true,
+    'Sperre erkannt');
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.textureBlocked, true, 'Grund steht im Payload');
+  assert.ok(!p.imageBase64, 'kein halbes Bild');
+});
+
+// ---------------------------------------------------------------------
+// Textur ueber eine Bildquelle (HTMLImageElement/ImageBitmap/Canvas)
+// ---------------------------------------------------------------------
+
+test('Bildquelle: eine Textur vom Bild-Upload kommt an', () => {
+  // Der Befund: `rememberTexture` stand innerhalb von `installOn(gl)`,
+  // `captureImageSource` aber ausserhalb und rief sie auf. Jeder
+  // Bild-Upload warf `ReferenceError: rememberTexture is not defined`;
+  // der umgebende try/catch verschluckte ihn. Ergebnis: kein Fehler, keine
+  // Meldung, keine Textur — und zwar auf dem Weg, den die meisten Viewer
+  // nehmen (Bild -> texImage2D mit sechs Argumenten).
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  // Kurze Signatur: texImage2D(target, level, internalformat, format, type, source)
+  gl.texImage2D(3553, 0, 6408, 6408, 5121, { width: 4, height: 4 });
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.imageBase64, 'Bild muss im Payload stehen');
+  assert.strictEqual(p.imageMime, 'image/png');
+});
+
+test('Bildquelle: ohne Bildquelle bleibt der Payload ohne Textur', () => {
+  // Gegenprobe: Der haeufige Fall (nur Pixel-Upload) darf kein leeres
+  // Bildfeld bekommen.
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.imageBase64, undefined);
+});
+
+test('Bildquelle: ein Bild ohne Masse wird nicht eingebettet', () => {
+  // Ein <img>, das noch laedt, hat width/height 0. Wer es trotzdem
+  // kodiert, bekommt ein 1x1-Bild und ersetzt die Basisfarbe durch einen
+  // Punkt.
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.texImage2D(3553, 0, 6408, 6408, 5121, { width: 0, height: 0 });
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.imageBase64, undefined, 'kein 1x1-Ersatzbild');
+});

@@ -4894,4 +4894,130 @@ niemand lesen.
 
 ---
 
+## 64. Stille Filter: verworfene Quads und gesperrte Texturen
+
+### 64.1 Befund
+
+Zwei Zähler liefen im Skript und erreichten niemanden:
+
+| Feld | Bedeutung | gelesen von |
+|---|---|---|
+| `filteredQuads` | Vollbild-Quads, als Blit erkannt und verworfen | niemand |
+| `textureBlocked` | Textur war CORS-gesperrt, nicht lesbar | niemand |
+
+Ein systematischer Vergleich aller `recorder`-Felder gegen `GlbBuilder.kt`
+förderte beide zutage — dieselbe Prüfung, die in Kapitel 63 den zweiten
+Payload-Zweig aufdeckte.
+
+### 64.2 Warum das gegen die Vorgabe verstößt
+
+Der Nutzer hat Maximalfidelity verlangt. Ein Filter, der still arbeitet, ist
+das Gegenteil: Er nimmt Daten weg und sagt es nicht. Wer ein flaches Modell
+mit vier Vertices in `[-1,1]` exportiert, bekommt eine leere Datei — und
+erfährt nicht, dass sein Modell als Blit-Quad eingeordnet wurde.
+
+Bei `textureBlocked` ist es noch klarer: „Textur fehlt" ist bei fremden
+Modell-Hostern die häufigste Beobachtung. Der Grund (CORS) lag vor und wurde
+nicht mitgeteilt.
+
+### 64.3 Lösung
+
+Beide Felder gehen in beide Payload-Zweige, `HookResult` liest sie,
+`JsBridge` meldet `WEBGL_FILTERED_QUADS` (mit Anzahl) bzw.
+`WEBGL_TEXTURE_BLOCKED` (ohne Zahl). Die Attrappe kennt jetzt einen Schalter
+`taintedCanvas`, damit der CORS-Fall testbar ist.
+
+---
+
+## 65. texImage2D: Signaturen am Typ unterschieden
+
+### 65.1 Befund
+
+`texImage2D` hat zwei Signaturen:
+
+```
+texImage2D(target, level, internalformat, width, height, border, format, type, pixels)  // 9
+texImage2D(target, level, internalformat, format, type, source)                        // 6
+```
+
+Der Hook unterschied sie so:
+
+```js
+if (typeof a[3] === 'number' && typeof a[4] === 'number') { /* Pixel */ }
+else { /* Bildquelle */ }
+```
+
+Bei der kurzen Variante ist `a[3]` das **Format** (`RGBA` = 6408) und `a[4]`
+der **Typ** — beides Zahlen. Also lief **jeder Bild-Upload in den
+Pixelzweig**, las `a[8]` (bei sechs Argumenten `undefined`) und verwarf die
+Textur kommentarlos.
+
+### 65.2 Lösung
+
+Die Unterscheidung nach Argumentzahl, weil das die einzige verlässliche
+Angabe ist:
+
+```js
+if (a.length >= 9) { /* Pixel */ }
+else if (a.length >= 6 && a[5]) { /* Bildquelle, Format in a[3] */ }
+```
+
+### 65.3 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `texImage2D(…, w, h, …, pixels)` | erfasst | erfasst (Gegenprobe) |
+| `texImage2D(…, format, type, bild)` | verworfen | erfasst |
+
+---
+
+## 66. Der Bild-Upload warf und niemand merkte es
+
+### 66.1 Befund
+
+Nach den Korrekturen aus Kapitel 65 kam immer noch keine Textur an. Eine
+Instrumentierung des Pfades zeigte:
+
+```
+cis fmt=6408 w=2
+ctx=true
+remember
+REMEMBER-WURF rememberTexture is not defined
+```
+
+`captureImageSource` steht **außerhalb** von `installOn(gl)`;
+`rememberTexture` stand **innerhalb**. Der Aufruf warf bei jedem Bild-Upload
+einen `ReferenceError` — und der umgebende `try/catch` fing ihn ab.
+
+### 66.2 Warum das so lange unentdeckt blieb
+
+Drei Gründe, die zusammenkommen:
+
+1. **`try/catch` ohne Meldung.** Der Hook ist voll davon („darf die Seite
+   nicht stören"), und ein verschluckter `ReferenceError` sieht aus wie ein
+   fehlendes Feature.
+2. **Die anderen Texturwege lagen innerhalb von `installOn`** — Pixel- und
+   Teil-Upload funktionierten. Es gab also erfolgreiche Fälle, an denen man
+   sich orientieren konnte.
+3. **Genau der kaputte Weg ist der häufigste.** Ein Viewer lädt ein PNG und
+   ruft `texImage2D` mit dem Bild auf. Die funktionierenden Wege (rohe
+   Pixelpuffer) sind bei Modell-Viewern die Ausnahme.
+
+### 66.3 Lösung
+
+`rememberTexture` steht jetzt neben `capturedTexture`, also dort, wo beide
+Pfade sie sehen. Dazu ein Test, der den Bild-Upload abdeckt — vorher gab es
+keinen.
+
+### 66.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Bild-Upload (6 Argumente) | `ReferenceError`, keine Textur | Textur im Payload |
+| Bild ohne Maße | — | kein 1x1-Ersatzbild |
+| ohne Bildquelle | kein Feld | kein Feld (Gegenprobe) |
+| JS-Tests | 116 | 122 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

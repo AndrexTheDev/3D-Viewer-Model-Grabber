@@ -362,6 +362,19 @@ class JsBridge(
                         result.instanceCount.toString()
                     )
                 }
+                // Verworfene Blit-Quads: Nach Maximalfidelity darf ein
+                // Filter nicht still arbeiten — er ist sichtbar zu machen.
+                if (result.filteredQuads > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_FILTERED_QUADS,
+                        result.filteredQuads.toString()
+                    )
+                }
+                // Textur gesperrt (CORS): Der Nutzer bekommt ein Modell
+                // ohne Bild und soll wissen, warum.
+                if (result.textureBlocked) {
+                    pushMessage(BridgeMessages.Kind.WEBGL_TEXTURE_BLOCKED)
+                }
                 if (result.droppedBytes > 0) {
                     val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
                     pushMessage(

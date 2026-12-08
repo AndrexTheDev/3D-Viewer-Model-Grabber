@@ -456,6 +456,14 @@ interface Strings {
      */
     fun bridgeWebglInstancesFlattenedFmt(count: Int): String
 
+    /**
+     * Verworfene Vollbild-Quads (Blit-Schritte). Platzhalter: Anzahl.
+     */
+    fun bridgeWebglFilteredQuadsFmt(count: Int): String
+
+    /** Die Textur liess sich nicht lesen (CORS-Sperre). */
+    val bridgeWebglTextureBlocked: String
+
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
 }

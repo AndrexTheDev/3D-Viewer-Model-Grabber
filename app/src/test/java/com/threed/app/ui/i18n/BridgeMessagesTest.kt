@@ -183,4 +183,31 @@ class BridgeMessagesTest {
         assertTrue("englische Fassung nennt die copies nicht: $en",
             en.contains("copies"))
     }
+    @Test
+    fun `verworfene Blit-Quads nennen ihre Anzahl`() {
+        // Der Befund: Der Filter lief im Skript, der Zaehler erreichte aber
+        // weder Payload noch Oberflaeche. Nach der Maximalfidelity-Vorgabe
+        // darf ein Filter nicht still arbeiten.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_FILTERED_QUADS, "3", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_FILTERED_QUADS, "3", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("3"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("3"))
+        assertTrue("deutsche Fassung nennt keine Flaechen: $de",
+            de.contains("Flaechen"))
+    }
+    @Test
+    fun `die gesperrte Textur wird erklaert`() {
+        // Der Befund: `textureBlocked` wurde gesetzt, wenn das Canvas durch
+        // eine fremde Quelle gesperrt war — gemeldet wurde es nie. Der
+        // Nutzer bekam ein Modell ohne Textur und keinen Grund.
+        val de = BridgeMessages.text(BridgeMessages.Kind.WEBGL_TEXTURE_BLOCKED, "", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.WEBGL_TEXTURE_BLOCKED, "", StringsEn)
+        assertTrue("deutsche Fassung nennt den Browser nicht: $de",
+            de.contains("Browser"))
+        assertTrue("englische Fassung nennt den browser nicht: $en",
+            en.contains("browser"))
+        assertFalse("deutsche Fassung auf Englisch?", en.contains("gesperrt"))
+    }
 }

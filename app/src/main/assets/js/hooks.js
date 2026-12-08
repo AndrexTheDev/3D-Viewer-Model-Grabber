@@ -500,6 +500,27 @@
    */
   var pendingTextures = 0;
 
+  // WebGL-Konstanten an den ANFANG, nicht in den Hook-Block.
+  //
+  // Der Befund: `GL_TEXTURE_2D`, `GL_RGBA`, `GL_UNSIGNED_BYTE` und
+  // `GL_UNPACK_FLIP_Y_WEBGL` standen rund 450 Zeilen weiter unten, innerhalb
+  // der Textur-Hooks. `captureImageSource` benutzt `GL_RGBA` aber schon
+  // vorher. Wegen `var`-Hoisting ist die Variable dann `undefined` — kein
+  // Fehler, kein Wurf, nur ein Vergleich, der nie stimmt:
+  //
+  //   if (format !== undefined && format !== GL_RGBA && format !== 6407)
+  //     return;
+  //
+  // Bei format = 6408 (RGBA) ist `6408 !== undefined` wahr und
+  // `6408 !== 6407` auch — also kehrte JEDE Bildquelle hier um. Gemessen:
+  // texImage2D(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, bild) erzeugte
+  // kein Canvas, setzte kein `textureCaptured`, und auch der CORS-Fall
+  // (`textureBlocked`) wurde nie erreicht.
+  var GL_TEXTURE_2D = 3553;
+  var GL_RGBA = 6408;
+  var GL_UNSIGNED_BYTE = 5121;
+  var GL_UNPACK_FLIP_Y_WEBGL = 37440;
+
   /**
    * Die erfasste Basistextur: { width, height, bytes, source, flipped }.
    *
@@ -508,6 +529,31 @@
    * Haupt-Canvas) wuerden sonst gegeneinander antreten.
    */
   var capturedTexture = null;
+
+  /**
+   * Merkt sich die erste Textur.
+   *
+   * Der Befund: Diese Funktion stand INNERHALB von `installOn(gl)` —
+   * `captureImageSource` steht aber AUSSERHALB und rief sie auf. Ein
+   * `ReferenceError: rememberTexture is not defined`, jedes Mal, bei jedem
+   * Bild-Upload. Der umgebende `try/catch` fing ihn ab und tat nichts:
+   * kein Fehler, keine Meldung, keine Textur.
+   *
+   * Die Pixel- und Teil-Upload-Wege lagen innerhalb von `installOn` und
+   * funktionierten deshalb — nur der Weg ueber HTMLImageElement,
+   * ImageBitmap und Canvas nicht. Also genau der Weg, den die meisten
+   * Viewer nehmen.
+   */
+  function rememberTexture(info) {
+    if (!info) return;
+    // Die erste Textur gewinnt: Sie ist in praktisch allen Engines die
+    // Basisfarbe (Textur 0) des ersten Materials. Spaetere sind
+    // Normal-/Roughness-Maps; sie gehoeren nicht in dasselbe Feld, und
+    // ein Ersetzen wuerde die Basisfarbe durch eine Normal Map ersetzen.
+    if (capturedTexture) return;
+    capturedTexture = info;
+    recorder.textureCaptured = true;
+  }
 
   /**
    * Die zuletzt gebundene Modellmatrix (16 Zahlen, spaltenweise wie in
@@ -935,17 +981,6 @@
       };
     }
 
-    function rememberTexture(info) {
-      if (!info) return;
-      // Die erste Textur gewinnt: Sie ist in praktisch allen Engines die
-      // Basisfarbe (Textur 0) des ersten Materials. Spaetere sind
-      // Normal-/Roughness-Maps; sie gehoeren nicht in dasselbe Feld, und
-      // ein Ersetzen wuerde die Basisfarbe durch eine Normal Map ersetzen.
-      if (capturedTexture) return;
-      capturedTexture = info;
-      recorder.textureCaptured = true;
-    }
-
     /** Wandelt Pixeldaten in RGBA-Bytes (immer 4 Byte je Pixel). */
     function rgbaFromPixels(data, width, height, format, type) {
       try {
@@ -964,10 +999,6 @@
       }
     }
 
-    var GL_TEXTURE_2D = 3553;
-    var GL_RGBA = 6408;
-    var GL_UNSIGNED_BYTE = 5121;
-    var GL_UNPACK_FLIP_Y_WEBGL = 37440;
 
     var origTexImage2D = gl.texImage2D;
     if (origTexImage2D) {
@@ -978,8 +1009,20 @@
           //   texImage2D(target, level, internalformat, width, height, border, format, type, pixels)
           //   texImage2D(target, level, internalformat, format, type, source)
           if (a[0] === GL_TEXTURE_2D && a[1] === 0) {
-            if (typeof a[3] === 'number' && typeof a[4] === 'number') {
-              // Variante mit expliziter Groesse und Pixelpuffer
+            // Die beiden Signaturen unterscheiden sich in der ARGUMENTZAHL:
+            //   texImage2D(target, level, internalformat, width, height,
+            //              border, format, type, pixels)          -> 9
+            //   texImage2D(target, level, internalformat, format,
+            //              type, source)                          -> 6
+            //
+            // Der Befund: Hier stand `typeof a[3] === 'number' &&
+            // typeof a[4] === 'number'`. Bei der kurzen Variante ist a[3]
+            // aber das FORMAT (RGBA = 6408) und a[4] der TYP — beide
+            // Zahlen. Also lief jeder Bild-Upload in den Pixelzweig, las
+            // `a[8]` (undefined) und verwarf die Textur kommentarlos.
+            // Gemessen: texImage2D(TEXTURE_2D, 0, RGBA, RGBA,
+            // UNSIGNED_BYTE, bild) setzte kein `textureCaptured`.
+            if (a.length >= 9) {
               var rgba = rgbaFromPixels(a[8], a[3], a[4], a[6], a[7]);
               if (rgba) {
                 rememberTexture({
@@ -987,8 +1030,8 @@
                   source: 'pixels', flipped: !!gl.__threedFlipY
                 });
               }
-            } else if (a[5]) {
-              captureImageSource(a[5], a[4]);
+            } else if (a.length >= 6 && a[5]) {
+              captureImageSource(a[5], a[3]);
             }
           }
         } catch (e) { /* ignore */ }
@@ -2258,7 +2301,17 @@
       skippedPrimitives: recorder.skippedPrimitives || 0,
       // Bytes, die die Groessengrenze nicht mehr durchgelassen hat. Jeder
       // fehlende Puffer ist ein Bauteil, das im Export fehlt.
-      droppedBytes: recorder.droppedBytes || 0
+      droppedBytes: recorder.droppedBytes || 0,
+      // Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
+      //
+      // Der Befund: Der Filter lief (recorder.filteredQuads), aber der
+      // Zaehler erreichte weder Payload noch Oberflaeche. Nach der
+      // Maximalfidelity-Vorgabe darf ein Filter nicht still arbeiten: Wer
+      // ein flaches Modell mit vier Vertices in [-1,1] exportiert, soll
+      // erfahren, dass es als Blit-Quad eingeordnet wurde.
+      filteredQuads: recorder.filteredQuads || 0,
+      // Textur nicht lesbar (Canvas durch fremde Quelle gesperrt).
+      textureBlocked: !!recorder.textureBlocked
     };
   }
 
@@ -2481,7 +2534,9 @@
       instanceCount: recorder.instanceCount || 0,
       skippedDraws: recorder.skippedDraws || 0,
       skippedPrimitives: recorder.skippedPrimitives || 0,
-      droppedBytes: recorder.droppedBytes || 0
+      droppedBytes: recorder.droppedBytes || 0,
+      filteredQuads: recorder.filteredQuads || 0,
+      textureBlocked: !!recorder.textureBlocked
     };
   }
 

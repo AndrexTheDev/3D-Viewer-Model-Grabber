@@ -209,4 +209,28 @@ class ParserFieldCoverageTest {
         assertTrue("Meldung existiert",
             messages.contains("WEBGL_INSTANCES_FLATTENED"))
     }
+
+    @Test
+    fun `stille Filter und gesperrte Texturen werden gemeldet`() {
+        // Der Befund: `filteredQuads` und `textureBlocked` wurden im Skript
+        // gesetzt und von niemandem gelesen. Beide sind Aussagen ueber den
+        // Export: Der eine sagt, dass etwas bewusst weggelassen wurde, der
+        // andere, dass etwas nicht lesbar war. Nach der
+        // Maximalfidelity-Vorgabe darf keiner davon still bleiben.
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest filteredQuads",
+            builder.contains("\"filteredQuads\""))
+        assertTrue("Parser liest textureBlocked",
+            builder.contains("\"textureBlocked\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet die Quads",
+            bridge.contains("WEBGL_FILTERED_QUADS"))
+        assertTrue("Bruecke meldet die gesperrte Textur",
+            bridge.contains("WEBGL_TEXTURE_BLOCKED"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung fuer Quads existiert",
+            messages.contains("WEBGL_FILTERED_QUADS"))
+        assertTrue("Meldung fuer Textur existiert",
+            messages.contains("WEBGL_TEXTURE_BLOCKED"))
+    }
 }

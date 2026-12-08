@@ -465,7 +465,23 @@ object GlbBuilder {
          * entstehen Kopien an falschen Stellen, die wie echte aussehen.
          * Deshalb wird der Verlust gemeldet, nicht erfunden.
          */
-        val instanceCount: Int = 0
+        val instanceCount: Int = 0,
+        /**
+         * Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
+         *
+         * Der Befund: Der Filter lief im Skript, der Zaehler erreichte aber
+         * weder Payload noch Oberflaeche. Nach der Maximalfidelity-Vorgabe
+         * darf kein Filter still arbeiten — wer ein flaches Modell mit vier
+         * Vertices in [-1,1] exportiert, soll wissen, dass es als
+         * Blit-Quad eingeordnet wurde.
+         */
+        val filteredQuads: Int = 0,
+        /**
+         * Die Textur liess sich nicht lesen, weil das Canvas durch eine
+         * fremde Quelle gesperrt war (CORS). Das ist eine harte Grenze des
+         * Browsers, keine Luecke bei uns — aber der Nutzer soll sie sehen.
+         */
+        val textureBlocked: Boolean = false
     )
 
     fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
@@ -514,7 +530,11 @@ object GlbBuilder {
                 droppedBytes = (root["droppedBytes"] as? JsonPrimitive)?.content
                     ?.toLongOrNull() ?: 0L,
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
-                    ?.toIntOrNull() ?: 0
+                    ?.toIntOrNull() ?: 0,
+                filteredQuads = (root["filteredQuads"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                textureBlocked = (root["textureBlocked"] as? JsonPrimitive)?.content
+                    ?.toBoolean() ?: false
             )
         } catch (_: Exception) {
             null

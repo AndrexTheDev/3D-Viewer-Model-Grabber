@@ -136,7 +136,19 @@ object BridgeMessages {
          * gelesen — ein instanzierter Aufruf mit 2 Instanzen ergab ein
          * Modell mit einer.
          */
-        WEBGL_INSTANCES_FLATTENED
+        WEBGL_INSTANCES_FLATTENED,
+
+        /**
+         * Vollbild-Quads, die als Blit-Schritt erkannt und verworfen
+         * wurden. Detail: Anzahl.
+         *
+         * Der Befund: Der Filter lief, der Zaehler kam aber nie an. Nach
+         * der Maximalfidelity-Vorgabe muss ein Filter sichtbar sein.
+         */
+        WEBGL_FILTERED_QUADS,
+
+        /** Die Textur liess sich nicht lesen (CORS-Sperre des Canvas). */
+        WEBGL_TEXTURE_BLOCKED
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -245,5 +257,8 @@ object BridgeMessages {
                 t.bridgeWebglPayloadTruncatedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_INSTANCES_FLATTENED ->
                 t.bridgeWebglInstancesFlattenedFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_FILTERED_QUADS ->
+                t.bridgeWebglFilteredQuadsFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_TEXTURE_BLOCKED -> t.bridgeWebglTextureBlocked
         }
 }

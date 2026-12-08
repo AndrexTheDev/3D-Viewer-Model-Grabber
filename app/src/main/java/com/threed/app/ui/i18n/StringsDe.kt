@@ -595,6 +595,14 @@ object StringsDe : Strings {
         "Die Ansicht zeichnet ${count} Kopien desselben Bauteils. Gespeichert " +
             "ist es einmal: Wie der Shader die Kopien platziert, steht nicht " +
             "in den Puffern."
+    override fun bridgeWebglFilteredQuadsFmt(count: Int) =
+        "${count} Vollbild-Flaechen wurden verworfen: Sie sind Bildschirm-" +
+            "Schritte, keine Bauteile. Ein flaches Modell mit vier Vertices " +
+            "haette genauso ausgesehen."
+    override val bridgeWebglTextureBlocked =
+        "Die Textur liess sich nicht auslesen: Sie stammt von einer fremden " +
+            "Adresse und der Browser sperrt die Pixel. Das Modell ist ohne " +
+            "Bild gespeichert."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }

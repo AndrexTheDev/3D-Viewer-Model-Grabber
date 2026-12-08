@@ -140,6 +140,15 @@ function createDom(options) {
         canvas.__pixels = img;
       },
       getImageData(x, y, w, h) {
+        // Gesperrtes Canvas: Der Browser wirft hier einen SecurityError,
+        // wenn das Bild von einer fremden Adresse ohne CORS stammt. Der
+        // Hook faengt das ab und setzt `textureBlocked` — ohne diesen
+        // Schalter waere der Fall nicht testbar.
+        if (opts.taintedCanvas) {
+          const err = new Error('The canvas has been tainted by cross-origin data.');
+          err.name = 'SecurityError';
+          throw err;
+        }
         if (state.pixels && state.pixels.width === w && state.pixels.height === h) {
           return state.pixels;
         }
