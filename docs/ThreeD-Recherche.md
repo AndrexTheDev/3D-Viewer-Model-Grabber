@@ -67,6 +67,7 @@
 46. [Die zweite UV-Ebene](#46-die-zweite-uv-ebene)
 47. [VEC4 ist nicht eindeutig](#47-vec4-ist-nicht-eindeutig)
 48. [VEC3 ist auch nicht eindeutig](#48-vec3-ist-auch-nicht-eindeutig)
+49. [Ergebnis der Achse „Vollständigkeit des Exports“](#49-ergebnis-der-achse-vollständigkeit-des-exports)
 
 ---
 
@@ -3741,6 +3742,63 @@ abgelehnt — ein stiller Totalverlust statt eines Farbverlusts.
 | VEC3 als RGB-Farbe | nie | erkannt, zu RGBA erweitert |
 | Modell mit Farben ohne Normalen | Farben wurden zu Richtungen | Farben bleiben Farben |
 | JS-Tests | 66 | 68 |
+
+## 49. Ergebnis der Achse „Vollständigkeit des Exports"
+
+Acht Befunde. Sie haben nicht dieselbe Ursache, aber dasselbe Ergebnis: Die
+Datei war unvollständiger als die Szene, und die App sagte nichts.
+
+| Kapitel | Stelle | Folge im Betrieb |
+|---|---|---|
+| 41 | `babylon_export.js` | Lichter, Kameras, Metadaten wurden nicht gemeldet — Verlust blieb unbemerkt |
+| 42 | `engine_export.js` | dasselbe, plus: Morph Targets wurden als „hatte keine" gemeldet, obwohl der Adapter sie nicht überträgt |
+| 43 | `GlbParser` | Lichter nur an der Deklaration erkannt → falsche Verlustmeldung |
+| 44 | `GlbParser` | `extras` an Szene, Material, Accessor nicht gesehen → falsche Verlustmeldung |
+| 45 | `engine_export.js` | Knoten-`tags` nicht übertragen, obwohl sie gemeldet wurden |
+| 46 | `hooks.js` + `GlbBuilder` | zweite UV-Ebene verworfen → falsche Texturkoordinaten |
+| 47 | `hooks.js` + `GlbBuilder` | TANGENT als Vertexfarbe → rosa Modell, keine Normal Map |
+| 48 | `hooks.js` | VEC3-Farbe als Normale → flache, falsche Beleuchtung |
+
+### 49.1 Zwei Arten von Fehlern
+
+Vier Befunde (41–44) sind Fehler im **Messen**: Die Treueprüfung wusste
+nicht, was die Szene hatte, oder fand in der Datei nicht, was da war. Folge:
+ein Verlust wird verschwiegen oder einer erfunden.
+
+Vier Befunde (45–48) sind Fehler im **Übertragen**: Die Daten lagen vor und
+wurden nicht geschrieben. Folge: Das Modell ist in der Datei falsch — falsch
+beleuchtet, falsch texturiert, farblos.
+
+Beide sind gleich teuer. Ein verschwiegener Verlust lässt den Nutzer ein
+unvollständiges Modell für vollständig halten; ein falsch übertragenes
+Attribut lässt ihn ein kaputtes Modell für in Ordnung halten.
+
+### 49.2 Die Regel, die sich wiederholt hat
+
+Dreimal in dieser Achse war die Ursache ein **Kommentar, der eine
+Unterscheidung behauptete, die der Code nicht traf**:
+
+- „index 3 → COLOR_0 **oder** TANGENT" (Kapitel 47)
+- „VEC3 kann Position oder Normale sein" — aber auch Farbe (Kapitel 48)
+- „`extras` kann an drei Stellen stehen" (Kapitel 44) — es sind zehn
+
+Ein Kommentar ist keine Prüfung. Wo eine Form mehrdeutig ist, muss der Code
+die Mehrdeutigkeit auflösen und nicht nur beschreiben.
+
+### 49.3 Was bewusst nicht übertragen wird
+
+`JOINTS_0` und `WEIGHTS_0` liegen nicht in den Zeichenpuffern — die GPU
+sieht nur die fertige Pose. Der Rekonstruktionspfad täuscht sie nicht vor.
+Der Engine-Pfad überträgt sie, weil dort die Szene vorliegt.
+
+### 49.4 Stand
+
+| Größe | vorher | jetzt |
+|---|---|---|
+| JS-Tests | 56 | 68 |
+| Kapitel | 40 | 49 |
+| Engine-Pfade, die Lichter melden | 1 von 3 | 3 von 3 |
+| Attribute im Puffer-Pfad | POSITION, NORMAL, TEXCOORD_0, COLOR_0 | + TEXCOORD_1, TANGENT |
 
 ---
 
