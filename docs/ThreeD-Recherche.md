@@ -58,6 +58,7 @@
 37. [Zwei Meldungen, ein Objekt](#37-zwei-meldungen-ein-objekt)
 38. [Wer zuhört, muss vorher da sein](#38-wer-zuhört-muss-vorher-da-sein)
 39. [Auch eine Obergrenze braucht ein Schloss](#39-auch-eine-obergrenze-braucht-ein-schloss)
+40. [Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung“](#40-ergebnis-der-achse-nebenläufigkeit-und-ablaufsteuerung)
 
 ---
 
@@ -3231,6 +3232,56 @@ vorgestellter Zeit auch eindeutige Namen bekommen.
 | Grenze in `begin` | `size` prüfen, dann eintragen | unter einem Lock |
 | zwölf Aufrufe, Grenze vier | zwölf angenommen | vier |
 | Test | keiner | 1 (zwölf Threads, Latch) |
+
+## 40. Ergebnis der Achse „Nebenläufigkeit und Ablaufsteuerung"
+
+Runden 31 bis 39 haben neun Fehler derselben Familie gefunden. Sie sehen
+verschieden aus, sind aber **ein** Fehler: Ein Zustand wird gelesen und
+später geschrieben, und zwischen beiden Schritten kann ein anderer Schreiber
+dasselbe tun.
+
+| Kapitel | Stelle | Folge im Betrieb |
+|---|---|---|
+| 32 | `JsBridge`: sechs Zähler und Listen | Modell gespeichert, aber nicht gemeldet; kein Vorschaubild |
+| 32 | `hooks.js`: Signaturliste ohne Grenze | WebView-Speicher wächst über die Sitzung |
+| 32 | `accessorDuration` | Animation zeigt Endzeitpunkt statt Dauer |
+| 33 | `ModelVerdict` | echter GLB mit falschem Content-Type verworfen |
+| 34 | `SceneExportStore.pruneStale` | laufender Export nach zehn Minuten gelöscht |
+| 35 | `onDetectedModel` | gleichzeitig erkanntes Modell verschwindet aus dem Panel |
+| 36 | `takeGrant` | Dekoder-Kontingent überschritten |
+| 37 | `ExportExpectations` | Inhaltsmeldungen löschen sich gegenseitig |
+| 38 | `awaitDecodeResult` | Erfolg wird als Zeitüberschreitung gemeldet |
+| 39 | `begin` | Parallelgrenze wirkungslos |
+
+Vier davon (33, 34, 38, 39) hätten in der Oberfläche als Fehlermeldung
+gestanden, die etwas Falsches behauptet: „Zeitüberschreitung", obwohl der
+Export fertig war; „kein Modell", obwohl die Datei in Ordnung war. Genau
+das ist bei einer App, die Modelle **exakt** extrahieren soll, der
+teuerste Fall: Der Nutzer sucht den Fehler beim Viewer statt bei der App.
+
+### 40.1 Die Regel
+
+Für jeden geteilten Zustand gilt: **Lesen und Schreiben in einer Operation,
+die den aktuellen Stand sieht.**
+
+- `MutableStateFlow.update` statt `value = value + 1`.
+- `compute` statt lesen-kopieren-schreiben.
+- `getAndIncrement` statt prüfen-dann-erhöhen.
+- Ein Lock um Prüfung und Eintrag, nicht um das Schreiben.
+- Und wo Kohärenz nicht nötig ist (die Gesamtgröße über alle Exporte):
+  `@Volatile` plus ein Kommentar, der sagt, dass es ein Schnappschuss ist.
+
+Dazu zwei Regeln, die nichts mit Nebenläufigkeit zu tun haben, aber in
+dieser Achse zweimal gegriffen haben: **Zeit messen, was gemeint ist**
+(Untätigkeit statt Alter, Spanne statt Endpunkt) und **Bytes vor
+Behauptungen** (die Datei sagt, was sie ist; der Content-Type nicht).
+
+### 40.2 Was bewusst offen bleibt
+
+`entries[jobId] = Entry(…)` in `register` ist kein Lesen-Schreiben, sondern
+das Setzen eines vollständigen Objekts — kein Befund. `totalWrittenBytes`
+liest ohne globalen Lock; das ist dokumentiert und für eine Grenzprüfung
+ausreichend. Beides ist geprüft und so gelassen worden.
 
 ---
 
