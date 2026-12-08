@@ -5464,4 +5464,91 @@ nur bei Normal Mapping), und Test 137 hält es fest.
 
 ---
 
+## 74. Der Puffer, der nur eine Größe war
+
+### 74.1 Der Befund
+
+WebGL kennt zwei Wege, einen Puffer zu füllen. Der übliche ist ein Aufruf:
+
+```js
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(daten), gl.STATIC_DRAW);
+```
+
+Der zweite legt erst den Platz an und füllt ihn später in Teilen — das
+Muster, das Engines mit Chunk-Streaming, Worker-Threads oder nachträglich
+berechneten Daten verwenden:
+
+```js
+gl.bufferData(gl.ARRAY_BUFFER, 36, gl.STATIC_DRAW);   // nur die Größe
+gl.bufferSubData(gl.ARRAY_BUFFER,  0, new Float32Array([0, 0, 0]));
+gl.bufferSubData(gl.ARRAY_BUFFER, 12, new Float32Array([1, 0, 0]));
+gl.bufferSubData(gl.ARRAY_BUFFER, 24, new Float32Array([0, 1, 0]));
+```
+
+Der Rekorder verlor diesen zweiten Fall vollständig. Gemessen:
+
+```
+bufferData(size = 36) + 3x bufferSubData(0 | 12 | 24)
+  -> no-geometry, 0 Payloads
+```
+
+### 74.2 Warum
+
+Zwei Zeilen, die zusammen ein Loch ergaben:
+
+```js
+// in bufferData:
+if (typeof data !== 'number') { remember(...); }   // Zahl -> nichts gemerkt
+
+// in bufferSubData:
+if (buffer && buffer.__threedData && chunk) { /* in vorhandene Bytes */ }
+else if (chunk) { remember(gl, target, chunk, 0); }   // <- hier landete es
+```
+
+Weil `bufferData(size)` keine Bytes ablegte, hatte der Puffer kein
+`__threedData`. Der erste `bufferSubData` fiel damit in den `else`-Zweig und
+legte **das Teilstück als ganzen Puffer** ab — und zwar an Offset 0,
+unabhängig vom echten Offset. Danach hatte der Puffer Daten, also schrieben
+alle weiteren Aufrufe in ein 12-Byte-Array hinein, in das nichts mehr passte.
+
+Zwei Fehler in einem Zweig: falsche Länge **und** verlorener Versatz.
+
+### 74.3 Der Fix
+
+`bufferData(target, size)` merkt sich die Größe am Puffer
+(`__threedByteSize`). Der erste `bufferSubData` legt den Puffer in voller
+Größe an — genullt, wie die Spezifikation es für `bufferData` vorschreibt —
+und schreibt das Teilstück an seinen Offset. Jeder weitere Aufruf schreibt in
+die vorhandenen Bytes.
+
+Der Offset ist jetzt das, was er ist: eine Position im Puffer. Damit wird
+auch die Reihenfolge der Aufrufe gleichgültig — gemessen mit den Vertices in
+umgekehrter Folge (4, 3, 2, 1, 0), Ergebnis korrekt.
+
+### 74.4 Warum die Lücke so lange unentdeckt blieb
+
+Alle bisherigen Tests benutzten den Ein-Aufruf-Weg. Er ist der häufigere, und
+er funktionierte. Der Zwei-Schritt-Weg trat erst auf, als ich begann, die
+**stillen Ausnahmen** im Rekorder durchzugehen: 29 Stellen mit
+`catch (e) { /* ignore */ }`. Jede davon ist ein Ort, an dem ein Fehler
+verschwindet, ohne dass jemand es merkt — und dieser hier war keine Ausnahme,
+sondern ein `else`-Zweig, der etwas Falsches tat, statt nichts zu tun.
+
+`bufferSubData` ohne vorhergehendes `bufferData` bleibt weiterhin
+abgelehnt (`no-geometry`): Ohne bekannte Größe ist nicht entscheidbar, ob der
+Puffer vollständig ist, und ein geratener Rest wäre schlimmer als nichts.
+
+### 74.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| `bufferData(daten)` | Modell | Modell |
+| `bufferData(size)` + `bufferSubData` | `no-geometry` | Modell |
+| Teilfüllung in beliebiger Reihenfolge | `no-geometry` | Modell |
+| `bufferSubData` ohne `bufferData` | `no-geometry` | `no-geometry` |
+| Indexpuffer über `bufferSubData` | kein Index | Index |
+| JS-Tests | 137 | 141 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

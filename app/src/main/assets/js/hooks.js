@@ -1186,6 +1186,15 @@
           // dort gibt es keine Bytes zu merken. Nur echte Daten aufzeichnen.
           if (typeof data !== 'number') {
             remember(gl, target, copyArrayBuffer(data), usage);
+          } else if (data > 0) {
+            // Die Groesse trotzdem merken: Ein spaeterer bufferSubData kann
+            // den Puffer damit vollstaendig anlegen (siehe dort).
+            var allocBuffer = (target === GL_ELEMENT_ARRAY_BUFFER)
+              ? gl.__threedBoundElementBuffer
+              : gl.__threedBoundBuffer;
+            if (allocBuffer && !allocBuffer.__threedData) {
+              allocBuffer.__threedByteSize = data;
+            }
           }
         } catch (e) { /* ignore */ }
         return origBufferData.apply(gl, arguments);
@@ -1202,7 +1211,30 @@
             ? gl.__threedBoundElementBuffer
             : gl.__threedBoundBuffer;
           var chunk = copyArrayBuffer(data);
-          if (buffer && buffer.__threedData && chunk) {
+          if (buffer && !buffer.__threedData && chunk) {
+            // Der Befund: Ein Puffer, der mit `bufferData(target, size)`
+            // nur der GROESSE nach angelegt und danach per bufferSubData
+            // gefuellt wurde, hatte keine Bytes am Objekt. Der Zweig fiel
+            // auf `remember(...)` und legte das ERSTE Teilstueck als
+            // ganzen Puffer ab — bei Offset 0 also die Bytes von Vertex 0
+            // an Position 0, danach wurde nie mehr geschrieben (der
+            // Puffer hatte ja jetzt Daten). Gemessen:
+            //   bufferData(36) + 3x bufferSubData(0|12|24) -> no-geometry
+            // Bei offset 0 kam sogar ein falscher Vertex heraus, weil das
+            // Teilstueck ohne Versatz abgelegt wurde.
+            //
+            // Jetzt wird der Puffer bei bekanntem `size` vollstaendig
+            // angelegt (genullt, wie die Spezifikation es vorschreibt) und
+            // das Teilstueck an seinen Offset geschrieben.
+            var hint = buffer.__threedByteSize || 0;
+            var need = (offset || 0) + chunk.byteLength;
+            var total = Math.max(hint, need);
+            if (total > 0) {
+              var fresh = new ArrayBuffer(total);
+              new Uint8Array(fresh).set(new Uint8Array(chunk), offset || 0);
+              remember(gl, target, fresh, 0);
+            }
+          } else if (buffer && buffer.__threedData && chunk) {
             var view = new Uint8Array(buffer.__threedData);
             var start = offset || 0;
             var end = Math.min(start + chunk.byteLength, view.length);

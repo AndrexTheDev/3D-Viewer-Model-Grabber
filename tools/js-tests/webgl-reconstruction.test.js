@@ -2002,3 +2002,81 @@ test('eine echte Vertexfarbe bleibt eine Vertexfarbe', () => {
     assert.ok(p.colors, 'Farbe muss ankommen');
   }
 });
+
+test('Puffer per bufferData(size) allokiert und mit bufferSubData gefuellt', () => {
+  // Der Befund: `bufferData(target, size)` legte keinen Puffer an, und der
+  // folgende `bufferSubData(offset, data)` fiel auf `remember()` — das
+  // ERSTE Teilstueck wurde als ganzer Puffer abgelegt. Gemessen:
+  // bufferData(36) + 3x bufferSubData(0|12|24) ergab 'no-geometry'.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, 36, 35044);              // nur die Groesse
+  gl.bufferSubData(34962, 0, new Float32Array([0, 0, 0]));
+  gl.bufferSubData(34962, 12, new Float32Array([1, 0, 0]));
+  gl.bufferSubData(34962, 24, new Float32Array([0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+});
+
+test('Teilfuellung in beliebiger Reihenfolge ergibt den ganzen Puffer', () => {
+  // Die Reihenfolge der bufferSubData-Aufrufe darf keine Rolle spielen:
+  // Der Puffer wird beim ersten Aufruf vollstaendig angelegt, jeder
+  // weitere schreibt an seinen Offset.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, 5 * 12, 35044);
+  const verts = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [2, 2, 2], [3, 3, 3]];
+  [4, 3, 2, 1, 0].forEach((i) => gl.bufferSubData(34962, i * 12, new Float32Array(verts[i])));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 5);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 2, 2, 3, 3, 3]);
+});
+
+test('ungenutzte Bereiche eines allokierten Puffers bleiben null', () => {
+  // Gegenprobe: `bufferData(size)` fuellt laut Spezifikation mit Nullen.
+  // Ein nicht geschriebener Vertex darf nicht als Zufallswert erscheinen,
+  // und der Puffer darf nicht auf die geschriebene Laenge schrumpfen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, 4 * 12, 35044);
+  gl.bufferSubData(34962, 12, new Float32Array([1, 0, 0]));
+  gl.bufferSubData(34962, 24, new Float32Array([0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
+
+test('Indexpuffer per bufferData(size) allokiert und gefuellt', () => {
+  // Dieselbe Luecke traf den Element-Puffer: Ohne Bytes am Objekt fand
+  // drawElements keine Indizes.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const vb = gl.createBuffer();
+  gl.bindBuffer(34962, vb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, 6, 35044);               // 3 x UNSIGNED_SHORT
+  gl.bufferSubData(34963, 0, new Uint16Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
