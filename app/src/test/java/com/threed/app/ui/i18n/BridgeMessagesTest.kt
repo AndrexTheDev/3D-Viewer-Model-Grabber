@@ -210,4 +210,21 @@ class BridgeMessagesTest {
             en.contains("browser"))
         assertFalse("deutsche Fassung auf Englisch?", en.contains("gesperrt"))
     }
+    @Test
+    fun `komprimierte Texturen nennen ihre Anzahl und den Grund`() {
+        // Der Befund: `compressedTexImage2D` war nicht angehaengt. Die
+        // Dokumentation behauptete eine Meldung ueber `textureBlocked`, die
+        // es nicht gab. Ohne Grund waere die Meldung wertlos: Der Nutzer
+        // sieht ein Modell ohne Textur und soll wissen, warum.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_COMPRESSED_TEXTURES, "6", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_COMPRESSED_TEXTURES, "6", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("6"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("6"))
+        assertTrue("deutsche Fassung nennt das Format nicht: $de",
+            de.contains("ASTC"))
+        assertTrue("englische Fassung nennt das Format nicht: $en",
+            en.contains("ASTC"))
+    }
 }

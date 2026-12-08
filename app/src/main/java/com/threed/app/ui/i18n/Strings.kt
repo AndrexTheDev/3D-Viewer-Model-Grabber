@@ -464,6 +464,11 @@ interface Strings {
     /** Die Textur liess sich nicht lesen (CORS-Sperre). */
     val bridgeWebglTextureBlocked: String
 
+    /**
+     * Komprimierte Textur-Uploads. Platzhalter: Anzahl.
+     */
+    fun bridgeWebglCompressedTexturesFmt(count: Int): String
+
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
 }

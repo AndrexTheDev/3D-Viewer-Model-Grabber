@@ -148,7 +148,15 @@ object BridgeMessages {
         WEBGL_FILTERED_QUADS,
 
         /** Die Textur liess sich nicht lesen (CORS-Sperre des Canvas). */
-        WEBGL_TEXTURE_BLOCKED
+        WEBGL_TEXTURE_BLOCKED,
+
+        /**
+         * Komprimierte Textur-Uploads (ETC2, ASTC, S3TC). Detail: Anzahl.
+         *
+         * Der Befund: `compressedTexImage2D` war nicht angehaengt, die
+         * Dokumentation behauptete eine Meldung, die es nicht gab.
+         */
+        WEBGL_COMPRESSED_TEXTURES
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -260,5 +268,7 @@ object BridgeMessages {
             Kind.WEBGL_FILTERED_QUADS ->
                 t.bridgeWebglFilteredQuadsFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_TEXTURE_BLOCKED -> t.bridgeWebglTextureBlocked
+            Kind.WEBGL_COMPRESSED_TEXTURES ->
+                t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }
 }

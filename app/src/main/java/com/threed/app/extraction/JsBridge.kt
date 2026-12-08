@@ -375,6 +375,15 @@ class JsBridge(
                 if (result.textureBlocked) {
                     pushMessage(BridgeMessages.Kind.WEBGL_TEXTURE_BLOCKED)
                 }
+                // Komprimierte Texturen (ASTC/ETC2/S3TC): Ohne Dekoder
+                // bleibt nur die Meldung. Sie nennt die Zahl, damit klar
+                // ist, dass es nicht um eine einzelne Textur geht.
+                if (result.compressedTextures > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_COMPRESSED_TEXTURES,
+                        result.compressedTextures.toString()
+                    )
+                }
                 if (result.droppedBytes > 0) {
                     val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
                     pushMessage(

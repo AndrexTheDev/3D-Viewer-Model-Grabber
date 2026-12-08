@@ -1771,3 +1771,36 @@ test('Bildquelle: ein Bild ohne Masse wird nicht eingebettet', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.imageBase64, undefined, 'kein 1x1-Ersatzbild');
 });
+
+test('komprimierte Textur: erkannt und gezaehlt, nicht dekodiert', () => {
+  // Der Befund: `compressedTexImage2D` war gar nicht angehaengt. Die
+  // Dokumentation behauptete, solche Uploads wuerden ueber
+  // `textureBlocked` gemeldet — gemessen: der Hook existierte nicht, der
+  // Zaehler blieb leer. Ein Viewer mit ASTC-Texturen lieferte ein Modell
+  // ohne Textur und ohne Grund.
+  const gl = createTextureGl();
+  gl.compressedTexImage2D = function () { this.__compressed = (this.__compressed || 0) + 1; };
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  // (target, level, internalformat, width, height, border, data)
+  gl.compressedTexImage2D(3553, 0, 0x9278, 64, 64, 0, new Uint8Array(1024));
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.compressedTextures, 1, 'Upload gezaehlt');
+  assert.ok(!p.imageBase64, 'kein halbes Bild aus GPU-Bytes');
+  assert.strictEqual(gl.__compressed, 1, 'Original wurde gerufen');
+});
+
+test('komprimierte Textur: ohne Upload bleibt der Zaehler null', () => {
+  // Gegenprobe: Wer immer meldet, macht jede Meldung wertlos.
+  const gl = createTextureGl();
+  gl.compressedTexImage2D = function () {};
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.compressedTextures, 0);
+});

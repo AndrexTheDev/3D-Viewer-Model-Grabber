@@ -569,6 +569,10 @@ object StringsEn : Strings {
     override val bridgeWebglTextureBlocked =
         "The texture could not be read: it comes from a foreign address and " +
             "the browser blocks the pixels. The model was saved without an image."
+    override fun bridgeWebglCompressedTexturesFmt(count: Int) =
+        "$count textures are in a GPU format (ASTC, ETC2 or S3TC). They cannot " +
+            "be stored as an image without a decoder; the model was saved " +
+            "without them."
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
 }

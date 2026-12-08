@@ -233,4 +233,29 @@ class ParserFieldCoverageTest {
         assertTrue("Meldung fuer Textur existiert",
             messages.contains("WEBGL_TEXTURE_BLOCKED"))
     }
+
+    @Test
+    fun `komprimierte Texturen werden erkannt und gemeldet`() {
+        // Der Befund: `compressedTexImage2D` war gar nicht angehaengt, und
+        // die Dokumentation behauptete, solche Uploads liefen ueber
+        // `textureBlocked`. Gemessen: der Hook existierte nicht.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript haengt compressedTexImage2D an",
+            hooks.contains("compressedTexImage2D ="))
+        assertTrue("Skript schreibt den Zaehler in den Payload",
+            hooks.contains("compressedTextures:"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld",
+            builder.contains("\"compressedTextures\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_COMPRESSED_TEXTURES"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_COMPRESSED_TEXTURES"))
+    }
 }

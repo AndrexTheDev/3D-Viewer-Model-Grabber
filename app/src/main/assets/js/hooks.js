@@ -468,6 +468,20 @@
     // gezeichnet, zweiter 25 MB verworfen -> Status 'payload-sent',
     // kein Feld im Payload, das den Verlust nennt.
     droppedBytes: 0,
+    // Komprimierte Textur-Uploads (ETC2, ASTC, S3TC).
+    //
+    // Der Befund: `compressedTexImage2D` wurde gar nicht angehaengt. Die
+    // Dokumentation behauptete, solche Uploads wuerden ueber
+    // `textureBlocked` gemeldet — gemessen: der Hook existierte nicht, der
+    // Zaehler blieb leer. Ein Viewer mit ASTC-Texturen lieferte ein Modell
+    // ohne Textur und ohne Grund.
+    //
+    // Dekodieren ist keine Option: Die Bytes sind GPU-Kompression, ein
+    // Dekoder waere eine eigene Bibliothek (gegen die Leitplanke "keine
+    // externen Abhaengigkeiten"). glTF kennt diese Formate nur ueber
+    // KHR_texture_basisu (Basis Universal), das ist ein anderes Format.
+    // Also: erkennen und melden.
+    compressedTextures: 0,
     drawCount: 0
   };
   window.__THREED_GL_RECORDER__ = recorder;
@@ -640,6 +654,7 @@
     pendingTextures = 0;
     recorder.textureCaptured = false;
     recorder.textureBlocked = false;
+    recorder.compressedTextures = 0;
   }
 
   function totalRecordedBytes() {
@@ -1077,6 +1092,38 @@
           }
         } catch (e) { /* ignore */ }
         return origTexSubImage2D.apply(gl, arguments);
+      };
+    }
+
+    // Komprimierte Texturen: nur zaehlen, nicht dekodieren.
+    //
+    // Signaturen:
+    //   compressedTexImage2D(target, level, internalformat, width, height,
+    //                        border, data)
+    //   compressedTexSubImage2D(target, level, xoffset, yoffset, width,
+    //                           height, format, data)
+    var origCompressedTexImage2D = gl.compressedTexImage2D;
+    if (origCompressedTexImage2D) {
+      gl.compressedTexImage2D = function () {
+        try {
+          var a = arguments;
+          if (a[0] === GL_TEXTURE_2D) {
+            recorder.compressedTextures = (recorder.compressedTextures || 0) + 1;
+          }
+        } catch (e) { /* ignore */ }
+        return origCompressedTexImage2D.apply(gl, arguments);
+      };
+    }
+
+    var origCompressedTexSubImage2D = gl.compressedTexSubImage2D;
+    if (origCompressedTexSubImage2D) {
+      gl.compressedTexSubImage2D = function () {
+        try {
+          if (arguments[0] === GL_TEXTURE_2D) {
+            recorder.compressedTextures = (recorder.compressedTextures || 0) + 1;
+          }
+        } catch (e) { /* ignore */ }
+        return origCompressedTexSubImage2D.apply(gl, arguments);
       };
     }
 
@@ -2383,7 +2430,9 @@
       // erfahren, dass es als Blit-Quad eingeordnet wurde.
       filteredQuads: recorder.filteredQuads || 0,
       // Textur nicht lesbar (Canvas durch fremde Quelle gesperrt).
-      textureBlocked: !!recorder.textureBlocked
+      textureBlocked: !!recorder.textureBlocked,
+      // Komprimierte Uploads: gezaehlt, nicht dekodiert (siehe Hook).
+      compressedTextures: recorder.compressedTextures || 0
     };
   }
 
@@ -2608,7 +2657,8 @@
       skippedPrimitives: recorder.skippedPrimitives || 0,
       droppedBytes: recorder.droppedBytes || 0,
       filteredQuads: recorder.filteredQuads || 0,
-      textureBlocked: !!recorder.textureBlocked
+      textureBlocked: !!recorder.textureBlocked,
+      compressedTextures: recorder.compressedTextures || 0
     };
   }
 

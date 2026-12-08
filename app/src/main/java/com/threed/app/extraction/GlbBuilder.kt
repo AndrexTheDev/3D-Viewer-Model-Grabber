@@ -540,7 +540,22 @@ object GlbBuilder {
          * fremde Quelle gesperrt war (CORS). Das ist eine harte Grenze des
          * Browsers, keine Luecke bei uns — aber der Nutzer soll sie sehen.
          */
-        val textureBlocked: Boolean = false
+        val textureBlocked: Boolean = false,
+        /**
+         * Komprimierte Textur-Uploads (ETC2, ASTC, S3TC).
+         *
+         * Der Befund: `compressedTexImage2D` war gar nicht angehaengt, und
+         * die Dokumentation behauptete, solche Uploads wuerden ueber
+         * `textureBlocked` gemeldet. Gemessen: der Hook existierte nicht,
+         * der Zaehler blieb leer, ein Viewer mit ASTC-Texturen lieferte ein
+         * Modell ohne Textur und ohne Grund.
+         *
+         * Dekodiert wird nicht: Die Bytes sind GPU-Kompression, ein Dekoder
+         * waere eine eigene Bibliothek (gegen die Leitplanke "keine
+         * externen Abhaengigkeiten"). glTF kennt diese Formate nicht; Basis
+         * Universal (KHR_texture_basisu) ist ein anderes Format.
+         */
+        val compressedTextures: Int = 0
     )
 
     fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
@@ -598,7 +613,9 @@ object GlbBuilder {
                 filteredQuads = (root["filteredQuads"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 textureBlocked = (root["textureBlocked"] as? JsonPrimitive)?.content
-                    ?.toBoolean() ?: false
+                    ?.toBoolean() ?: false,
+                compressedTextures = (root["compressedTextures"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0
             )
         } catch (_: Exception) {
             null

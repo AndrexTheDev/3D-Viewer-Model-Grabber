@@ -4185,7 +4185,7 @@ löschen — der schlimmere Fehler.
 
 | Nicht erfasst | Grund |
 |---|---|
-| `compressedTexImage2D` | Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC). Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine externen Abhängigkeiten". Gemeldet über `textureBlocked`. |
+| `compressedTexImage2D` | Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC). Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine externen Abhängigkeiten". Seit Kapitel 69 **erkannt und gemeldet** (`WEBGL_COMPRESSED_TEXTURES`). Die frühere Behauptung, es laufe über `textureBlocked`, war falsch — der Hook war gar nicht angehängt. |
 | Uniforms außer Modell-Matrizen | Siehe 53.4 — der Name ordnet zu, aber nur für Matrizen mit `model`/`object` im Namen. Licht-, Material- und Zeit-Uniforms sind kein Bestandteil der Geometrie. |
 | Shader allgemein | Der Vertrag der Rekonstruktion ist Geometrie plus Modelltransformation plus Basistextur. Alles darüber wäre eine Nachbildung des Renderers, nicht eine Messung. |
 | `WebAssembly.Memory` | Nur auf ausdrückliche Konfiguration. Ein Hook auf den gesamten linearen Speicher ist ein Performance-Risiko ersten Grades und liefert ohne Kenntnis des WASM-Moduls keine Zuordnung. |
@@ -5142,6 +5142,62 @@ korrigiert wurde der Test.
 | Modell mit geteilten Attributen | `vertexCount` doppelt | einfach gezählt |
 | reines Liniemodell | — | `triangleCount` null (Test) |
 | JS-Tests | 125 | 125 |
+
+---
+
+## 69. Eine Meldung, die es nie gab
+
+### 69.1 Befund
+
+Die Dokumentation führte `compressedTexImage2D` in der Tabelle „Nicht
+erfasst" und schrieb:
+
+> Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine
+> eigene Bibliothek. **Gemeldet über `textureBlocked`.**
+
+Gemessen: der Hook existierte nicht.
+
+```
+compressedTexImage2D gepatcht: false
+textureBlocked: undefined
+textureCaptured: undefined
+```
+
+Der Zähler blieb leer. Ein Viewer mit ASTC-Texturen lieferte ein Modell ohne
+Textur und ohne Grund — und die Dokumentation behauptete das Gegenteil.
+
+### 69.2 Warum das die schlimmere Art Fehler ist
+
+Ein fehlender Hook fällt auf, wenn jemand den Fall prüft. Eine **Behauptung
+in der Dokumentation** verhindert genau diese Prüfung: Wer liest, dass der
+Fall gemeldet wird, prüft ihn nicht mehr. Der Fehler war damit an der Stelle
+gesichert, an der er hätte auffallen müssen.
+
+Beim Aufräumen einer Grenze gehört dazu, sie zu **messen**, nicht nur zu
+beschreiben.
+
+### 69.3 Die Lösung
+
+`compressedTexImage2D` und `compressedTexSubImage2D` werden angehängt und
+zählen in `recorder.compressedTextures`. Dekodiert wird nicht — das bleibt
+richtig begründet:
+
+- Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC), kein Bildformat.
+- glTF 2.0 kennt sie nicht. Basis Universal (`KHR_texture_basisu`) ist ein
+  anderes Format, kein Dekoder für diese Bytes.
+- Ein ASTC-Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine
+  externen Abhängigkeiten".
+
+Die Meldung nennt Anzahl und Format, damit klar ist, dass es nicht um eine
+einzelne Textur geht.
+
+### 69.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `compressedTexImage2D` | kein Hook, keine Meldung | gezählt, `WEBGL_COMPRESSED_TEXTURES` |
+| Dokumentation | behauptete eine Meldung | beschreibt den Hook |
+| JS-Tests | 125 | 127 |
 
 ---
 

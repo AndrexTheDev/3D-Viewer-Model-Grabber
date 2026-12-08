@@ -603,6 +603,10 @@ object StringsDe : Strings {
         "Die Textur liess sich nicht auslesen: Sie stammt von einer fremden " +
             "Adresse und der Browser sperrt die Pixel. Das Modell ist ohne " +
             "Bild gespeichert."
+    override fun bridgeWebglCompressedTexturesFmt(count: Int) =
+        "${count} Texturen liegen als GPU-Format vor (ASTC, ETC2 oder S3TC). " +
+            "Sie lassen sich ohne Dekodierer nicht als Bild speichern; das " +
+            "Modell ist ohne sie gespeichert."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }
