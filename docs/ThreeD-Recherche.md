@@ -5986,4 +5986,64 @@ sondern eine Szene ohne dieses Attribut.
 
 ---
 
+## 81. Die zweite UV-Ebene, die nur ein Pfad kannte
+
+### 81.1 Der Befund
+
+Der Hauptweg kennt seit Kapitel 67 zwei UV-Ebenen (`uvs`, `uvs2`) — für
+Lightmaps und Detailtexturen. Der Rückfallweg las nur **ein** VEC2:
+
+```js
+var uvBinding = findBinding(2, 2, used);
+var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
+```
+
+Gemessen mit zwei VEC2-Puffern und keinem `drawArrays`:
+
+```
+Status: payload-sent, v: 1
+uvs:   da
+uvs2:  fehlt        ← still
+```
+
+Ein Modell mit Lightmap kommt damit ohne zweite Ebene an. Die Textur landet
+auf der falschen Ebene oder gar nicht — und nichts sagt es.
+
+### 81.2 Die Reihenfolge war ebenfalls falsch
+
+Der erste Anlauf des Fixes las beide Ebenen, aber vertauscht: `uvs` bekam
+die Werte von U2, `uvs2` die von U1. Die Ursache:
+
+```js
+findBinding(preferredIndex, ...)   // 1. prüft preferredIndex, 2. die Schleife
+findBinding(2, 2, used)            // findet also U2 zuerst
+```
+
+`TEXCOORD_0` liegt konventionsgemäß an Attribut 1, `TEXCOORD_1` an 2. Der
+Aufruf bevorzugte für die *erste* Ebene den Index 2 und griff damit die
+zweite Ebene zuerst ab. Gemessen nach dem Fix: `uvs [0,0,1,0,0,1]`,
+`uvs2 [0.5,0.5,…]` — mit vertauschter Bevorzugung genau umgekehrt.
+
+Das ist der Grund, warum die Bevorzugung `findBinding(1, 2, used)` lautet und
+nicht `findBinding(2, 2, used)`: Die Zahl im Aufruf ist eine **Vermutung über
+die Konvention**, und eine falsche Vermutung tauscht still zwei Ebenen.
+
+### 81.3 Die Prüfung, dass die Bevorzugung nicht zu streng ist
+
+`findBinding` fällt auf die Schleife zurück, wenn der bevorzugte Index nicht
+passt. Gemessen mit dem UV-Puffer an Attribut 3 und an Attribut 7: beide
+Fälle liefern die UVs korrekt. Die Bevorzugung ordnet nur, sie schließt
+nichts aus.
+
+### 81.4 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| v1, zwei VEC2 an Index 1 und 2 | `uvs` da, `uvs2` fehlt | beide da, richtige Reihenfolge |
+| v1, ein VEC2 | `uvs` da | `uvs` da, `uvs2` weg (Gegenprobe) |
+| v1, VEC2 an Index 3 oder 7 | `uvs` da | `uvs` da (Bevorzugung schließt nichts aus) |
+| JS-Tests | 152 | 154 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

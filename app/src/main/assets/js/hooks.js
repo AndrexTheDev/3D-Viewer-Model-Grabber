@@ -2840,11 +2840,25 @@
     if (normalBinding && !normals) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (normalBinding) used[normalBinding.index] = true;
 
-    var uvBinding = findBinding(2, 2, used);
+    var uvBinding = findBinding(1, 2, used);
     var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
     if (uvBinding && !uvs) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
     if (uvBinding) used[uvBinding.index] = true;
+
+    // Zweite UV-Ebene (TEXCOORD_1).
+    //
+    // Der Befund: Dieser Weg las nur EIN VEC2-Attribut. Modelle mit
+    // Lightmap oder Detailtextur tragen zwei, und der Hauptweg kann beide
+    // seit Kapitel 67 (`uvs2`). Der Rueckfallweg verwarf die zweite Ebene
+    // still — gemessen: zwei VEC2-Puffer, kein drawArrays -> uvs da,
+    // uvs2 fehlt. Eine Lightmap-Textur landet damit auf der falschen Ebene
+    // oder gar nicht.
+    var uv2Binding = findBinding(2, 2, used);
+    var uvs2 = uv2Binding ? readAttribute(uv2Binding, 2, vertexCount) : null;
+    if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
+    if (uv2Binding && !uvs2) recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+    if (uv2Binding) used[uv2Binding.index] = true;
 
     var colorBinding = findBinding(3, 4, used);
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
@@ -2895,6 +2909,10 @@
       positions: Array.prototype.slice.call(positions),
       normals: normals ? Array.prototype.slice.call(normals) : undefined,
       uvs: uvs ? Array.prototype.slice.call(uvs) : undefined,
+      // Zweite UV-Ebene: Der Hauptweg kann sie, dieser Weg jetzt auch
+      // (siehe Kommentar oben). Ohne das Feld fehlte eine Lightmap
+      // vollstaendig, ohne Meldung.
+      uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
       indices: indices,
       doubleSided: true,

@@ -2357,3 +2357,50 @@ test('v1 ohne Verlust meldet nichts', () => {
   assert.strictEqual(p.droppedAttributes, 0);
   assert.ok(p.uvs, 'UVs muessen ankommen');
 });
+
+test('der Rueckfallweg liest beide UV-Ebenen', () => {
+  // Der Befund: Dieser Weg las nur EIN VEC2-Attribut. Modelle mit
+  // Lightmap oder Detailtextur tragen zwei, und der Hauptweg kann beide.
+  // Der Rueckfallweg verwarf die zweite Ebene still — gemessen: zwei
+  // VEC2-Puffer, kein drawArrays -> uvs da, uvs2 fehlt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u1 = gl.createBuffer();
+  gl.bindBuffer(34962, u1);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  const u2 = gl.createBuffer();
+  gl.bindBuffer(34962, u2);
+  gl.bufferData(34962, new Float32Array([0.5, 0.5, 0.6, 0.5, 0.5, 0.6]));
+  gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'Rueckfallweg');
+  assert.deepStrictEqual(p.uvs, [0, 0, 1, 0, 0, 1], 'erste Ebene aus Index 1');
+  assert.ok(p.uvs2, 'zweite Ebene muss ankommen');
+  assert.ok(Math.abs(p.uvs2[0] - 0.5) < 1e-6, 'zweite Ebene aus Index 2');
+});
+
+test('mit nur einer UV-Ebene bleibt uvs2 weg', () => {
+  // Gegenprobe: Ein einzelnes VEC2 ergibt genau eine Ebene. Sonst
+  // entstuende eine zweite Ebene, die auf (0,0) steht — die falsche
+  // Texturstelle fuer eine Lightmap, die es nicht gibt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.uvs, [0, 0, 1, 0, 0, 1]);
+  assert.strictEqual(p.uvs2, undefined);
+});
