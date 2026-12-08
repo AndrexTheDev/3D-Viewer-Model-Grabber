@@ -263,16 +263,31 @@ class JsBridge(
         // standen sie im Erkannt-Panel und liessen sich als unoeffnbarer
         // Eintrag speichern.
         if (ModelDetector.isSiblingFile(url)) return
-        val existing = _detected.value
-        // Duplikat über die normalisierte URL erkennen (Query-Reihenfolge,
-        // Cache-Buster und Fragmente unterscheiden sich sonst unnötig)
-        if (existing.any { it.normalizedKey == normalizedKey(url) }) return
         // Format nachbessern: hooks.js sendet bei unbekannter Endung "" —
         // dann aus URL/MIME ableiten, sonst bleibt es bei "unbekannt".
         val fmt = format.ifBlank {
             if (ModelDetector.hasModelExtension(url)) ModelDetector.formatFromUrl(url) else "unbekannt"
         }
-        _detected.value = existing + DetectedModel(url, fmt, source)
+        val key = normalizedKey(url)
+        // Dublettenpruefung und Eintrag in EINEM update.
+        //
+        // Der Befund: Hier stand `val existing = _detected.value`, danach die
+        // Dublettenpruefung, danach `_detected.value = existing + neu`. Zwei
+        // gleichzeitige Aufrufe (mehrere Frames, ein Worker, ein zweiter
+        // Iframe) lasen denselben Stand; der zweite ueberschrieb den ersten,
+        // und das zuerst erkannte Modell verschwand wieder aus dem Panel.
+        // Bei gleicher URL kam der Eintrag doppelt.
+        //
+        // `update` fuehrt Pruefung und Aenderung unter einem Lock aus. Die
+        // Pruefung muss deshalb in die Lambda: Ausserhalb waere sie wieder
+        // nur eine Momentaufnahme.
+        _detected.update { existing ->
+            if (existing.any { it.normalizedKey == key }) {
+                existing
+            } else {
+                existing + DetectedModel(url, fmt, source)
+            }
+        }
     }
 
     /** Schlüssel, der dieselbe Datei trotz Cache-Buster erkennt. */
@@ -832,6 +847,6 @@ class JsBridge(
     var currentPageUrl: String = ""
 
     fun clearDetected() {
-        _detected.value = emptyList()
+        _detected.update { emptyList() }
     }
 }

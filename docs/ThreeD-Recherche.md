@@ -53,6 +53,7 @@
 32. [Zustand, Zeit und Glaube an die Datei](#32-zustand-zeit-und-glaube-an-die-datei)
 33. [Der Content-Type ist eine Behauptung](#33-der-content-type-ist-eine-behauptung)
 34. [Ein laufender Export ist nicht veraltet](#34-ein-laufender-export-ist-nicht-veraltet)
+35. [Eine Prüfung außerhalb des Locks ist keine Prüfung](#35-eine-prüfung-außerhalb-des-locks-ist-keine-prüfung)
 
 ---
 
@@ -2927,6 +2928,77 @@ Der Grund war die Not: Ohne eine steuerbare Zeit blieb nur, Zeitstempel
 über Reflexion zu fälschen — und dabei verliert man das Gefühl dafür, was
 der Test eigentlich behauptet. Jetzt bekommt der Store seine Uhr als
 Parameter. Die Tests stellen die Zeit vor, statt sie zu fälschen.
+
+## 35. Eine Prüfung außerhalb des Locks ist keine Prüfung
+
+### 35.1 Was `onDetectedModel` tut
+
+Jedes erkannte Modell — aus dem Netzwerk, aus dem DOM-Scan, aus einem
+Hook — landet über `onDetectedModel` im Erkannt-Panel. Die Methode prüft,
+ob die URL schon drin ist, und trägt sie sonst ein. Die Prüfung verhindert,
+dass dasselbe Modell mehrfach erscheint, wenn drei Quellen es gleichzeitig
+melden; das ist der Normalfall, nicht die Ausnahme.
+
+Sie stand so:
+
+```
+val existing = _detected.value
+if (existing.any { … }) return
+_detected.value = existing + neu
+```
+
+Lesen, Prüfen, Schreiben — drei Schritte, kein Lock dazwischen.
+
+### 35.2 Was schiefgeht
+
+Zwei Aufrufe kurz hintereinander lesen denselben Stand. Beide finden ihre
+URL nicht, beide schreiben. Der zweite Schreibvorgang geht von `existing`
+aus, das den Eintrag des ersten nicht enthält — und überschreibt ihn.
+
+Das Modell, das zuerst erkannt wurde, ist damit **weg**. Es liegt in der
+Liste der Bytes, es hätte gespeichert werden können, aber das Panel zeigt
+es nicht mehr. Bei gleicher URL entstehen umgekehrt zwei Einträge, weil
+beide Prüfungen ins Leere liefen.
+
+Dass das in der Praxis auftritt, liegt an den Quellen: Ein Modell wird oft
+gleichzeitig vom Netzwerk-Hook und vom DOM-Scan gemeldet, und ein Viewer
+mit mehreren Frames hat mehrere JS-Kontexte.
+
+### 35.3 Die Prüfung gehört in die Lambda
+
+`MutableStateFlow.update` wiederholt die Änderung, bis sie greift. Der
+Witz ist aber nicht das Wiederholen, sondern dass die Lambda den
+**aktuellen** Stand sieht. Deshalb muss die Dublettenprüfung mit hinein:
+
+```
+_detected.update { existing ->
+    if (existing.any { it.normalizedKey == key }) existing
+    else existing + DetectedModel(url, fmt, source)
+}
+```
+
+Steht die Prüfung davor und nur das Schreiben in der Lambda, ist nichts
+gewonnen — dann entscheidet weiter ein Schnappschuss. Genau das prüft der
+Test: nicht „benutzt `update`", sondern „prüft innerhalb von `update`".
+
+### 35.4 Dieselbe Form, dritter Fall
+
+Kapitel 32 zeigte das verlorene Inkrement, Kapitel 34 die falsche
+Zeitspanne, dieses Kapitel die Prüfung auf einem Schnappschuss. Alle drei
+sind derselbe Fehler in verschiedener Kleidung: **Es gibt einen Moment, in
+dem der Zustand gelesen wird und ein anderer, in dem er geschrieben wird,
+und niemand hält die beiden zusammen.**
+
+Die Reparatur ist jedes Mal gleich klein. Sie zu finden ist die Arbeit.
+
+### 35.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Dublettenprüfung in `onDetectedModel` | auf Schnappschuss | in der `update`-Lambda |
+| `clearDetected` | `value = emptyList()` | `update` |
+| gleichzeitige Meldung zweier Quellen | ein Modell ging verloren | beide bleiben |
+| Test auf „Prüfung in der Lambda" | keiner | 1 |
 
 ---
 

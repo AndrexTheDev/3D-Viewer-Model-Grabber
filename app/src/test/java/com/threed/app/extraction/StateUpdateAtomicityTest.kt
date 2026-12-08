@@ -85,6 +85,36 @@ class StateUpdateAtomicityTest {
     }
 
     @Test
+    fun `the duplicate check happens inside the update`() {
+        // Der Befund war hier feiner als ein blosses read-modify-write:
+        // Die Dublettenpruefung stand VOR dem Schreiben, auf einem
+        // Schnappschuss. Zwei gleichzeitige Aufrufe lasen denselben Stand,
+        // der zweite ueberschrieb den ersten — das zuerst erkannte Modell
+        // verschwand wieder aus dem Panel.
+        //
+        // Es genuegt also nicht, dass `update` irgendwo steht: Die Pruefung
+        // muss in der Lambda liegen. Steht sie davor, ist sie wieder nur
+        // eine Momentaufnahme.
+        val code = codeOnly(bridgeSource())
+        val block = code.substringAfter("fun onDetectedModel", "")
+            .substringBefore("\n    }")
+        assertTrue(
+            "onDetectedModel muss _detected.update benutzen",
+            Regex("""_detected\.update\s*\{""").containsMatchIn(block)
+        )
+        assertTrue(
+            "Die Dublettenpruefung muss INNERHALB der update-Lambda stehen — " +
+                "davor ist sie nur ein Schnappschuss",
+            Regex("""_detected\.update\s*\{[^}]*normalizedKey""", RegexOption.DOT_MATCHES_ALL)
+                .containsMatchIn(block)
+        )
+        assertFalse(
+            "Kein Lesen von _detected.value mehr in onDetectedModel",
+            Regex("""_detected\.value""").containsMatchIn(block)
+        )
+    }
+
+    @Test
     fun `saved urls use update`() {
         val code = codeOnly(bridgeSource())
         assertTrue(
