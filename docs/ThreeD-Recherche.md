@@ -8367,7 +8367,7 @@ belegte Fehler war die Dauer, nicht die Zeilenzahl.
 | 937 Zeichen | 4 s (60 Zeichen sichtbar) | steht, bis geschlossen |
 | 209 Zeichen | 4 s | 10 s (genug für 150) |
 | „Modell gespeichert" | 4 s | 4 s (unverändert) |
-| Kotlin gesamt | 734 | 753 (`SelectionModelTest` 14, `GlbBuilderTest` +9, `BridgeMessagesTest` +2) |
+| Kotlin gesamt | 734 | 757 (`SelectionModelTest` 14, `GlbBuilderTest` +13, `BridgeMessagesTest` +2) |
 
 ---
 
@@ -9066,6 +9066,85 @@ Gegenprobe: Aufruf abgeschaltet ⇒ drei der vier neuen Tests rot, der vierte
 | `w` unter Spiegelung | unverändert | Vorzeichen gekippt |
 | `w` auf ±1 | ungeprüft | erzwungen |
 | JS-Tests | 202 | 206 |
+
+---
+
+
+---
+
+## 114. Farben, die heller als weiss waren
+
+### 114.1 Der Befund
+
+`Geometry.isValid()` prüft Längen, `clampColors` gab es nicht. Vertexfarben
+gingen so in die Datei, wie der Puffer sie lieferte.
+
+glTF 2.0 ist an dieser Stelle ungewöhnlich bestimmt:
+
+> All components of each COLOR_0 accessor element **MUST** be clamped to
+> [0.0, 1.0] range.
+
+Der Validator meldet den Verstoß als **`ACCESSOR_NON_CLAMPED`**.
+
+Zwei Wege führen dorthin, beide alltäglich:
+
+| Quelle | Wert | Warum |
+|---|---|---|
+| Seite liefert Byte-Farben (0…255) in einem FLOAT-Puffer | `255` | Die Engine rechnet normalerweise selbst, eine Rohaufzeichnung nicht |
+| HDR- oder nachbearbeitete Farben | `2.5` | Der Wert ist „sehr hell", nicht kaputt |
+
+Im Betrachter beschneiden Engines unterschiedlich: manche auf `[0,1]`, manche
+gar nicht, manche multiplizieren. Ein Modell mit 255er-Werten erscheint weiß —
+ohne dass irgendwo steht, warum.
+
+### 114.2 Begrenzen statt verwerfen
+
+Die Alternative wäre, die Farb-Ebene wegzulassen. Das ist der schlechtere Tausch:
+Das Modell würde grau statt farbig, und der Grund („ein Wert war zu groß")
+verschwände mit der Ebene.
+
+```kotlin
+val neu = if (v < 0f) 0f else if (v > 1f) 1f else v
+```
+
+Ein Wert von `2.5` ist „sehr hell" — `1.0` erhält diese Absicht. Ein Wert von
+`-0.5` ist „unsichtbar" — `0.0` erhält sie ebenfalls. Nur NaN bleibt außen vor;
+das zählt bereits `nonFiniteValues`.
+
+### 114.3 Gezählt wird in Komponenten, nicht Vertices
+
+Ein Vertex hat vier Farbkanäle. Ein Modell mit 1000 Vertices und 255er-Werten
+hat **4000** Korrekturen, nicht 1000. Die Meldung nennt die Komponenten, weil
+das die Zahl ist, die den Aufwand beschreibt:
+
+> 4000 Farbwerte lagen außerhalb von 0 bis 1 und wurden begrenzt. Die Farben
+> stimmen jetzt, können aber kräftiger sein als im Original.
+
+Der zweite Satz ist wichtig: Begrenzen ist **kein** verlustfreier Vorgang. Ein
+Wert von 2.5 war doppelt so hell wie 1.0; nach der Begrenzung ist er es nicht
+mehr. Das zu sagen ist ehrlicher, als „Farben korrigiert" zu melden.
+
+### 114.4 Wo die Begrenzung sitzt
+
+In `fromHookPayloadDetailed`, vor `build()` — und damit an derselben Stelle wie
+die Index-Prüfung aus Kapitel 111. Nicht im Recorder: Der ist JavaScript und
+müsste dieselbe Regel ein zweites Mal kennen. Nicht in `build()`: Der Builder
+soll ablehnen, was unbrauchbar ist, nicht reparieren, was nur unsauber ist —
+sonst verwischt die Grenze zwischen „kaputt" und „korrigiert".
+
+Die Reihenfolge ist wichtig: `clampColors` ändert das Array **in place**, und
+`geometry.copy(indices = …)` teilt danach dieselbe Referenz. Ein `copy` vor der
+Begrenzung hätte eine Kopie ohne die Korrektur gebaut.
+
+### 114.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Vertexfarben gegen `[0,1]` | ungeprüft | begrenzt |
+| Zahl der Korrekturen sichtbar | nein | ja (Komponenten) |
+| `GlbBuilderTest` | 45 | 49 |
+| `BridgeMessages.Kind` | 34 | 35 |
+| Kotlin-Tests | 753 | 757 |
 
 ---
 

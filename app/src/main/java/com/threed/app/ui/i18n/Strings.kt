@@ -571,4 +571,10 @@ interface Strings {
      * Die Flaechen werden flach beleuchtet.
      */
     fun bridgeWebglZeroNormalsFmt(count: Int): String
+
+    /**
+     * Kapitel 114: Vertexfarben ausserhalb [0,1], die begrenzt wurden.
+     * Platzhalter: Anzahl der Komponenten.
+     */
+    fun bridgeWebglClampedColorsFmt(count: Int): String
 }

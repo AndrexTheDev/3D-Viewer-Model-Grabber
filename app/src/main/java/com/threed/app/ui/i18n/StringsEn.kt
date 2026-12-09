@@ -658,4 +658,12 @@ object StringsEn : Strings {
             "$count surface normals were zero vectors and have no " +
                 "direction — those spots are lit flat."
         }
+    override fun bridgeWebglClampedColorsFmt(count: Int) =
+        if (count == 1) {
+            "One color value was outside 0 to 1 and was clamped. " +
+                "The colors are now valid, but may be stronger than in the original."
+        } else {
+            "$count color values were outside 0 to 1 and were clamped. " +
+                "The colors are now valid, but may be stronger than in the original."
+        }
 }

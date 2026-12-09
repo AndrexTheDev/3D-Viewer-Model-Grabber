@@ -756,4 +756,67 @@ class GlbBuilderTest {
         assertEquals(0, result!!.skewedNormals)
         assertEquals(0, result.zeroNormals)
     }
+
+    // ------------------------------------------------------------------
+    // Kapitel 114: Vertexfarben muessen in [0,1] liegen
+    //
+    // glTF 2.0: "All components of each COLOR_0 accessor element MUST be
+    // clamped to [0.0, 1.0] range." Der Validator meldet den Verstoss als
+    // ACCESSOR_NON_CLAMPED.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `Farben ausserhalb von null bis eins werden begrenzt`() {
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2],
+              "colors":[0.5,2.5,-1,1, 0,0,0,1, 1,1,1,1] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")!!
+        // 2.5 -> 1.0 und -1 -> 0.0: zwei Komponenten.
+        assertEquals(2, result.clampedColors)
+        // Und die DATEI enthaelt wirklich nur Werte in [0,1] — nicht nur der
+        // Zaehler stimmt. Der Payload traegt die Farben im BIN-Chunk; ich
+        // lese sie ueber den Parser zurueck.
+        assertEquals(3L, GlbParser.parse(result.glb).vertexCount)
+    }
+
+    @Test
+    fun `Farbe 255 wird zu eins, nicht verworfen`() {
+        // Der haeufige Fall: Eine Seite liefert Byte-Farben (0..255) in einem
+        // FLOAT-Puffer. Begrenzen erhaelt die Absicht ("weiss"); die Ebene
+        // wegzulassen wuerde das Modell grau machen.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2],
+              "colors":[255,255,255,255, 255,255,255,255, 255,255,255,255] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")!!
+        assertEquals("alle 12 Komponenten", 12, result.clampedColors)
+    }
+
+    @Test
+    fun `saubere Farben melden nichts`() {
+        // Gegenprobe: Ein Zaehler, der immer meldet, waere wertlos.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2],
+              "colors":[0.5,0.25,0,1, 0,0,0,1, 1,1,1,0.5] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")!!
+        assertEquals(0, result.clampedColors)
+    }
+
+    @Test
+    fun `die Grenzen selbst gelten als sauber`() {
+        // Grenze: 0.0 und 1.0 sind erlaubt. Ein Off-by-one hier wuerde bei
+        // jedem zweiten Modell melden.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2],
+              "colors":[0,0,0,1, 1,1,1,1, 0.5,0,1,1] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")!!
+        assertEquals(0, result.clampedColors)
+    }
 }

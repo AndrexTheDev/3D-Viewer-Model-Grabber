@@ -725,4 +725,12 @@ object StringsDe : Strings {
             "$count Flächennormalen waren Nullvektoren und haben keine " +
                 "Richtung — die betroffenen Stellen werden flach beleuchtet."
         }
+    override fun bridgeWebglClampedColorsFmt(count: Int) =
+        if (count == 1) {
+            "Ein Farbwert lag ausserhalb von 0 bis 1 und wurde begrenzt. " +
+                "Die Farben stimmen jetzt, können aber kräftiger sein als im Original."
+        } else {
+            "$count Farbwerte lagen ausserhalb von 0 bis 1 und wurden begrenzt. " +
+                "Die Farben stimmen jetzt, können aber kräftiger sein als im Original."
+        }
 }

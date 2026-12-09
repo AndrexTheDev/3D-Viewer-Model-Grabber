@@ -214,7 +214,14 @@ object BridgeMessages {
          * [WEBGL_NON_FINITE], weil die Quelle eine andere ist: Die Zahl war
          * gueltig, nur die Richtung fehlt.
          */
-        WEBGL_ZERO_NORMALS
+        WEBGL_ZERO_NORMALS,
+
+        /**
+         * Kapitel 114: Vertexfarben ausserhalb [0,1], die beim Export
+         * begrenzt wurden. glTF verlangt den Bereich ("MUST be clamped");
+         * ein Wert wie 255 erscheint sonst je nach Betrachter weiss.
+         */
+        WEBGL_CLAMPED_COLORS
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -343,6 +350,8 @@ object BridgeMessages {
                 t.bridgeWebglNonFiniteFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_ZERO_NORMALS ->
                 t.bridgeWebglZeroNormalsFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_CLAMPED_COLORS ->
+                t.bridgeWebglClampedColorsFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }
