@@ -10045,4 +10045,81 @@ geprüft; erst der Test gegen den echten Standard verbindet sie.
 
 ---
 
+
+---
+
+## 126. Ein Feldname, der das Falsche verspricht
+
+### 126.1 Der Befund
+
+`GlbParser.Stats` hatte ein Feld `generatorVersion` — und füllte es so:
+
+```kotlin
+generatorVersion = asset?.stringOrNull("version"),
+```
+
+Dazu ein Kommentar in der Datenbank: „glTF-Generatorversion (asset.version)".
+Der Satz widerspricht sich selbst.
+
+Das glTF-Schema ist an dieser Stelle eindeutig
+(`specification/2.0/schema/asset.schema.json`):
+
+| Feld | Bedeutung laut Schema | Pflicht |
+|---|---|---|
+| `asset.version` | „The glTF version that the asset targets" | ja |
+| `asset.minVersion` | „The minimum glTF version that the asset targets" | nein |
+| `asset.generator` | „The tool used to generate the asset" | nein |
+| `asset.copyright` | „The copyright message …" | nein |
+
+Es gibt **kein** Feld für eine Generatorversion. Der Generator ist ein Name,
+keine Version samt Nummer — wer eine Versionsnummer braucht, müsste sie aus
+dem Namen herausschneiden, und das ist Raten.
+
+Die Anzeige war zufällig richtig (`t.gltfVersion` in der Detailansicht, also
+„glTF-Version"). Der **Name** war es nicht. Wer ihn liest, erwartet
+„Blender 4.1" und bekommt „2.0".
+
+### 126.2 Warum ein falscher Name ein Fehler ist
+
+Kein Nutzer hat etwas Falsches gesehen — diesmal. Der Schaden liegt in der
+nächsten Änderung: Wer eine „Generatorversion" anzeigen will, greift genau
+dieses Feld, und niemand merkt, dass dort die glTF-Version steht. Ein Name,
+der das Falsche verspricht, ist eine Falle, die auf ihren Auslöser wartet.
+
+Deshalb heisst das Feld jetzt `gltfVersion` — so wie die Spalte in der
+Datenbank, so wie der Text in der Oberfläche, so wie der Inhalt.
+
+### 126.3 Der zweite Befund: eine Bedingung, die das Gegenteil prüft
+
+```kotlin
+val isEmpty: Boolean get() = meshCount == null && nodeCount == null
+```
+
+Das beschreibt **eine Datei ohne Meshes und ohne Knoten**, nicht „leer". Eine
+reine Punktwolke hat beides — und trotzdem keine Dreiecke.
+
+Beim Nachsehen kam etwas Größeres heraus: Diese Eigenschaft wird von
+**keiner** Produktionsstelle gelesen. Alle acht Aufrufstellen sind Tests; sie
+prüfen, dass eine kaputte Datei nicht als Modell durchgeht. Der eigentliche
+Wächter ist `ModelVerdict.check`.
+
+Damit steht die Eigenschaft in einer Reihe mit `canCancel` aus Kapitel 124 —
+mit einem Unterschied: Hier ist die Nutzung als **Testhilfe** in Ordnung. Die
+Erwartung gehört dann aber in den Namen und nicht nur in den Kopf. „Leer"
+heißt jetzt ausdrücklich „der Parser hat nichts erkannt", und ein Modell aus
+Punkten oder Linien ist das Gegenteil.
+
+### 126.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Feldname für `asset.version` | `generatorVersion` | `gltfVersion` |
+| Kommentar in der Datenbank | „Generatorversion (asset.version)" | glTF-Version |
+| Punktwolke als „leer" | möglich | nicht leer |
+| Linienmodell als „leer" | möglich | nicht leer |
+| Quelle der Feldbedeutung | Vermutung | Schema |
+| Tests | 825 | 830 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

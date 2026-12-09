@@ -94,7 +94,14 @@ data class ExtractedModelEntity(
     /** Punctual Lights vorhanden */
     val hasLights: Boolean = false,
 
-    /** glTF-Generatorversion (asset.version) */
+    /**
+     * glTF-Version, die das Asset anspricht (`asset.version`).
+     *
+     * Der Kommentar hiess frueher "glTF-Generatorversion" und widersprach
+     * sich selbst: `asset.version` ist laut Schema die glTF-Version, das
+     * Werkzeug steht in `asset.generator` (siehe `generator`).
+     */
+
     val gltfVersion: String? = null,
 
 
