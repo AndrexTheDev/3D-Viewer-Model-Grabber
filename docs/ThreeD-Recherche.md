@@ -8367,7 +8367,7 @@ belegte Fehler war die Dauer, nicht die Zeilenzahl.
 | 937 Zeichen | 4 s (60 Zeichen sichtbar) | steht, bis geschlossen |
 | 209 Zeichen | 4 s | 10 s (genug für 150) |
 | „Modell gespeichert" | 4 s | 4 s (unverändert) |
-| Kotlin gesamt | 734 | 749 (`SelectionModelTest` 14, `GlbBuilderTest` +7) |
+| Kotlin gesamt | 734 | 753 (`SelectionModelTest` 14, `GlbBuilderTest` +9, `BridgeMessagesTest` +2) |
 
 ---
 
@@ -8934,6 +8934,138 @@ Gegenprobe: `normalizeNormals` wirkungslos gemacht ⇒ der Test wird rot.
 | Stellen mit dem Muster | 2 | 0 |
 | JS-Tests | 199 | 202 |
 | Kotlin-Tests | 749 | 753 |
+
+---
+
+
+---
+
+## 113. Die Tangente blieb stehen, während alles andere sich drehte
+
+### 113.1 Der Befund
+
+`applyModelMatrix` nimmt drei Argumente: Positionen, Normalen, Matrix. Tangenten
+waren nicht dabei — sie wurden später unverändert in den Sammelpuffer kopiert:
+
+```javascript
+positions.set(unit.positions, vertexBase * 3);
+if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);
+if (tangents && unit.tangents) tangents.set(unit.tangents, vertexBase * 4);
+```
+
+Gemessen an einer Drehung um 90° um die z-Achse:
+
+| | vor der Drehung | nach der Drehung | exportiert |
+|---|---|---|---|
+| Position `(1,0,0)` | → | `(0,1,0)` | `(0,1,0)` ✓ |
+| Normale `(0,0,1)` | → | `(0,0,1)` | `(0,0,1)` ✓ |
+| Tangente `(1,0,0)` | → | `(0,1,0)` | **`(1,0,0)`** ✗ |
+
+Die Tangente zeigt danach nicht mehr entlang der Flächen-U-Richtung. glTF rechnet
+die Bitangente als
+
+```
+bitangent = cross(normal.xyz, tangent.xyz) * tangent.w
+```
+
+Mit einer falschen Tangente zeigt sie irgendwohin. Normal-Mapping beleuchtet
+dann falsch — und am Modell „fehlt" nichts, es sieht nur falsch aus. Genau die
+Sorte Fehler, die man nicht auf den Export zurückführt.
+
+### 113.2 Zwei verschiedene Anteile in einem Attribut
+
+Eine Tangente ist `VEC4`: `(x, y, z, w)`. Die vier Zahlen sind **nicht
+dasselbe**:
+
+| Anteil | Was er ist | Wie er sich unter einer Matrix verhält |
+|---|---|---|
+| `xyz` | eine Richtung auf der Fläche | wie eine Normale: inverse Transponierte, normiert |
+| `w` | eine Handedness, ±1 | **gar nicht** — nur das Vorzeichen dreht sich bei Spiegelung |
+
+`w` zu transformieren wäre der naheliegende Fehler: Eine Translationsmatrix
+würde `w` verschieben, eine Skalierung es strecken. Die Information in `w` ist
+aber nur das Vorzeichen; `bitangent = cross(n,t)·w` kippt die Bitangente.
+
+Unter einer Spiegelung (Determinante < 0) kehrt `cross(n, t)` sein Vorzeichen
+um — also muss `w` mitflippen, damit die Bitangente dieselbe bleibt:
+
+```
+vorher:      cross((0,0,1), (1,0,0)) = (0,1,0)     mit w=+1
+gespiegelt:  cross((0,0,1), (-1,0,0)) = (0,-1,0)   mit w=-1  →  (0,1,0)
+```
+
+### 113.3 Der zweite Befund im selben Attribut
+
+Beim Bauen der Funktion fiel auf: `w` wurde **nie** auf ±1 geprüft. Die Spec ist
+dort ungewöhnlich deutlich:
+
+> The W component of each TANGENT accessor element **MUST** be set to 1.0 or
+> -1.0.
+
+Durch kommt ein abweichender Wert trotzdem, aus zwei Richtungen:
+
+1. `hasTangentShape` akzeptiert ein Layout, wenn **80 %** der `w`-Werte ±1 sind
+   (`signCount > total * 0.8`). Der Rest darf alles sein.
+2. Eine Seite kann interpolierte Tangenten liefern.
+
+Ohne Korrektur steht dann `w = 0.3` in der Datei. Betrachter, die MikkTSpace
+nachrechnen, verwerfen die Tangente in solchen Fällen ganz — dann fehlt
+Normal-Mapping, und niemand weiß warum.
+
+Die Reparatur ist eindeutig, weil das Vorzeichen die ganze Information ist:
+
+```javascript
+var sign = tangents[i * 4 + 3] < 0 ? -1 : 1;
+out[i * 4 + 3] = mirrored ? -sign : sign;
+```
+
+### 113.4 Warum der Aufruf nicht im Matrix-Block steht
+
+Der erste Anlauf setzte den Aufruf dorthin, wo die Matrix angewendet wird —
+also hinter `if (unit.modelMatrix)`. Das reparierte Drehen und Spiegeln, aber
+nicht die `w`-Korrektur: Ein Modell **ohne** Modellmatrix hätte weiterhin
+`w = 0.3` bekommen.
+
+Der Aufruf steht jetzt außerhalb, und die Funktion selbst entscheidet, ob sie
+eine Matrix hat:
+
+```javascript
+if (unit.tangents) {
+  unit.tangents = applyModelMatrixToTangents(
+    unit.tangents, unit.modelMatrix, unit.vertexCount,
+    !!(unit.modelMatrix) && det3(unit.modelMatrix) < 0
+  );
+}
+```
+
+### 113.5 Der Testaufbau, zum dritten Mal
+
+Zwei Anläufe scheiterten am Aufbau, nicht am Code:
+
+1. **`(1,0,0,1)` für alle drei Vertices** ⇒ „Tangente fehlt".
+   `hasTangentShape` verlangt `negCount > total * 0.2` — eine Tangente ohne
+   negative Anteile gilt als Farbe. Jetzt wechseln die Vorzeichen.
+
+2. **`w = 0.3` bei 2 von 3 Vertices** ⇒ wieder „Tangente fehlt".
+   Die Schwelle ist 80 %; zwei Drittel reichen nicht. Jetzt 12 Vertices, ein
+   Abweichler (8 %).
+
+3. **Vertex 9 bei `n = 10`** ⇒ `undefined`. Die Dreiecksschleife
+   `for (i; i + 2 < n; i += 3)` erzeugt bei 10 Vertices nur drei Dreiecke
+   (Indizes 0…8) — der letzte Vertex wird nie gezeichnet und kommt deshalb
+   nicht im Payload an. Jetzt `n = 12` (vier volle Dreiecke).
+
+Gegenprobe: Aufruf abgeschaltet ⇒ drei der vier neuen Tests rot, der vierte
+(„ohne Modellmatrix bleibt sie") bleibt grün — das ist seine Aufgabe.
+
+### 113.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Tangente unter Drehung | blieb stehen | gedreht |
+| `w` unter Spiegelung | unverändert | Vorzeichen gekippt |
+| `w` auf ±1 | ungeprüft | erzwungen |
+| JS-Tests | 202 | 206 |
 
 ---
 
