@@ -9970,4 +9970,79 @@ einer Behauptung ohne Aufrufstelle.
 
 ---
 
+
+---
+
+## 125. Jede Suche mit „{q}" davor
+
+### 125.1 Der Befund
+
+Die Adressleiste entscheidet bei jeder Eingabe, ob eine Seite geladen oder
+eine Suche gestartet wird. Für die Suche stand dort:
+
+```kotlin
+fun search(query: String, template: String = SEARCH_TEMPLATE): String =
+    template + java.net.URLEncoder.encode(query.trim(), "UTF-8")
+```
+
+Das ist richtig, solange die Vorlage auf `?q=` **endet**. Genau so sieht die
+Testvorlage aus. Die Einstellungen liefern aber eine andere Form:
+
+```kotlin
+const val DEFAULT_SEARCH = "https://duckduckgo.com/?q={q}"
+```
+
+Daraus wurde `https://duckduckgo.com/?q={q}sketchfab`. Jede Suche über die
+Adressleiste ging mit dem Text `{q}` vorneweg an die Suchmaschine.
+
+Und das bei **jeder** Eingabe, die keine Adresse ist: ein einzelnes Wort, ein
+Satz, `bildschirm modell laden`.
+
+### 125.2 Warum es nie auffiel
+
+Weil beides für sich stimmte:
+
+* Der Test prüfte `search("katze", "https://search.example/?q=")` — eine
+  Vorlage **ohne** Platzhalter. Diesen Fall behandelt der Code richtig.
+* `SettingsNormalizeTest` prüft, dass der Standard `{q}` enthält — und
+  `AddressInputTest` prüft, dass angehängt wird. Beide Tests sind für sich
+  korrekt, zusammen beschreiben sie einen Widerspruch, den keiner von beiden
+  sieht.
+
+Dazu kommt die Fehlerform: Eine Suche mit `{q}` davor liefert eine
+Ergebnisseite, keine Fehlerseite. Kein Absturz, keine rote Meldung, nichts im
+Log — nur ein Ergebnis, das nicht zur Eingabe passt. Wer die Suchmaschine
+nicht genau ansieht, merkt es nie.
+
+### 125.3 Die Änderung
+
+Der Platzhalter wird ersetzt, wenn einer da ist; sonst wird angehängt. Die
+alte Form bleibt damit gültig — eine Vorlage ohne `{q}` weiss nicht, wohin
+der Begriff gehört.
+
+`String.replace(String, String)` ersetzt **alle** Vorkommen, eine Vorlage darf
+`{q}` also mehrfach enthalten (etwa in Pfad und Query). Ein `replaceFirst`
+wäre hier falsch.
+
+Die Kodierung bleibt `URLEncoder`, also `+` für Leerzeichen — im Query-Teil
+ist das die Form-Encoding-Form und wird von Suchmaschinen so erwartet.
+
+### 125.4 Der Test, der den Fehler gefunden hätte
+
+Nicht „eine Vorlage mit Platzhalter", sondern **der Wert, den die
+Einstellungen wirklich liefern**. Beide Seiten hatten ihre eigene Annahme
+geprüft; erst der Test gegen den echten Standard verbindet sie.
+
+### 125.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Suche mit Standardvorlage | `?q={q}sketchfab` | `?q=sketchfab` |
+| Suche mit Leerzeichen | `?q={q}modell+laden` | `?q=modell+laden` |
+| Vorlage ohne Platzhalter | angehängt | angehängt |
+| Platzhalter mehrfach | – | alle ersetzt |
+| Tests | 821 | 825 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

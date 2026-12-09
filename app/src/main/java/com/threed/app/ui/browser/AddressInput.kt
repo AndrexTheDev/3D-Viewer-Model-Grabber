@@ -93,7 +93,37 @@ object AddressInput {
             hostPart.contains('.')
     }
 
-    /** Baut eine Such-URL. */
-    fun search(query: String, template: String = SEARCH_TEMPLATE): String =
-        template + java.net.URLEncoder.encode(query.trim(), "UTF-8")
+    /**
+     * Baut eine Such-URL.
+     *
+     * Der Befund (Kapitel 125): Hier stand `template + query`. Das ist nur
+     * richtig, solange die Vorlage auf `?q=` endet — und genau so sah der
+     * Test aus. Die Einstellungen liefern aber eine Vorlage **mit**
+     * Platzhalter: [com.threed.app.data.ExtractionSettings.DEFAULT_SEARCH]
+     * ist `https://duckduckgo.com/?q={q}`.
+     *
+     * Daraus wurde `…?q={q}sketchfab`: Die Suche ging mit dem Text `{q}`
+     * davor an die Suchmaschine. Jede Suche ueber die Adressleiste war
+     * damit verfaelscht — nicht kaputt genug fuer eine Fehlerseite, deshalb
+     * fiel es nie auf.
+     *
+     * Deshalb: Platzhalter ersetzen, wenn einer da ist — sonst anhaengen
+     * (die alte Form bleibt gueltig, weil eine Vorlage ohne `{q}` nicht
+     * weiss, wohin sonst).
+     *
+     * `String.replace(String, String)` ersetzt alle Vorkommen — eine Vorlage
+     * darf `{q}` also mehrfach enthalten (etwa in Pfad und Query). Die
+     * Regex-Variante mit `replaceFirst` waere hier falsch.
+     */
+    fun search(query: String, template: String = SEARCH_TEMPLATE): String {
+        val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        return if (template.contains(PLACEHOLDER)) {
+            template.replace(PLACEHOLDER, encoded)
+        } else {
+            template + encoded
+        }
+    }
+
+    /** Platzhalter der Suchvorlage (siehe `ExtractionSettings`). */
+    const val PLACEHOLDER = "{q}"
 }

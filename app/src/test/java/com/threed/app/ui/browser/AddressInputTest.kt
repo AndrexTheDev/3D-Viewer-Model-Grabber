@@ -15,6 +15,15 @@ import org.junit.Test
  */
 class AddressInputTest {
 
+    /**
+     * Eine Kopie von `ExtractionSettings.DEFAULT_SEARCH`.
+     *
+     * Bewusst kopiert: Die Einstellungen brauchen Android, dieser Test nicht.
+     * Aendert sich der Standard dort, faellt es in
+     * `SettingsNormalizeTest` auf — der prueft, dass er `{q}` enthaelt.
+     */
+    private val DEFAULT_SEARCH_FOR_TEST = "https://duckduckgo.com/?q={q}"
+
     // --- Vollständige URLs --------------------------------------------
 
     @Test
@@ -106,6 +115,43 @@ class AddressInputTest {
     fun `custom search template is used`() {
         val url = AddressInput.resolve("katze", "https://search.example/?q=")!!
         assertTrue(url.startsWith("https://search.example/?q="))
+    }
+
+    @Test
+    fun `template with placeholder is filled, not appended to`() {
+        // Kapitel 125: Der Test oben benutzte eine Vorlage OHNE {q} — und
+        // genau das liefern die Einstellungen nicht. DEFAULT_SEARCH ist
+        // "https://duckduckgo.com/?q={q}". Daraus wurde "?q={q}sketchfab",
+        // die Suche ging mit dem Text {q} davor an die Suchmaschine.
+        val url = AddressInput.resolve("sketchfab", "https://duckduckgo.com/?q={q}")!!
+        assertEquals("https://duckduckgo.com/?q=sketchfab", url)
+        assertFalse("Platzhalter steht noch in der URL: $url", url.contains("{q}"))
+    }
+
+    @Test
+    fun `the template the settings really deliver works`() {
+        // Nicht die Test-Vorlage, sondern der echte Standardwert. Ohne diesen
+        // Test haette der Fehler weitergelebt, weil beide Seiten ihre eigene
+        // Annahme geprueft haetten.
+        val real = DEFAULT_SEARCH_FOR_TEST
+        val url = AddressInput.resolve("modell laden", real)!!
+        assertEquals("https://duckduckgo.com/?q=modell+laden", url)
+        assertFalse("Platzhalter steht noch in der URL: $url", url.contains("{q}"))
+    }
+
+    @Test
+    fun `placeholder is replaced everywhere, not only the first time`() {
+        // Eine Vorlage darf {q} mehrfach enthalten. Ein replaceFirst liesse
+        // den zweiten Platzhalter stehen.
+        val url = AddressInput.search("cube", "https://x.example/{q}?q={q}")
+        assertEquals("https://x.example/cube?q=cube", url)
+    }
+
+    @Test
+    fun `template without placeholder still appends`() {
+        // Alte Form bleibt gueltig: Ohne {q} weiss die Vorlage nicht, wohin
+        // der Begriff gehoert.
+        assertEquals("https://x.example/?q=cube", AddressInput.search("cube", "https://x.example/?q="))
     }
 
     // --- Andere Schemata ------------------------------------------------
