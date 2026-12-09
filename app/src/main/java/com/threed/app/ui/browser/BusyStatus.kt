@@ -27,34 +27,6 @@ class BusyStatus {
         SCENE_EXPORT
     }
 
-    /**
-     * Die Dauer, die fuer diese Art von Vorgang zu erwarten ist.
-     *
-     * Der Befund: Der Bildschirm zeigte fuer **jeden** Vorgang die Schwelle
-     * von 20 Sekunden — auch fuer das Entpacken, das bis zu drei Minuten
-     * dauern darf. Folge: Nach 20 Sekunden stand dort „dauert laenger als
-     * ueblich", und zwar bei einem voellig normalen Ablauf. Ein Hinweis, der
-     * immer kommt, informiert nicht — er macht den Nutzer unruhig und
-     * entwertet sich selbst, weil er beim naechsten Mal nichts mehr bedeutet.
-     *
-     * Der Wert ist bewusst je Art verschieden: Ein Download mit 120 Sekunden
-     * Zeitlimit ist nach 20 Sekunden wirklich langsam, ein Entpacken mit 180
-     * Sekunden Limit nicht.
-     */
-    fun slowAfterMs(kind: Kind): Long = when (kind) {
-        // Download + Pruefung: Sekunden bis wenige Sekunden.
-        Kind.SAVING -> 20_000L
-
-        // Entpacken im WebView: Zeitlimit 180 s (DECODE_TIMEOUT_MS). Erst
-        // danach ist der Vorgang ungewoehnlich; bei 90 s ist die Haelfte
-        // des Budgets erreicht.
-        Kind.UNPACKING -> 90_000L
-
-        // Szene-Export: mehrere Objekte, je nach Szene deutlich laenger als
-        // ein einzelner Download.
-        Kind.SCENE_EXPORT -> 60_000L
-    }
-
     data class State(
         val kind: Kind,
         /** Text fuer die Oberflaeche (sprachabhaengig, vom Aufrufer gesetzt). */
@@ -76,6 +48,34 @@ class BusyStatus {
          * zusaetzlichen Hinweis — der waere nur Unruhe.
          */
         const val DEFAULT_SLOW_AFTER_MS = 20_000L
+
+        /**
+         * Die Dauer, die fuer diese Art von Vorgang zu erwarten ist.
+         *
+         * Der Befund: Der Bildschirm zeigte fuer **jeden** Vorgang die Schwelle
+         * von 20 Sekunden — auch fuer das Entpacken, das bis zu drei Minuten
+         * dauern darf. Folge: Nach 20 Sekunden stand dort „dauert laenger als
+         * ueblich", und zwar bei einem voellig normalen Ablauf. Ein Hinweis, der
+         * immer kommt, informiert nicht — er macht den Nutzer unruhig und
+         * entwertet sich selbst, weil er beim naechsten Mal nichts mehr bedeutet.
+         *
+         * Der Wert ist bewusst je Art verschieden: Ein Download mit 120 Sekunden
+         * Zeitlimit ist nach 20 Sekunden wirklich langsam, ein Entpacken mit 180
+         * Sekunden Limit nicht.
+         */
+        fun slowAfterMs(kind: Kind): Long = when (kind) {
+            // Download + Pruefung: Sekunden bis wenige Sekunden.
+            Kind.SAVING -> 20_000L
+
+            // Entpacken im WebView: Zeitlimit 180 s (DECODE_TIMEOUT_MS). Erst
+            // danach ist der Vorgang ungewoehnlich; bei 90 s ist die Haelfte
+            // des Budgets erreicht.
+            Kind.UNPACKING -> 90_000L
+
+            // Szene-Export: mehrere Objekte, je nach Szene deutlich laenger als
+            // ein einzelner Download.
+            Kind.SCENE_EXPORT -> 60_000L
+        }
 
         /**
          * Ist dieser Vorgang abbrechbar?
