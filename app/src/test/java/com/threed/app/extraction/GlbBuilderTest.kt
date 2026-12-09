@@ -684,6 +684,91 @@ class GlbBuilderTest {
     }
 
     // ------------------------------------------------------------------
+    // Kapitel 127: Linien-Indizes brauchen dieselbe Pruefung
+    //
+    // Kapitel 111 hat die DREIECKS-Indizes geprueft. Die Linien-Indizes
+    // (mode 1) gingen ungeprueft in die Datei — gemessen an drei Vertices
+    // mit lines [0,1,1,99] kam der Wert 99 in den Accessor, und der
+    // Validator meldet ACCESSOR_INDEX_OOB.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `ein kaputter Linien-Index faellt weg`() {
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "lines":[0,1, 1,99] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals("genau ein Linienpaar ist kaputt", 1, result!!.invalidIndexLines)
+        // Die heile Linie bleibt.
+        assertEquals(1L, GlbParser.parse(result.glb).lineCount)
+    }
+
+    @Test
+    fun `saubere Linien melden nichts`() {
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "lines":[0,1, 1,2] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertEquals(0, result!!.invalidIndexLines)
+        assertEquals(2L, GlbParser.parse(result.glb).lineCount)
+    }
+
+    @Test
+    fun `liniengrenze ist dieselbe wie bei Dreiecken`() {
+        // Index == vertexCount ist ungueltig, vertexCount-1 nicht.
+        val gueltig = GlbBuilder.fromHookPayloadDetailed(
+            """{ "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "lines":[0,2] }""",
+            "https://x"
+        )
+        assertEquals(0, gueltig!!.invalidIndexLines)
+
+        val ungueltig = GlbBuilder.fromHookPayloadDetailed(
+            """{ "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "lines":[0,3] }""",
+            "https://x"
+        )
+        assertEquals(1, ungueltig!!.invalidIndexLines)
+    }
+
+    @Test
+    fun `zwei kaputte Werte in einem Paar zaehlen als ein Paar`() {
+        // Die Zahl in der Meldung ist die der fehlenden LINIEN. Wer
+        // Positionen/2 rechnet, bekommt hier zufaellig dasselbe — aber bei
+        // zwei Paaren mit je einem kaputten Wert nicht. Beide Faelle hier.
+        val einPaar = GlbBuilder.invalidLinePairs(intArrayOf(99, 98, 0, 1), 3)
+        assertEquals(1, einPaar)
+
+        val zweiPaare = GlbBuilder.invalidLinePairs(intArrayOf(0, 1, 1, 99, 88, 2), 3)
+        assertEquals(2, zweiPaare)
+    }
+
+    @Test
+    fun `ohne Linien wird nichts gemeldet`() {
+        val result = GlbBuilder.fromHookPayloadDetailed(
+            """{ "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "indices":[0,1,2] }""",
+            "https://x"
+        )
+        assertEquals(0, result!!.invalidIndexLines)
+    }
+
+    @Test
+    fun `ein kaputter Linien-Index verwirft nicht die Dreiecke`() {
+        // Getrennte Bereinigung: Die Linien fallen weg, die Dreiecke bleiben.
+        val pos = (0 until 900).joinToString(",") { (it % 11).toString() }
+        val idx = (0 until 300).joinToString(",")
+        val payload = """
+            { "v":2, "positions":[$pos], "indices":[$idx], "lines":[0,1, 5,99999] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(1, result!!.invalidIndexLines)
+        assertEquals("Dreiecke muessen bleiben", 0, result.invalidIndexTriangles)
+        assertEquals(100L, GlbParser.parse(result.glb).triangleCount)
+    }
+
+    // ------------------------------------------------------------------
     // Kapitel 111, zweiter Teil: die Datei selbst muss gueltig sein
     //
     // Ein Accessor mit count 0 und eine bufferView mit byteLength 0 sind
