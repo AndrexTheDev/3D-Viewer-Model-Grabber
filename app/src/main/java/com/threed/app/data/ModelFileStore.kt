@@ -86,19 +86,10 @@ class ModelFileStore(context: Context) {
         val file = uniqueFile(modelsDir, extension, "_stream")
         try {
             FileOutputStream(file).use { out ->
-                val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    total += read
-                    if (maxBytes > 0 && total > maxBytes) {
-                        throw IllegalStateException(
-                            "Modell ist größer als das Limit von ${maxBytes / (1024 * 1024)} MB"
-                        )
-                    }
-                    out.write(buffer, 0, read)
-                }
+                // Grenzprüfung liegt in StreamCopy: eigene Ausnahme mit dem
+                // Limit als Grund statt IllegalStateException ("Ursache
+                // unklar" in der Oberfläche).
+                StreamCopy.copy(input, out, maxBytes)
             }
         } catch (e: Exception) {
             file.delete()

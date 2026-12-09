@@ -9688,4 +9688,74 @@ Die Referenz läuft deshalb über einen Zustand.
 
 ---
 
+
+---
+
+## 121. Das Limit, das niemand zu sehen bekam
+
+### 121.1 Der Befund
+
+In den Einstellungen steht „Maximale Modellgröße". Wer dort 200 MB einträgt
+und ein 300-MB-Modell speichert, bekommt **„Fehler: die Ursache ist unklar"**.
+
+Der Grund liegt in `ModelRepository.download`: Die vorab genannte
+`contentLength` wird geprüft — nennt der Server keine Länge, ist der Wert `-1`,
+und die Prüfung greift nicht. Das echte Limit sitzt im Dateischreiber, mitten
+in der Kopierschleife. Dort stand:
+
+```kotlin
+throw IllegalStateException(
+    "Modell ist größer als das Limit von ${maxBytes / (1024 * 1024)} MB"
+)
+```
+
+Der Text ist gut. Er kommt nur nie an: `SaveFailure.classify` ordnet eine
+`IllegalStateException` als `UNKNOWN` ein — der Originaltext wird verworfen,
+und der Nutzer liest „die Ursache ist unklar".
+
+Die App wusste also genau, was los war. Sie sagte es nur nicht.
+
+Und das ist kein Randfall: `contentLength` fehlt bei signierten URLs, bei
+CDNs mit chunked transfer und bei jedem Server, der die Länge nicht kennt.
+Genau die Seiten, für die diese App gebaut ist, liefern so aus.
+
+### 121.2 Zwei Gründe, die es schon gab, aber niemand erzeugte
+
+`DownloadException.Reason` hat `NETWORK` — mit Text in beiden Sprachen
+(„die Verbindung ist abgebrochen oder hat zu lange gedauert") und einem
+eigenen Zweig in `SaveFailure`. Nur: **erzeugt wurde er nie**. `download`
+reichte eine `IOException` roh nach oben, und die wurde zu `UNKNOWN`.
+
+Dasselbe Muster wie beim Größenlimit: Die Meldung war fertig, der Weg dorthin
+fehlte.
+
+### 121.3 Die Änderung
+
+Die Grenzprüfung zieht aus dem Dateischreiber in eine eigene, Android-freie
+Stelle (`StreamCopy`) und wirft `SizeLimitExceeded` mit dem Limit als Feld.
+Das Repository übersetzt sie in `TOO_LARGE` und gibt an der Meldung an, dass
+es das Limit war, das gegriffen hat.
+
+`download` fängt `IOException` und meldet `NETWORK`.
+
+Zwei Details, die leicht falsch werden:
+
+* Die Grenze ist `total > maxBytes`, nicht `>=`. Mit `>=` wäre eine Datei,
+  die **exakt** dem Limit entspricht, abgelehnt worden — das ist der
+  Grenzfall, den der Test festhält.
+* `maxBytes <= 0` heißt unbegrenzt. Ein versehentlich negativer Wert darf
+  nicht jede Übertragung sofort abbrechen, sonst lässt sich gar nichts mehr
+  speichern.
+
+### 121.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Limit greift beim Streamen | Abbruch, Grund verworfen | `TOO_LARGE` mit MB-Angabe |
+| Verbindungsabbruch | „Ursache unklar" | „Verbindung abgebrochen" |
+| Datei exakt am Limit | abgelehnt | gespeichert |
+| Tests | 800 | 807 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
