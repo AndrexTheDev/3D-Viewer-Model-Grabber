@@ -28,6 +28,25 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `dropped lines are not described as triangles`() {
+        // Kapitel 128: Das Feld invalidIndexLines entstand in Kapitel 127 und
+        // wurde von keiner Produktionsstelle gelesen. Beim Nachziehen kam die
+        // Meldung dazu — und sie darf nicht denselben Satz wie die Dreiecke
+        // benutzen: Ein Drahtgitter hat keine Flaechen.
+        val deTri = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_TRIANGLES, "4", StringsDe)
+        val deLin = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_LINES, "4", StringsDe)
+        assertNotEquals("Linien und Dreiecke sagen dasselbe", deTri, deLin)
+        assertTrue("Die Zahl fehlt: $deLin", deLin.contains("4"))
+        assertTrue("Der Text nennt keine Linien: $deLin", deLin.contains("Linien"))
+        assertFalse("Der Linientext spricht von Dreiecken: $deLin", deLin.contains("Dreieck"))
+
+        val enLin = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_LINES, "4", StringsEn)
+        assertTrue("Die Zahl fehlt: $enLin", enLin.contains("4"))
+        assertTrue("Der Text nennt keine Linien: $enLin", enLin.contains("lines"))
+        assertFalse("Der Linientext spricht von Dreiecken: $enLin", enLin.contains("triangle"))
+    }
+
+    @Test
     fun `the two languages actually differ`() {
         // Ein deutscher Text, der in beiden Fassungen steht, waere die alte
         // Lage — nur mit einem Zwischenschritt.

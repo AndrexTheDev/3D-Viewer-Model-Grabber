@@ -340,6 +340,16 @@ class JsBridge(
                         verloreneDreiecke.toString()
                     )
                 }
+                // Kapitel 128: Linien, die auf keinen Vertex zeigten, fallen
+                // seit Kapitel 127 beim Bauen weg — gemeldet wurden sie nie.
+                // Eigene Meldung: Der Text zu den Dreiecken spricht von
+                // Flaechen, und ein Drahtgitter ist keines.
+                if (result.invalidIndexLines > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_DROPPED_LINES,
+                        result.invalidIndexLines.toString()
+                    )
+                }
                 // Derselbe Aufruf mehrfach (Kapitel 98): kein Verlust,
                 // sondern doppelte Geometrie aus Schatten- oder
                 // Spiegelpaessen. Eigene Meldung, weil der Rat ein anderer
