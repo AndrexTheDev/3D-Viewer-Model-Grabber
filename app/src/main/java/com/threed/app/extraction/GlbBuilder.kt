@@ -665,6 +665,19 @@ object GlbBuilder {
          */
         val skinningDropped: Int = 0,
         /**
+         * Kapitel 112: Normalen, die nicht die Laenge 1 hatten und beim
+         * Export normiert wurden. Sie beschreiben dieselbe Richtung, nur
+         * nicht genau — kein Verlust, aber ein Hinweis auf die Quelle.
+         */
+        val skewedNormals: Int = 0,
+        /**
+         * Kapitel 112: Nullvektoren als Normale. Sie haben KEINE Richtung;
+         * normieren laesst sich da nichts. Die Flaechen werden flach oder
+         * schwarz beleuchtet — das ist der eine Normalenfehler, der nicht
+         * reparierbar ist.
+         */
+        val zeroNormals: Int = 0,
+        /**
          * Attributwerte (Positionen, Normalen, UVs, Tangenten, Farben), die
          * als Zahl nicht lesbar waren (NaN, Infinity oder gar nichts) und
          * durch 0 ersetzt werden mussten.
@@ -857,6 +870,10 @@ object GlbBuilder {
                 droppedAttributeKinds = (root["droppedAttributeKinds"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 skinningDropped = (root["skinningDropped"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                skewedNormals = (root["skewedNormals"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                zeroNormals = (root["zeroNormals"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 nonFiniteValues = unbrauchbar[0],
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content

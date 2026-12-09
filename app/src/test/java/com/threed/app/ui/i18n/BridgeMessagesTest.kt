@@ -648,4 +648,25 @@ class BridgeMessagesTest {
         assertFalse("Leerzeichen vor Satzende", text.endsWith(" "))
         assertTrue(text.contains(StringsDe.saveFailedUnknown))
     }
+
+    @Test
+    fun `ein Nullvektor als Normale wird als solcher benannt`() {
+        // Kapitel 112: Das ist der einzige Normalenfehler, der nicht
+        // reparierbar ist. Die Meldung muss das sagen, statt ihn als
+        // "Attribut fehlt" zu verbuchen.
+        val de = StringsDe.bridgeWebglZeroNormalsFmt(973)
+        assertTrue("Anzahl fehlt: $de", de.contains("973"))
+        assertTrue("Richtung nicht erwaehnt: $de", de.contains("Richtung"))
+        val en = StringsEn.bridgeWebglZeroNormalsFmt(973)
+        assertTrue("Anzahl fehlt: $en", en.contains("973"))
+        assertNotEquals("beide Sprachen gleich", de, en)
+    }
+
+    @Test
+    fun `ein einzelner Nullvektor liest sich im Singular`() {
+        // "1 Flaechennormalen waren" waere falsch — die Zahl entscheidet
+        // ueber die Form, wie bei allen anderen Zaehlermeldungen.
+        assertTrue(StringsDe.bridgeWebglZeroNormalsFmt(1).contains("Eine"))
+        assertTrue(StringsEn.bridgeWebglZeroNormalsFmt(1).contains("One"))
+    }
 }

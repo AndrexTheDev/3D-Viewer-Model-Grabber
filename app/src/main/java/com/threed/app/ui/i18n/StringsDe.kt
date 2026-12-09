@@ -717,4 +717,12 @@ object StringsDe : Strings {
             "Modell ist ohne sie gespeichert."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
+    override fun bridgeWebglZeroNormalsFmt(count: Int) =
+        if (count == 1) {
+            "Eine Flächennormale war ein Nullvektor und hat keine Richtung — " +
+                "die betroffene Stelle wird flach beleuchtet."
+        } else {
+            "$count Flächennormalen waren Nullvektoren und haben keine " +
+                "Richtung — die betroffenen Stellen werden flach beleuchtet."
+        }
 }

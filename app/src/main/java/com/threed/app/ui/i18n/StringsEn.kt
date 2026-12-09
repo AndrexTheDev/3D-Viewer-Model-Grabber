@@ -650,4 +650,12 @@ object StringsEn : Strings {
             "without them."
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
+    override fun bridgeWebglZeroNormalsFmt(count: Int) =
+        if (count == 1) {
+            "One surface normal was a zero vector and has no direction — " +
+                "that spot is lit flat."
+        } else {
+            "$count surface normals were zero vectors and have no " +
+                "direction — those spots are lit flat."
+        }
 }

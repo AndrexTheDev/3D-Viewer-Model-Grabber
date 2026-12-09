@@ -206,7 +206,15 @@ object BridgeMessages {
          * ersetzt wurden. Getrennt von allen Verlustfeldern, weil hier
          * nichts weggefallen ist — die Zahl war schon vorher keine.
          */
-        WEBGL_NON_FINITE
+        WEBGL_NON_FINITE,
+
+        /**
+         * Kapitel 112: Normale, die ein Nullvektor war. Nicht reparierbar —
+         * ein Nullvektor hat keine Richtung. Getrennt von
+         * [WEBGL_NON_FINITE], weil die Quelle eine andere ist: Die Zahl war
+         * gueltig, nur die Richtung fehlt.
+         */
+        WEBGL_ZERO_NORMALS
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -333,6 +341,8 @@ object BridgeMessages {
                 t.bridgeWebglSkinningDroppedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_NON_FINITE ->
                 t.bridgeWebglNonFiniteFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_ZERO_NORMALS ->
+                t.bridgeWebglZeroNormalsFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }

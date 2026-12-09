@@ -1758,6 +1758,49 @@
     return n;
   }
 
+  /**
+   * Bringt eine gelesene Normale auf Laenge 1 — und sagt, wie viele es nötig
+   * hatten.
+   *
+   * Der Befund: `hasNormalShape` prueft eine STICHPROBE von 64 Vertices.
+   * Ein Puffer, dessen erste 64 Werte Einheitsvektoren sind und dessen
+   * restliche Werte (0,0,0) tragen, galt damit als Normale. Im Export
+   * landeten dann 936 Nullvektoren von 1000 — der Khronos-Validator meldet
+   * das als ACCESSOR_VECTOR3_NON_UNIT ("not of unit length: 0"), und die
+   * Beleuchtung ist auf diesen Flaechen undefiniert: `dot(N, L) = 0`, also
+   * schwarz oder flackernd.
+   *
+   * Die Stichprobe bleibt fuer die ENTSCHEIDUNG richtig (64 Werte genuegen,
+   * um Normale von Farbe zu unterscheiden — mehr zu lesen kostete Zeit fuer
+   * eine Frage, die fast immer eindeutig ist). Falsch war, den Rest
+   * ungeprueft zu uebernehmen. Hier wird deshalb das bereits gelesene
+   * Array vollstaendig durchgegangen: kein zusaetzlicher Lesevorgang,
+   * nur eine Schleife.
+   *
+   * Normiert wird, nicht verworfen: Eine Normale, die nicht ganz die Laenge
+   * 1 hat, beschreibt dieselbe Richtung. Sie wegzuwerfen hiesse, das ganze
+   * Modell flach zu beleuchten — der schlimmere Fehler. Nur der Nullvektor
+   * hat keine Richtung; dort bleibt nichts zu normieren.
+   */
+  function normalizeNormals(values) {
+    if (!values) return { values: values, schief: 0, nullen: 0 };
+    var schief = 0;
+    var nullen = 0;
+    for (var i = 0; i + 2 < values.length; i += 3) {
+      var x = values[i], y = values[i + 1], z = values[i + 2];
+      if (x !== x || y !== y || z !== z) continue;   // NaN: anderswo gezaehlt
+      var len = Math.sqrt(x * x + y * y + z * z);
+      if (len === 0) { nullen++; continue; }
+      if (Math.abs(len - 1) > 0.01) {
+        values[i] = x / len;
+        values[i + 1] = y / len;
+        values[i + 2] = z / len;
+        schief++;
+      }
+    }
+    return { values: values, schief: schief, nullen: nullen };
+  }
+
   function hasTangentShape(layout, vertexCount) {
     try {
       // `vertexCount` wird hereingereicht, nicht aus `unit` gelesen: Die
@@ -2659,6 +2702,19 @@
 
     var normals = normalLayout ? readAttribute(normalLayout, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
+    if (normals) {
+      // Kapitel 112: Die Stichprobe in hasNormalShape entscheidet nur, ob
+      // das Layout eine Normale IST. Ob alle Werte brauchbar sind, entscheidet
+      // sie nicht — hier wird das bereits gelesene Array normiert.
+      var nm = normalizeNormals(normals);
+      normals = nm.values;
+      if (nm.schief > 0) {
+        recorder.skewedNormals = (recorder.skewedNormals || 0) + nm.schief;
+      }
+      if (nm.nullen > 0) {
+        recorder.zeroNormals = (recorder.zeroNormals || 0) + nm.nullen;
+      }
+    }
     if (normalLayout && !normals) {
       recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
       markDropped('normalen');
@@ -3088,6 +3144,13 @@
       // Diese Zahl gehoert zum Text, `droppedAttributes` bleibt fuer die
       // genaue Summe (und fuer die Meldung im Log).
       droppedAttributeKinds: droppedKindCount(),
+      // Kapitel 112: Normalen, die nicht die Laenge 1 hatten und beim
+      // Export normiert wurden. Getrennt vom Nullvektor: Eine schiefe
+      // Normale beschreibt dieselbe Richtung (nur nicht ganz genau), ein
+      // Nullvektor hat gar keine. Fuer den Nutzer ist das ein Unterschied —
+      // der eine Fall ist behoben, der andere fehlt.
+      skewedNormals: recorder.skewedNormals || 0,
+      zeroNormals: recorder.zeroNormals || 0,
       // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
       skinningDropped: recorder.skinningDropped || 0,
       // Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
@@ -3333,6 +3396,16 @@
     }
     var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
+    if (normals) {
+      var nm1 = normalizeNormals(normals);
+      normals = nm1.values;
+      if (nm1.schief > 0) {
+        recorder.skewedNormals = (recorder.skewedNormals || 0) + nm1.schief;
+      }
+      if (nm1.nullen > 0) {
+        recorder.zeroNormals = (recorder.zeroNormals || 0) + nm1.nullen;
+      }
+    }
     if (normalBinding && !normals) {
       recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
       markDropped('normalen');
@@ -3619,6 +3692,13 @@
       // Diese Zahl gehoert zum Text, `droppedAttributes` bleibt fuer die
       // genaue Summe (und fuer die Meldung im Log).
       droppedAttributeKinds: droppedKindCount(),
+      // Kapitel 112: Normalen, die nicht die Laenge 1 hatten und beim
+      // Export normiert wurden. Getrennt vom Nullvektor: Eine schiefe
+      // Normale beschreibt dieselbe Richtung (nur nicht ganz genau), ein
+      // Nullvektor hat gar keine. Fuer den Nutzer ist das ein Unterschied —
+      // der eine Fall ist behoben, der andere fehlt.
+      skewedNormals: recorder.skewedNormals || 0,
+      zeroNormals: recorder.zeroNormals || 0,
       // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
       skinningDropped: recorder.skinningDropped || 0,
       filteredQuads: recorder.filteredQuads || 0,

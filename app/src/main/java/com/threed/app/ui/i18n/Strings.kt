@@ -562,4 +562,13 @@ interface Strings {
 
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
+
+    /**
+     * Kapitel 112: Nullvektoren als Vertexnormale. Platzhalter: Anzahl.
+     *
+     * Getrennt von allen Verlustzaehlern: Hier ist nichts weggefallen, und
+     * reparieren laesst es sich nicht — ein Nullvektor hat keine Richtung.
+     * Die Flaechen werden flach beleuchtet.
+     */
+    fun bridgeWebglZeroNormalsFmt(count: Int): String
 }

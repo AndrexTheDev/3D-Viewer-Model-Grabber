@@ -3659,3 +3659,100 @@ test('ohne Grenzverlust bleibt es bei no-buffers', () => {
   const status = state.sandbox.__THREED_exportWebGLBuffers();
   assert.strictEqual(status, 'payload-sent', 'kein Abbruch');
 });
+
+// ---------------------------------------------------------------------
+// Kapitel 112: Normalen, die keine Einheitsvektoren sind
+//
+// Der Befund: `hasNormalShape` prueft eine STICHPROBE von 64 Vertices.
+// Ein Puffer, dessen erste 64 Werte Einheitsvektoren sind und dessen
+// restliche Werte (0,0,1)-Laenge 3 tragen, galt damit als Normale — und die
+// schiefen Vektoren gingen unveraendert in den Export. Der Khronos-Validator
+// meldet das als ACCESSOR_VECTOR3_NON_UNIT.
+//
+// Wichtig fuer den Aufbau: Die Stichprobe MUSS sauber sein, sonst gilt das
+// Layout gar nicht als Normale (dann landet es als VEC3-Farbe). Der Fehler
+// liegt genau hinter der Stichprobe.
+// ---------------------------------------------------------------------
+
+/** Baut einen Puffer mit n Vertices; Normale[i] hat die Laenge lengths[i]. */
+function normalenPuffer(n, skaliertAb, faktor) {
+  const data = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) {
+    data[i * 6 + 0] = i % 10;
+    data[i * 6 + 1] = Math.floor(i / 10);
+    data[i * 6 + 2] = 0;
+    // Laenge 1 in der Stichprobe, danach faktor.
+    const len = i >= skaliertAb ? faktor : 1;
+    data[i * 6 + 3] = 0;
+    data[i * 6 + 4] = 0;
+    data[i * 6 + 5] = len;
+  }
+  return data;
+}
+
+function dreiecksIndizes(n) {
+  const idx = [];
+  for (let i = 0; i + 2 < n; i += 3) idx.push(i, i + 1, i + 2);
+  return idx;
+}
+
+test('Normale: schiefe Vektoren hinter der Stichprobe werden normiert', () => {
+  // 70 Vertices: die ersten 64 sauber, danach Laenge 3.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  const n = 70;
+  upload(gl, 34962, normalenPuffer(n, 64, 3));
+  gl.vertexAttribPointer(0, 3, 5126, false, 24, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, 24, 12);
+  const idx = dreiecksIndizes(n);
+  upload(gl, 34963, new Uint16Array(idx));
+  gl.drawElements(4, idx.length, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.normals, 'Normalen fehlen');
+  let schief = 0;
+  for (let i = 0; i < p.normals.length; i += 3) {
+    const len = Math.hypot(p.normals[i], p.normals[i + 1], p.normals[i + 2]);
+    if (Math.abs(len - 1) > 0.001) schief++;
+  }
+  assert.strictEqual(schief, 0, schief + ' Normalen haben nicht die Laenge 1');
+  assert.ok(p.skewedNormals >= 1, 'schiefe Normale nicht gezaehlt: ' + p.skewedNormals);
+});
+
+test('Normale: ein Nullvektor hinter der Stichprobe wird gezaehlt', () => {
+  // Laenge 0 laesst sich nicht normieren — sie bleibt, aber die Zahl steht
+  // im Payload. Ohne sie waere der einzige nicht reparierbare
+  // Normalenfehler unsichtbar.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  const n = 70;
+  upload(gl, 34962, normalenPuffer(n, 64, 0));
+  gl.vertexAttribPointer(0, 3, 5126, false, 24, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, 24, 12);
+  const idx = dreiecksIndizes(n);
+  upload(gl, 34963, new Uint16Array(idx));
+  gl.drawElements(4, idx.length, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.zeroNormals >= 1, 'Nullvektor nicht gezaehlt: ' + p.zeroNormals);
+});
+
+test('Normale: saubere Normalen melden nichts', () => {
+  // Gegenprobe: Ein Zaehler, der immer meldet, waere wertlos.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  const n = 70;
+  upload(gl, 34962, normalenPuffer(n, n, 1));
+  gl.vertexAttribPointer(0, 3, 5126, false, 24, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, 24, 12);
+  const idx = dreiecksIndizes(n);
+  upload(gl, 34963, new Uint16Array(idx));
+  gl.drawElements(4, idx.length, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.zeroNormals, 0, 'falscher Befund: ' + p.zeroNormals);
+  assert.strictEqual(p.skewedNormals, 0, 'falscher Befund: ' + p.skewedNormals);
+});
