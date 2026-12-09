@@ -221,7 +221,14 @@ object BridgeMessages {
          * begrenzt wurden. glTF verlangt den Bereich ("MUST be clamped");
          * ein Wert wie 255 erscheint sonst je nach Betrachter weiss.
          */
-        WEBGL_CLAMPED_COLORS
+        WEBGL_CLAMPED_COLORS,
+
+        /**
+         * Kapitel 115: Der Renderer-Prozess der WebView ist gestorben.
+         * Wert: "crash" oder "memory" — die Unterscheidung ist fuer den
+         * Nutzer relevant ("Absturz" vs. "zu wenig Speicher").
+         */
+        RENDERER_GONE
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -352,6 +359,9 @@ object BridgeMessages {
                 t.bridgeWebglZeroNormalsFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_CLAMPED_COLORS ->
                 t.bridgeWebglClampedColorsFmt(value.toIntOrNull() ?: 0)
+            Kind.RENDERER_GONE ->
+                if (value == "memory") t.rendererGoneMemory()
+                else t.rendererGoneCrash()
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }

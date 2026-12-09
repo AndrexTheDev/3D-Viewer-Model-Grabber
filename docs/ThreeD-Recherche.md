@@ -9148,4 +9148,114 @@ Begrenzung hätte eine Kopie ohne die Korrektur gebaut.
 
 ---
 
+
+---
+
+## 115. Der Renderer stirbt
+
+### 115.1 Der Befund
+
+`ExtractorWebViewClient` überschreibt `onReceivedError`, `onReceivedHttpError`,
+`doUpdateVisitedHistory` — aber nicht `onRenderProcessGone`.
+
+Seit Android 8 (API 26) gilt: Ist der Renderer-Prozess einer WebView gestorben,
+ist die Instanz **unbrauchbar**. Jeder weitere Aufruf — `loadUrl()`,
+`evaluateJavascript()`, `getUrl()` — wirft eine `RuntimeException`. Der
+Stacktrace zeigt dabei auf die Zeile, die den Aufruf ausgelöst hat, nicht auf
+die Ursache. Der Fehler landet also maximal weit weg von seinem Entstehungsort.
+
+Ohne den Callback entscheidet das System: Es beendet die App.
+
+### 115.2 Warum das kein Randfall ist
+
+WebView-Renderer laufen in einem **eigenen Prozess** mit eigener Speichergrenze —
+bewusst, damit ein Absturz einer Seite nicht die App mitreißt. Eine three.js-
+Szene mit Texturen und Geometrie ist einer der größten Posten im
+Arbeitsspeicher eines Geräts. Genau bei den Modellen, für die diese App gebaut
+ist, fällt der Renderer zuerst.
+
+Der bisherige Kommentar in `MainActivity` beschreibt die Folge bereits für den
+Prozess-Ende-Fall:
+
+> Bei einem *Prozess-Ende durch das System* ist `isFinishing` aber ebenfalls
+> false — und dann blieb eine WebView samt Renderer-Prozess aktiv.
+
+Das war die Betrachtung von außen. Die Betrachtung von innen fehlte.
+
+### 115.3 `return true` ist die eigentliche Aussage
+
+```kotlin
+override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+    (view.parent as? ViewGroup)?.removeView(view)
+    try { view.destroy() } catch (_: Exception) { }
+    onRendererGone?.invoke()
+    bridge.pushError(BridgeMessages.Kind.RENDERER_GONE,
+        if (detail.didCrash()) "crash" else "memory")
+    return true
+}
+```
+
+`return true` heißt „ich habe das behandelt". `false` heißt „das System soll
+die App beenden". Die Rückgabe ist damit die wichtigste Zeile der Methode.
+
+Die drei Schritte davor sind Aufräumen, und die Reihenfolge zählt:
+
+1. **aus der Ansicht entfernen** — sonst hängt eine tote View im Baum
+2. **zerstören** — sonst bleibt der Zombie samt Prozess-Handle stehen
+3. **Sitzung informieren** — *vor* der Meldung, damit kein Beobachter der
+   Meldung mehr die tote WebView anfasst
+
+### 115.4 Vergessen ist Pflicht, nicht Höflichkeit
+
+`BrowserSession.obtain()` beginnt mit:
+
+```kotlin
+webView?.let { return it }
+```
+
+Solange die Sitzung ihre tote WebView behält, liefert sie **für immer** dieselbe
+Instanz. Jeder weitere Ladeversuch würde abstürzen. Deshalb:
+
+```kotlin
+fun onRendererGone() {
+    webView = null
+    client = null
+    bridge = null
+    bridgeAttached = false
+}
+```
+
+`lastUrl` bleibt bewusst stehen: Nach einem Renderer-Absturz soll „erneut laden"
+dieselbe Seite treffen, nicht die Startseite.
+
+Und die Composition: `remember(session) { session.obtain(…) }` hält die alte
+Instanz ebenfalls fest. Die Composition braucht deshalb einen eigenen Schlüssel —
+eine Epoche, die hochzählt, wenn die Sitzung vergisst. Ohne sie liefert das
+nächste Recomposition wieder die tote Instanz, und der Absturz wandert in die
+Composition.
+
+### 115.5 Zwei Ursachen, zwei Ratschläge
+
+`RenderProcessGoneDetail.didCrash()` unterscheidet:
+
+| Ursache | Meldung |
+|---|---|
+| Absturz | „Die Seite wurde vom System beendet … bitte erneut laden." |
+| Speichermangel | „Der Speicher war voll … Schließe andere Apps und lade erneut." |
+
+Der Unterschied ist der einzige Punkt, an dem der Nutzer etwas tun kann. Beide
+Fälle gleich zu melden hieße, den einzigen hilfreichen Rat zu verschweigen.
+
+### 115.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `onRenderProcessGone` | fehlt | überschrieben, `return true` |
+| tote WebView wird vergessen | nein | ja (Sitzung + Epoche) |
+| Absturz und Speichermangel getrennt | – | ja |
+| `BridgeMessages.Kind` | 35 | 36 |
+| Tests | 757 | 766 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

@@ -733,4 +733,10 @@ object StringsDe : Strings {
             "$count Farbwerte lagen ausserhalb von 0 bis 1 und wurden begrenzt. " +
                 "Die Farben stimmen jetzt, können aber kräftiger sein als im Original."
         }
+    override fun rendererGoneCrash() =
+        "Die Seite wurde vom System beendet. Das passiert bei sehr großen " +
+            "3D-Seiten — bitte erneut laden."
+    override fun rendererGoneMemory() =
+        "Der Speicher war voll, deshalb hat das System die Seite beendet. " +
+            "Schließe andere Apps und lade erneut."
 }

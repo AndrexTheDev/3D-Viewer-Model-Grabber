@@ -5,6 +5,8 @@ import com.threed.app.ui.i18n.BridgeMessages
 import android.content.Context
 import android.graphics.Bitmap
 import android.webkit.WebResourceRequest
+import android.os.Build
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -59,6 +61,12 @@ class ExtractorWebViewClient(
      * Zurück möglich ist). Die Oberfläche spiegelt damit die Adressleiste.
      */
     var onPageChanged: ((url: String, canGoBack: Boolean, canGoForward: Boolean) -> Unit)? = null
+
+    /**
+     * Kapitel 115: Wird gerufen, wenn der Renderer-Prozess gestorben ist.
+     * Die Sitzung muss ihre WebView dann vergessen (siehe BrowserSession).
+     */
+    var onRendererGone: (() -> Unit)? = null
 
     // Assets werden pro Klasse nur EINMAL von der Platte gelesen.
     // Vorher las jede Instanz (pro Seitenaufruf) u. a. das 900-KB-Bundle
@@ -437,6 +445,56 @@ class ExtractorWebViewClient(
         if (code == 403 && LoginDomains.requiresRealBrowser(request.url.toString())) {
             bridge.pushMessage(BridgeMessages.Kind.NEEDS_REAL_BROWSER)
         }
+    }
+
+    /**
+     * Kapitel 115: Der Renderer-Prozess ist gestorben.
+     *
+     * Warum das mehr ist als eine Fehlermeldung: Ab API 26 gilt, dass eine
+     * WebView, deren Renderer gestorben ist, **unbenutzbar** wird. Jeder
+     * weitere Aufruf (loadUrl, evaluateJavascript, getUrl) wirft eine
+     * RuntimeException in genau der Zeile, die ihn ausgeloest hat — der
+     * Stacktrace zeigt damit auf den Aufrufer, nicht auf die Ursache. Der
+     * Fehler landet also weit weg von seiner Ursache.
+     *
+     * Fuer diese App ist das kein Randfall: Eine three.js-Szene mit
+     * Texturen ist einer der groessten Posten im Arbeitsspeicher des
+     * Geraets, und der Renderer laeuft in einem eigenen, knapp bemessenen
+     * Prozess. Genau bei den Modellen, fuer die die App gebaut ist, faellt
+     * er zuerst.
+     *
+     * `return true` ist hier die eigentliche Aussage: "Ich habe das
+     * behandelt." Bei `false` beendet das System die App.
+     *
+     * Aufraeumen statt Weiterlaufen: Die tote WebView wird entfernt, damit
+     * der Nutzer eine neue Seite laden kann, statt auf einer grauen Flaeche
+     * zu tippen, die bei jedem Tippen abstuerzt.
+     */
+    override fun onRenderProcessGone(
+        view: WebView,
+        detail: RenderProcessGoneDetail
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            // Unter API 26 gibt es den Callback nicht; der Zweig ist toter
+            // Code, macht die Absicht aber beim Lesen klar.
+            return false
+        }
+        // Die Instanz ist nach diesem Aufruf unbrauchbar: aus der Ansicht
+        // entfernen und zerstoeren, damit sie nicht weiter benutzt wird.
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        try {
+            view.destroy()
+        } catch (_: Exception) {
+            // destroy() auf einer toten WebView kann selbst werfen.
+        }
+        // Reihenfolge: erst die Sitzung vergessen lassen, dann melden. Sonst
+        // koennte ein Beobachter der Meldung noch die tote WebView anfassen.
+        onRendererGone?.invoke()
+        bridge.pushError(
+            BridgeMessages.Kind.RENDERER_GONE,
+            if (detail.didCrash()) "crash" else "memory"
+        )
+        return true
     }
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {

@@ -577,4 +577,10 @@ interface Strings {
      * Platzhalter: Anzahl der Komponenten.
      */
     fun bridgeWebglClampedColorsFmt(count: Int): String
+
+    /** Kapitel 115: Renderer ist abgestuerzt. */
+    fun rendererGoneCrash(): String
+
+    /** Kapitel 115: Renderer wurde wegen Speichermangels beendet. */
+    fun rendererGoneMemory(): String
 }
