@@ -10260,6 +10260,178 @@ sofort angeschlagen, wenn ich sie vorher gemacht hätte statt nachher.
 | Meldungsarten (`Kind`) | 38 | 39 |
 | Tests | 836 | 837 |
 
+## 129. Eine Toleranz, die niemand nachgemessen hat
+
+Kapitel 128 endete mit einem Werkzeug, das ich mir selbst gebaut hatte:
+
+```
+grep -rn "FELDNAME" app/src | grep -v Test
+```
+
+Der Plan für dieses Kapitel war, das letzte Feld ohne Leser abzuräumen —
+`HookResult.skewedNormals`. Der Zähler entsteht in `normalizeNormals`, wird
+in den Payload geschrieben und von keiner Produktionsstelle gelesen. Die
+Entscheidung wäre gewesen: entfernen oder als bewusst stumm kennzeichnen.
+
+Beim Nachlesen der Funktion, die den Zähler füllt, stand die Schwelle im
+selben Block:
+
+```js
+if (Math.abs(len - 1) > 0.01) {
+```
+
+Das ist eine Zahl, die ich irgendwann gewählt habe. Ich habe sie nie
+gegen etwas geprüft. Also habe ich das getan, was ich in Kapitel 128
+versäumt hatte: nachgesehen, was die Gegenseite verlangt.
+
+### 129.1 Was der Validator verlangt
+
+Der Khronos-Validator prüft in `lib/src/errors.dart`:
+
+```dart
+// These values are slightly greater than the maximum error from
+// signed 8-bit quantization
+const unitLengthThresholdVec3 = 0.00674;
+const unitLengthThresholdVec4 = 0.00769;
+```
+
+Überschreitet die Länge einer Normale diese Abweichung, meldet er
+`ACCESSOR_VECTOR3_NON_UNIT` — als **Fehler**, nicht als Hinweis. Die Datei
+gilt dann als ungültig.
+
+Unser Wert war 0.01. Dazwischen liegt ein Fenster von 0.00674 bis 0.01, in
+dem die App eine Normale für gut hielt, die der Validator ablehnt.
+
+### 129.2 Gemessen
+
+Eine Normale der Länge 1.008 — alltäglich bei Float32-Rundung aus einer
+Modellmatrix, nicht exotisch:
+
+| Abweichung | Länge | normiert (vorher) | Validator-Fehler |
+|---|---|---|---|
+| 0.0050 | 1.0050 | nein | nein |
+| 0.0067 | 1.0067 | nein | nein |
+| **0.0068** | 1.0068 | **nein** | **ja** |
+| **0.0080** | 1.0080 | **nein** | **ja** |
+| **0.0099** | 1.0099 | **nein** | **ja** |
+| 0.0101 | 1.0101 | ja | ja |
+
+Drei von sechs Zeilen sind ein Befund. Die Grenze lag nachweislich bei
+0.01 und nicht dort, wo der Validator sie zieht.
+
+### 129.3 Dieselbe Frage an die Tangente
+
+Beim Lesen des Nachbarblocks fiel etwas auf, das schlimmer ist als eine
+falsche Zahl — es ist eine Inkonsistenz in vier Zeilen Abstand:
+
+```js
+} else {
+  out[i * 4]     = x;      // xyz: ungeprüft übernommen
+  out[i * 4 + 1] = y;
+  out[i * 4 + 2] = z;
+}
+// Handedness: Das Vorzeichen ist die Information, der Betrag nicht.
+var sign = tangents[i * 4 + 3] < 0 ? -1 : 1;
+out[i * 4 + 3] = mirrored ? -sign : sign;   // w: peinlich genau auf ±1
+```
+
+Das Vorzeichen `w` wurde auf exakt ±1 gebracht, mit einem ausführlichen
+Kommentar, warum das nötig ist. Die Länge von `xyz` — dieselbe Anforderung,
+dieselbe Zeile im glTF-Schema — wurde gar nicht angesehen. Eine Tangente
+der Länge 1.02 kam unverändert in die Datei.
+
+Der Kommentar erklärte die halbe Regel. Die andere Hälfte fehlte, und
+niemand hat gemerkt, dass beides zusammengehört.
+
+### 129.4 Der Test, der den Fehler festhielt
+
+Der wichtigste Fund kam beim Ausführen der Tests. Ein Test wurde rot:
+
+```
+test('Tangente ohne UV-Ebene wird als Tangente erkannt')
+  assert.strictEqual(p.tangents[0], -0.699999988079071);
+```
+
+Sein Testdatenwert war `(-0.7, 0, 0.7)` — Länge **0.98995**, Abweichung
+0.01005, also selbst außerhalb der Validator-Toleranz. Der Test verlangte
+wortgenau, dass die **unnormalisierte** Tangente durchkommt.
+
+Er hatte den Fehler nicht gefunden. Er hatte ihn festgeschrieben. Wäre die
+Normierung schon dagewesen, hätte dieser Test sie als Regression gemeldet.
+
+Das ist die unangenehmste Sorte Test: einer, der grün ist, weil er dasselbe
+falsche Verständnis hat wie der Code.
+
+### 129.5 Der Fix
+
+```js
+var UNIT_LENGTH_TOLERANCE_VEC3 = 0.00674;   // glTF-Validator
+var UNIT_LENGTH_TOLERANCE_VEC4 = 0.00769;
+```
+
+Beide Zweige benutzen jetzt die Zahl des Validators statt einer eigenen.
+Eine engere Schwelle ist die sichere Richtung: Sie normiert ein paar
+Normalen mehr, und das kostet nichts — die Richtung bleibt dieselbe.
+
+Die Tangente ohne Modellmatrix wird nun ebenfalls normiert, aber nur wenn
+ihre Länge überhaupt etwas ist:
+
+```js
+var tl = Math.sqrt(x * x + y * y + z * z);
+if (tl > 0 && Math.abs(tl - 1) > UNIT_LENGTH_TOLERANCE_VEC4) { … }
+```
+
+Eine Tangente der Länge 0 hat keine Richtung. Durch 0 zu teilen erzeugte
+`Infinity` in der Datei — schlimmer als der Originalwert. Sie bleibt
+stehen, und der Validator meldet sie. Das ist ehrlicher als eine erfundene
+Richtung.
+
+### 129.6 Gegenprobe
+
+Neue Tests: 4. Gesamt: **210** JS-Tests (vorher 206).
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| Normale 1.008 wird normiert | **rot** | grün |
+| Normale 1.006 bleibt bit-genau | grün | grün |
+| Tangente 1.018 wird normiert | **rot** | grün |
+| Tangente Länge 0 → kein `Infinity` | grün | grün |
+| bestehender Tangenten-Test | **rot** | grün |
+
+Drei der fünf Zeilen schlagen ohne den Fix an. Die zweite Zeile ist die
+Gegenprobe in die andere Richtung: Der Fix darf nicht auf Verdacht
+normieren. Eine Normale der Länge 1.006 ist gültig und muss bit-genau
+durchkommen.
+
+### 129.7 Was das über die vorigen Kapitel sagt
+
+Kapitel 128 hat einen Wert gefunden, den niemand liest. Dieses Kapitel
+sollte denselben Wert abräumen — und fand stattdessen, dass die Funktion
+daneben eine Zahl benutzte, die nie geprüft wurde, und einen Test, der
+einen Fehler konservierte.
+
+Die Lehre ist nicht „prüfe mehr Zahlen". Sie ist: **Eine selbst gewählte
+Konstante ist eine Behauptung.** `0.01` sah aus wie eine Entscheidung, war
+aber nur eine Rundung nach Gefühl. Der Validator hat eine Zahl, und sie
+lautet 0.00674 — nicht, weil sie besser ist, sondern weil sie die ist,
+gegen die gemessen wird.
+
+Der Zähler `skewedNormals` bleibt übrigens stehen. Er ist nicht tot im
+Sinne von Kapitel 128: Er beschreibt, wie viele Normalen normiert wurden,
+und das ist eine brauchbare Diagnose für später. Nur gemeldet wird er
+nicht — schiefe Normalen beschreiben dieselbe Richtung, und eine Meldung
+„40 Normalen waren minimal zu lang" wäre für den Nutzer ohne Wert.
+
+### 129.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Toleranz Normale | 0.01 (eigene Zahl) | **0.00674** (Validator) |
+| Toleranz Tangente | keine Prüfung | 0.00769 (Validator) |
+| Tangente Länge 0 | – | bleibt stehen, kein `Infinity` |
+| Tangenten-Test | hielt Fehler fest | prüft Einheitslänge |
+| JS-Tests | 206 | 210 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

@@ -1950,7 +1950,15 @@ test('Tangente ohne UV-Ebene wird als Tangente erkannt', () => {
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
   assert.ok(p.tangents, 'Tangente muss ankommen');
-  assert.strictEqual(p.tangents[0], -0.699999988079071);
+  // Kapitel 129: Hier stand -0.699999988079071 — also die UNNORMALISIERTE
+  // Tangente. Der Testdatenwert (-0.7, 0, 0.7) hat die Laenge 0.98995, und
+  // der Khronos-Validator meldet ab 0.00769 Abweichung
+  // (ACCESSOR_VECTOR3_NON_UNIT). Der Test hielt damit den Fehler fest,
+  // statt ihn zu finden: Die Tangente kam ungueltig in die Datei, waehrend
+  // das Vorzeichen w korrekt auf -1 gebracht wurde.
+  assert.strictEqual(p.tangents[0], -0.7071067690849304);
+  assert.strictEqual(p.tangents[2], 0.7071067690849304);
+  assert.strictEqual(p.tangents[3], -1, 'w muss exakt +-1 sein');
   assert.strictEqual(p.colors, undefined, 'keine erfundene Vertexfarbe');
 });
 
@@ -3912,4 +3920,122 @@ test('Tangente: w wird auf genau 1 oder -1 gebracht', () => {
   // Und das Vorzeichen wurde nicht verloren: 0.3 war positiv.
   const letzterW = p.tangents[(n - 1) * 4 + 3];
   assert.strictEqual(letzterW, 1, 'Vertex 11 trug 0.3 (positiv), wurde ' + letzterW);
+});
+
+test('Normale im Validator-Fehlerfenster wird normiert', () => {
+  // Kapitel 129, der Befund: normalizeNormals pruefte `> 0.01`, der
+  // Khronos-Validator meldet ACCESSOR_VECTOR3_NON_UNIT aber schon ab
+  // 0.00674 (unitLengthThresholdVec3 in glTF-Validator/lib/src/errors.dart).
+  // Dazwischen lag ein Fenster, in dem die App eine Normale fuer gut hielt,
+  // die der Validator als Fehler meldet.
+  //
+  // Gemessen vor dem Fix: Laengen 1.0068, 1.0080 und 1.0099 kamen
+  // unveraendert in die Datei; 1.0101 wurde normiert. Die Grenze lag also
+  // nachweislich bei 0.01 statt bei der Validator-Schwelle.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const nrm = gl.createBuffer();
+  gl.bindBuffer(34962, nrm);
+  // Laenge 1.008 — ueber der Validator-Schwelle, unter der alten 0.01.
+  const n = new Float32Array(9);
+  for (let i = 0; i < 3; i++) { n[i * 3] = 1.008; n[i * 3 + 1] = 0; n[i * 3 + 2] = 0; }
+  gl.bufferData(34962, n);
+  gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.normals, 'Normale muss ankommen');
+  const len = Math.hypot(p.normals[0], p.normals[1], p.normals[2]);
+  assert.ok(Math.abs(len - 1) <= 0.00674,
+    'Laenge ' + len + ' muss innerhalb der Validator-Toleranz 0.00674 liegen');
+  assert.ok(Math.abs(p.normals[0] - 1) < 0.0001, 'Richtung bleibt +X');
+});
+
+test('Normale innerhalb der Validator-Toleranz bleibt unangetastet', () => {
+  // Gegenprobe: Der Fix darf nicht auf Verdacht normieren. 1.006 ist unter
+  // 0.00674 und damit gueltig — der Wert muss bit-genau durchkommen, sonst
+  // aendert die App Daten, die niemand beanstandet.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const nrm = gl.createBuffer();
+  gl.bindBuffer(34962, nrm);
+  const n = new Float32Array(9);
+  for (let i = 0; i < 3; i++) { n[i * 3] = 1.006; n[i * 3 + 1] = 0; n[i * 3 + 2] = 0; }
+  gl.bufferData(34962, n);
+  gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.normals[0], Math.fround(1.006),
+    'gueltige Normale muss bit-genau erhalten bleiben');
+});
+
+test('Tangente ohne Modellmatrix wird auf Einheitslaenge gebracht', () => {
+  // Kapitel 129, zweiter Teil: Im tangent-Zweig OHNE Modellmatrix wurde xyz
+  // unveraendert uebernommen, w dagegen peinlich genau auf +-1 korrigiert.
+  // Gemessen mit einer Tangente der Laenge 1.02: sie kam ungueltig in die
+  // Datei, waehrend w korrekt war. Dieselbe glTF-Anforderung gilt fuer beide.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const tan = gl.createBuffer();
+  gl.bindBuffer(34962, tan);
+  // Laenge 1.0182 — ausserhalb der 0.00769. Die Richtung zeigt nach -X/+Z,
+  // damit hasTangentShape sie als Tangente erkennt (es verlangt auch
+  // negative Komponenten, sonst waere es eine Vertexfarbe).
+  const d = new Float32Array(12);
+  for (let i = 0; i < 3; i++) { d[i * 4] = -0.72; d[i * 4 + 1] = 0; d[i * 4 + 2] = 0.72; d[i * 4 + 3] = 1; }
+  gl.bufferData(34962, d);
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente muss ankommen');
+  const len = Math.hypot(p.tangents[0], p.tangents[1], p.tangents[2]);
+  assert.ok(Math.abs(len - 1) <= 0.00769,
+    'Tangente-Laenge ' + len + ' muss innerhalb 0.00769 liegen');
+  assert.strictEqual(p.tangents[3], 1, 'w bleibt +1');
+});
+
+test('Tangente der Laenge 0 wird nicht erfunden', () => {
+  // Grenze des Fixes: Eine Tangente der Laenge 0 hat keine Richtung. Sie
+  // darf NICHT durch 0 geteilt werden (sonst Infinity/NaN in der Datei),
+  // sondern bleibt stehen — der Validator meldet sie, was ehrlicher ist als
+  // eine erfundene Richtung.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const tan = gl.createBuffer();
+  gl.bindBuffer(34962, tan);
+  const d = new Float32Array(12);
+  for (let i = 0; i < 3; i++) { d[i * 4 + 3] = 1; }   // xyz alles 0
+  gl.bufferData(34962, d);
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  if (p.tangents) {
+    for (let i = 0; i < 3; i++) {
+      assert.ok(Number.isFinite(p.tangents[i * 4]), 'kein Infinity/NaN in x');
+      assert.ok(Number.isFinite(p.tangents[i * 4 + 2]), 'kein Infinity/NaN in z');
+    }
+  }
 });
