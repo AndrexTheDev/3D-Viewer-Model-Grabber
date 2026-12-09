@@ -933,6 +933,31 @@ class JsBridge(
         BridgeMessages.localize(message, t)
 
     /**
+     * Alle Meldungen einer Runde als EIN Text — die erste zuerst.
+     *
+     * Der Befund (Kapitel 106): Die Oberflaeche zeigte
+     * `messages.lastOrNull()`, also die LETZTE Meldung. Seit Kapitel 101
+     * schickt der `no-geometry`-Weg bis zu fuenf Meldungen hintereinander:
+     *
+     *   no-geometry:768:0:255:44
+     *     -> "Keine Oberflaechen gefunden"        (Hauptaussage)
+     *     -> "768 Punkte fehlen"                  (Ursache)
+     *     -> "255 Bauteile doppelt gezeichnet"    (Nebenbefund)
+     *     -> "44 Bauteile fehlen"                 (Nebenbefund)
+     *
+     * Der Nutzer sah die LETZTE davon — "44 Bauteile fehlen" — und die
+     * Hauptaussage nie. Schlimmer: Bei einem reinen Punktwolken-Modell stand
+     * am Ende "255 Bauteile doppelt gezeichnet", was nach einem anderen
+     * Problem klingt als "dieses Modell hat keine Flaechen".
+     *
+     * Warum nicht jede Meldung einzeln zeigen: Snackbars ersetzen einander,
+     * der Nutzer saehe nur die letzte — dasselbe Problem, nur langsamer.
+     * Der erste Eintrag ist der wichtigste; er gehoert in die erste Zeile.
+     */
+    fun localizedAll(t: com.threed.app.ui.i18n.Strings): String =
+        _messages.value.joinToString(" - ") { BridgeMessages.localize(it, t) }
+
+    /**
      * Erlaubt den Zugriff auf die Dekoder-Dateien nur für die aktuell
      * geladene Seite und nur einmal pro Seitenaufruf. Das ist ausreichend,
      * weil decode_glb.js sie genau einmal beim ersten Entpacken anfordert.
