@@ -623,6 +623,30 @@ object GlbBuilder {
          */
         val instanceCount: Int = 0,
         /**
+         * Gezeichnete Instanzen, die nicht mehr in [instanceCount] passten
+         * (Kapitel 99).
+         *
+         * Der Befund: `MAX_INSTANCES` = 512 stand mit dem Kommentar da, es
+         * schuetze vor "sehr viel mehr Puffern, eine Matrix je Instanz". Das
+         * stimmt nicht — je Instanz wird nichts angelegt. Das Limit deckelt
+         * eine MELDUNG: 1000 gezeichnete Instanzen wurden als 512 gemeldet,
+         * die uebrigen 488 still verschluckt. Gemessen: ein Aufruf mit 1000
+         * Instanzen und einer mit 5 ergaben `instanceCount` 517 bei 1005
+         * gezeichneten Kopien.
+         */
+        val instanceOverflow: Int = 0,
+        /**
+         * Wie viele Zeichenaufrufe instanziiert waren (Kapitel 99).
+         *
+         * Der Befund: Das Skript schrieb `instanceDraws` seit Runde 53 in
+         * jeden Payload; gelesen hat es niemand. Solange die Meldung die
+         * Summe der Instanzen nannte, fiel das nicht auf. Mit der richtigen
+         * Einheit (Zusatzkopien = gezeichnet minus gespeichert) braucht man
+         * beide Zahlen: Ohne diese hier waere "1 Aufruf mit 3 Instanzen"
+         * von "3 Aufrufe mit je 1" nicht zu unterscheiden.
+         */
+        val instanceDraws: Int = 0,
+        /**
          * Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
          *
          * Der Befund: Der Filter lief im Skript, der Zaehler erreichte aber
@@ -741,6 +765,10 @@ object GlbBuilder {
                     ?.toIntOrNull() ?: 0,
                 nonFiniteValues = unbrauchbar[0],
                 instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                instanceOverflow = (root["instanceOverflow"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                instanceDraws = (root["instanceDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 filteredQuads = (root["filteredQuads"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,

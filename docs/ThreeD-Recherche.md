@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 718 |
+| Kotlin gesamt | 698 | 722 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -7663,6 +7663,116 @@ dasteht **und** dass das Wort „fehlen" nicht vorkommt.
 | Kotlin `GlbBuilderTest` | 32 | 34 |
 | Kotlin `BridgeMessagesTest` | 25 | 26 |
 | Kotlin `ParserFieldCoverageTest` | 11 | 12 |
+
+---
+
+## 99. Die Grenze, die nur eine Meldung deckelt
+
+### 99.1 Der Befund am Kommentar
+
+Über `MAX_INSTANCES` stand seit Runde 53:
+
+```js
+// Instanzierte Zeichenaufrufe koennen sehr viel mehr Puffer erzeugen
+// (eine Matrix je Instanz). Eigenes, hoeheres Limit — aber begrenzt.
+var MAX_INSTANCES = 512;
+```
+
+Nachgesehen, was `recordInstanced` tatsächlich anlegt:
+
+```js
+if (last) last.instances = instanceCount;      // EIN Feld am Aufruf
+recorder.instanceCount = ... Math.min(instanceCount, MAX_INSTANCES);
+```
+
+**Je Instanz wird nichts angelegt.** Kein Puffer, keine Matrix, kein Array.
+Der Kommentar beschreibt einen Schutz, den es nicht gibt. Was die Grenze
+wirklich tut: sie kappt eine **Meldung**.
+
+Gemessen mit einem Aufruf über 1000 Instanzen:
+
+```
+instanceCount    512
+tatsächlich     1000 gezeichnet
+verschluckt      488
+```
+
+488 Kopien still. Das ist derselbe Fehler wie das Literal aus Kapitel 96, nur
+eine Ebene höher: eine Zahl, die etwas anderes behauptet als die Wirklichkeit,
+und niemand sagt es.
+
+### 99.2 Der Fix: kappen ja, schweigen nein
+
+```js
+recorder.instanceCount = ... + Math.min(instanceCount, MAX_INSTANCES);
+if (instanceCount > MAX_INSTANCES) {
+  recorder.instanceOverflow = ... + (instanceCount - MAX_INSTANCES);
+}
+```
+
+Die Grenze bleibt — ein Payload soll nicht an einer Riesenzahl scheitern —,
+aber sie lügt nicht mehr. Gemessen: 1000 + 5 Instanzen ergeben
+`instanceCount 517` **und** `instanceOverflow 488`; zusammen 1005, die
+gezeichnete Menge.
+
+### 99.3 Der zweite Befund: die falsche Einheit im Text
+
+Beim Nachrechnen fiel auf, dass die Meldung selbst nicht stimmte:
+
+> „Die Ansicht zeichnet **6 Kopien desselben Bauteils**. Gespeichert ist es
+> **einmal** …"
+
+Der Zähler summierte Instanzen über **alle** Aufrufe. Zwei Aufrufe mit je drei
+Instanzen sind aber zwei Bauteile mit je drei Fassungen: gezeichnet 6,
+gespeichert 2 — es fehlen also **4**. Die Meldung sagte „6 Kopien … einmal
+gespeichert" und damit 5 fehlend. Zwei Zahlen falsch, in einem Satz (und
+„desselben Bauteils" bei zwei Bauteilen gleich mit).
+
+Das ist zum dritten Mal dasselbe Muster wie in Kapitel 95–97: **Der
+Meldungstext nennt eine andere Einheit als der Zähler zählt.** Diesmal war die
+Einheit „Instanzen" statt „Zusatzkopien".
+
+### 99.4 Die Rechnung
+
+```
+Zusatzkopien = (instanceCount + instanceOverflow) − instanceDraws
+             = gezeichnet − gespeichert
+```
+
+`instanceDraws` stand seit Runde 53 in jedem Payload und wurde von niemandem
+gelesen — der dritte Fall dieser Art in dieser Runde. Ohne sie wäre „ein
+Aufruf mit drei Instanzen" nicht von „drei Aufrufe mit je einer" zu
+unterscheiden, und die Rechnung ginge nicht auf.
+
+Gemessen:
+
+| Szene | gezeichnet | gespeichert | Meldung vorher | jetzt |
+|---|---|---|---|---|
+| 1 Aufruf, 3 Instanzen | 3 | 1 | „3 Kopien … einmal" | 2 Zusatzkopien |
+| 2 Aufrufe, je 3 | 6 | 2 | „6 Kopien … einmal" | 4 Zusatzkopien |
+| 1 Aufruf, 1000 | 1000 | 1 | „512 Kopien … einmal" | 999 Zusatzkopien |
+
+Die letzte Zeile ist die Probe aufs Exempel: Ohne `instanceOverflow` hätte die
+Rechnung `512 − 1 = 511` ergeben und **488 Kopien unterschlagen**. Mit dem
+Feld kommt 999 heraus — die Zahl, die stimmt.
+
+(Die 517 in 99.2 kommen zustande, weil dort ein zweiter Aufruf mit fünf
+Instanzen dazukommt. Gerechnet wird immer mit dem, was der Recorder gezählt
+hat, nie mit einer runden Zahl aus dem Beispiel.)
+
+Der Einzahl-Fall („1 Kopie") ist ein eigener Zweig: „1 Kopien" wäre der
+nächste Fehler gewesen.
+
+### 99.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 1000 Instanzen | `instanceCount` 512, Rest stumm | `+ instanceOverflow` 488 |
+| Text bei 2 Aufrufen × 3 | „6 Kopien desselben Bauteils" | „4 Zusatzkopien" |
+| JS-Tests | 191 | 193 |
+| Kotlin `GlbBuilderTest` | 34 | 36 |
+| Kotlin `BridgeMessagesTest` | 26 | 27 |
+| Kotlin `ParserFieldCoverageTest` | 12 | 13 |
 
 ---
 

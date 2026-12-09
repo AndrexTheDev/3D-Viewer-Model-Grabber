@@ -297,6 +297,33 @@ class BridgeMessagesTest {
         assertTrue("englische Fassung nennt die copies nicht: $en",
             en.contains("copies"))
     }
+
+    @Test
+    fun `die Instanzmeldung nennt Zusatzkopien, nicht Instanzen`() {
+        // Der Befund (Kapitel 99): Der Text sagte "N Kopien desselben
+        // Bauteils. Gespeichert ist es einmal" — die Zahl war aber die Summe
+        // der INSTANZEN ueber alle Aufrufe. Gemessen: zwei Aufrufe mit je
+        // drei Instanzen ergaben "6 Kopien", obwohl nur 5 fehlen und es zwei
+        // Bauteile sind. "desselben Bauteils" war also ebenfalls falsch.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED, "5", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED, "5", StringsEn)
+        // Die Zahl steht da ...
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("5 "))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("5 "))
+        // ... und zwar als Zusatz, nicht als Gesamtzahl.
+        assertTrue("deutsche Fassung nennt sie nicht Zusatz: $de",
+            de.contains("Kopien"))
+        assertTrue("deutsche Fassung behauptet ein einziges Bauteil: $de",
+            !de.contains("desselben Bauteils"))
+        assertTrue("englische Fassung behauptet ein einziges Bauteil: $en",
+            !en.contains("the same part"))
+        // Der Einzahl-Fall darf nicht "1 Kopien" sagen.
+        val eins = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED, "1", StringsDe)
+        assertTrue("Einzahl klingt falsch: $eins", !eins.contains("1 Kopien"))
+    }
     @Test
     fun `verworfene Blit-Quads nennen ihre Anzahl`() {
         // Der Befund: Der Filter lief im Skript, der Zaehler erreichte aber

@@ -394,8 +394,18 @@
 
   var MAX_PAYLOAD_BYTES = 24 * 1024 * 1024;   // 24 MB Rohdaten
   var MAX_BUFFERS = 64;
-  // Instanzierte Zeichenaufrufe koennen sehr viel mehr Puffer erzeugen
-  // (eine Matrix je Instanz). Eigenes, hoeheres Limit — aber begrenzt.
+  // Obergrenze fuer die GEZAEHLTEN Instanzen, nicht fuer den Speicher.
+  //
+  // Der Befund (Kapitel 99): Hier stand "Instanzierte Zeichenaufrufe koennen
+  // sehr viel mehr Puffer erzeugen (eine Matrix je Instanz). Eigenes,
+  // hoeheres Limit". Das stimmt nicht — `recordInstanced` legt je Instanz
+  // nichts an: ein Attribut am Aufruf, sonst nur Zahlen. Das Limit schuetzt
+  // also keinen Speicher, es DECKELT EINE MELDUNG: 1000 gezeichnete
+  // Instanzen wurden als 512 gemeldet, die restlichen 488 still verschluckt.
+  //
+  // Die Grenze bleibt, aber sie luegt nicht mehr: `instanceOverflow` merkt
+  // sich, wie viele nicht mehr in die Zahl passten. Eine gekappte Zahl ohne
+  // Hinweis ist genau der Fehler aus Kapitel 96.
   var MAX_INSTANCES = 512;
 
   // WebGL-Konstanten. Als Zahlen, weil sie in jeder Implementierung gleich
@@ -498,6 +508,10 @@
     // Materialgruppen eines Meshes haben VERSCHIEDENE Offsets (je Gruppe ein
     // Abschnitt im Indexpuffer) — sie werden nicht gezaehlt.
     repeatedDraws: 0,
+    // Gezeichnete Instanzen, die nicht mehr in `instanceCount` passten
+    // (siehe MAX_INSTANCES). Ohne dieses Feld waere die gekappte Zahl eine
+    // stille Falschaussage.
+    instanceOverflow: 0,
     // Welche ATTRIBUTARTEN verworfen wurden — je Art hoechstens einmal.
     //
     // Der Befund (Kapitel 95): `droppedAttributes` zaehlt VORKOMMNISSE, der
@@ -1455,6 +1469,11 @@
       recorder.instanceDraws = (recorder.instanceDraws || 0) + 1;
       recorder.instanceCount = (recorder.instanceCount || 0) +
         Math.min(instanceCount, MAX_INSTANCES);
+      // Was nicht mehr in `instanceCount` passt, wird eigens vermerkt.
+      if (instanceCount > MAX_INSTANCES) {
+        recorder.instanceOverflow = (recorder.instanceOverflow || 0) +
+          (instanceCount - MAX_INSTANCES);
+      }
     }
 
     var origDrawElementsInstanced = gl.drawElementsInstanced;
@@ -3043,6 +3062,7 @@
       // eine Aussage ueber die Szene; die Kopien selbst sind ohne Zugriff
       // auf die Uniforms nicht rekonstruierbar.
       instanceDraws: recorder.instanceDraws || 0,
+      instanceOverflow: recorder.instanceOverflow || 0,
       instanceCount: recorder.instanceCount || 0,
       // Wie viele Zeichenaufrufe fielen wegen des Limits weg? Ohne diese
       // Zahl war der Verlust unsichtbar (siehe MAX_DRAW_CALLS).
@@ -3550,6 +3570,7 @@
       droppedTriangles: recorder.droppedTriangles || 0,
       repeatedDraws: recorder.repeatedDraws || 0,
       instanceDraws: recorder.instanceDraws || 0,
+      instanceOverflow: recorder.instanceOverflow || 0,
       instanceCount: recorder.instanceCount || 0,
       skippedDraws: recorder.skippedDraws || 0,
       skippedPrimitives: recorder.skippedPrimitives || 0,

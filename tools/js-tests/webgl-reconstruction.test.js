@@ -84,10 +84,15 @@ function createGl(options) {
       this.__divisors = this.__divisors || {};
       this.__divisors[index] = divisor;
     };
-    gl.drawElementsInstanced = function () {
+    // Signatur wie im echten WebGL: drawElementsInstanced(mode, count, type,
+    // offset, instanceCount). Ohne die Parameter verschluckt die Attrappe die
+    // Instanzzahl — und ein Test, der sie prueft, prueft sich selbst.
+    gl.drawElementsInstanced = function (mode, count, type, offset, instanceCount) {
+      this.__lastDraw = { mode, count, type, offset, instanceCount };
       this.__draws = (this.__draws || 0) + 1;
     };
-    gl.drawArraysInstanced = function () {
+    gl.drawArraysInstanced = function (mode, first, count, instanceCount) {
+      this.__lastDraw = { mode, first, count, instanceCount };
       this.__draws = (this.__draws || 0) + 1;
     };
     gl.createVertexArray = function () { return { __vao: true }; };
@@ -3444,4 +3449,51 @@ test('Materialgruppen sind keine Wiederholungen', () => {
     assert.strictEqual(p.repeatedDraws, 0, `${wo}: keine Wiederholung`);
     assert.strictEqual(p.indices.length, 6, `${wo}: beide Gruppen drin`);
   }
+});
+
+test('gekappte Instanzzahl verraet, wie viel sie verschluckt', () => {
+  // Der Befund (Kapitel 99): MAX_INSTANCES stand mit dem Kommentar da, es
+  // schuetze vor "sehr viel mehr Puffern, eine Matrix je Instanz". Es wird
+  // aber je Instanz nichts angelegt — das Limit deckelt nur eine MELDUNG.
+  // Gemessen vorher: ein Aufruf mit 1000 Instanzen meldete 512, die uebrigen
+  // 488 verschwanden still. Eine gekappte Zahl ohne Hinweis ist derselbe
+  // Fehler wie das Literal aus Kapitel 96.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+
+  gl.drawElementsInstanced(4, 3, 5123, 0, 1000);   // ueber der Grenze
+  gl.drawElementsInstanced(4, 3, 5123, 0, 5);      // darunter
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.instanceCount, 517, 'Summe bis zur Grenze');
+  assert.strictEqual(p.instanceOverflow, 488, 'der Rest ist nicht weg');
+  // Die Probe, auf die es ankommt: Die beiden Zahlen zusammen ergeben die
+  // gezeichnete Menge. Ohne `instanceOverflow` waeren 488 Kopien stumm.
+  assert.strictEqual(p.instanceCount + p.instanceOverflow, 1005,
+    'gezaehlt plus verschluckt = gezeichnet');
+});
+
+test('unter der Grenze bleibt der Ueberlauf null', () => {
+  // Gegenprobe: Sonst meldete jedes instanzierte Modell einen Ueberlauf.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+  gl.drawElementsInstanced(4, 3, 5123, 0, 512);   // genau auf der Grenze
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.instanceCount, 512);
+  assert.strictEqual(p.instanceOverflow, 0, 'genau 512 ist kein Ueberlauf');
 });

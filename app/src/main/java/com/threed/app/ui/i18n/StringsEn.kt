@@ -620,8 +620,15 @@ object StringsEn : Strings {
         "The model is incomplete: about $megabytes MB of geometry did not fit " +
             "into one pass (limit 24 MB). The rest is saved."
     override fun bridgeWebglInstancesFlattenedFmt(count: Int) =
-        "This view draws $count copies of the same part. Only one is saved: " +
-            "how the shader places the copies is not in the buffers."
+        if (count == 1) {
+            "One part was drawn more than once (instancing), and only one " +
+                "copy is saved: how the shader places the copies is not in " +
+                "the buffers."
+        } else {
+            "$count extra copies of parts were drawn, and only one copy per " +
+                "part is saved: how the shader places the copies is not in " +
+                "the buffers."
+        }
     override fun bridgeWebglFilteredQuadsFmt(count: Int) =
         "$count full-screen faces were discarded: they are screen passes, " +
             "not parts. A flat model with four vertices would look the same."

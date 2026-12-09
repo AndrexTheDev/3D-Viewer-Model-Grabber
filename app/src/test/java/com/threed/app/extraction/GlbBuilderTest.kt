@@ -302,6 +302,35 @@ class GlbBuilderTest {
         assertEquals(1L, stats.triangleCount)
     }
 
+    @Test
+    fun `der Instanz-Ueberlauf wird gelesen`() {
+        // Kapitel 99: Die Grenze von 512 deckelt nur die MELDUNG. Was
+        // darueber hinaus gezeichnet wurde, muss durchgereicht werden, sonst
+        // ist die gekappte Zahl eine stille Falschaussage — derselbe Fehler
+        // wie das Literal aus Kapitel 96, nur eine Ebene hoeher.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "indices":[0,1,2],
+              "instanceCount":517, "instanceOverflow":488, "instanceDraws":2,
+              "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(517, result!!.instanceCount)
+        assertEquals(488, result.instanceOverflow)
+        assertEquals(2, result.instanceDraws)
+    }
+
+    @Test
+    fun `ohne Ueberlauf bleibt das Feld null`() {
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "indices":[0,1,2],
+              "instanceCount":3, "instanceDraws":1, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(0, result!!.instanceOverflow)
+    }
+
     /**
      * Vergleicht einen optionalen Zaehler.
      *
