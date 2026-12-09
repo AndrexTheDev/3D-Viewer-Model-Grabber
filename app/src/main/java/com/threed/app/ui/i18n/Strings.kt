@@ -392,6 +392,13 @@ interface Strings {
     fun bridgeSaveFailedFmt(reason: String): String
     val bridgeWebglBuildFailed: String
     fun bridgeWebglFailedFmt(reason: String): String
+
+    /**
+     * Eine Exportstufe gibt es auf dieser Seite nicht (Kapitel 104).
+     *
+     * Der Rat: neu laden. Die Seite hat eine aeltere Fassung des Skripts.
+     */
+    val bridgeStageUnavailable: String
     fun bridgeSavedWithoutAnimationFmt(reason: String): String
     val bridgeExportBusy: String
     val bridgeExportNotStarted: String

@@ -519,6 +519,10 @@ object StringsEn : Strings {
     override val bridgeWebglBuildFailed =
         "No valid GLB could be built from the WebGL buffers"
     override fun bridgeWebglFailedFmt(reason: String) = "WebGL export failed: $reason"
+    override val bridgeStageUnavailable =
+        "This page has an older version of the export script. Reload the " +
+            "page and start the export again."
+
     override fun bridgeSavedWithoutAnimationFmt(reason: String) =
         "File saved, but without animation: $reason"
     override val bridgeExportBusy = "Too many exports at once — please wait a moment"

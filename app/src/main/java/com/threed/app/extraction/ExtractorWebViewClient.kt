@@ -624,6 +624,31 @@ class ExtractorWebViewClient(
                 // an. Eigener Rat — "keine Szene" waere die falsche Suche.
                 bridge.pushMessage(BridgeMessages.Kind.NO_BUFFERS)
                 onFinished?.invoke()
+            } else if (result.startsWith("error:") || result == "unavailable") {
+                // Kapitel 104: Auch diese beiden Staende fielen in den
+                // else-Zweig. Ein Skript, das eine Ausnahme geworfen hat,
+                // wurde damit zu "Keine exportierbare Szene gefunden" — die
+                // falsche Diagnose, diesmal fuer einen Fehler in unserem
+                // eigenen Code. Gemessen: `throw new Error("boom")` im
+                // Exporter ergab genau diese Meldung.
+                //
+                // "unavailable" heisst: Die Funktion gibt es auf dieser Seite
+                // nicht (falsche Stufe, aeltere Seite). Auch das ist kein
+                // fehlendes Modell.
+                if (result == "unavailable") {
+                    // Eigener Fall statt eines Grund-Strings: Diese Schicht
+                    // kennt keine Sprache (siehe pushMessage).
+                    bridge.pushMessage(BridgeMessages.Kind.STAGE_UNAVAILABLE)
+                } else {
+                    // Der Grund kommt aus dem Skript und ist damit englisch
+                    // oder technisch — er bleibt, wie er ist. Die Einordnung
+                    // ("fehlgeschlagen") uebersetzt der Fall.
+                    bridge.pushMessage(
+                        BridgeMessages.Kind.WEBGL_FAILED,
+                        result.removePrefix("error:").trim()
+                    )
+                }
+                onFinished?.invoke()
             } else if (started) {
                 onFinished?.invoke()
             } else {

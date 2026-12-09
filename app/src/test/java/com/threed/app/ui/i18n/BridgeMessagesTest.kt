@@ -159,6 +159,27 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `eine fehlende Stufe wird nicht als fehlende Szene gemeldet`() {
+        // Kapitel 104: `unavailable` (die Funktion gibt es nicht) und
+        // `error: ...` (das Skript hat geworfen) fielen in den else-Zweig der
+        // Stufenkette. Die lief weiter und meldete am Ende "Keine
+        // exportierbare Szene gefunden" — fuer einen Fehler in unserem
+        // eigenen Code.
+        val de = BridgeMessages.text(BridgeMessages.Kind.STAGE_UNAVAILABLE, "", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.STAGE_UNAVAILABLE, "", StringsEn)
+        assertTrue("deutsche Fassung sagt nicht, was zu tun ist: $de",
+            de.contains("Lade die Seite neu"))
+        assertTrue("englische Fassung sagt nicht, was zu tun ist: $en",
+            en.contains("Reload the page"))
+        assertTrue("deutsche Fassung behauptet eine fehlende Szene: $de",
+            !de.contains("Szene gefunden"))
+        // Und der Fehlerfall nennt den Grund, den das Skript geliefert hat.
+        val fail = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_FAILED, "boom", StringsDe)
+        assertTrue("Grund fehlt: $fail", fail.contains("boom"))
+    }
+
+    @Test
     fun `die Meldung ohne Puffer gibt einen anderen Rat als ohne Szene`() {
         // Kapitel 103: Beide Zustaende endeten vorher in derselben Meldung
         // ("Keine exportierbare Szene gefunden"). Der Rat ist aber ein

@@ -75,6 +75,19 @@ object BridgeMessages {
         /** WebGL-Export ist gescheitert (mit Ursache). */
         WEBGL_FAILED,
 
+        /**
+         * Eine Exportstufe gibt es auf dieser Seite nicht (Kapitel 104).
+         *
+         * Gemessen: `unavailable` fiel in den else-Zweig der Stufenkette, die
+         * weiterlief und am Ende "Keine exportierbare Szene gefunden" meldete
+         * — obwohl die Seite nur eine aeltere Fassung des Skripts hatte.
+         *
+         * Eigener Fall statt WEBGL_FAILED mit Text: Diese Schicht kennt
+         * keine Sprache (siehe pushMessage), ein Grund-String waere wieder
+         * eine deutsche Zeile mitten in der Uebersetzung.
+         */
+        STAGE_UNAVAILABLE,
+
         /** Datei gespeichert, aber Animationen fehlen. */
         SAVED_WITHOUT_ANIMATION,
 
@@ -300,6 +313,7 @@ object BridgeMessages {
             Kind.SAVE_FAILED -> t.bridgeSaveFailedFmt(value)
             Kind.WEBGL_BUILD_FAILED -> t.bridgeWebglBuildFailed
             Kind.WEBGL_FAILED -> t.bridgeWebglFailedFmt(value)
+            Kind.STAGE_UNAVAILABLE -> t.bridgeStageUnavailable
             Kind.SAVED_WITHOUT_ANIMATION ->
                 t.bridgeSavedWithoutAnimationFmt(lostText(value, t))
             Kind.EXPORT_BUSY -> t.bridgeExportBusy
