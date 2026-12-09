@@ -8367,7 +8367,7 @@ belegte Fehler war die Dauer, nicht die Zeilenzahl.
 | 937 Zeichen | 4 s (60 Zeichen sichtbar) | steht, bis geschlossen |
 | 209 Zeichen | 4 s | 10 s (genug für 150) |
 | „Modell gespeichert" | 4 s | 4 s (unverändert) |
-| Kotlin gesamt | 734 | 739 (`SnackbarTimingTest`, 5 Tests) |
+| Kotlin gesamt | 734 | 743 (`SnackbarTimingTest` 5, `ParserFieldCoverageTest` +1, `BridgeMessagesTest` +2) |
 
 ---
 
@@ -8469,6 +8469,140 @@ ist.
 | Kotlin-Funktionen ohne Aufrufer und ohne Test | 3 | 0 |
 | JS-Tests | 199 | 199 |
 | Kotlin `ParserFieldCoverageTest` | 15 | 16 |
+
+---
+
+
+---
+
+## 109. Fünf Meldungen, die niemand sendete — und eine, die jeder falsch las
+
+### 109.1 Der Befund
+
+`BridgeMessages.Kind` hatte 38 Werte. Fünf davon kamen im ganzen Quellbaum
+**nur an drei Stellen** vor: im Enum, im eigenen `when`-Zweig und in der
+Sprachdatei.
+
+| Meldungsart | Übersetzung | Absender |
+|---|---|---|
+| `TOO_LARGE` | „Modell ist größer als das Limit von _n_ MB" | keiner |
+| `DECODED_OK` | „_name_ entpackt und gespeichert …" | keiner |
+| `DECODE_FAILED` | „Modell gespeichert, Entpacken war aber nicht möglich." | keiner |
+| `NEEDS_DECODER` | „Zum Anzeigen wird ein Programm mit Decoder-Unterstützung benötigt." | keiner |
+| `EMPTY_ANIMATION_CHANNELS` | „_n_ Animationen enthalten keine Kanäle" | keiner |
+
+Das kompiliert, sieht vollständig aus und läuft nie. Ein `when` über alle
+`Kind`s ist erschöpfend — es gibt keinen Zweig, der fehlt, also warnt auch
+der Compiler nicht.
+
+**Warum es keine Lücke ist, sondern Ballast:** Der Entpack-Lauf meldet sein
+Ergebnis nicht über den Meldungskanal, sondern über den Wartenden in
+`JsBridge.awaitDecodeResult` — ein `Boolean`, den die Oberfläche in
+`unpackedOk` / `unpackFailed` / `unpackTimeout` übersetzt. Der Decoder-Hinweis
+kommt über `compressedNeedsDecoderFmt(analysis.summary)`. Die fünf Arten waren
+für einen Weg gedacht, der dann anders gebaut wurde.
+
+Besonders `TOO_LARGE`: Es gibt im Repo drei verschiedene `TOO_LARGE`
+(`BridgeMessages.Kind`, `DownloadException.Reason`, `SaveFailure.Cause`). Nur
+das erste hatte keinen Absender — die anderen beiden sind in Betrieb. Wer
+nach „TOO_LARGE wird doch benutzt" sucht, findet die falschen zwei.
+
+### 109.2 Der Test, der sie am Leben hielt
+
+```kotlin
+assertTrue(
+    BridgeMessages.text(BridgeMessages.Kind.TOO_LARGE, "50", StringsEn)
+        .contains("50")
+)
+```
+
+Dieser Test war der **einzige** Ort, an dem `Kind.TOO_LARGE` noch vorkam. Er
+prüfte, dass ein Text richtig formatiert wird — für eine Meldung, die nie
+angefordert wird. Ein Test, der nur die Ausgabe prüft und nie den Aufrufer,
+kann toten Code zementieren.
+
+### 109.3 Was entfernt wurde
+
+- 5 Enum-Werte samt Doc-Kommentar (`BridgeMessages.kt`, 38 → 33)
+- 5 `when`-Zweige
+- 5 Eigenschaften × 3 Dateien (`Strings`, `StringsDe`, `StringsEn`)
+- 1 Testfall, der nur `TOO_LARGE` formatierte
+
+### 109.4 Der neue Test
+
+```kotlin
+val dateien = basis.walkTopDown()
+    .filter { it.isFile && (it.extension == "kt" || it.extension == "js") }
+    .filter { !it.path.contains("/ui/i18n/") }
+    .toList()
+val ohneAbsender = BridgeMessages.Kind.entries.filter { kind ->
+    val muster = Regex("\\b" + Regex.escape(kind.name) + "\\b")
+    inhalte.none { muster.containsMatchIn(it) }
+}
+```
+
+Das ganze `i18n`-Verzeichnis wird ignoriert: Dort steht der Name **immer**
+(Enum, Zweig, Übersetzung). Wer es mitzählt, findet nie einen Fehlenden —
+genau der Fehler, der den ursprünglichen Zustand möglich gemacht hat.
+
+Gemessen nach dem Entfernen: 33 Meldungsarten, 0 ohne Absender außerhalb
+`i18n`. Gegenprobe mit einem erfundenen Namen ⇒ Test rot.
+
+### 109.5 Der zweite Befund: der Einzelklick las eine andere Sprache
+
+Beim Nachsehen, ob `TOO_LARGE` wirklich nirgends ankommt, fiel eine Stelle auf,
+die **schon** eine Fehlermeldung anzeigt — nur nicht die richtige:
+
+```kotlin
+} catch (e: Exception) {
+    snackbar.showSnackbar("Fehler: ${e.message}")
+}
+```
+
+In `ModelRepository` standen fünf deutsche Sätze als Ausnahmetext, darunter
+
+```kotlin
+"Modell ist größer als das Limit von ${maxBytes / (1024 * 1024)} MB"
+```
+
+Damit hatte derselbe Fehlschlag zwei verschiedene Texte:
+
+| Weg | Text (DE) | Text (EN) |
+|---|---|---|
+| Einzelklick | „Fehler: Modell ist größer als das Limit von 200 MB" | **derselbe deutsche Satz** |
+| „Alle speichern" | „1 fehlgeschlagen: die Datei ist größer als das eingestellte Limit" | „1 failed: the file is larger than your size limit" |
+
+Der Doppelklick hatte den Grund schon, der Einzelklick nicht — und in der
+englischen Oberfläche war der Einzelklick deutsch.
+
+**Der Fix** in zwei Teilen:
+
+1. `ModelRepository` liefert nur noch sprachneutrale Angaben: `"HTTP 403"`,
+   `"200 MB"`, `"text/html"`, `"glTF"`. Die Datenschicht kennt keine Sprache.
+2. Der Einzelklick geht denselben Weg wie der Doppelklick:
+   `SaveFailure.classify(e)` → `reasonText(t, cause)` →
+   `t.saveFailedWithReasonFmt(reason, detail)`.
+
+Der neue Text:
+
+```
+DE: Fehler: die Datei ist größer als das eingestellte Limit (200 MB)
+EN: Error: the file is larger than your size limit (200 MB)
+```
+
+Die Größe kommt als `detail` dazu, wenn es eine gibt — und ohne `detail`
+bleibt der Satz ohne leere Klammer.
+
+### 109.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Meldungsarten in `BridgeMessages.Kind` | 38 | 33 |
+| davon ohne Absender | 5 | 0 |
+| Sprach-Eigenschaften ohne Nutzen | 5 × 3 | 0 |
+| deutsche Sätze in `ModelRepository` | 5 | 0 |
+| Kotlin-Tests | 740 | 743 |
+| JS-Tests | 199 | 199 |
 
 ---
 

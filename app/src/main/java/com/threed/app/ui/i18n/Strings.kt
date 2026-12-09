@@ -75,6 +75,18 @@ interface Strings {
      */
     fun saveFailedSummaryFmt(failed: Int, reason: String): String
 
+    /**
+     * Eine einzelne fehlgeschlagene Speicherung mit Grund.
+     *
+     * Kapitel 109: Beim Sammelspeichern stand der Grund schon dabei, beim
+     * einzelnen Modell nicht — dort kam `"Fehler: " + e.message` an, also ein
+     * deutscher Satz aus der Datenschicht, auch in der englischen Oberflaeche.
+     *
+     * `detail` ist ein sprachneutraler Zusatz (Groesse, Statuscode, Typ) und
+     * darf leer sein; dann bleibt der Satz ohne Klammer.
+     */
+    fun saveFailedWithReasonFmt(reason: String, detail: String): String
+
     /** Grund-Text: Datei zu gross. */
     val saveFailedTooLarge: String
 
@@ -358,7 +370,6 @@ interface Strings {
     // standen sie als deutsche Literale im Code und blieben auch dann
     // deutsch, wenn die App auf Englisch stand.
 
-    fun bridgeTooLargeFmt(limitMb: String): String
     val bridgeNotAModel: String
     val bridgeExportNotGlb: String
     val bridgeExportIncomplete: String
@@ -367,10 +378,6 @@ interface Strings {
     val bridgeNeedsRealBrowser: String
     val bridgeLoadFailed: String
     fun bridgeLoadFailedFmt(detail: String): String
-    fun bridgeDecodedOkFmt(name: String): String
-    val bridgeDecodeFailed: String
-    val bridgeNeedsDecoder: String
-    fun bridgeEmptyAnimationChannelsFmt(count: String): String
     fun bridgeInvalidGeometryFmt(count: String): String
 
     // --- Auffaelligkeiten des Modells (Datenfehler der Quelle) ---

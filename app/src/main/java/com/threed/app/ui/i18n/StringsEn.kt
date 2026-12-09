@@ -44,6 +44,10 @@ object StringsEn : Strings {
     override fun saveFailedSummaryFmt(failed: Int, reason: String) =
         if (failed == 1) "1 failed: $reason" else "$failed failed: $reason"
 
+    override fun saveFailedWithReasonFmt(reason: String, detail: String) =
+        if (detail.isBlank()) "Error: $reason"
+        else "Error: $reason ($detail)"
+
     override val saveFailedTooLarge =
         "the file is larger than your size limit"
 
@@ -472,8 +476,6 @@ object StringsEn : Strings {
             "A good first page is threejs.org/examples — it's already loaded in the Browser tab."
 
     // --- Messages from the extraction layer ---
-    override fun bridgeTooLargeFmt(limitMb: String) =
-        "Model is larger than the $limitMb MB limit"
     override val bridgeNotAModel = "Skipped: not a 3D model"
     override val bridgeExportNotGlb = "Export is not a valid GLB"
     override val bridgeExportIncomplete = "Scene export incomplete"
@@ -486,15 +488,6 @@ object StringsEn : Strings {
         "This page needs a real browser. Use \"Open in browser\" from the menu."
     override val bridgeLoadFailed = "Could not load the page"
     override fun bridgeLoadFailedFmt(detail: String) = "Could not load the page: $detail"
-    override fun bridgeDecodedOkFmt(name: String) =
-        "$name unpacked and saved — it now loads in any 3D program."
-    override val bridgeDecodeFailed =
-        "Model saved, but unpacking was not possible. The original is kept."
-    override val bridgeNeedsDecoder =
-        "Showing it needs a program with decoder support."
-    override fun bridgeEmptyAnimationChannelsFmt(count: String) =
-        if (count == "1") "One animation contains no channels"
-        else "$count animations contain no channels"
     override fun bridgeInvalidGeometryFmt(count: String) =
         "Invalid geometry: $count vertices"
 
