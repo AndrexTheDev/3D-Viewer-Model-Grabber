@@ -794,10 +794,20 @@ class JsBridge(
             return
         }
         if (exportStore.isFailed(jobId)) {
+            // Kapitel 117: Der Grund entscheidet ueber den genannten
+            // Grenzwert. Vorher stand hier immer die Grenze JE EXPORT
+            // (512 MB) — auch wenn die Gesamtgrenze (1 GB) der Grund war.
+            // Der Nutzer haette 512 MB freigeraeumt, ohne etwas zu aendern.
+            val grund = exportStore.failureReason(jobId)
             exportStore.abort(jobId)
+            val grenze = if (grund == SceneExportStore.Failure.TOTAL_TOO_LARGE) {
+                TOTAL_EXPORT_LIMIT_BYTES
+            } else {
+                JOB_EXPORT_LIMIT_BYTES
+            }
             pushError(
                 BridgeMessages.Kind.EXPORT_TOO_LARGE,
-                value = "${JOB_EXPORT_LIMIT_BYTES / (1024 * 1024)}"
+                value = "${grenze / (1024 * 1024)}"
             )
             signalDecode(jobId, false)
         }
@@ -887,9 +897,27 @@ class JsBridge(
         ByteArray(0)
     }
 
-    /** Bricht alle laufenden Exporte ab (z. B. beim Verlassen der Seite). */
+    /**
+     * Bricht alle laufenden Exporte ab, weil der Browser verlassen wurde.
+     *
+     * Kapitel 117: Vorher rief diese Stelle `exportStore.abortAll()` — die
+     * Dateien verschwanden, und niemand sagte etwas. Der Nutzer sah nach dem
+     * Zurueckkommen eine unveraenderte Bibliothek und konnte nicht wissen,
+     * dass sein Modell zwei Sekunden vor dem Ziel abgebrochen wurde. Ein
+     * stiller Abbruch sieht aus wie ein Absturz.
+     *
+     * Gemeldet wird nur, wenn wirklich etwas lief — eine leere Meldung bei
+     * jedem Tab-Wechsel waere Rauschen, das die wichtigen Meldungen verdraengt
+     * (die Liste haelt nur die letzten fuenf).
+     */
     fun abortAllExports() {
-        exportStore.abortAll()
+        val abgebrochen = exportStore.abortAllForLeave()
+        if (abgebrochen > 0) {
+            pushMessage(
+                BridgeMessages.Kind.EXPORTS_ABANDONED,
+                abgebrochen.toString()
+            )
+        }
     }
 
     /** Informationsmeldung für die UI (kein Fehler, aber wichtig). */

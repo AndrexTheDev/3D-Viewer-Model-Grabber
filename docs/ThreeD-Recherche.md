@@ -9354,4 +9354,96 @@ kennt.
 
 ---
 
+
+---
+
+## 117. Exporte, die still verschwanden
+
+### 117.1 Der Befund
+
+`BrowserSession.destroy()` ruft `bridge.abortAllExports()`, und die rief
+`exportStore.abortAll()`:
+
+```kotlin
+fun abortAll() {
+    jobs.keys.toList().forEach { abort(it) }
+}
+```
+
+Die laufenden Dateien verschwinden, und **niemand sagt etwas**. Der Nutzer hat
+im Browser-Tab „Exportieren" getippt, ist zur Bibliothek gewechselt, hat dort
+nichts gefunden und ist zurückgekommen — die Seite ist neu geladen, der Export
+weg.
+
+Der Zustand ist von einem Absturz nicht zu unterscheiden. Genau das ist der
+Fehler: Ein stiller Abbruch sieht aus wie ein Fehler, für den niemand etwas
+kann.
+
+### 117.2 Die Zahl ist die Begründung
+
+```kotlin
+fun abortAllForLeave(): Int {
+    val offen = jobs.keys.toList()
+    offen.forEach { abort(it) }
+    abandonedCount += offen.size
+    return offen.size
+}
+```
+
+Ohne die Zahl wäre „abgebrochen" nicht von „nie gestartet" zu unterscheiden —
+und eine Meldung bei jedem Tab-Wechsel wäre Rauschen. Die Meldungsliste hält
+nur die letzten fünf; eine Meldung ohne Anlass verdrängt eine, die zählt.
+
+> Der laufende Export wurde abgebrochen, als du den Browser verlassen hast.
+> Bleib auf der Seite, bis das Modell in der Bibliothek steht.
+
+Der zweite Satz ist der eigentliche Zweck. Der Abbruch lässt sich **vermeiden** —
+aber nur, wenn man weiß, dass er passiert.
+
+### 117.3 Ein zweiter Befund: die falsche Grenze
+
+`appendSceneExportChunk` prüfte `isFailed(jobId)` und meldete dann:
+
+```kotlin
+pushError(Kind.EXPORT_TOO_LARGE, value = "${JOB_EXPORT_LIMIT_BYTES / (1024 * 1024)}")
+```
+
+Also immer **512 MB** — die Grenze *je Export*. Es gibt aber zwei Grenzen:
+
+| Grenze | Wert | wann sie greift |
+|---|---|---|
+| je Export | 512 MB | ein Modell ist zu groß |
+| über alle Exporte | 1 GB | vier Modelle à 300 MB zusammen |
+
+Wurde die Gesamtgrenze erreicht, nannte die Meldung trotzdem 512 MB. Der Nutzer
+hätte 512 MB freigeräumt, ohne dass sich etwas ändert. Die Unterscheidung
+gehört in den Store, weil nur er beide Zahlen kennt:
+
+```kotlin
+enum class Failure { TOO_LARGE, TOTAL_TOO_LARGE, WRITE_ERROR, TOO_MANY }
+```
+
+### 117.4 Was hier *nicht* der Befund war
+
+Der erste Anlauf behauptete mehr: `append` schreibe bis zur Grenze und markiere
+erst danach, ein zu großer Chunk lande also in der Datei. Das ist **falsch** —
+die Prüfung stand schon vorher vor dem Schreiben, und ein Test, der das belegen
+sollte, war mit und ohne Änderung grün.
+
+Ein Test ohne Rot-Potential ist wertlos. Er steht jetzt als
+Regressionsschutz da, ausdrücklich als solcher benannt — und die Änderung ist
+auf das zusammengeschrumpft, was sie wirklich leistet: den **Grund** bewahren.
+
+### 117.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Abbruch beim Tab-Wechsel | still | gemeldet, mit Zahl |
+| Grenze in der Meldung | immer 512 MB | die tatsächliche |
+| `SceneExportStore.Failure` | 3 Fälle | 4 |
+| `BridgeMessages.Kind` | 37 | 38 |
+| Tests | 774 | 779 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

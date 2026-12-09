@@ -78,7 +78,22 @@ class SceneExportStore(
     }
 
     /** Warum ein Export abgebrochen wurde. */
-    enum class Failure { TOO_LARGE, WRITE_ERROR, TOO_MANY }
+    enum class Failure {
+        /** Die Grenze je Export ist erreicht. */
+        TOO_LARGE,
+
+        /**
+         * Die Gesamtgrenze ueber alle Exporte ist erreicht. Kapitel 117:
+         * Vorher hiess auch das TOO_LARGE, und die Meldung nannte die Grenze
+         * JE EXPORT (512 MB) — obwohl die Gesamtgrenze (1 GB) der Grund war.
+         * Der Nutzer haette 512 MB frei geraeumt und es haette nicht geholfen.
+         */
+        TOTAL_TOO_LARGE,
+
+        WRITE_ERROR,
+
+        TOO_MANY
+    }
 
     private val jobs = ConcurrentHashMap<String, Job>()
 
@@ -141,11 +156,50 @@ class SceneExportStore(
     var lastRefusal: Failure? = null
 
     /**
+     * Wie viele Auftraege wurden abgebrochen, weil der Nutzer den Browser
+     * verlassen hat? Kapitel 117: Die Zahl ist die Begruendung fuer eine
+     * Meldung — ohne sie waere "abgebrochen" nicht von "nie gestartet" zu
+     * unterscheiden.
+     */
+    @Volatile
+    var abandonedCount: Int = 0
+        private set
+
+    /**
      * Hängt dekodierte Bytes an einen Auftrag.
      * @return false, wenn der Auftrag nicht (mehr) existiert
      */
     fun append(jobId: String, bytes: ByteArray): Boolean {
         val job = jobs[jobId] ?: return false
+
+        // Kapitel 117: Der GRUND wird unterschieden, bevor abgebrochen wird.
+        //
+        // Was hier NICHT neu ist (und im ersten Anlauf behauptet wurde): Die
+        // Grenzpruefung selbst griff schon vorher, und ein zu grosser Chunk
+        // wurde schon vorher nicht geschrieben. Ein Test, der das pruefen
+        // sollte, war deshalb gruen — mit und ohne die Aenderung.
+        //
+        // Der echte Befund ist enger: Der alte Block setzte immer
+        // `Failure.TOO_LARGE`, egal welche der beiden Grenzen griff. Die
+        // Meldung nannte daraufhin die Grenze JE EXPORT (512 MB) — auch dann,
+        // wenn in Wahrheit die Gesamtgrenze (1 GB) erreicht war. Der Nutzer
+        // haette 512 MB freigeraeumt, ohne dass sich etwas aendert.
+        //
+        // Die Unterscheidung gehoert hierher, weil nur diese Stelle beide
+        // Zahlen kennt.
+        run {
+            val geschrieben = job.written
+            val andere = totalWrittenBytes() - geschrieben
+            val zuGross = jobLimitBytes > 0 && geschrieben + bytes.size > jobLimitBytes
+            val gesamtZuGross = totalLimitBytes > 0 &&
+                andere + geschrieben + bytes.size > totalLimitBytes
+            if (zuGross || gesamtZuGross) {
+                job.failed = true
+                job.failureReason =
+                    if (zuGross) Failure.TOO_LARGE else Failure.TOTAL_TOO_LARGE
+                return true
+            }
+        }
         synchronized(job) {
             if (job.failed) return true // bereits abgebrochen, nichts mehr tun
             val next = job.written + bytes.size
@@ -207,6 +261,14 @@ class SceneExportStore(
     fun isFailed(jobId: String): Boolean = jobs[jobId]?.failed ?: false
 
     /**
+     * Kapitel 117: Warum ein Auftrag abgebrochen wurde.
+     *
+     * Vorher gab es nur `isFailed` — der Grund war damit bekannt, aber nicht
+     * abrufbar, und die Meldung nannte deshalb immer dieselbe Grenze.
+     */
+    fun failureReason(jobId: String): Failure? = jobs[jobId]?.failureReason
+
+    /**
      * Loescht liegengebliebene .part-Dateien, die keinem Auftrag mehr
      * zugehoeren.
      *
@@ -227,6 +289,19 @@ class SceneExportStore(
             }
             ?.count { it.delete() }
             ?: 0
+    }
+
+    /**
+     * Kapitel 117: Bricht alles ab, weil der Nutzer den Browser verlassen hat.
+     *
+     * @return Anzahl der abgebrochenen Auftraege. Der Aufrufer meldet die
+     *         Zahl — ein stiller Abbruch sieht aus wie ein Absturz.
+     */
+    fun abortAllForLeave(): Int {
+        val offen = jobs.keys.toList()
+        offen.forEach { abort(it) }
+        abandonedCount += offen.size
+        return offen.size
     }
 
     /** Bricht einen Auftrag ab und löscht seine Datei. */

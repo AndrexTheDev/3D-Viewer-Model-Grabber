@@ -761,4 +761,13 @@ object StringsDe : Strings {
             "Öffne sie im Browser."
     override fun loadFailureTooManyRequests() =
         "Der Server hat zu viele Anfragen abgelehnt. Warte kurz und lade erneut."
+
+    override fun bridgeExportsAbandonedFmt(count: Int) =
+        if (count == 1) {
+            "Der laufende Export wurde abgebrochen, als du den Browser verlassen hast. " +
+                "Bleib auf der Seite, bis das Modell in der Bibliothek steht."
+        } else {
+            "$count Exporte wurden abgebrochen, als du den Browser verlassen hast. " +
+                "Bleib auf der Seite, bis die Modelle in der Bibliothek stehen."
+        }
 }
