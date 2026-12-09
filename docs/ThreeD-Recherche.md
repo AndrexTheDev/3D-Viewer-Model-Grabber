@@ -9611,4 +9611,81 @@ mit einem abgebrochenen Export in Verbindung.
 
 ---
 
+
+---
+
+## 120. Datei-Uploads, die nie stattfanden
+
+### 120.1 Der Befund
+
+Viele 3D-Dienste lassen Modelle **hochladen** — Sketchfab, Spline, jeder
+glTF-Viewer im „Open file"-Modus. Alle tun das über ein `<input type="file">`
+oder eine JavaScript-API, und alle landen bei
+`WebChromeClient.onShowFileChooser`.
+
+Diese App überschreibt den Callback nicht. Die Doku ist dazu eindeutig:
+
+> The default behavior is that WebView will **cancel all file requests**.
+
+Der Nutzer tippt auf „Modell hochladen", und es passiert **nichts**. Kein
+Dialog, keine Meldung, kein Fehler im Log. Aus Sicht der App ist alles in
+Ordnung — das ist der unangenehmste Fehlertyp.
+
+Für diese App wiegt das schwer: Sie lebt davon, dass der Nutzer auf fremden
+Seiten unterwegs ist. Eine Seite, die ihn ohne Rückmeldung aussperrt, sieht wie
+ein Fehler der App aus. Und gerade die Seiten mit 3D-Editor sind die Seiten mit
+Upload-Knopf.
+
+### 120.2 Was hier **nicht** passiert
+
+Die Datei wird nicht selbst gelesen. Ein Auswahldialog wird geöffnet, der
+Nutzer wählt, die URIs gehen zurück an die Seite. Der Intent kommt von
+`FileChooserParams.createIntent()` — samt der Rechte-Weitergabe, die ein
+selbstgebauter `ACTION_GET_CONTENT` nicht automatisch mitbringt.
+
+Der Dialog wird auch nicht selbst gebaut: `parseResult()` kennt die
+Eigenheiten der URIs, die die WebView erwartet.
+
+### 120.3 Verzeichnisse werden abgesagt — und zwar sichtbar
+
+`FileChooserParams` kennt einen Modus für ganze Verzeichnisse. Android kann das
+liefern (`ACTION_OPEN_DOCUMENT_TREE`), aber `parseResult()` erwartet Datei-URIs.
+Ein Verzeichnis als Datei zurückzugeben wäre ein Fehler, der erst **auf der
+Seite** auffällt.
+
+Also: absagen. Aber nicht still — genau der stille Abbruch ist ja der Befund
+dieses Kapitels.
+
+### 120.4 Der Rückruf muss immer kommen
+
+```kotlin
+val uris = FileChooserParams.parseResult(result.resultCode, result.data)
+callback.onReceiveValue(uris)   // auch null
+```
+
+Bricht der Nutzer den Dialog ab, liefert `parseResult` `null` — und `null`
+**muss** zurückgegeben werden. Wird der Rückruf vergessen, wartet die Seite für
+immer, und jeder weitere Upload bleibt hängen.
+
+Dieselbe Regel gilt für einen zweiten Upload, während der erste Dialog noch
+offen ist: Der alte Rückruf wird zuerst mit `null` beantwortet.
+
+### 120.5 Ein Detail in der Oberfläche
+
+Der `WebChromeClient` liegt in `remember { }` und wird nur **einmal** gebaut.
+Ein lokal gehaltener Launcher aus der ersten Komposition wäre danach veraltet.
+Die Referenz läuft deshalb über einen Zustand.
+
+### 120.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Datei-Upload der Seite | wird verworfen | Dialog öffnet |
+| mehrere Dateien | – | Mehrfach-Dialog |
+| Verzeichniswunsch | – | abgesagt + Rückruf |
+| Abbruch durch den Nutzer | – | Rückruf mit `null` |
+| Tests | 795 | 800 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

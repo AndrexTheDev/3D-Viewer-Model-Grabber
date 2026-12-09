@@ -218,6 +218,44 @@ fun BrowserScreen(container: AppContainer) {
         session.attachBridgeOnce { attachJsBridge(webView, bridge) }
     }
 
+    // Kapitel 120: Der offene Datei-Rückruf der Seite.
+    //
+    // Er muss ausserhalb des WebChromeClient-Objekts liegen: Der Rueckruf
+    // kommt nicht von dort, sondern vom Activity-Ergebnis, und beides muss
+    // dieselbe Referenz sehen.
+    var pendingFileCallback by remember {
+        mutableStateOf<android.webkit.ValueCallback<Array<android.net.Uri>>?>(null)
+    }
+
+    // Der Dialog laeuft ueber die Activity, nicht ueber einen eigenen.
+    // Den Intent bringt Android mit (`FileChooserParams.createIntent()`) —
+    // inklusive der Rechte-Weitergabe an die WebView, die ein selbstgebauter
+    // Intent nicht automatisch hat.
+    //
+    // Der Launcher wird ueber ein `var` gehalten, NICHT lokal als `val`:
+    // Der WebChromeClient liegt in `remember { }` und wird nur einmal
+    // gebaut — er saehe eine lokale Variable aus der ersten Komposition und
+    // wuerde danach den alten Launcher benutzen. Ueber den Zustand bleibt die
+    // Referenz fuer beide Seiten dieselbe.
+    var filePicker by remember {
+        mutableStateOf<androidx.activity.result.ActivityResultLauncher<android.content.Intent>?>(null)
+    }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = pendingFileCallback
+        pendingFileCallback = null
+        if (callback == null) return@rememberLauncherForActivityResult
+        // `parseResult` liefert null, wenn der Nutzer abgebrochen hat — und
+        // genau dann MUSS der Rueckruf mit null gerufen werden: Sonst wartet
+        // die Seite fuer immer und jeder weitere Upload bleibt haengen.
+        val uris = android.webkit.WebChromeClient.FileChooserParams
+            .parseResult(result.resultCode, result.data)
+        callback.onReceiveValue(uris)
+    }
+    // Einmal pro Komposition zuweisen — der Zustand haelt die Referenz.
+    androidx.compose.runtime.SideEffect { filePicker = picker }
+
     // Login-Popups (target=_blank): im WebView öffnen, statt zu verwerfen.
     // Ohne diese Fensterverwaltung bleiben "Mit Google anmelden"-Popups leer.
     webView.webChromeClient = remember {
@@ -250,6 +288,56 @@ fun BrowserScreen(container: AppContainer) {
                 transport.webView = popup
                 resultMsg.sendToTarget()
                 return true
+            }
+
+            /**
+             * Kapitel 120: Datei-Uploads der Seite.
+             *
+             * Ohne diesen Callback verwirft die WebView jede Dateianfrage
+             * („The default behavior is that WebView will cancel all file
+             * requests"). Der Nutzer tippt auf „Modell hochladen" einer
+             * 3D-Seite, und es passiert nichts — kein Dialog, keine Meldung.
+             *
+             * Der Dialog wird hier **nicht** selbst gebaut: Android liefert
+             * ihn mit `FileChooserParams.createIntent()`, und
+             * `parseResult()` liest das Ergebnis. Beides kennt die
+             * Eigenheiten der Datei-URIs, die ein selbstgebautes
+             * `ACTION_GET_CONTENT` nicht kennt.
+             */
+            override fun onShowFileChooser(
+                webView: android.webkit.WebView,
+                filePathCallback: android.webkit.ValueCallback<Array<android.net.Uri>>,
+                fileChooserParams: android.webkit.WebChromeClient.FileChooserParams
+            ): Boolean {
+                // Ein noch offener Rückruf muss abgesagt werden: Die Seite
+                // wartet sonst auf ein Ergebnis, das nie kommt, und ein
+                // zweiter Upload haengt.
+                pendingFileCallback?.onReceiveValue(null)
+                pendingFileCallback = filePathCallback
+
+                val plan = FileChooser.plan(
+                    FileChooser.Request(
+                        allowMultiple = fileChooserParams.mode ==
+                            android.webkit.WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE,
+                        allowDirectory = false
+                    )
+                )
+                if (plan == FileChooser.Plan.RejectDirectory) {
+                    pendingFileCallback = null
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
+                return try {
+                    filePicker?.launch(fileChooserParams.createIntent())
+                        ?: throw IllegalStateException("kein Datei-Dialog verfuegbar")
+                    true
+                } catch (e: Exception) {
+                    // Kein Datei-Dialog auf dem Geraet (selten, aber moeglich
+                    // bei abgespeckten Systemen). Absagen statt haengen.
+                    pendingFileCallback = null
+                    filePathCallback.onReceiveValue(null)
+                    false
+                }
             }
         }
     }
