@@ -667,7 +667,12 @@ class GlbBuilderTest {
     fun `ein kaputter Index verwirft nicht das ganze Modell`() {
         // Der Grund fuer das Dreiecksweise Entfernen: Bei 100 Dreiecken und
         // einem kaputten darf nicht alles wegfallen.
-        val pos = (0 until 300).joinToString(",") { (it % 7).toString() }
+        //
+        // 300 Indizes brauchen 300 VERTICES, also 900 Positionswerte — nicht
+        // 300. Mein erster Aufbau hatte 300 Werte (= 100 Vertices) und
+        // Indizes bis 299: Damit waren 68 Dreiecke kaputt, nicht eines. Die
+        // CI hat die Erwartung 1 gegen 68 korrigiert.
+        val pos = (0 until 900).joinToString(",") { (it % 11).toString() }
         val idx = (0 until 300).joinToString(",")
         val payload = """
             { "v":2, "positions":[$pos], "indices":[$idx, 0,1,99999] }
