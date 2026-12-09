@@ -232,8 +232,11 @@ class ExportResultContractTest {
         // Kapitel 101: Der Status traegt jetzt den Befund mit
         // ("no-geometry:6:0:0"). Er darf dadurch nicht als Erfolg gelten —
         // sonst bekaeme der Nutzer eine leere Datei als "gespeichert".
-        assertFalse(isStarted("no-geometry:6:0:0"))
-        assertFalse(isStarted("no-geometry:0:4:0"))
+        assertFalse(isStarted("no-geometry:6:0:0:0"))
+        assertFalse(isStarted("no-geometry:0:4:0:0"))
+        // Kapitel 102: fuenfter Wert (verschluckte Aufrufe). Das Format
+        // waechst — ein Status mit vier Teilen bleibt lesbar.
+        assertFalse(isStarted("no-geometry:768:0:255:44"))
         assertFalse(isStarted("no-bridge"))
         assertFalse(isStarted("too-large"))
         assertFalse(isStarted("unavailable"))

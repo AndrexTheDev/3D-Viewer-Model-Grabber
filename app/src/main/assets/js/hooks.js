@@ -3229,7 +3229,12 @@
       _lastNoGeometry = {
         skippedPrimitives: recorder.skippedPrimitives || 0,
         droppedTriangles: recorder.droppedTriangles || 0,
-        repeatedDraws: recorder.repeatedDraws || 0
+        repeatedDraws: recorder.repeatedDraws || 0,
+        // Auch die Aufrufe, die das 256er-Limit verschluckt hat (Kapitel 102).
+        // Sie entstehen VOR dem Lesen — ein Modell, das ohnehin keine
+        // Flaechen hat, verliert sie sonst doppelt: keine Datei UND keine
+        // Meldung.
+        skippedDraws: recorder.skippedDraws || 0
       };
       return null;
     }
@@ -3657,13 +3662,15 @@
     if (!payload) {
       // Der Befund gehoert zum Status, nicht in eine eigene Bruecke: Der
       // Rueckgabewert ist der einzige Kanal, der den Abbruch ueberlebt
-      // (Kapitel 101). Format: "no-geometry:6:0:0" — Punkte, verworfene
-      // Dreiecke, Wiederholungen. Ohne Befund bleibt es beim alten Wort.
+      // (Kapitel 101). Format: "no-geometry:6:0:0:0" — Punkte, verworfene
+      // Dreiecke, Wiederholungen, verschluckte Aufrufe (Kapitel 102). Ohne
+      // Befund bleibt es beim alten Wort.
       var ng = _lastNoGeometry;
       _lastNoGeometry = null;
-      if (ng && (ng.skippedPrimitives || ng.droppedTriangles || ng.repeatedDraws)) {
+      if (ng && (ng.skippedPrimitives || ng.droppedTriangles ||
+                 ng.repeatedDraws || ng.skippedDraws)) {
         return 'no-geometry:' + ng.skippedPrimitives + ':' +
-          ng.droppedTriangles + ':' + ng.repeatedDraws;
+          ng.droppedTriangles + ':' + ng.repeatedDraws + ':' + ng.skippedDraws;
       }
       return 'no-geometry';
     }

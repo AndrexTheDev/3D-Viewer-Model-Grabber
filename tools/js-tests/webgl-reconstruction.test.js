@@ -1441,7 +1441,7 @@ test('Modus: POINTS ergibt kein Primitiv, sondern eine Meldung', () => {
   // vier Punkte stehen jetzt dabei. Vorher war der Status fuer "vier Punkte"
   // und "gar nichts" derselbe.
   assert.ok(status.startsWith('no-geometry'), `kein Modell aus Punkten: ${status}`);
-  assert.strictEqual(status, 'no-geometry:4:0:0', 'mit der Zahl der Punkte');
+  assert.strictEqual(status, 'no-geometry:4:0:0:0', 'mit der Zahl der Punkte');
 });
 
 test('Modus: TRIANGLES bleibt unveraendert', () => {
@@ -3409,7 +3409,7 @@ test('ein reines Punktwolken-Modell liefert no-geometry', () => {
   // weiterhin `no-geometry` sein (daran haengt die App), und der Payload
   // darf weiterhin fehlen.
   assert.ok(status.startsWith('no-geometry'), `Status ist no-geometry: ${status}`);
-  assert.strictEqual(status, 'no-geometry:6:0:0', 'mit den sechs Punkten');
+  assert.strictEqual(status, 'no-geometry:6:0:0:0', 'mit den sechs Punkten');
   assert.strictEqual(calls.geometry.length, 0, 'kein Payload');
 });
 
@@ -3597,3 +3597,27 @@ test('die Groessengrenze meldet weiter ihre Bytes', () => {
     'die Byte-Grenze gehoert nicht zur Anzahl-Meldung');
 });
 
+
+test('auch verschluckte Aufrufe reisen im no-geometry-Status', () => {
+  // Kapitel 102: Die Zeichenaufrufe jenseits des 256er-Limits entstehen VOR
+  // dem Lesen. Ein Modell ohne Flaechen verlor sie damit doppelt: keine Datei
+  // UND keine Meldung. Gemessen vorher: 300 Punkte-Aufrufe ergaben
+  // "no-geometry:768:0:255" — die 44 verschluckten Aufrufe standen im
+  // Recorder und nicht im Status.
+  const { gl, state } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  for (let i = 0; i < 300; i++) gl.drawArrays(0, 0, 3);   // nur Punkte
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  const teile = status.split(':');
+  assert.strictEqual(teile[0], 'no-geometry');
+  assert.strictEqual(teile.length, 5, 'fuenf Teile: ' + status);
+  const rec = state.sandbox.__THREED_GL_RECORDER__;
+  assert.ok(rec.skippedDraws > 0, 'das Limit hat gegriffen');
+  // Die Probe: Die Zahl im Status ist dieselbe wie im Recorder, nicht 0.
+  assert.strictEqual(Number(teile[4]), rec.skippedDraws,
+    'verschluckte Aufrufe im Status: ' + status);
+});
