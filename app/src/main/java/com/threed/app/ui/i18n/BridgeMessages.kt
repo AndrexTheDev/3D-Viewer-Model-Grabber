@@ -130,6 +130,19 @@ object BridgeMessages {
         WEBGL_DROPPED_TRIANGLES,
 
         /**
+         * Linien, die auf nicht vorhandene Vertices zeigten und beim Bauen
+         * der GLB entfernt wurden. Detail: Anzahl.
+         *
+         * Der Befund (Kapitel 128): Kapitel 127 hatte die Pruefung fuer
+         * Linien-Indizes eingebaut und das Ergebnis in
+         * `HookResult.invalidIndexLines` gelegt — gelesen hat es niemand.
+         * Dieselbe Luecke, die Kapitel 127 bei den Dreiecken geschlossen
+         * hatte, nur eine Ebene hoeher: Der Wert entstand und versickerte.
+         * Ein Drahtgitter mit fehlenden Linien sah damit vollstaendig aus.
+         */
+        WEBGL_DROPPED_LINES,
+
+        /**
          * Beim Aufzeichnen der WebGL-Puffer sind Zeichenaufrufe
          * weggefallen, weil das Limit erreicht war. Jeder entspricht einem
          * Mesh, das in der Datei fehlt. Detail: Anzahl.
@@ -352,6 +365,8 @@ object BridgeMessages {
             Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_DROPPED_TRIANGLES ->
                 t.bridgeWebglDroppedTrianglesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_DROPPED_LINES ->
+                t.bridgeWebglDroppedLinesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_SKIPPED_MESHES ->
                 t.bridgeWebglSkippedMeshesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_SKIPPED_PRIMITIVES ->

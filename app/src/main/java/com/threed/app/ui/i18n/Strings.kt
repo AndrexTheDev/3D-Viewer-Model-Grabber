@@ -476,6 +476,9 @@ interface Strings {
      */
     fun bridgeWebglDroppedTrianglesFmt(count: Int): String
 
+    /** Linien, die auf nicht vorhandene Vertices zeigten (Kapitel 128). */
+    fun bridgeWebglDroppedLinesFmt(count: Int): String
+
     /**
      * Beim Aufzeichnen sind Zeichenaufrufe weggefallen (Limit erreicht).
      * Platzhalter: Anzahl der fehlenden Meshes.

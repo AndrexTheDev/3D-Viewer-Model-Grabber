@@ -10191,4 +10191,75 @@ eine Aufgabe und genau eine Aufrufstelle.
 
 ---
 
+
+---
+
+## 128. Ein Wert, der entstand und versickerte
+
+### 128.1 Der Befund
+
+Kapitel 127 hatte die Prüfung der Linien-Indizes eingebaut: Ein Index, der auf
+keinen Vertex zeigt, macht die Datei ungültig, also fallen die betroffenen
+Linienpaare weg. Das Ergebnis landete in einem Feld:
+
+```kotlin
+val invalidIndexLines: Int = 0
+```
+
+Und dieses Feld wird von **keiner** Produktionsstelle gelesen. Nachgesehen mit
+einem Scan über `app/src` — es gibt genau zwei Treffer: die Deklaration und
+die Zuweisung. Alle anderen sind Tests.
+
+Das ist derselbe Fehler, den Kapitel 126 in `Stats.isEmpty` gefunden und
+Kapitel 127 in zwei selbstgebauten Funktionen vermieden hatte. Nur diesmal in
+einem Kapitel, das ich selbst eine Runde vorher geschrieben habe: Die Prüfung
+wurde gebaut, der Befund aber nie gemeldet. Ein Drahtgitter mit fehlenden
+Linien sah vollständig aus.
+
+### 128.2 Warum das die wichtigere Hälfte war
+
+Eine Datei, die stillschweigend weniger Linien enthält, ist genau der
+Zustand, den dieses Projekt als Maximalfidelity-Regel ausschließt: Kein
+Filter darf still arbeiten. Kapitel 111 hat für Dreiecke beides gebaut —
+Entfernen **und** melden:
+
+```kotlin
+pushMessage(BridgeMessages.Kind.WEBGL_DROPPED_TRIANGLES, …)
+```
+
+Für Linien war nur die erste Hälfte da.
+
+### 128.3 Die Änderung
+
+`BridgeMessages.Kind.WEBGL_DROPPED_LINES` — mit eigenem Text in beiden
+Sprachen, nicht dem der Dreiecke. Ein Drahtgitter hat keine Flächen; ein Satz
+über fehlende Dreiecke würde über etwas anderes reden als über das Problem.
+
+Dazu ein Test, der genau das festhält: Der Linientext darf das Wort
+„Dreieck"/„triangle" nicht enthalten und muss die Zahl zeigen.
+
+### 128.4 Die Prüfung, die ich jetzt immer mache
+
+Ein Feld, das entsteht, braucht einen Leser. Der Scan dafür ist eine Zeile:
+
+```bash
+grep -rn "FELDNAME" app/src | grep -v Test
+```
+
+Zwei Treffer heissen: Deklaration und Zuweisung — und sonst nichts. Das ist
+die Signatur eines versickerten Werts. Sie hätte in Kapitel 126 und 127
+sofort angeschlagen, wenn ich sie vorher gemacht hätte statt nachher.
+
+### 128.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Linien mit kaputtem Index entfernt | ja | ja |
+| … und gemeldet | **nein** | „N Linien fehlen" |
+| Text | – | eigener, nicht der Dreiecks-Text |
+| Meldungsarten (`Kind`) | 38 | 39 |
+| Tests | 836 | 837 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
