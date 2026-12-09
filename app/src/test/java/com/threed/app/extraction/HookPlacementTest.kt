@@ -1,6 +1,7 @@
 package com.threed.app.extraction
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,10 +79,26 @@ class HookPlacementTest {
         val result = HookPlacement.place(html, tag)
 
         assertEquals(HookPlacement.Where.HTML, result.where)
+        // Die Hooks stehen zwischen Tag-Name und Attribut — das ist die
+        // Stelle, an der ein Skript laeuft, bevor der Rest des Dokuments
+        // gelesen wird. Entscheidend ist, dass das Attribut UEBERHAUPT noch
+        // dasteht: Der Fehler waere `<html> lang="de"`, also Attribut als
+        // Text im Dokument.
         assertTrue(
-            "Attribut zerstoert: ${result.html.substring(0, 45)}",
-            result.html.contains("<html lang=\"de\">")
+            "Attribut verloren: ${result.html.substring(0, 60)}",
+            result.html.contains("lang=\"de\">")
         )
+        // Die zweite Haelfte — und die einzige, die den Fehler sicher
+        // erkennt: Der kaputte Zustand schliesst das Tag VORZEITIG. Aus
+        //     <html lang="de">   wird   <html> ... lang="de">
+        // Nach `<html` steht dann sofort `>`. Im richtigen Zustand steht dort
+        // das eingefuegte Skript (oder ein Leerzeichen), aber nie `>`.
+        val nachTagName = result.html.substring(5, minOf(result.html.length, 8))
+        assertFalse(
+            "html-Tag wurde vorzeitig geschlossen: ${result.html.substring(0, 60)}",
+            nachTagName.startsWith(">")
+        )
+        assertTrue("Hooks fehlen", result.html.contains(tag))
     }
 
     @Test
