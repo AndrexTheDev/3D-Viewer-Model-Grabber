@@ -597,9 +597,12 @@ class BridgeMessagesTest {
         // Der Test macht dieselbe Suche, aber strenger: Er ignoriert das
         // ganze i18n-Verzeichnis. Dort steht der Name immer (Enum, Zweig,
         // Uebersetzung) — wer es mitzaehlt, findet nie einen Fehlenden.
-        val i18n = java.io.File("app/src/main/java/com/threed/app/ui/i18n")
-        val basis = i18n.parentFile.parentFile.parentFile  // app/src/main
-        assertTrue("Quellbaum nicht gefunden: $basis", basis.isDirectory)
+        // Zwei Pfade, wie ueberall in dieser Testklasse: In der CI ist das
+        // Arbeitsverzeichnis app/, lokal das Repo-Wurzelverzeichnis. Ein
+        // Ableiten ueber parentFile() geht schief — es landet bei
+        // .../com/threed, nicht beim Quellbaum (in der CI genau so passiert).
+        val basis = listOf(java.io.File("src/main"), java.io.File("app/src/main"))
+            .firstOrNull { it.isDirectory } ?: error("Quellbaum nicht gefunden")
         val dateien = basis.walkTopDown()
             .filter { it.isFile && (it.extension == "kt" || it.extension == "js") }
             .filter { !it.path.contains("/ui/i18n/") }
