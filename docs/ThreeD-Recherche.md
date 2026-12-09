@@ -8367,7 +8367,7 @@ belegte Fehler war die Dauer, nicht die Zeilenzahl.
 | 937 Zeichen | 4 s (60 Zeichen sichtbar) | steht, bis geschlossen |
 | 209 Zeichen | 4 s | 10 s (genug für 150) |
 | „Modell gespeichert" | 4 s | 4 s (unverändert) |
-| Kotlin gesamt | 734 | 743 (`SnackbarTimingTest` 5, `ParserFieldCoverageTest` +1, `BridgeMessagesTest` +2) |
+| Kotlin gesamt | 734 | 742 (korrigierte Zaehlung, `SelectionModelTest` 14) |
 
 ---
 
@@ -8603,6 +8603,105 @@ bleibt der Satz ohne leere Klammer.
 | deutsche Sätze in `ModelRepository` | 5 | 0 |
 | Kotlin-Tests | 740 | 743 |
 | JS-Tests | 199 | 199 |
+
+---
+
+
+---
+
+## 110. Die Auswahl, die niemand prüfte — und eine Zahl, die neun zu hoch war
+
+### 110.1 Der Befund: 0 von 6 Methoden geprüft
+
+`SelectionModel` ist reine Logik (kein Compose, kein Android), 107 Zeilen, sechs
+Methoden — und **kein einziger Test**. Jede Regel steht als Kommentar daneben:
+
+```kotlin
+fun toggleAll(visible: Collection<Long>) {
+    val target = visible.toSet()
+    // Nichts sichtbar (z. B. leere Suche) → nichts tun. Ohne diese
+    // Prüfung würde ein Tipp auf „Alle auswählen" bei leerer Liste die
+    // bestehende Auswahl löschen.
+    if (target.isEmpty()) return
+    ids = if (ids.containsAll(target)) emptySet() else target
+}
+```
+
+Der Kommentar beschreibt genau den Fehler, den die Zeile verhindert — geprüft
+war er nicht. Drei dieser Regeln sind Einzeiler, und jede ist in anderen
+Programmen schon falsch gewesen:
+
+| Regel | was schiefgeht |
+|---|---|
+| `toggleAll` mit leerer Trefferliste | Auswahl verschwindet bei leerer Suche |
+| `toggleAll` zweimal | Auswahl lässt sich nicht aufheben |
+| `retain` nach dem Löschen | markierte IDs, die es nicht mehr gibt |
+| `select` speichert die Sammlung | Aufrufer ändert sie später mit |
+
+Die letzte ist die unauffälligste: `select` macht `newIds.toSet()`. Ohne dieses
+`toSet()` würde die Auswahl die hereingegebene Liste mitziehen — Compose merkt
+Änderungen nur an einer Neuzuweisung, also bliebe eine stille Mitänderung
+unsichtbar.
+
+### 110.2 Die Tests
+
+14 Fälle in `SelectionModelTest`, je einer pro Regel und einer pro Grenze:
+
+- ohne Auswahl ist der Modus aus
+- einschalten / zweiter Tipp schaltet ab
+- mehrere unabhängig umschalten
+- `select` ersetzt
+- **die Auswahl ist eine Kopie** (Aufrufer ändert die Quelle danach)
+- alle auswählen, zweiter Tipp hebt auf
+- **leere Trefferliste lässt die Auswahl stehen**
+- alle auswählen wählt nur die sichtbaren
+- `remove` genau einer ID / einer nicht gewählten
+- `retain` wirft gelöschte raus / leert bei leerer Bibliothek
+- `clear`, `contains`
+
+Gegenprobe: die Zeile `if (target.isEmpty()) return` entfernt ⇒ der Test
+„leere Trefferliste" wird rot (nachgerechnet: Auswahl `{4,5}` → `{}`).
+
+Die Compose-Hülle `SelectionState` habe ich ebenfalls durchgerechnet — die
+Regel `model.select(state.value)` vor jeder Aktion ist richtig: Sie übernimmt
+auch Änderungen, die von außen am `MutableState` passiert sind.
+
+### 110.3 Nebenbefund: die Testzahl im README war zu hoch
+
+Beim Nachziehen der Zahl fiel auf, dass die bisherige Zählung nicht stimmt:
+
+```
+grep -o  "@Test"  app/src/test/java   →  750
+echte Annotationen (Zeile beginnt mit @Test)  →  742
+```
+
+Die Differenz sind acht Vorkommen von `@Test` **in Kommentaren und
+String-Literalen** — darunter der Selbsttest in `ReleaseCountTest`:
+
+```kotlin
+val lines = listOf("    @Test", "// @Test ist keine Annotation", " * @Test auch nicht")
+```
+
+`ReleaseCountTest` selbst zählt schon richtig (`trimStart().startsWith("@Test")`);
+nur meine Messung in den Kapiteln 105–109 hatte den Anker `^` und damit die
+Einrückung nicht erfasst und stattdessen eine zweite, überzählende Variante
+benutzt. Die Zahl im README stand dadurch zeitweise auf 743 statt 742 — der
+Wächter hätte es in der CI gemeldet, aber erst beim nächsten Lauf.
+
+Ab jetzt gilt eine Zahl:
+
+```kotlin
+file.readLines().count { it.trimStart().startsWith("@Test") }
+```
+
+### 110.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Tests für `SelectionModel` | 0 | 14 |
+| Kotlin-Tests (echte Annotationen) | 728 | 742 |
+| JS-Tests | 199 | 199 |
+| Zahl im README | 743 | 742 |
 
 ---
 
