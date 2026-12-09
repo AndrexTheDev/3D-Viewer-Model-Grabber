@@ -158,11 +158,16 @@ class ExtractorWebViewClient(
                 domScan = config.domScan,
                 webGl = config.webGlBuffers
             )
-            hooksInjectedForCurrentPage = true
+            // `placedEarly` ist heute immer wahr — die Methode setzt die
+            // Hooks an den Anfang oder gibt eine Fragmentseite mitgesetzt
+            // zurueck. Der Wert steht hier trotzdem, damit ein kuenftiger
+            // Zweig, der die Hooks spaeter einsetzt, nicht wieder still
+            // `true` meldet.
+            hooksInjectedForCurrentPage = injected.placedEarly
             return WebResourceResponse(
                 "text/html",
                 "UTF-8",
-                ByteArrayInputStream(injected.toByteArray(Charsets.UTF_8))
+                ByteArrayInputStream(injected.html.toByteArray(Charsets.UTF_8))
             )
         }
 
@@ -266,23 +271,29 @@ class ExtractorWebViewClient(
         runCatching { java.nio.charset.Charset.forName(name) }
             .getOrDefault(Charsets.UTF_8)
 
+    /**
+     * Setzt die Hook-Skripte in die Seite.
+     *
+     * Der Befund (Kapitel 118): Geprueft wurde mit `contains(..., ignoreCase =
+     * true)`, ersetzt aber mit `replaceFirst(...)` **ohne** diese Angabe. Bei
+     * `<HEAD>` fand die Pruefung einen Treffer, das Ersetzen aber keinen — die
+     * Seite kam unveraendert zurueck, und `hooksInjectedForCurrentPage` wurde
+     * trotzdem auf `true` gesetzt.
+     *
+     * Die Entscheidung selbst liegt jetzt in [HookPlacement] und ist dort
+     * ohne Geraet pruefbar.
+     */
     private fun injectHooks(
         html: String,
         jsHook: Boolean,
         domScan: Boolean,
         webGl: Boolean
-    ): String {
+    ): HookPlacement.Result {
         // Konfiguration an das Hook-Skript übergeben (vor dem Skript gesetzt)
         val configScript = "<script>window.__THREED_CONFIG__=" +
             "{jsHook:$jsHook,domScan:$domScan,webGlBuffers:$webGl};</script>\n"
         val scriptTag = "$configScript<script>\n$hooksJs\n</script>"
-        return when {
-            html.contains("<head>", ignoreCase = true) ->
-                html.replaceFirst("<head>", "<head>\n$scriptTag")
-            html.contains("<html", ignoreCase = true) ->
-                html.replaceFirst("<html", "<html>\n$scriptTag")
-            else -> scriptTag + html
-        }
+        return HookPlacement.place(html, scriptTag)
     }
 
     /**

@@ -9446,4 +9446,92 @@ auf das zusammengeschrumpft, was sie wirklich leistet: den **Grund** bewahren.
 
 ---
 
+
+---
+
+## 118. `<HEAD>` — Hooks, die nicht ankamen
+
+### 118.1 Der Befund
+
+`injectHooks` suchte das Einfügeziel und ersetzte es an zwei Stellen mit
+**verschiedenen Regeln**:
+
+```kotlin
+html.contains("<head>", ignoreCase = true)          // findet <HEAD>
+html.replaceFirst("<head>", "<head>\n$scriptTag")   // findet <HEAD> NICHT
+```
+
+`String.replaceFirst` ist literal und beachtet Groß-/Kleinschreibung. Bei einer
+Seite mit `<HEAD>` oder `<HTML>` fand die Prüfung also einen Treffer, das
+Ersetzen aber keinen — und die Methode gab die Seite **unverändert** zurück.
+
+### 118.2 Der stille Teil ist der schlimme
+
+Das fehlende Einfügen wäre reparabel. Was es zum Fehler macht, steht drei Zeilen
+tiefer:
+
+```kotlin
+val injected = injectHooks(...)
+hooksInjectedForCurrentPage = true   // egal, was passiert ist
+```
+
+Die Seite ging ohne Hooks an die WebView, und die App merkte sich „Hooks sind
+drin". Der späte Fallback in `onPageFinished` — der genau für solche Fälle
+existiert — unterblieb damit.
+
+### 118.3 Warum der Fallback hier ohnehin nicht hilft
+
+Der WebGL-Recorder lässt sich nur **einmal** installieren:
+
+```javascript
+if (window.__THREED_GL_RECORDER_INSTALLED__) return;
+```
+
+Ersatzlos, und das ist richtig so — ein zweiter Satz Hooks würde jede
+Aufzeichnung doppelt führen. Ein Recorder, der erst nach den Skripten der Seite
+startet, sieht aber keine Zeichenaufrufe mehr: Die Szene ist längst aufgebaut
+und wird nur noch neu gezeichnet, und `bufferData` ist längst durch.
+
+Für Strategie E ist die Injektion damit nicht „besser", sondern der **einzige**
+Weg. Ein stiller Fehlschlag kostet genau die Modelle, für die der Recorder
+gebaut wurde.
+
+### 118.4 Was beim Reparieren auffiel
+
+Der `<html`-Zweig hatte denselben Fehler in einer zweiten Form:
+
+```
+vorher:  <html lang="de">   →   <html> lang="de"
+```
+
+Das Attribut steht danach als Text im Dokument, die Spracheinstellung der Seite
+ist weg. Beim Selbstbau dieser Änderung wäre mir dasselbe passiert — der erste
+Entwurf ersetzte `<html` durch `<html>`. Eingefügt wird deshalb **nach dem
+Tag-Namen**, nicht anstelle des Wortes; die Attribute bleiben, wo sie sind.
+
+Damit wird auch `<head >` (Leerzeichen vor der Klammer) erkannt — gültiges
+HTML, das ein Suchwort `<head>` nie gefunden hätte.
+
+### 118.5 Die Entscheidung ist jetzt prüfbar
+
+Die Zeichenkettenarbeit liegt in `HookPlacement`, einer Datei ohne
+Android-Bezug. Der Aufrufer steckt in einem WebView-Callback und ist ohne Gerät
+nicht ausführbar — der Fehler war es aber, weil er reine Zeichenkettenarbeit
+war. Genau dort saß er jahrelang unentdeckt.
+
+`HookPlacement.Result` trägt außerdem `placedEarly`. Der Aufrufer fragt jetzt,
+statt es anzunehmen: Ein stiller `true`-Wert war die Ursache.
+
+### 118.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `<HEAD>` / `<HTML>` | keine Hooks | Hooks gesetzt |
+| `<head >` | keine Hooks | erkannt |
+| Attribute am `<html>`-Tag | zerstört | erhalten |
+| „Hooks sind drin" | angenommen | zurückgemeldet |
+| Tests | 779 | 787 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
