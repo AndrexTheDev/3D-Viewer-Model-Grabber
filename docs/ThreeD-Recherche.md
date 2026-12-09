@@ -9534,4 +9534,81 @@ statt es anzunehmen: Ein stiller `true`-Wert war die Ursache.
 
 ---
 
+
+---
+
+## 119. Zwei Exporte zur selben Zeit
+
+### 119.1 Der Befund
+
+Der Knopf „Extrahieren" zeigt während eines Exports einen Fortschrittskreis —
+aber er bleibt **klickbar**. `enabled` ist nicht gesetzt.
+
+Ein zweiter Klick startet eine zweite Stufenkette, parallel zur ersten. Und das
+ist nicht nur doppelte Arbeit:
+
+Der WebGL-Recorder räumt seine Aufzeichnung nach dem ersten Export auf:
+
+```javascript
+bridge.onGeometryPayload(JSON.stringify(payload));
+resetRecording();          // die Puffer gehören zum gerade exportierten Modell
+return 'payload-sent';
+```
+
+Die zweite Kette findet danach `no-buffers` vor. Die Stufenkette läuft weiter
+und meldet am Ende:
+
+> Keine exportierbare Szene gefunden
+
+— **während das Modell gerade erfolgreich gespeichert wurde.** Der Nutzer sieht
+eine Erfolgsmeldung und eine Fehlermeldung zur selben Sache.
+
+Die drei Engine-Exporter haben dasselbe Problem in anderer Form: Sie exportieren
+asynchron (`exporting`), ein zweiter Aufruf startet einen zweiten Export
+derselben Szene. Bei Three.js ist das ein zweites `GLTFExporter.parse` — teuer,
+und das Ergebnis ist eine Dublette in der Bibliothek.
+
+### 119.2 Die Sperre gehört nicht an den Knopf
+
+Ein `enabled = false` am Knopf verhindert den zweiten **Klick**. Es verhindert
+nicht den zweiten **Aufruf** — über eine Wiederholung nach Zeitüberschreitung,
+einen künftigen Dienst oder eine programmatische Stelle. Die Sperre sitzt
+deshalb dort, wo der Export tatsächlich startet:
+
+```kotlin
+if (exportGate.begin() == ExportGate.Outcome.ALREADY_RUNNING) {
+    onFinished?.invoke()
+    return
+}
+```
+
+Der abgelehnte Aufruf ruft `onFinished` trotzdem — der laufende Export meldet
+sich selbst, ein zweiter Fortschrittsbalken würde nur verwirren.
+
+### 119.3 Der Preis einer Sperre
+
+Eine Sperre, die stehen bleibt, macht den Knopf **für immer** wirkungslos. Das
+wäre der schlimmere Fehler als der, den sie behebt. Deshalb fällt sie an drei
+Stellen:
+
+1. im Rückruf von `runStage` — in jedem Fall, auch bei Abbruch
+2. wenn gar keine Stufe aktiv ist (`stages.isEmpty()`)
+3. bei `onPageStarted` — ein Export auf der alten Seite kann nie mehr fertig
+   werden, seine Stufenkette hängt an einem Dokument, das gerade ersetzt wird
+
+Punkt 3 ist der wichtigste und der am leichtesten zu vergessende: Ohne ihn
+reagiert der Knopf auf der **neuen** Seite nicht mehr, und niemand bringt das
+mit einem abgebrochenen Export in Verbindung.
+
+### 119.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| zweiter Export während eines laufenden | startete | abgelehnt |
+| falsche Meldung danach | ja | nicht mehr möglich |
+| Sperre bei Seitenwechsel | – | fällt |
+| Tests | 789 | 795 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

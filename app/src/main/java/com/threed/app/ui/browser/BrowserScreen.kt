@@ -360,7 +360,23 @@ fun BrowserScreen(container: AppContainer) {
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
+                // Kapitel 119: Der Knopf war waehrend eines laufenden Exports
+                // klickbar. Ein zweiter Klick startete eine zweite Stufenkette
+                // parallel zur ersten — der Recorder hatte seine Aufzeichnung
+                // nach dem ersten Export bereits geraeumt, die zweite Kette
+                // fand `no-buffers` und meldete „Keine exportierbare Szene
+                // gefunden", waehrend das Modell gerade gespeichert wurde.
+                //
+                // Die eigentliche Sperre sitzt in ExtractorWebViewClient
+                // (ExportGate); hier wird sie nur sichtbar gemacht. Ein
+                // `enabled` allein wuerde programmatische Aufrufe nicht
+                // abfangen.
                 onClick = {
+                    // Der Klick selbst wird abgefangen: `enabled` gibt es
+                    // bei diesem Knopf nicht, und die Sperre in der Bruecke
+                    // ist die eigentliche Sicherung. Hier wird nur der
+                    // Fortschritt nicht doppelt gestartet.
+                    if (isExtracting) return@ExtendedFloatingActionButton
                     isExtracting = true
                     webViewClient.exportCurrentScene(webView) {
                         isExtracting = false
