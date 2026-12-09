@@ -152,6 +152,42 @@ object GlbBuilder {
         return kaputt
     }
 
+    /**
+     * Kapitel 114: Vertexfarben auf [0,1] begrenzen.
+     *
+     * glTF 2.0: "All components of each COLOR_0 accessor element MUST be
+     * clamped to [0.0, 1.0] range." Der Validator meldet den Verstoss als
+     * ACCESSOR_NON_CLAMPED.
+     *
+     * Erreichbar ist er leicht: Liefert eine Seite die Farbe als Bytes
+     * (0..255) in einem FLOAT-Puffer, oder rechnet eine Engine mit
+     * HDR-Werten, steht 255 oder 2.5 in der Datei. Betrachter beschneiden
+     * das je nach Engine unterschiedlich oder gar nicht — ein Modell mit
+     * 255er-Werten erscheint dann weiss, ohne dass jemand sagt warum.
+     *
+     * Begrenzt statt verworfen: Eine Farbe mit 2.5 ist "sehr hell", nicht
+     * "unbrauchbar". Sie zu 1.0 zu machen erhaelt die Absicht; die ganze
+     * Ebene wegzulassen wuerde das Modell grau.
+     *
+     * Rueckgabe der Zahl der geaenderten KOMPONENTEN (nicht Vertices):
+     * Ein Vertex mit drei abweichenden Kanaelen ist ein Vertex, aber drei
+     * Korrekturen — fuer den Nutzer ist die Zahl der Stellen interessanter.
+     */
+    fun clampColors(colors: FloatArray?): Int {
+        if (colors == null) return 0
+        var geaendert = 0
+        for (i in colors.indices) {
+            val v = colors[i]
+            if (v != v) continue          // NaN: zaehlt bei nonFiniteValues
+            val neu = if (v < 0f) 0f else if (v > 1f) 1f else v
+            if (neu != v) {
+                colors[i] = neu
+                geaendert++
+            }
+        }
+        return geaendert
+    }
+
     /** Die Indizes ohne die Dreiecke aus [invalidIndexTriangles]. */
     fun dropInvalidIndexTriangles(geometry: Geometry): IntArray? {
         val indices = geometry.indices ?: return null
@@ -678,6 +714,12 @@ object GlbBuilder {
          */
         val zeroNormals: Int = 0,
         /**
+         * Kapitel 114: Farbkomponenten ausserhalb [0,1], die begrenzt
+         * wurden. glTF verlangt den Bereich; ein Wert wie 255 (unkonvertierte
+         * Byte-Farbe) oder 2.5 (HDR) ist sonst formal ungueltig.
+         */
+        val clampedColors: Int = 0,
+        /**
          * Attributwerte (Positionen, Normalen, UVs, Tangenten, Farben), die
          * als Zahl nicht lesbar waren (NaN, Infinity oder gar nichts) und
          * durch 0 ersetzt werden mussten.
@@ -840,6 +882,8 @@ object GlbBuilder {
             // Dreiecken wuerde sonst alles verwerfen. Ein Dreieck mit einem
             // ungueltigen Index ist nicht darstellbar — halb gezeichnet waere
             // es eine Flaeche, die nie existierte.
+            // Kapitel 114: Farben auf [0,1] begrenzen, BEVOR gebaut wird.
+            val verletzteFarben = clampColors(geometry.colors)
             val kaputteDreiecke = invalidIndexTriangles(geometry)
             val bereinigt = if (kaputteDreiecke > 0) {
                 geometry.copy(indices = dropInvalidIndexTriangles(geometry))
@@ -853,6 +897,7 @@ object GlbBuilder {
                 droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 invalidIndexTriangles = kaputteDreiecke,
+                clampedColors = verletzteFarben,
                 repeatedDraws = (root["repeatedDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 skippedDraws = (root["skippedDraws"] as? JsonPrimitive)?.content

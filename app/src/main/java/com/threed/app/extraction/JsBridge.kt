@@ -460,6 +460,17 @@ class JsBridge(
                         result.zeroNormals.toString()
                     )
                 }
+                // Kapitel 114: Farben ausserhalb [0,1] wurden begrenzt. Kein
+                // Fehler — die Datei waere sonst formal ungueltig, und der
+                // Betrachter haette je nach Engine anders beschnitten. Der
+                // Hinweis sagt, dass die Farben kraeftiger sein koennen als im
+                // Original.
+                if (result.clampedColors > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_CLAMPED_COLORS,
+                        result.clampedColors.toString()
+                    )
+                }
                 // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
                 // Ursache verschweigen (siehe HookResult.droppedBuffers).
                 if (result.droppedBuffers > 0) {
