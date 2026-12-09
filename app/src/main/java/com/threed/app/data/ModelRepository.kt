@@ -252,8 +252,20 @@ class ModelRepository(
                 )
             }
 
-            val file = connection.inputStream.use { stream ->
-                fileStore.saveModelStream(stream, format, maxBytes)
+            val file = try {
+                connection.inputStream.use { stream ->
+                    fileStore.saveModelStream(stream, format, maxBytes)
+                }
+            } catch (e: SizeLimitExceeded) {
+                // Das Limit griff erst beim Streamen: Der Server hatte keine
+                // Laenge genannt (bei signierten URLs und CDNs der Normalfall).
+                // Ohne diese Uebersetzung landete der Abbruch als
+                // IllegalStateException in "die Ursache ist unklar" — obwohl
+                // der Nutzer das Limit selbst gesetzt hatte.
+                throw DownloadException(
+                    DownloadException.Reason.TOO_LARGE,
+                    "${e.maxMegabytes} MB"
+                )
             }
 
             // Format an den echten Bytes nachbessern (Server liefern Modelle
@@ -276,6 +288,18 @@ class ModelRepository(
                 format = verdict.format,
                 replaceExisting = replaceExisting,
                 onSiblingsFound = onSiblingsFound
+            )
+        } catch (e: DownloadException) {
+            // Schon eingeordnet — unveraendert weiterreichen.
+            throw e
+        } catch (e: java.io.IOException) {
+            // Verbindungsabbruch, Timeout, DNS, SSL: Alles, was der Server
+            // nicht zu verantworten hat. Vorher kam das roh beim Aufrufer an
+            // und wurde zu "die Ursache ist unklar" — Reason.NETWORK gab es
+            // zwar samt Text in beiden Sprachen, wurde aber nirgends erzeugt.
+            throw DownloadException(
+                DownloadException.Reason.NETWORK,
+                e.message ?: e.javaClass.simpleName
             )
         } finally {
             connection.disconnect()
