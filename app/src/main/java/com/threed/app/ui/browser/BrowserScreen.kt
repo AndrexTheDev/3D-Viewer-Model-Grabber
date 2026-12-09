@@ -135,8 +135,14 @@ fun BrowserScreen(container: AppContainer) {
     var canGoForward by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
 
+    // Kapitel 115: Nach einem Renderer-Absturz ist die WebView unbrauchbar,
+    // aber die Composition haelt sie ueber `remember` weiter fest. Ein
+    // erneutes Laden braucht deshalb einen neuen Schluessel: die Epoche der
+    // Sitzung. Sie zaehlt hoch, wenn die Sitzung ihre WebView vergisst.
+    var webViewEpoch by remember(session) { mutableStateOf(0) }
+
     // Die WebView wird einmal gebaut und danach wiederverwendet.
-    val webView = remember(session) {
+    val webView = remember(session, webViewEpoch) {
         session.obtain(
             context = context,
             repository = container.repository,
@@ -188,6 +194,20 @@ fun BrowserScreen(container: AppContainer) {
             session.rememberPage(loadedUrl)
         }
         onDispose { webViewClient.onPageChanged = null }
+    }
+
+    // Kapitel 115: Stirbt der Renderer-Prozess, ist die WebView unbrauchbar.
+    // Die Sitzung vergisst sie hier, damit ein erneutes Laden eine frische
+    // baut, statt bei jedem Tippen eine RuntimeException auszuloesen.
+    //
+    // Die Epoche muss hochzaehlen, sonst liefert `remember(session)` beim
+    // naechsten Recomposition dieselbe tote Instanz.
+    DisposableEffect(webView, webViewClient) {
+        webViewClient.onRendererGone = {
+            session.onRendererGone()
+            webViewEpoch += 1
+        }
+        onDispose { webViewClient.onRendererGone = null }
     }
 
     // Die Brücke erst nach der Konstruktion registrieren (explizite Typen).

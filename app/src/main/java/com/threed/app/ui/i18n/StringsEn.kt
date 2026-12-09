@@ -666,4 +666,10 @@ object StringsEn : Strings {
             "$count color values were outside 0 to 1 and were clamped. " +
                 "The colors are now valid, but may be stronger than in the original."
         }
+    override fun rendererGoneCrash() =
+        "The system stopped the page. This happens with very large 3D " +
+            "pages — please load it again."
+    override fun rendererGoneMemory() =
+        "Memory was full, so the system stopped the page. Close other apps " +
+            "and load it again."
 }

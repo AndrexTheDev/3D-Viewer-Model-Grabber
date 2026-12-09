@@ -96,6 +96,24 @@ class BrowserSession {
      * ohne das Entfernen aus dem Elternteil kommt es beim nächsten
      * `addView` zu „The specified child already has a parent".
      */
+    /**
+     * Kapitel 115: Die WebView wurde vom System unbrauchbar gemacht
+     * (Renderer-Prozess tot). Die Sitzung muss vergessen, dass sie eine hat,
+     * sonst liefert [obtain] fuer immer die tote Instanz.
+     *
+     * Ohne das war der naechste Browser-Aufruf ein garantiertes
+     * `RuntimeException: WebView.destroy() called ...` — die App haette den
+     * Fehler genau dort gemeldet, wo er nicht entstanden ist.
+     */
+    fun onRendererGone() {
+        webView = null
+        client = null
+        bridge = null
+        bridgeAttached = false
+        // lastUrl bleibt stehen: Nach einem Renderer-Absturz soll "erneut
+        // laden" dieselbe Seite treffen, nicht die Startseite.
+    }
+
     fun release() {
         val view = webView ?: return
         (view.parent as? android.view.ViewGroup)?.removeView(view)

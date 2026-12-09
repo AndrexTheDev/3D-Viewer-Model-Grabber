@@ -669,4 +669,58 @@ class BridgeMessagesTest {
         assertTrue(StringsDe.bridgeWebglZeroNormalsFmt(1).contains("Eine"))
         assertTrue(StringsEn.bridgeWebglZeroNormalsFmt(1).contains("One"))
     }
+
+    // ------------------------------------------------------------------
+    // Kapitel 114/115: neue Meldungen
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `begrenzte Farben nennen die Zahl der Komponenten`() {
+        // Kapitel 114: Die Zahl ist die der Komponenten, nicht der Vertices.
+        // Sie muss im Text stehen, sonst ist der Hinweis nicht nachpruefbar.
+        val de = StringsDe.bridgeWebglClampedColorsFmt(4000)
+        assertTrue("Anzahl fehlt: $de", de.contains("4000"))
+        assertTrue("Bereich nicht genannt: $de", de.contains("0 bis 1"))
+        val en = StringsEn.bridgeWebglClampedColorsFmt(4000)
+        assertTrue("Anzahl fehlt: $en", en.contains("4000"))
+        assertNotEquals("beide Sprachen gleich", de, en)
+    }
+
+    @Test
+    fun `ein begrenzter Farbwert liest sich im Singular`() {
+        assertTrue(StringsDe.bridgeWebglClampedColorsFmt(1).contains("Ein Farbwert"))
+        assertTrue(StringsEn.bridgeWebglClampedColorsFmt(1).contains("One color value"))
+    }
+
+    @Test
+    fun `die Begrenzung sagt, dass Farben kraeftiger sein koennen`() {
+        // Begrenzen ist nicht verlustfrei: Ein Wert von 2.5 war doppelt so
+        // hell wie 1.0 und ist es danach nicht mehr. Das muss dastehen,
+        // statt "Farben korrigiert" zu behaupten.
+        val de = StringsDe.bridgeWebglClampedColorsFmt(4000)
+        assertTrue("Verlust nicht erwaehnt: $de", de.contains("kräftiger"))
+        val en = StringsEn.bridgeWebglClampedColorsFmt(4000)
+        assertTrue("Verlust nicht erwaehnt: $en", en.contains("stronger"))
+    }
+
+    @Test
+    fun `ein abgestuerzter Renderer wird als solcher gemeldet`() {
+        // Kapitel 115: Ohne diese Meldung bliebe eine graue Flaeche stehen,
+        // die bei jedem Tippen abstuerzt.
+        val de = StringsDe.rendererGoneCrash()
+        assertTrue("kein Hinweis auf erneut laden: $de", de.contains("erneut"))
+        assertTrue("nicht als Seitenproblem benannt: $de", de.contains("Seite"))
+        val en = StringsEn.rendererGoneCrash()
+        assertNotEquals("beide Sprachen gleich", de, en)
+    }
+
+    @Test
+    fun `Speichermangel und Absturz sind unterscheidbar`() {
+        // Der Nutzer kann nur beim Speichermangel etwas tun. Beide Faelle
+        // gleich zu melden hiesse, den einzigen Rat zu verschweigen.
+        val speicher = StringsDe.rendererGoneMemory()
+        val absturz = StringsDe.rendererGoneCrash()
+        assertNotEquals("beide Faelle gleich formuliert", speicher, absturz)
+        assertTrue("Rat fehlt: $speicher", speicher.contains("Apps"))
+    }
 }
