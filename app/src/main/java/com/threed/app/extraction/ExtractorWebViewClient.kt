@@ -389,6 +389,12 @@ class ExtractorWebViewClient(
             bridge.resetDetected()
             // Dekoder-Kontingent für die neue Seite erneuern
             bridge.resetDecoderGrant()
+            // Kapitel 119: Ein Export auf der alten Seite kann nie mehr
+            // fertig werden — seine Stufenkette ist an ein Dokument
+            // gebunden, das gerade ersetzt wird. Ohne diese Zeile bliebe die
+            // Sperre stehen und der Knopf waere auf der neuen Seite
+            // wirkungslos: genau der Preis, den eine Sperre nicht kosten darf.
+            exportGate.end()
         }
 
         // Export-Helfer laden (Szene-Re-Export, Strategie A).
@@ -534,7 +540,24 @@ class ExtractorWebViewClient(
      * nichts weiter versucht. [onFinished] wird in jedem Fall aufgerufen,
      * damit die UI ihren Fortschritt zurücksetzen kann.
      */
+    /**
+     * Kapitel 119: Sperre gegen zwei gleichzeitige Exporte.
+     *
+     * Sie liegt hier und nicht nur am Knopf: Ein zweiter Klick waehrend eines
+     * laufenden Exports startete eine zweite Stufenkette. Der WebGL-Recorder
+     * raeumt seine Aufzeichnung nach dem ersten Export auf, die zweite Kette
+     * fand `no-buffers` vor und meldete „Keine exportierbare Szene gefunden" —
+     * waehrend das Modell gerade gespeichert worden war.
+     */
+    private val exportGate = ExportGate()
+
     fun exportCurrentScene(view: WebView, onFinished: (() -> Unit)? = null) {
+        // Abgelehnt heisst: Der laufende Export meldet sich selbst. Ein
+        // zweiter Fortschrittsbalken wuerde nur verwirren.
+        if (exportGate.begin() == ExportGate.Outcome.ALREADY_RUNNING) {
+            onFinished?.invoke()
+            return
+        }
         val config = settings.current
 
         // Stufenliste abhängig von den Einstellungen
@@ -555,11 +578,18 @@ class ExtractorWebViewClient(
         }
 
         if (stages.isEmpty()) {
+            exportGate.end()
             onFinished?.invoke()
             return
         }
 
-        runStage(view, stages, 0, onFinished)
+        runStage(view, stages, 0) {
+            // Die Sperre faellt in JEDEM Fall — auch bei Abbruch. Ohne das
+            // bliebe der Knopf fuer immer wirkungslos, und das waere der
+            // schlimmere Fehler.
+            exportGate.end()
+            onFinished?.invoke()
+        }
     }
 
     /**
