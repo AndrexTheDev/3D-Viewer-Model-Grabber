@@ -613,12 +613,20 @@ object StringsEn : Strings {
                 "part and are missing. A half-filled layer would have been " +
                 "wrong. The model is plainer than the original at those points."
         }
-    override fun bridgeWebglDroppedBuffersFmt(count: Int) =
+    override fun bridgeWebglDroppedBuffersFmt(count: Int, bytes: Int) =
         "The model is incomplete: $count buffers were not recorded " +
-            "(limit 64 per pass). The rest is saved."
-    override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
-        "The model is incomplete: about $megabytes MB of geometry did not fit " +
-            "into one pass (limit 24 MB). The rest is saved."
+            "(limit 64 per pass), holding " +
+            (if (bytes >= 1048576) "${bytes / 1048576} MB"
+             else if (bytes >= 1024) "${bytes / 1024} KB"
+             else "$bytes bytes") +
+            ". The rest is saved."
+    override fun bridgeWebglPayloadTruncatedFmt(bytes: Int) =
+        "The model is incomplete: " +
+            (if (bytes >= 1048576) "${bytes / 1048576} MB"
+             else if (bytes >= 1024) "${bytes / 1024} KB"
+             else "$bytes bytes") +
+            " of geometry did not fit into one pass (limit 24 MB). The rest " +
+            "is saved."
     override fun bridgeWebglInstancesFlattenedFmt(count: Int) =
         if (count == 1) {
             "One part was drawn more than once (instancing), and only one " +

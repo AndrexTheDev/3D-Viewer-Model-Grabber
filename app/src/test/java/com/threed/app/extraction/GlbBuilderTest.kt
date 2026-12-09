@@ -303,6 +303,40 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `die Bytes der Anzahlgrenze werden getrennt gelesen`() {
+        // Kapitel 100: Zwei Grenzen, zwei Meldungen, zwei Felder. Das Skript
+        // addierte die Bytes der Anzahlgrenze zu `droppedBytes` — und daraus
+        // wurde "Rund 1 MB Geometrie passten nicht in einen Durchgang
+        // (Grenze 24 MB)" fuer 54 KB, mit einer Ursache, die nie gegriffen
+        // hatte.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "indices":[0,1,2],
+              "droppedBuffers":138, "countLimitBytes":54442,
+              "droppedBytes":0, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(138, result!!.droppedBuffers)
+        assertEquals(54442, result.countLimitBytes)
+        assertEquals(0L, result.droppedBytes, "die Byte-Grenze hat nicht gegriffen")
+    }
+
+    @Test
+    fun `die Byte-Grenze bleibt bei den Bytes`() {
+        // Gegenprobe zur Trennung: Was an der BYTE-Grenze verloren geht,
+        // gehoert weiterhin in `droppedBytes` — sonst waere die 24-MB-Meldung
+        // mit dem Fix abgeschaltet.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "indices":[0,1,2],
+              "droppedBytes":26214400, "countLimitBytes":0, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(26214400L, result!!.droppedBytes)
+        assertEquals(0, result.countLimitBytes)
+    }
+
+    @Test
     fun `der Instanz-Ueberlauf wird gelesen`() {
         // Kapitel 99: Die Grenze von 512 deckelt nur die MELDUNG. Was
         // darueber hinaus gezeichnet wurde, muss durchgereicht werden, sonst

@@ -444,16 +444,22 @@ class JsBridge(
                 // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
                 // Ursache verschweigen (siehe HookResult.droppedBuffers).
                 if (result.droppedBuffers > 0) {
+                    // Zwei Zahlen, durch '|' getrennt: Anzahl und Menge
+                    // (Kapitel 100). Die Menge gehoert zur Anzahl — die
+                    // MB-Meldung darunter ist fuer die BYTE-Grenze.
                     pushMessage(
                         BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS,
-                        result.droppedBuffers.toString()
+                        "${result.droppedBuffers}|${result.countLimitBytes}"
                     )
                 }
                 if (result.droppedBytes > 0) {
-                    val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
+                    // Der Befund (Kapitel 100): Hier stand
+                    //   (droppedBytes / 1 MB).coerceAtLeast(1)
+                    // — aus 54 KB wurden "Rund 1 MB". Die Umrechnung gehoert
+                    // in den Text, die Bruecke reicht BYTES durch.
                     pushMessage(
                         BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED,
-                        megabytes.toString()
+                        result.droppedBytes.toString()
                     )
                 }
             } catch (e: Exception) {

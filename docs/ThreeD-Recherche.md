@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 722 |
+| Kotlin gesamt | 698 | 727 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -7773,6 +7773,101 @@ nächste Fehler gewesen.
 | Kotlin `GlbBuilderTest` | 34 | 36 |
 | Kotlin `BridgeMessagesTest` | 26 | 27 |
 | Kotlin `ParserFieldCoverageTest` | 12 | 13 |
+
+---
+
+## 100. Zwei Grenzen, eine Meldung
+
+### 100.1 Der Befund
+
+Das Skript hat zwei Grenzen für Puffer:
+
+| Grenze | Konstante | Zähler | Meldung |
+|---|---|---|---|
+| Anzahl | `MAX_BUFFERS` = 64 | `droppedBuffers` | „138 Puffer wurden nicht aufgezeichnet (Grenze 64)" |
+| Bytes | `MAX_PAYLOAD_BYTES` = 24 MB | `droppedBytes` | „Rund N MB passten nicht in einen Durchgang (Grenze 24 MB)" |
+
+In der Anzahl-Verzweigung stand:
+
+```js
+recorder.oversize = true;
+recorder.droppedBytes = (recorder.droppedBytes || 0) + size;   // ← hier
+recorder.droppedBuffers = (recorder.droppedBuffers || 0) + 1;
+```
+
+`droppedBytes` speist die **Byte-Grenzen**-Meldung. Gemessen mit 200 Puffern
+à 400 Byte (80 KB, weit unter 24 MB, aber über der 64er-Grenze):
+
+```
+droppedBuffers   138
+droppedBytes     54442   = 53 KB
+=> Meldung: "Rund 1 MB Geometrie passten nicht in einen Durchgang (Grenze 24 MB)"
+```
+
+Zwei Meldungen für einen Vorfall — und die zweite nennt eine Ursache, die nie
+gegriffen hat, und macht aus 53 KB ein Megabyte. Der Kommentar im Interface
+(`Strings.kt`) beschreibt diesen Fehler seit einer früheren Runde als gelöst;
+behoben war nur der **Text**, nicht der Zähler, der ihn auslöst.
+
+### 100.2 Die zweite Hälfte: die Rundung
+
+```kotlin
+val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
+```
+
+`coerceAtLeast(1)` war ein Pflaster gegen „Rund **0** MB" — und machte damit
+aus jedem Wert unter einem Megabyte ein Megabyte. Für die echte Byte-Grenze
+kommt das kaum vor (24 MB), aber die Meldung darf nicht lügen, nur weil die
+Zahl unhandlich ist.
+
+### 100.3 Der Fix
+
+Getrennte Felder, getrennte Meldungen, ehrliche Einheiten:
+
+```js
+recorder.countLimitBytes = (recorder.countLimitBytes || 0) + size;
+```
+
+```
+Meldung Anzahl:  "138 Puffer wurden nicht mehr aufgezeichnet (Grenze 64
+                  je Durchgang), darin 53 KB. Das Uebrige ist gespeichert."
+Meldung Bytes:   "25 MB Geometrie passten nicht in einen Durchgang
+                  (Grenze 24 MB)."
+```
+
+Die Einheit wählt der Text: unter 1 KB Byte, unter 1 MB KB, darüber MB. Die
+Brücke reicht **Bytes** durch und rechnet nicht mehr selbst — die Umrechnung
+gehört dorthin, wo die Sprache bekannt ist.
+
+### 100.4 Ein alter Test behauptete die Vermischung
+
+`Puffer jenseits der Anzahlgrenze werden gezaehlt` forderte:
+
+```js
+assert.strictEqual(p.droppedBytes, 6 * 36);
+```
+
+Das war richtig, solange beide Grenzen in ein Feld schrieben — und genau
+falsch, seit sie getrennt sind. Wie in Kapitel 97: **nicht löschen, beidseitig
+umstellen.** Die Bytes müssen weiter gezählt werden, nur bei der Meldung, zu
+der sie gehören:
+
+```js
+assert.strictEqual(p.countLimitBytes, 6 * 36, 'die Bytes muessen mitgezaehlt werden');
+assert.strictEqual(p.droppedBytes, 0, 'die 24-MB-Meldung darf hier nicht ausloesen');
+```
+
+### 100.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 200 Puffer à 400 B | „Rund 1 MB (Grenze 24 MB)" | „138 Puffer, 53 KB (Grenze 64)" |
+| echte Byte-Grenze | funktionierte | unverändert, eigene Meldung |
+| 54 KB in der Meldung | „1 MB" | „53 KB" |
+| JS-Tests | 193 | 195 |
+| Kotlin `GlbBuilderTest` | 36 | 38 |
+| Kotlin `BridgeMessagesTest` | 27 | 29 |
+| Kotlin `ParserFieldCoverageTest` | 13 | 14 |
 
 ---
 

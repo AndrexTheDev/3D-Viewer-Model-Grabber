@@ -671,12 +671,26 @@ object StringsDe : Strings {
                 "falsch gewesen. Das Modell ist an diesen Stellen schlichter " +
                 "als das Original."
         }
-    override fun bridgeWebglDroppedBuffersFmt(count: Int) =
+    override fun bridgeWebglDroppedBuffersFmt(count: Int, bytes: Int) =
+        // Die Menge in einer Einheit, die zur Groesse passt (Kapitel 100).
+        //
+        // Der Befund: Von derselben Zahl hing die MB-Meldung ab, und aus
+        // 54 KB wurden "Rund 1 MB ... (Grenze 24 MB)" — eine Ursache, die
+        // hier nie gegriffen hatte. Jetzt steht die Menge HIER, in Bytes
+        // oder Kilobytes, und die 24-MB-Meldung bleibt der Byte-Grenze.
         "Das Modell ist unvollstaendig: ${count} Puffer wurden nicht mehr " +
-            "aufgezeichnet (Grenze 64 je Durchgang). Das Uebrige ist gespeichert."
-    override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
-        "Das Modell ist unvollstaendig: Rund ${megabytes} MB Geometrie passten " +
-            "nicht in einen Durchgang (Grenze 24 MB). Das Uebrige ist gespeichert."
+            "aufgezeichnet (Grenze 64 je Durchgang), darin " +
+            (if (bytes >= 1048576) "${bytes / 1048576} MB"
+             else if (bytes >= 1024) "${bytes / 1024} KB"
+             else "$bytes Byte") +
+            ". Das Uebrige ist gespeichert."
+    override fun bridgeWebglPayloadTruncatedFmt(bytes: Int) =
+        "Das Modell ist unvollstaendig: " +
+            (if (bytes >= 1048576) "${bytes / 1048576} MB"
+             else if (bytes >= 1024) "${bytes / 1024} KB"
+             else "$bytes Byte") +
+            " Geometrie passten nicht in einen Durchgang (Grenze 24 MB). " +
+            "Das Uebrige ist gespeichert."
     override fun bridgeWebglInstancesFlattenedFmt(count: Int) =
         if (count == 1) {
             // Der Zaehler summiert INSTANZEN, nicht Aufrufe (Kapitel 99).

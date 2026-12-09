@@ -167,6 +167,34 @@ class ParserFieldCoverageTest {
     }
 
     @Test
+    fun `die beiden Puffergrenzen bleiben getrennt`() {
+        // Kapitel 100: `droppedBytes` speist die 24-MB-Meldung,
+        // `countLimitBytes` die Anzahl-Meldung. Laeuft eins in das andere,
+        // nennt die Oberflaeche eine Ursache, die nicht gegriffen hat.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript trennt die Bytes der Anzahlgrenze",
+            hooks.contains("countLimitBytes"))
+        assertTrue("Skript schreibt beide Felder in den Payload",
+            hooks.contains("countLimitBytes: recorder.countLimitBytes"))
+
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest countLimitBytes",
+            builder.contains("\"countLimitBytes\""))
+
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke reicht die Menge zur Anzahl-Meldung",
+            bridge.contains("result.countLimitBytes"))
+        // Und sie rechnet NICHT mehr selbst in MB um — genau das machte aus
+        // 54 KB "1 MB".
+        assertTrue("Bruecke rundet noch auf MB",
+            !bridge.contains("droppedBytes / (1024 * 1024)"))
+    }
+
+    @Test
     fun `die Instanzmeldung rechnet die Zusatzkopien aus`() {
         // Kapitel 99: Die Bruecke darf nicht `instanceCount` durchreichen —
         // das war die Summe der Instanzen und ergab "6 Kopien" fuer zwei

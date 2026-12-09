@@ -2106,8 +2106,18 @@ test('Puffer jenseits der Anzahlgrenze werden gezaehlt', () => {
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.droppedBuffers, 6, 'sechs Puffer fehlen');
-  assert.ok(p.droppedBytes > 0, 'die Bytes muessen mitgezaehlt werden');
-  assert.strictEqual(p.droppedBytes, 6 * 36);
+  // Der Befund (Kapitel 100): Dieser Test forderte urspruenglich
+  // `droppedBytes === 6 * 36` — er behauptete damit die VERMISCHUNG der
+  // beiden Grenzen. `droppedBytes` speist die Meldung "Rund N MB passten
+  // nicht in einen Durchgang (Grenze 24 MB)"; 216 Byte wurden daraus
+  // "1 MB" mit falscher Ursache. Die Menge gehoert zu `countLimitBytes`.
+  //
+  // Beidseitig umgestellt, nicht geloescht: die Bytes muessen weiter
+  // gezaehlt werden — nur bei der Meldung, zu der sie gehoeren.
+  assert.strictEqual(p.countLimitBytes, 6 * 36,
+    'die Bytes muessen mitgezaehlt werden');
+  assert.strictEqual(p.droppedBytes, 0,
+    'die 24-MB-Meldung darf hier nicht ausloesen');
 });
 
 test('ohne Grenzverlust bleibt der Puffer-Zaehler null', () => {
@@ -3496,4 +3506,69 @@ test('unter der Grenze bleibt der Ueberlauf null', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.instanceCount, 512);
   assert.strictEqual(p.instanceOverflow, 0, 'genau 512 ist kein Ueberlauf');
+});
+
+test('die Anzahlgrenze verfaelscht nicht die Bytes der Groessengrenze', () => {
+  // Der Befund (Kapitel 100): Bei der 64er-Grenze stand
+  //   recorder.droppedBytes += size;
+  // und `droppedBytes` speist die Meldung "Rund N MB Geometrie passten nicht
+  // in einen Durchgang (Grenze 24 MB)". Gemessen: 200 Puffer mit je 400 Byte
+  // — weit unter 24 MB, aber ueber der Anzahlgrenze — ergaben
+  // droppedBuffers 138 und droppedBytes 54442. Der Nutzer hoerte "Anzahlgrenze
+  // 64" UND "Rund 1 MB passten nicht (Grenze 24 MB)": zwei Meldungen, davon
+  // eine mit einer Ursache, die nie gegriffen hat, und aus 54 KB ein MB.
+  const { gl, state, calls } = startRecorder({ webgl2: false });
+  for (let i = 0; i < 200; i++) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(34962, b);
+    gl.bufferData(34962, new Float32Array(100));   // 400 Byte je Puffer
+  }
+  // Genug Geometrie, damit ein Payload entsteht.
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.droppedBuffers > 0, 'die Anzahlgrenze hat gegriffen');
+  // Die Probe: Die Byte-Grenze hat NICHT gegriffen, also darf ihre Zahl
+  // nicht wachsen. Sonst meldet die Oberflaeche eine falsche Ursache.
+  assert.strictEqual(p.droppedBytes, 0,
+    'Bytes der Anzahlgrenze gehoeren nicht zur 24-MB-Meldung');
+  // Die Menge steht bei ihrer eigenen Meldung. Sie ist nicht glatt
+  // `droppedBuffers * 400`: Auch der Positions- und der Indexpuffer des
+  // gezeichneten Dreiecks fallen hinter die Grenze, und die sind kleiner.
+  // Geprueft wird darum die Groessenordnung — und dass es ueberhaupt eine
+  // Zahl gibt statt einer stillen Null.
+  assert.ok(p.countLimitBytes > (p.droppedBuffers - 3) * 400,
+    `die Menge fehlt: ${p.countLimitBytes} bei ${p.droppedBuffers} Puffern`);
+  assert.ok(p.countLimitBytes <= p.droppedBuffers * 400,
+    'die Menge ist groesser als die Puffer hergeben');
+});
+
+test('die Groessengrenze meldet weiter ihre Bytes', () => {
+  // Gegenprobe: Der Fix darf die echte Byte-Grenze nicht abschalten.
+  const { gl, state, calls } = startRecorder({ webgl2: false });
+  // Ein Puffer ueber 24 MB: er passt nicht, danach ist die Aufzeichnung voll.
+  const gross = new Float32Array(7 * 1024 * 1024);   // 28 MB
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, gross);
+
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.droppedBytes > 24 * 1024 * 1024, 'die Bytes sind gezaehlt');
+  assert.strictEqual(p.countLimitBytes, 0,
+    'die Byte-Grenze gehoert nicht zur Anzahl-Meldung');
 });

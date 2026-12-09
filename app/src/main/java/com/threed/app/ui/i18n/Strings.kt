@@ -461,10 +461,13 @@ interface Strings {
     fun bridgeWebglSkippedPrimitivesFmt(count: Int): String
 
     /**
-     * Die Aufzeichnung hat die Groessengrenze erreicht. Platzhalter:
-     * verworfene Megabytes.
+     * Die Aufzeichnung hat die BYTE-Grenze erreicht (24 MB).
+     *
+     * @param bytes verworfene Menge in Bytes — nicht in Megabytes. Die
+     *   Umrechnung gehoert in den Text (Kapitel 100): Die Bruecke rundete
+     *   vorher auf ganze MB und machte aus 54 KB "1 MB".
      */
-    fun bridgeWebglPayloadTruncatedFmt(megabytes: Int): String
+    fun bridgeWebglPayloadTruncatedFmt(bytes: Int): String
 
     /**
      * Anzahlgrenze statt Bytegrenze.
@@ -474,7 +477,11 @@ interface Strings {
      * 216 Byte wurden zu "Rund 1 MB ... (Grenze 24 MB)" — eine Aussage ueber
      * die Bytegrenze, die hier gar nicht gegriffen hatte.
      */
-    fun bridgeWebglDroppedBuffersFmt(count: Int): String
+    /**
+     * @param count Puffer jenseits der Anzahlgrenze (64).
+     * @param bytes Bytes, die darin steckten (Kapitel 100).
+     */
+    fun bridgeWebglDroppedBuffersFmt(count: Int, bytes: Int): String
 
     /**
      * Attribute (UV, Normale, Farbe, Tangente), die im Puffer lagen, aber

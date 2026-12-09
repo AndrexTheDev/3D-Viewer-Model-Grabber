@@ -306,6 +306,9 @@ object BridgeMessages {
             Kind.WEBGL_SKIPPED_PRIMITIVES ->
                 t.bridgeWebglSkippedPrimitivesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_PAYLOAD_TRUNCATED ->
+                // Wert ist die Menge in BYTES; die Einheit waehlt der Text
+                // (Kapitel 100). Vorher rundete die Bruecke auf ganze MB und
+                // machte aus 54 KB "1 MB".
                 t.bridgeWebglPayloadTruncatedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_INSTANCES_FLATTENED ->
                 t.bridgeWebglInstancesFlattenedFmt(value.toIntOrNull() ?: 0)
@@ -313,7 +316,12 @@ object BridgeMessages {
                 t.bridgeWebglFilteredQuadsFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_TEXTURE_BLOCKED -> t.bridgeWebglTextureBlocked
             Kind.WEBGL_DROPPED_BUFFERS ->
-                t.bridgeWebglDroppedBuffersFmt(value.toIntOrNull() ?: 0)
+                // Zwei Zahlen in einem Wert, durch '|' getrennt: Puffer und
+                // Bytes. Der Wert kommt von der Bruecke, nicht vom Nutzer.
+                t.bridgeWebglDroppedBuffersFmt(
+                    value.substringBefore('|').toIntOrNull() ?: 0,
+                    value.substringAfter('|', "0").toIntOrNull() ?: 0
+                )
             Kind.WEBGL_DROPPED_ATTRIBUTES ->
                 t.bridgeWebglDroppedAttributesFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_SKINNING_DROPPED ->
