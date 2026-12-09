@@ -10122,4 +10122,73 @@ Punkten oder Linien ist das Gegenteil.
 
 ---
 
+
+---
+
+## 127. Linien, die auf keinen Vertex zeigen
+
+### 127.1 Der Befund
+
+Kapitel 111 hatte einen echten Fehler behoben: Indizes, die auf keinen
+Vertex zeigen, machen die Datei ungültig (glTF 2.0 verlangt
+`index < vertexCount`), und sie gingen ungeprüft durch. Die Lösung war
+`invalidIndexTriangles` — und sie prüft **Dreiecke**:
+
+```kotlin
+fun invalidIndexTriangles(geometry: Geometry): Int {
+    val indices = geometry.indices ?: return 0
+    …
+}
+```
+
+`geometry.lines` kommt darin nicht vor. Die Linien-Indizes (`mode` 1, das
+Drahtgitter aus Kapitel 68) gingen weiter ungeprüft in den Accessor.
+
+Gemessen an drei Vertices mit `lines = [0, 1, 1, 99]`: Der Wert `99` steht
+im line-Accessor, der Vertices-Puffer hat drei Einträge. Der Khronos-Validator
+meldet `ACCESSOR_INDEX_OOB`.
+
+### 127.2 Warum das durchrutschte
+
+Weil die Reparatur an der richtigen Stelle ansetzte, aber zu eng griff. Sie
+prüfte die *Dreiecks*-Liste, weil das der Weg war, über den die kaputten
+Indizes aufgefallen waren. Die Linien waren zu diesem Zeitpunkt ein neuer
+Pfad — sie wurden in Kapitel 68 erst eingeführt —, und der neue Pfad bekam
+die Prüfung des alten nicht.
+
+Das ist die typische Form: Eine Grenze wird für einen Fall gezogen und sieht
+dort vollständig aus.
+
+### 127.3 Zwei Fallen beim Nachziehen
+
+**Paare zählen, nicht Positionen.** Die Meldung nennt fehlende Linien. Wer
+`invalidIndexPositions / 2` rechnet, liegt bei zwei Paaren mit je einem
+kaputten Wert daneben: zwei Positionen, aber zwei Paare — die Division sagt
+„1". Deshalb eine eigene Zählung, die Paare zählt.
+
+**Getrennt bereinigen.** Dreiecke und Linien teilen sich die Vertexliste. Ein
+kaputter Linien-Index darf die Dreiecke nicht mitreißen. Der Test hält genau
+das fest: ein Modell mit 100 Dreiecken und einem kaputten Linienpaar behält
+alle 100 Dreiecke.
+
+### 127.4 Zwei Funktionen, die ich wieder entfernt habe
+
+Beim Bauen lagen `invalidIndexPositions` und `invalidIndexTrianglesIn` daneben
+— auf Verdacht angelegt. Nachgesehen: **keine Aufrufstelle.** Damit wären sie
+in dieselbe Kategorie gerutscht wie `canCancel` aus Kapitel 124: getestet,
+dokumentiert, nie gerufen. Sie sind wieder weg; was übrig bleibt, hat genau
+eine Aufgabe und genau eine Aufrufstelle.
+
+### 127.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Linien-Index außerhalb | landete in der Datei | Paar fällt weg |
+| Datei bei kaputtem Linien-Index | formal ungültig | gültig |
+| Dreiecke bei kaputtem Linien-Index | – | bleiben erhalten |
+| Meldung | keine | Anzahl fehlender Linien |
+| Tests | 830 | 836 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

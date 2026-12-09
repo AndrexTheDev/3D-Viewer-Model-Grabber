@@ -153,6 +153,51 @@ object GlbBuilder {
     }
 
     /**
+     * Linien-PAARE, die auf einen ungueltigen Vertex zeigen.
+     *
+     * Bewusst eigene Zaehlung statt "Positionen / 2": Ein Paar mit
+     * zwei kaputten Werten ergaebe zwei Positionen, aber EIN betroffenes
+     * Paar; zwei Paare mit je einem kaputten Wert ergaeben ebenfalls zwei
+     * Positionen — und "1" waere falsch. Die Zahl in der Meldung ist die der
+     * fehlenden Linien.
+     */
+    fun invalidLinePairs(values: IntArray?, limit: Int): Int {
+        if (values == null) return 0
+        var kaputt = 0
+        var t = 0
+        while (t + 1 < values.size) {
+            val a = values[t]; val b = values[t + 1]
+            if (a !in 0 until limit || b !in 0 until limit) kaputt++
+            t += 2
+        }
+        return kaputt
+    }
+
+    /**
+     * Entfernt Linien-Paare, die auf einen ungueltigen Vertex zeigen.
+     *
+     * Wie bei den Dreiecken: nur die betroffenen PAARE fallen weg, nicht der
+     * ganze Export. Ein einzelner kaputter Wert in einem Drahtgitter mit
+     * 4000 Linien wuerde sonst alles verwerfen.
+     *
+     * Rueckgabe `null`, wenn nichts zu entfernen war — dann bleibt das
+     * Original unangetastet.
+     */
+    fun dropInvalidLinePairs(values: IntArray?, limit: Int): IntArray? {
+        if (values == null) return null
+        val out = ArrayList<Int>(values.size)
+        var t = 0
+        while (t + 1 < values.size) {
+            val a = values[t]; val b = values[t + 1]
+            if (a in 0 until limit && b in 0 until limit) {
+                out.add(a); out.add(b)
+            }
+            t += 2
+        }
+        return if (out.size == values.size) null else out.toIntArray()
+    }
+
+    /**
      * Kapitel 114: Vertexfarben auf [0,1] begrenzen.
      *
      * glTF 2.0: "All components of each COLOR_0 accessor element MUST be
@@ -595,6 +640,15 @@ object GlbBuilder {
          */
         val invalidIndexTriangles: Int = 0,
         /**
+         * Kapitel 127: Linien-Paare, die auf einen Vertex zeigten, den es
+         * nicht gibt, und deshalb entfernt wurden.
+         *
+         * Eigene Zahl: [invalidIndexTriangles] betrifft Dreiecke, und die
+         * Meldung dazu spricht von Flaechen. Ein Drahtgitter, dem Linien
+         * fehlen, ist ein anderer Befund.
+         */
+        val invalidIndexLines: Int = 0,
+        /**
          * Zeichenaufrufe, die dieselben Dreiecke noch einmal beschreiben
          * (Kapitel 98).
          *
@@ -885,11 +939,19 @@ object GlbBuilder {
             // Kapitel 114: Farben auf [0,1] begrenzen, BEVOR gebaut wird.
             val verletzteFarben = clampColors(geometry.colors)
             val kaputteDreiecke = invalidIndexTriangles(geometry)
-            val bereinigt = if (kaputteDreiecke > 0) {
-                geometry.copy(indices = dropInvalidIndexTriangles(geometry))
+            val bereinigtIndizes = if (kaputteDreiecke > 0) {
+                dropInvalidIndexTriangles(geometry)
             } else {
-                geometry
+                geometry.indices
             }
+            // Kapitel 127: Die Linien-Indizes brauchen dieselbe Pruefung.
+            // Sie gingen ungeprueft in die Datei (ACCESSOR_INDEX_OOB).
+            val kaputteLinienPaare = invalidLinePairs(geometry.lines, geometry.vertexCount)
+            val bereinigtLinien = dropInvalidLinePairs(geometry.lines, geometry.vertexCount)
+            val bereinigt = geometry.copy(
+                indices = bereinigtIndizes,
+                lines = bereinigtLinien ?: geometry.lines
+            )
             val glb = build(bereinigt)
             HookResult(
                 glb = glb,
@@ -897,6 +959,7 @@ object GlbBuilder {
                 droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 invalidIndexTriangles = kaputteDreiecke,
+                invalidIndexLines = kaputteLinienPaare,
                 clampedColors = verletzteFarben,
                 repeatedDraws = (root["repeatedDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
