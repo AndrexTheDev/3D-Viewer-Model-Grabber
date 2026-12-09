@@ -578,6 +578,10 @@ class ExtractorWebViewClient(
                     val punkte = teile[1].toIntOrNull() ?: 0
                     val dreiecke = teile[2].toIntOrNull() ?: 0
                     val wiederholungen = teile[3].toIntOrNull() ?: 0
+                    // Kapitel 102: Aufrufe jenseits des 256er-Limits. Sie
+                    // entstehen vor dem Lesen — ohne sie verliert ein Modell
+                    // ohne Flaechen sie doppelt: keine Datei, keine Meldung.
+                    val verschluckt = teile.getOrNull(4)?.toIntOrNull() ?: 0
                     if (punkte > 0) {
                         bridge.pushMessage(
                             BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES,
@@ -594,6 +598,12 @@ class ExtractorWebViewClient(
                         bridge.pushMessage(
                             BridgeMessages.Kind.WEBGL_REPEATED_DRAWS,
                             wiederholungen.toString()
+                        )
+                    }
+                    if (verschluckt > 0) {
+                        bridge.pushMessage(
+                            BridgeMessages.Kind.WEBGL_SKIPPED_MESHES,
+                            verschluckt.toString()
                         )
                     }
                 }

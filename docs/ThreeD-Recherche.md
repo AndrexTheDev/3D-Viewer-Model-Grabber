@@ -7964,4 +7964,70 @@ und Code entfernt, Begründung an die Deklaration geschrieben.
 
 ---
 
+## 102. Der fünfte Wert
+
+### 102.1 Der Befund
+
+Kapitel 101 hat den Status geöffnet, damit die Zahlen den Abbruch überleben. Ein
+Blick auf die Liste der Zähler zeigt, dass noch einer fehlte:
+
+```
+300 Zeichenaufrufe, alle GL_POINTS
+  Status    no-geometry:768:0:255        ← Kapitel 101
+  Recorder  skippedDraws 44              ← nicht im Status
+```
+
+`skippedDraws` zählt die Aufrufe jenseits des 256er-Limits, und sie entstehen
+**vor** dem Lesen: `recordDraw` prüft das Limit, bevor es den Aufruf überhaupt
+in `drawCalls` legt. Ein Modell ohne Flächen verlor sie damit doppelt — keine
+Datei und keine Meldung.
+
+Das ist derselbe Fehler wie in Kapitel 101, nur eine Ebene früher: Die Zahl lag
+im Recorder, und der Abbruchweg kannte sie nicht.
+
+### 102.2 Der Fix
+
+Ein fünfter Wert im Status:
+
+```
+no-geometry:768:0:255:44
+             │   │ │   └─ verschluckte Aufrufe (Kapitel 102)
+             │   │ └───── Wiederholungen (98)
+             │   └─────── verworfene Dreiecke (96)
+             └─────────── Punkte (97)
+```
+
+Die App liest alle fünf und schickt für jeden eine eigene Meldung — jede nennt
+ihre eigene Ursache und ihren eigenen Rat. „Lade die Seite neu" (verschluckte
+Aufrufe) ist ein anderer Rat als „Punkte lassen sich nicht als Flächen
+darstellen".
+
+### 102.3 Was die Gegenprobe zeigte
+
+Ich nahm den fünften Wert wieder heraus. Ergebnis: **drei** Tests rot, nicht
+einer — die beiden aus Kapitel 101 vergleichen den ganzen Status und fallen
+mit, sobald das Format kürzer wird. Das ist die Absicherung, die man haben
+will: Wer das Format ändert, merkt es sofort.
+
+Der Test für den neuen Wert prüft darum nicht nur, dass eine Zahl da ist,
+sondern dass sie **mit dem Recorder übereinstimmt**:
+
+```js
+assert.strictEqual(Number(teile[4]), rec.skippedDraws);
+```
+
+Eine 0 an dieser Stelle wäre nicht falsch formatiert, sondern falsch.
+
+### 102.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 300 Punkte-Aufrufe | `no-geometry:768:0:255` | `…:44` → „44 Bauteile fehlen" |
+| Abbruch ohne Zahlen | `no-geometry` | unverändert |
+| Statusformat | 4 Teile | 5 Teile, alte bleiben lesbar |
+| JS-Tests | 196 | 197 |
+| Kotlin gesamt | 727 | 727 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
