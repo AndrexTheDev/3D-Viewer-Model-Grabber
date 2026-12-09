@@ -38,9 +38,11 @@ class ParserFieldCoverageTest {
         // Sammelobjekte, deren Inhalt in Einzelfeldern steckt.
         "animation" to "Inhalt steckt in animationChannelCount/Duration/Paths",
         "animationStatus" to "Inhalt steckt in animationWarnings",
-        // heisst in der Entity gltfVersion (asset.version ist die
-        // glTF-Fassung, nicht die des Generators)
-        "generatorVersion" to "als gltfVersion gespeichert"
+        // Kapitel 126: Hier stand "generatorVersion" mit dem Hinweis, dass
+        // asset.version die glTF-Fassung und nicht die des Generators ist.
+        // Die Analyse war richtig — behoben wurde nur die Luecke, nicht der
+        // Name. Jetzt heisst das Feld wie das Feld in der Entity, und dieser
+        // Eintrag ist nicht mehr noetig.
     )
 
     @Test

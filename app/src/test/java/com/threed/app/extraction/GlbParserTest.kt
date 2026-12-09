@@ -89,7 +89,7 @@ class GlbParserTest {
     fun `liest asset-Metadaten`() {
         val stats = GlbParser.parse(glb(minimalJson))
         assertEquals("ThreeD Test", stats.generator)
-        assertEquals("2.0", stats.generatorVersion)
+        assertEquals("2.0", stats.gltfVersion)
         assertEquals("(c) Test", stats.copyright)
     }
 
