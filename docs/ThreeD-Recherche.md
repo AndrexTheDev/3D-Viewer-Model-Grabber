@@ -9688,9 +9688,6 @@ Die Referenz läuft deshalb über einen Zustand.
 
 ---
 
-
----
-
 ## 121. Das Limit, das niemand zu sehen bekam
 
 ### 121.1 Der Befund
