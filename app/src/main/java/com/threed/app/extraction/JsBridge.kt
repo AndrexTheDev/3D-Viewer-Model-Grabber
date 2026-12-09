@@ -325,10 +325,19 @@ class JsBridge(
                 // kann nicht gezeichnet werden. Es faellt weg — und der
                 // Nutzer soll es erfahren, statt eine still lueckenhafte
                 // Datei zu bekommen. Kein Fehler: das Modell ist brauchbar.
-                if (result.droppedTriangles > 0) {
+                // Kapitel 111: Der Zaehler des Recorders deckt nur ab, was
+                // er selbst weggeworfen hat. Ein Index ausserhalb des
+                // Vertexbereichs fiel erst beim Bauen der GLB auf — dort
+                // wird er jetzt entfernt und getrennt gezaehlt. Beide Zahlen
+                // gehoeren in dieselbe Meldung: Fuer den Nutzer ist es
+                // derselbe Verlust, und zwei Meldungen hintereinander waeren
+                // eine Wand aus Text.
+                val verloreneDreiecke =
+                    result.droppedTriangles + result.invalidIndexTriangles
+                if (verloreneDreiecke > 0) {
                     pushMessage(
                         BridgeMessages.Kind.WEBGL_DROPPED_TRIANGLES,
-                        result.droppedTriangles.toString()
+                        verloreneDreiecke.toString()
                     )
                 }
                 // Derselbe Aufruf mehrfach (Kapitel 98): kein Verlust,

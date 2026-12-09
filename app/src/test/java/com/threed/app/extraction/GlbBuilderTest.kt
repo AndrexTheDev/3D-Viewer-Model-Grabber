@@ -601,4 +601,122 @@ class GlbBuilderTest {
         assertTrue(jsonText.contains("baseColorFactor"))
         assertTrue(jsonText.contains("0.2"))
     }
+
+    // ------------------------------------------------------------------
+    // Kapitel 111: Indizes ausserhalb des Vertexbereichs
+    //
+    // Der Befund: Geprueft wurden nur die LAENGEN der Listen, nie die Werte
+    // der Indizes. Ein Index, der auf keinen Vertex zeigt, ging als
+    // UNSIGNED_INT in die Datei — nachgemessen wird -1 dabei zu 4294967295.
+    // glTF 2.0 verlangt, dass jeder Index kleiner ist als die Vertexanzahl.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `ein Index ausserhalb des Vertexbereichs faellt weg`() {
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2, 0,1,7], "droppedTriangles":0 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull("Geometrie darf nicht ganz verworfen werden", result)
+        assertEquals("genau ein Dreieck ist kaputt", 1, result!!.invalidIndexTriangles)
+        // Das heile Dreieck bleibt.
+        assertEquals(1L, GlbParser.parse(result.glb).triangleCount)
+    }
+
+    @Test
+    fun `ein negativer Index faellt weg`() {
+        // Der Recorder schreibt Indizes als u32: -1 wird zur groessten
+        // 32-Bit-Zahl. Ohne Pruefung landet sie genau so in der Datei.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[-1,1,2] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertEquals(1, result!!.invalidIndexTriangles)
+        // Kein Dreieck mehr uebrig. `triangleCount` meldet dann `null`, nicht
+        // 0 — der Parser laesst null-Werte weg (takeIf { it > 0 }).
+        assertNull(GlbParser.parse(result.glb).triangleCount)
+    }
+
+    @Test
+    fun `saubere Indizes melden nichts`() {
+        // Gegenprobe: Ein Zaehler, der immer meldet, waere wertlos.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertEquals(0, result!!.invalidIndexTriangles)
+        assertEquals(1L, GlbParser.parse(result.glb).triangleCount)
+    }
+
+    @Test
+    fun `der letzte Vertex ist noch gueltig`() {
+        // Grenze: Index == vertexCount ist ungueltig, Index == vertexCount-1
+        // nicht. Ein Off-by-one hier wuerde jedes Modell beschneiden.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,2] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertEquals(0, result!!.invalidIndexTriangles)
+    }
+
+    @Test
+    fun `ein kaputter Index verwirft nicht das ganze Modell`() {
+        // Der Grund fuer das Dreiecksweise Entfernen: Bei 100 Dreiecken und
+        // einem kaputten darf nicht alles wegfallen.
+        val pos = (0 until 300).joinToString(",") { (it % 7).toString() }
+        val idx = (0 until 300).joinToString(",")
+        val payload = """
+            { "v":2, "positions":[$pos], "indices":[$idx, 0,1,99999] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(1, result!!.invalidIndexTriangles)
+        assertEquals(100L, GlbParser.parse(result.glb).triangleCount)
+    }
+
+    // ------------------------------------------------------------------
+    // Kapitel 111, zweiter Teil: die Datei selbst muss gueltig sein
+    //
+    // Ein Accessor mit count 0 und eine bufferView mit byteLength 0 sind
+    // laut Spec verboten (count: Minimum 1, byteLength: Minimum 1;
+    // glTF-Validator meldet ACCESSOR_COUNT_OUT_OF_RANGE). Beides konnte
+    // entstehen, wenn alle Dreiecke wegen ungueltiger Indizes wegfielen.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `ohne Dreiecke entsteht kein leerer Index-Accessor`() {
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "indices":[0,1,99] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")!!
+        val json = String(
+            result.glb, 20,
+            ByteBuffer.wrap(result.glb).order(ByteOrder.LITTLE_ENDIAN).getInt(12),
+            Charsets.UTF_8
+        )
+        // Kein Accessor mit "count":0 und keine View mit "byteLength":0.
+        assertFalse("count 0 in der Datei: $json", json.contains("\"count\":0"))
+        assertFalse("byteLength 0 in der Datei: $json", json.contains("\"byteLength\":0"))
+        // Und kein Primitiv, das auf Indizes zeigt, die es nicht gibt.
+        assertFalse("Primitiv ohne Indizes deklariert", json.contains("\"mode\":4"))
+    }
+
+    @Test
+    fun `ein gueltiges Modell hat weiterhin seinen Index-Accessor`() {
+        // Gegenprobe: Die Bedingung darf nicht dazu fuehren, dass normale
+        // Modelle ohne Indizes geschrieben werden.
+        val glb = GlbBuilder.build(quad())
+        val json = String(
+            glb, 20,
+            ByteBuffer.wrap(glb).order(ByteOrder.LITTLE_ENDIAN).getInt(12),
+            Charsets.UTF_8
+        )
+        assertTrue("Index-Accessor fehlt", json.contains("\"indices\""))
+        assertTrue("Dreiecks-Primitiv fehlt", json.contains("\"mode\":4"))
+    }
 }
