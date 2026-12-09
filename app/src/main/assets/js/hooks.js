@@ -3650,8 +3650,19 @@
   window.__THREED_exportWebGLBuffers = function () {
     var bridge = (typeof ThreeDBridge !== 'undefined') ? ThreeDBridge : null;
     if (!bridge) return 'no-bridge';
-    if (recorded.length === 0) return 'no-buffers';
+    // Reihenfolge: erst die URSACHE, dann das Symptom (Kapitel 103).
+    //
+    // Der Befund: Hier stand
+    //   if (recorded.length === 0) return 'no-buffers';
+    //   if (recorder.oversize && recorded.length === 0) return 'too-large';
+    // Die erste Zeile ist immer wahr, wenn die zweite wahr waere — `too-large`
+    // war damit UNERREICHBAR. Gemessen: ein Puffer mit 28 MB (ueber der
+    // 24-MB-Grenze) ergab `oversize true`, `droppedBytes 28 MB` und den
+    // Status `no-buffers`. Die App behandelt `no-buffers` nicht, die Kette
+    // lief weiter und meldete am Ende "Keine exportierbare Szene gefunden" —
+    // obwohl die Szene da war und nur zu gross.
     if (recorder.oversize && recorded.length === 0) return 'too-large';
+    if (recorded.length === 0) return 'no-buffers';
 
     var payload;
     try {

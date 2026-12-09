@@ -159,6 +159,27 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `die Meldung ohne Puffer gibt einen anderen Rat als ohne Szene`() {
+        // Kapitel 103: Beide Zustaende endeten vorher in derselben Meldung
+        // ("Keine exportierbare Szene gefunden"). Der Rat ist aber ein
+        // anderer: Bei einer Szene, die noch nicht gezeichnet hat, hilft
+        // neu laden und drehen — bei einer Seite ohne Szene nicht.
+        val de = BridgeMessages.text(BridgeMessages.Kind.NO_BUFFERS, "", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.NO_BUFFERS, "", StringsEn)
+        val szeneDe = StringsDe.bridgeNoSceneFound
+
+        assertTrue("deutsche Fassung sagt nicht, was zu tun ist: $de",
+            de.contains("Lade die Seite neu"))
+        assertTrue("englische Fassung sagt nicht, was zu tun ist: $en",
+            en.contains("Reload the page"))
+        // Und sie ist nicht die alte Meldung.
+        assertTrue("NO_BUFFERS sagt dasselbe wie NO_SCENE_FOUND: $de",
+            de != szeneDe)
+        assertTrue("deutsche Fassung behauptet, es gaebe keine Szene: $de",
+            !de.contains("Keine exportierbare Szene"))
+    }
+
+    @Test
     fun `die Wiederholungsmeldung sagt, dass nichts fehlt`() {
         // Kapitel 98: Alle anderen WebGL-Meldungen berichten einen Verlust.
         // Diese nicht — doppelte Geometrie ist zu VIEL, nicht zu wenig. Ohne

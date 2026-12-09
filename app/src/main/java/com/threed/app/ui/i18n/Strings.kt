@@ -399,6 +399,14 @@ interface Strings {
     val bridgeNoSceneFound: String
 
     /**
+     * Der Recorder hat keinen Puffer gesehen (Kapitel 103).
+     *
+     * Nicht dasselbe wie "keine Szene": Die Seite zeichnet vielleicht, aber
+     * zum Zeitpunkt des Exports lag nichts in den Puffern.
+     */
+    val bridgeNoBuffers: String
+
+    /**
      * Eine Szene war da, aber ohne Flaechen (Kapitel 97).
      *
      * Getrennt von [bridgeNoSceneFound], weil die beiden eine andere Ursache

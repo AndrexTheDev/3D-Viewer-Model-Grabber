@@ -525,6 +525,10 @@ object StringsEn : Strings {
     override val bridgeExportNotStarted = "The export could not be started"
     override fun bridgeExportChunkFailedFmt(reason: String) =
         "Transferring the export failed: $reason"
+    override val bridgeNoBuffers =
+        "No geometry has been recorded yet. Reload the page and rotate the " +
+            "model once in the viewer so that it draws, then start the export " +
+            "again."
     override val bridgeNoSceneFound =
         "No exportable scene found. Reload the page or use the detected models list."
 
