@@ -141,6 +141,12 @@ object StringsEn : Strings {
 
     override val model = "Model"
     override val loadingModel = "Loading model…"
+
+    override val modelMissing = "This model no longer exists"
+
+    override val modelMissingBody =
+        "The entry was deleted — either here or another way. " +
+            "Going back to the library shows what is still there."
     override val previewUnavailable = "Preview not available"
     override fun previewUnsupportedFmt(format: String) =
         "The preview can't load ${format.uppercase()} files. " +

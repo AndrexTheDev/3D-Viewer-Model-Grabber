@@ -156,6 +156,12 @@ object StringsDe : Strings {
 
     override val model = "Modell"
     override val loadingModel = "Modell wird geladen …"
+
+    override val modelMissing = "Dieses Modell gibt es nicht mehr"
+
+    override val modelMissingBody =
+        "Der Eintrag wurde geloescht — entweder hier oder auf einem anderen Weg. " +
+            "Zurueck zur Bibliothek zeigt, was noch da ist."
     override val previewUnavailable = "Vorschau nicht möglich"
     override fun previewUnsupportedFmt(format: String) =
         "Das Format ${format.uppercase()} kann die Vorschau nicht laden. " +

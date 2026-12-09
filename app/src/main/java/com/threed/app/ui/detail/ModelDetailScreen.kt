@@ -86,6 +86,10 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     var model by remember { mutableStateOf<ExtractedModelEntity?>(null) }
+    // Getrennt von `model`: `null` allein hiess vorher gleichzeitig "laedt
+    // noch" und "gibt es nicht". Ohne dieses Flag zeigte der Bildschirm bei
+    // einem geloeschten Eintrag fuer immer "Modell wird geladen ...".
+    var lookupDone by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
@@ -112,7 +116,13 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     }
 
     LaunchedEffect(modelId) {
-        model = container.repository.getModel(modelId)
+        val state = DetailState.of(container.repository.getModel(modelId))
+        when (state) {
+            is DetailState.Loaded -> model = state.model
+            DetailState.Missing -> model = null
+            DetailState.Loading -> Unit
+        }
+        lookupDone = true
     }
 
     if (showRenameDialog) {
@@ -223,7 +233,28 @@ fun ModelDetailScreen(container: AppContainer, modelId: Long, onBack: () -> Unit
     ) { padding ->
         val m = model
         if (m == null) {
-            Text(t.loadingModel, modifier = Modifier.padding(padding))
+            // Ein Ladezustand, der nie endet, ist keine Anzeige: Ist die
+            // Abfrage fertig und der Eintrag weg, sagt der Bildschirm das —
+            // mit dem Weg zurueck statt einer Meldung ohne Handlung.
+            if (lookupDone) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(t.modelMissing, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        t.modelMissingBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onBack) { Text(t.back) }
+                }
+            } else {
+                Text(t.loadingModel, modifier = Modifier.padding(padding))
+            }
             return@Scaffold
         }
 

@@ -165,6 +165,12 @@ interface Strings {
     // --- Detail -------------------------------------------------------
     val model: String
     val loadingModel: String
+
+    /** Der Eintrag existiert nicht (mehr) — Ueberschrift. */
+    val modelMissing: String
+
+    /** Derselbe Fall, mit dem Weg zurueck. */
+    val modelMissingBody: String
     val previewUnavailable: String
     val previewUnavailableBody: String
 

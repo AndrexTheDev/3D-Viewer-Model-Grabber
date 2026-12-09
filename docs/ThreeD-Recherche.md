@@ -9755,4 +9755,68 @@ Zwei Details, die leicht falsch werden:
 
 ---
 
+
+---
+
+## 122. „Modell wird geladen …" — für immer
+
+### 122.1 Der Befund
+
+Der Detailbildschirm hatte für seinen Ladezustand genau eine Variable:
+
+```kotlin
+var model by remember { mutableStateOf<ExtractedModelEntity?>(null) }
+```
+
+In dieser einen `null` steckten **zwei** verschiedene Sachverhalte:
+
+* es wird noch geladen, und
+* der Eintrag existiert nicht (mehr).
+
+Der Bildschirm zeigte in beiden Fällen „Modell wird geladen …".
+
+Solange die Abfrage läuft, ist das richtig. Kommt sie zurück und findet
+nichts, bleibt es stehen — **für immer**. Ein Ladezustand ohne Ende ist keine
+Anzeige, sondern ein Versprechen, das nie eingelöst wird, und für den Nutzer
+nicht von einem Hänger zu unterscheiden.
+
+### 122.2 Wie man dorthin kommt
+
+Ohne Trick. Die Bibliothek lädt ihre Liste beobachtend nach, der
+Detailbildschirm liest einmal per `getModel`. Wird der Eintrag gelöscht,
+während der Detailbildschirm noch offen ist — ein zweiter Weg zur selben
+Bibliothek, ein Aufräumlauf (`pruneMissingFiles`), oder schlicht ein Eintrag,
+den es beim Öffnen schon nicht mehr gab —, landet man auf einer Seite, die
+dauerhaft lädt.
+
+`pruneMissingFiles` entfernt Einträge, deren Datei verschwunden ist. Es gibt
+also einen regulären Weg, auf dem ein Detailbildschirm genau diesen Zustand
+erreicht.
+
+### 122.3 Die Änderung
+
+Der Zustand ist jetzt dreiwertig (`DetailState`): `Loading`, `Missing`,
+`Loaded`. `DetailState.of(...)` ordnet das Ergebnis einer **abgeschlossenen**
+Abfrage ein — `null` heißt dort `Missing`, nicht `Loading`.
+
+Der Bildschirm führt zusätzlich `lookupDone` und zeigt im fehlenden Fall eine
+Auskunft mit dem Weg zurück statt einer Meldung ohne Handlung.
+
+Wichtig ist die Trennung an der richtigen Stelle: Nicht `model == null` ist
+die Bedingung, sondern „die Abfrage ist fertig **und** es gibt kein Modell".
+Andersherum gebaut, würde der Bildschirm beim ersten Zusammensetzen für einen
+Moment „gibt es nicht" behaupten, bevor überhaupt gefragt wurde.
+
+### 122.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Eintrag gelöscht, Screen offen | „wird geladen" ohne Ende | „gibt es nicht mehr" + Zurück |
+| Abfrage läuft | „wird geladen" | „wird geladen" |
+| Eintrag da | Modell | Modell |
+| Texte | 1 (Ladezustand) | 3, in beiden Sprachen |
+| Tests | 807 | 812 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
