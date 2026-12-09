@@ -9885,4 +9885,89 @@ statt eines `var`, das an einer Stelle vergessen wird.
 
 ---
 
+
+---
+
+## 124. Ein Hinweis, der immer kommt
+
+### 124.1 Der Befund
+
+`BusyStatus` ist die Anzeige für lange Vorgänge. Sie kennt drei Arten:
+Speichern, Entpacken, Szene-Export. Eine Schwelle sagt, ab wann ein Vorgang
+als langsam gilt:
+
+```kotlin
+const val DEFAULT_SLOW_AFTER_MS = 20_000L
+```
+
+Und der Bildschirm setzte für **jeden** Vorgang genau diese eine Schwelle:
+
+```kotlin
+busy = BusyStatus.State(kind = Kind.UNPACKING, label = t.saveDetectedModel)
+```
+
+Das Entpacken hat ein Zeitlimit von 180 Sekunden (`DECODE_TIMEOUT_MS`) — es
+gilt als normal, wenn es eine Minute braucht. Nach 20 Sekunden stand dort
+trotzdem „dauert länger als üblich". Das sind **11 % des Budgets**.
+
+Ein Hinweis, der immer kommt, informiert nicht. Er macht den Nutzer unruhig
+und entwertet sich selbst: Wenn dieselbe Zeile auch beim nächsten Mal
+erscheint, bedeutet sie nichts mehr.
+
+### 124.2 Die zweite Zusage, die niemand einlöste
+
+Dieselbe Datei hatte eine ausgearbeitete Antwort auf die Frage, ob ein
+Vorgang abbrechbar ist:
+
+```kotlin
+fun canCancel(kind: Kind): Boolean = when (kind) {
+    Kind.UNPACKING -> true
+    Kind.SCENE_EXPORT -> true
+    Kind.SAVING -> false
+}
+```
+
+Getestet, dokumentiert, mit Begründung. Und **von niemandem gefragt**:
+`BusyBanner` hat keinen Knopf, der Bildschirm keine Aktion. Die Funktion war
+tot.
+
+Eine Zusage ohne Weg ist schlimmer als keine. Wer im Code liest „das kann man
+abbrechen", sucht den Knopf, findet ihn nicht und hält die Anzeige für kaputt.
+
+### 124.3 Warum hier kein Knopf entsteht
+
+Ein echter Abbruch greift tiefer, als es aussieht: Der Entpack-Auftrag läuft
+im WebView, der Wartende hängt an `awaitDecodeResult`, und ein abgebrochener
+Auftrag muss dem JS sagen, dass niemand mehr zuhört — sonst schreibt es in
+einen Wartenden, den es nicht mehr gibt. Dazu kommt die Frage, was mit der
+halb entpackten Datei passiert.
+
+Das ist ein eigenes Kapitel, kein Zusatz. Bis dahin gilt die ehrliche
+Antwort: `false` für alle Arten, an einer Stelle, mit dem Hinweis, wohin die
+Unterscheidung gehört, sobald es einen Weg gibt.
+
+### 124.4 Die Änderung
+
+Die Schwelle hängt jetzt an der Art (`slowAfterMs(kind)`): 20 s Speichern,
+90 s Entpacken, 60 s Szene-Export. Die Zahlen sind nicht geraten — sie
+beziehen sich auf die Zeitlimits, die im Code stehen: 90 s ist die Hälfte von
+180 s, und ein Test hält fest, dass die Schwelle **unter** dem Zeitlimit
+liegt (sonst käme der Hinweis erst, wenn der Vorgang längst abgebrochen
+wurde).
+
+`canCancel` antwortet einheitlich `false`, mit der Begründung im Code statt
+einer Behauptung ohne Aufrufstelle.
+
+### 124.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| „dauert länger" beim Entpacken | nach 20 s (11 % Budget) | nach 90 s (50 %) |
+| „dauert länger" beim Speichern | nach 20 s | nach 20 s |
+| „dauert länger" beim Export | nach 20 s | nach 60 s |
+| angebliches Abbrechen | zugesagt, nirgends aufgerufen | ehrlich: nicht möglich |
+| Tests | 818 | 821 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

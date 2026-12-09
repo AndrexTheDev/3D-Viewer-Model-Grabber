@@ -51,21 +51,68 @@ class BusyStatusTest {
     }
 
     @Test
-    fun `unpacking can be cancelled`() {
-        // Bis zu drei Minuten warten auf ein Ergebnis, das man vielleicht
-        // nicht braucht — hier muss Abbrechen moeglich sein.
-        assertTrue(BusyStatus.canCancel(BusyStatus.Kind.UNPACKING))
+    fun `nothing claims to be cancellable without a way to cancel`() {
+        // Kapitel 124: Hier stand "Entpacken und Export ja, Speichern nein" —
+        // und keine Stelle fragte danach. `BusyBanner` hat keinen Knopf, der
+        // Bildschirm keine Aktion. Die Antwort war getestet, dokumentiert und
+        // tot. Eine Zusage ohne Weg ist schlimmer als keine.
+        BusyStatus.Kind.values().forEach { kind ->
+            assertFalse(
+                "$kind behauptet, abbrechbar zu sein — es gibt aber keinen Weg",
+                BusyStatus.canCancel(kind)
+            )
+        }
     }
 
     @Test
-    fun `scene export can be cancelled`() {
-        assertTrue(BusyStatus.canCancel(BusyStatus.Kind.SCENE_EXPORT))
+    fun `the pessimistic answer is the same for every kind`() {
+        // Gegenprobe: Die Antwort darf nicht je Art schwanken, solange es
+        // keinen Weg gibt. Sobald einer existiert, gehoert hier eine echte
+        // Unterscheidung hin — dann aber mit Aufrufstelle.
+        val answers = BusyStatus.Kind.values().map { BusyStatus.canCancel(it) }.toSet()
+        assertEquals(setOf(false), answers)
     }
 
     @Test
-    fun `saving cannot be cancelled`() {
-        // Dauert Sekunden; ein Abbruch hinterliesse eine halbe Datei.
-        assertFalse(BusyStatus.canCancel(BusyStatus.Kind.SAVING))
+    fun `unpacking gets a longer patience than saving`() {
+        // Der Befund: Fuer jeden Vorgang galt die 20-Sekunden-Schwelle —
+        // auch fuer das Entpacken mit 180-Sekunden-Zeitlimit. Nach 20 s stand
+        // dort "dauert laenger als ueblich", bei einem voelligen
+        // Normalablauf. Ein Hinweis, der immer kommt, informiert nicht.
+        assertTrue(
+            "Entpacken muss geduldiger sein als Speichern",
+            BusyStatus.slowAfterMs(BusyStatus.Kind.UNPACKING) >
+                BusyStatus.slowAfterMs(BusyStatus.Kind.SAVING)
+        )
+    }
+
+    @Test
+    fun `unpacking patience stays inside the decode time limit`() {
+        // DECODE_TIMEOUT_MS ist 180 s. Die Schwelle muss darunter liegen —
+        // sonst kaeme der Hinweis erst, wenn der Vorgang schon abgebrochen
+        // wurde, und waere nie zu sehen.
+        val decodeTimeoutMs = 180_000L
+        assertTrue(
+            "Schwelle liegt nicht vor dem Zeitlimit",
+            BusyStatus.slowAfterMs(BusyStatus.Kind.UNPACKING) < decodeTimeoutMs
+        )
+    }
+
+    @Test
+    fun `saving keeps the short threshold`() {
+        // Ein Download mit 120-Sekunden-Limit ist nach 20 Sekunden wirklich
+        // langsam — hier bleibt die strenge Schwelle richtig.
+        assertEquals(20_000L, BusyStatus.slowAfterMs(BusyStatus.Kind.SAVING))
+    }
+
+    @Test
+    fun `a state built without a threshold uses the default, not the kind`() {
+        // Der Konstruktor kennt die Art nicht und kann sie nicht ableiten.
+        // Das ist Absicht: Wer die Art setzt, muss die Schwelle mitgeben —
+        // sonst faellt er still auf 20 s zurueck. Der Test haelt fest, dass
+        // der Standard eben der Standard ist und nicht heimlich je Art
+        // verschieden.
+        assertEquals(BusyStatus.DEFAULT_SLOW_AFTER_MS, state(0).slowAfterMs)
     }
 
     @Test
