@@ -3186,6 +3186,14 @@
     }
   }
 
+  // Was der Recorder wusste, als `buildPayload` ohne Flaechen abbrach
+  // (Kapitel 101). Wird im `no-geometry`-Zweig gelesen und dort sofort
+  // wieder geleert — ein zweiter Export darf die Punkte des ersten nicht
+  // melden. (Ein Zuruecksetzen am Funktionsanfang waere toter Code: Jeder
+  // Abbruchweg raeumt selbst, und ein erfolgreicher Payload liest den Wert
+  // nie.)
+  var _lastNoGeometry = null;
+
   function buildPayload() {
     // --- Weg 1: Zeichen-Einheiten (mehrere Meshes) ---
     // Greift, wenn die Seite ein Attribut-Layout setzt und zeichnet — also
@@ -3207,6 +3215,22 @@
       //
       // "Nichts" ist hier die ehrliche Antwort. Der Nutzer erfaehrt ueber
       // den Status `no-geometry`, dass dieser Viewer nichts hergibt.
+      //
+      // Der Befund (Kapitel 101): Der Recorder wusste mehr. Bei einer reinen
+      // Punktwolke stand `skippedPrimitives` 6 im Recorder — sechs Punkte,
+      // die verworfen wurden —, aber der Export brach hier ab, `sendPayload`
+      // lief nie, und `pushMessages` haengt am Payload. Gemessen: Der Nutzer
+      // hoerte nur "Keine Oberflaechen" und erfuhr nicht, dass es sechs
+      // Punkte waren. Die Zahl lag vor und wurde weggeworfen.
+      //
+      // Warum ein eigener Zweig und nicht ein Payload mit leerer Geometrie:
+      // Ein Payload ohne Flaechen ist laut Spec ungueltig (Accessor mit
+      // count 0), und `build()` lehnt ihn ab. Gemeldet wird darum ohne Datei.
+      _lastNoGeometry = {
+        skippedPrimitives: recorder.skippedPrimitives || 0,
+        droppedTriangles: recorder.droppedTriangles || 0,
+        repeatedDraws: recorder.repeatedDraws || 0
+      };
       return null;
     }
 
@@ -3630,7 +3654,19 @@
     } catch (e) {
       return 'error: ' + e.message;
     }
-    if (!payload) return 'no-geometry';
+    if (!payload) {
+      // Der Befund gehoert zum Status, nicht in eine eigene Bruecke: Der
+      // Rueckgabewert ist der einzige Kanal, der den Abbruch ueberlebt
+      // (Kapitel 101). Format: "no-geometry:6:0:0" — Punkte, verworfene
+      // Dreiecke, Wiederholungen. Ohne Befund bleibt es beim alten Wort.
+      var ng = _lastNoGeometry;
+      _lastNoGeometry = null;
+      if (ng && (ng.skippedPrimitives || ng.droppedTriangles || ng.repeatedDraws)) {
+        return 'no-geometry:' + ng.skippedPrimitives + ':' +
+          ng.droppedTriangles + ':' + ng.repeatedDraws;
+      }
+      return 'no-geometry';
+    }
 
     // Textur anhaengen, falls eine erfasst wurde. Die Kodierung ist
     // asynchron (Canvas), die Bruecke synchron — deshalb wird der Payload

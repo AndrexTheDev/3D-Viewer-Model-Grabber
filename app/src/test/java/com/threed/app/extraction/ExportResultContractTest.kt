@@ -229,6 +229,11 @@ class ExportResultContractTest {
     fun `Fehlerstaende gelten nicht als gestartet`() {
         assertFalse(isStarted("no-buffers"))
         assertFalse(isStarted("no-geometry"))
+        // Kapitel 101: Der Status traegt jetzt den Befund mit
+        // ("no-geometry:6:0:0"). Er darf dadurch nicht als Erfolg gelten —
+        // sonst bekaeme der Nutzer eine leere Datei als "gespeichert".
+        assertFalse(isStarted("no-geometry:6:0:0"))
+        assertFalse(isStarted("no-geometry:0:4:0"))
         assertFalse(isStarted("no-bridge"))
         assertFalse(isStarted("too-large"))
         assertFalse(isStarted("unavailable"))

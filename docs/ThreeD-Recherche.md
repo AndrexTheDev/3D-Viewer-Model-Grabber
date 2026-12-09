@@ -7871,4 +7871,97 @@ assert.strictEqual(p.droppedBytes, 0, 'die 24-MB-Meldung darf hier nicht ausloes
 
 ---
 
+## 101. Die Zahl lag vor und wurde weggeworfen
+
+### 101.1 Der Befund
+
+Ein Modell aus lauter Punkten. Der Recorder arbeitet korrekt, die Zähler aus
+Kapitel 97 stehen:
+
+```
+skippedPrimitives  6
+drawCount          1
+```
+
+Der Export gibt `no-geometry` zurück, es geht **kein Payload** raus, und die
+App meldet „Keine Oberflächen gefunden". Die sechs Punkte erfährt niemand.
+
+Der Grund ist eine Kette, die an einer Stelle abreißt:
+
+```
+recordDraw → skippedPrimitives = 6
+   ↓
+buildPayload → keine Flächen →  return null
+   ↓
+__THREED_exportWebGLBuffers → return 'no-geometry'      (kein Payload)
+   ↓
+pushMessages(...)  ←  hängt am Payload, läuft nie
+```
+
+`pushMessages` ist der einzige Ort, an dem `skippedPrimitives` zur Meldung
+wird. Die Meldung aus Kapitel 97 — „6 Punkte … lassen sich nicht als Flächen
+darstellen" — war richtig formuliert und **konnte in genau dem Fall nicht
+erscheinen, für den sie geschrieben wurde**. Sie war nur sichtbar, wenn
+daneben ein Dreieck existierte.
+
+### 101.2 Die Gegenprobe, die es zeigt
+
+| Szene | Status | Payload | Meldung |
+|---|---|---|---|
+| 6 Punkte | `no-geometry` | – | **keine** |
+| Dreieck + 3 Punkte | `payload-sent` | `skippedPrimitives 3` | ja |
+
+Dieselbe Ursache, zwei Ausgänge — und der schlechtere Fall (nur Punkte)
+schweigt.
+
+### 101.3 Der Fix: der Befund reist im Status
+
+```js
+return 'no-geometry:' + ng.skippedPrimitives + ':' + ng.droppedTriangles +
+  ':' + ng.repeatedDraws;
+```
+
+Der Status ist der einzige Kanal, der den Abbruch überlebt. `ExtractorWebViewClient`
+liest die Zahlen und schickt sie als Meldungen — die aus Kapitel 97 und die aus
+Kapitel 98 (`repeatedDraws`), die im selben Zweig verloren gingen.
+
+Ein Payload mit leerer Geometrie wäre der falsche Weg: Ein Accessor mit
+`count 0` ist laut Spec ungültig, und `build()` lehnt ihn ab. Gemeldet wird
+ohne Datei.
+
+### 101.4 Zwei Fallen beim Bauen
+
+**Falle 1: der exakte Vergleich.** In der App stand
+
+```kotlin
+if (result == "no-geometry") { ... }
+```
+
+Mit dem Zusatz wäre der Status in den `else`-Zweig gefallen, die Kette wäre
+weitergelaufen und hätte am Ende „Keine exportierbare Szene gefunden" gemeldet
+— **die falsche Diagnose aus Kapitel 97, wiederbelebt durch ihre eigene
+Verbesserung.** Jetzt `startsWith`.
+
+**Falle 2: zwei Tests aus Kapitel 97.** Beide forderten
+`assert.strictEqual(status, 'no-geometry')`. Richtig, solange es keinen Befund
+gab. Beidseitig umgestellt: der Anfang muss weiter `no-geometry` sein (daran
+hängt die App), und die Zahl steht dabei.
+
+**Falle 3, selbst gebaut:** Ich hatte ein Zurücksetzen an den Funktionsanfang
+gesetzt und einen Test dafür geschrieben — der Test baute zwei **verschiedene**
+Recorder und prüfte damit nichts. Beim Nachsehen zeigte sich: Das Zurücksetzen
+war toter Code, weil jeder Abbruchweg den Wert beim Auslesen schon leert. Test
+und Code entfernt, Begründung an die Deklaration geschrieben.
+
+### 101.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 6 Punkte, kein Dreieck | `no-geometry`, keine Meldung | `no-geometry:6:0:0` → „6 Punkte fehlen" |
+| Abbruch ohne Zahlen | `no-geometry` | unverändert |
+| JS-Tests | 195 | 196 |
+| Kotlin `ExportResultContractTest` | 21 | 21 (zwei Zusicherungen ergänzt) |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
