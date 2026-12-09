@@ -37,7 +37,7 @@ object UploadPicker {
      *
      * Bewusst nur die Angaben, die die Entscheidung beeinflussen. Die
      * `acceptTypes` der Seite werden **nicht** gefiltert: Ein 3D-Dienst fragt
-     * oft `model/*` an, und Android kennt diesen Typ nicht — ein Filter nach
+     * oft den Sammeltyp fuer Modelle an, und Android kennt ihn nicht — ein Filter nach
      * einem unbekannten Typ zeigt einen leeren Dateidialog, und der Nutzer
      * sieht sein Modell nicht, obwohl es da ist.
      */
