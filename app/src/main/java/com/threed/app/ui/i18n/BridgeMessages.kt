@@ -236,7 +236,13 @@ object BridgeMessages {
          * Eigener Kind statt PAGE_LOAD_FAILED, weil der bisherige Weg genau
          * die rohe, systemsprachliche Beschreibung durchreichte.
          */
-        LOAD_FAILURE
+        LOAD_FAILURE,
+
+        /**
+         * Kapitel 117: Exporte wurden abgebrochen, weil der Nutzer den
+         * Browser verlassen hat. Wert: Anzahl der abgebrochenen Exporte.
+         */
+        EXPORTS_ABANDONED
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -380,6 +386,8 @@ object BridgeMessages {
             Kind.RENDERER_GONE ->
                 if (value == "memory") t.rendererGoneMemory()
                 else t.rendererGoneCrash()
+            Kind.EXPORTS_ABANDONED ->
+                t.bridgeExportsAbandonedFmt(value.toIntOrNull() ?: 0)
             Kind.LOAD_FAILURE -> {
                 // Der Wert reist als "FALL|detail" — das Detail ist der rohe
                 // WebView-Text und wird nur bei UNKNOWN angehaengt.

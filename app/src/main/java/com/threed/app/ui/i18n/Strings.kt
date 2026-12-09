@@ -612,4 +612,12 @@ interface Strings {
 
     /** Server hat zu oft geantwortet. */
     fun loadFailureTooManyRequests(): String
+
+    /**
+     * Kapitel 117: Exporte brachen ab, weil der Browser verlassen wurde.
+     *
+     * Der zweite Satz ist der eigentliche Zweck: Die Meldung nennt den
+     * Ablageort, damit der Abbruch kuenftig vermeidbar wird.
+     */
+    fun bridgeExportsAbandonedFmt(count: Int): String
 }

@@ -230,4 +230,80 @@ class SceneExportStoreTest {
         val store = SceneExportStore(tmp.newFolder("weg"), 0, 0)
         assertEquals(0, store.deleteOrphans())
     }
+
+    // ------------------------------------------------------------------
+    // Kapitel 117: Exporte, die still verschwanden
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `die Gesamtgrenze wird als solche benannt`() {
+        // Vorher hiess auch dieser Fall TOO_LARGE, und die Meldung nannte
+        // die Grenze JE EXPORT (512 MB) — obwohl die Gesamtgrenze (1 GB)
+        // der Grund war. Der Nutzer haette 512 MB freigeraeumt, ohne dass
+        // sich etwas aendert.
+        val store = store(totalLimit = 100, jobLimit = 1000)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.begin("b", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(60))
+        store.append("b", ByteArray(30))
+        // b hat 30, a hat 60 → naechste 30 bei b waeren zusammen 120 > 100.
+        store.append("b", ByteArray(30))
+
+        assertEquals(
+            SceneExportStore.Failure.TOTAL_TOO_LARGE,
+            store.failureReason("b")
+        )
+        assertTrue(store.isFailed("b"))
+    }
+
+    @Test
+    fun `die Grenze je Export bleibt TOO_LARGE`() {
+        // Gegenprobe: Sonst hiesse jeder Abbruch "gesamt", und der Nutzer
+        // raeumte die falsche Baustelle.
+        val store = store(totalLimit = 0, jobLimit = 50)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(40))
+        store.append("a", ByteArray(40))
+
+        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
+    }
+
+    @Test
+    fun `ein zu grosser Chunk waechst die Datei nicht`() {
+        // Diese Zusicherung galt schon VOR dem Kapitel — sie steht hier als
+        // Regressionsschutz, nicht als Beleg fuer die Aenderung. Ein Test,
+        // der vorher und nachher gruen ist, beweist nichts; er haelt nur
+        // fest, was nicht kaputtgehen darf.
+        val store = store(totalLimit = 0, jobLimit = 50)
+        val job = store.begin("a", "threejs", 0, maxParallel = 4)!!
+        store.append("a", ByteArray(40))
+        store.append("a", ByteArray(40)) // 80 > 50
+
+        assertEquals("Datei darf nicht ueber die Grenze wachsen", 40, job.written)
+        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
+    }
+
+    @Test
+    fun `Verlassen meldet die Zahl der abgebrochenen Exporte`() {
+        // Kapitel 117: Ein stiller Abbruch sieht aus wie ein Absturz. Die
+        // Zahl ist die Begruendung fuer die Meldung.
+        val store = store()
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.begin("b", "threejs", 0, maxParallel = 4)
+
+        val abgebrochen = store.abortAllForLeave()
+
+        assertEquals(2, abgebrochen)
+        assertEquals(0, store.activeCount)
+        assertEquals(2, store.abandonedCount)
+    }
+
+    @Test
+    fun `Verlassen ohne laufende Exporte meldet nichts`() {
+        // Gegenprobe: Eine Meldung bei jedem Tab-Wechsel waere Rauschen und
+        // verdraengte die wichtigen Meldungen (die Liste haelt nur fuenf).
+        val store = store()
+        assertEquals(0, store.abortAllForLeave())
+        assertEquals(0, store.abandonedCount)
+    }
 }

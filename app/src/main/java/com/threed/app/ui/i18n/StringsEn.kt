@@ -694,4 +694,13 @@ object StringsEn : Strings {
             "browser."
     override fun loadFailureTooManyRequests() =
         "The server rejected too many requests. Wait a moment and try again."
+
+    override fun bridgeExportsAbandonedFmt(count: Int) =
+        if (count == 1) {
+            "The running export was cancelled when you left the browser. " +
+                "Stay on the page until the model is in your library."
+        } else {
+            "$count exports were cancelled when you left the browser. " +
+                "Stay on the page until the models are in your library."
+        }
 }
