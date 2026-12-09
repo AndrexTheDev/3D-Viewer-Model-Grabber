@@ -672,4 +672,26 @@ object StringsEn : Strings {
     override fun rendererGoneMemory() =
         "Memory was full, so the system stopped the page. Close other apps " +
             "and load it again."
+
+    override fun loadFailureOffline() =
+        "No internet connection. Check Wi-Fi or mobile data and try again."
+    override fun loadFailureHostNotFound() =
+        "That address does not lead to a page. Check the spelling."
+    override fun loadFailureConnection() =
+        "The connection was refused. Sometimes a network filter blocks the " +
+            "page — try again later."
+    override fun loadFailureTimeout() =
+        "The page took too long to answer. Try again."
+    override fun loadFailureBadUrl() =
+        "The address is not valid. Check the spelling."
+    override fun loadFailureUnsupportedScheme() =
+        "This app cannot load that address — it does not start with https."
+    override fun loadFailureRedirectLoop() =
+        "The page redirects endlessly. Open it in a browser to find the right " +
+            "address."
+    override fun loadFailureAuthentication() =
+        "The page requires a sign-in that is not possible here. Open it in a " +
+            "browser."
+    override fun loadFailureTooManyRequests() =
+        "The server rejected too many requests. Wait a moment and try again."
 }

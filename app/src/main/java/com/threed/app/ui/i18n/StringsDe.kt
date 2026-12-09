@@ -739,4 +739,26 @@ object StringsDe : Strings {
     override fun rendererGoneMemory() =
         "Der Speicher war voll, deshalb hat das System die Seite beendet. " +
             "Schließe andere Apps und lade erneut."
+
+    override fun loadFailureOffline() =
+        "Keine Internetverbindung. Prüfe WLAN oder mobile Daten und lade erneut."
+    override fun loadFailureHostNotFound() =
+        "Die Adresse führt zu keiner Seite. Prüfe die Schreibweise."
+    override fun loadFailureConnection() =
+        "Die Verbindung wurde abgelehnt. Manchmal blockiert ein Filter im Netz " +
+            "die Seite — versuche es später noch einmal."
+    override fun loadFailureTimeout() =
+        "Die Seite hat zu lange nicht geantwortet. Versuche es erneut."
+    override fun loadFailureBadUrl() =
+        "Die Adresse ist ungültig. Prüfe die Schreibweise."
+    override fun loadFailureUnsupportedScheme() =
+        "Die Adresse kann diese App nicht laden — sie beginnt nicht mit https."
+    override fun loadFailureRedirectLoop() =
+        "Die Seite leitet endlos weiter. Öffne sie im Browser, um die richtige " +
+            "Adresse zu finden."
+    override fun loadFailureAuthentication() =
+        "Die Seite verlangt eine Anmeldung, die hier nicht möglich ist. " +
+            "Öffne sie im Browser."
+    override fun loadFailureTooManyRequests() =
+        "Der Server hat zu viele Anfragen abgelehnt. Warte kurz und lade erneut."
 }

@@ -583,4 +583,33 @@ interface Strings {
 
     /** Kapitel 115: Renderer wurde wegen Speichermangels beendet. */
     fun rendererGoneMemory(): String
+
+    // --- Kapitel 116: Ladefehler in Faellen statt Fachjargon ---
+
+    /** Kein Netz. */
+    fun loadFailureOffline(): String
+
+    /** Name nicht aufloesbar (Tippfehler, DNS). */
+    fun loadFailureHostNotFound(): String
+
+    /** Verbindung abgelehnt oder abgebrochen. */
+    fun loadFailureConnection(): String
+
+    /** Gegenseite hat nicht geantwortet. */
+    fun loadFailureTimeout(): String
+
+    /** Adresse unbrauchbar. */
+    fun loadFailureBadUrl(): String
+
+    /** Schema kann die WebView nicht laden. */
+    fun loadFailureUnsupportedScheme(): String
+
+    /** Zu viele Weiterleitungen. */
+    fun loadFailureRedirectLoop(): String
+
+    /** Anmeldung am Server oder Proxy noetig. */
+    fun loadFailureAuthentication(): String
+
+    /** Server hat zu oft geantwortet. */
+    fun loadFailureTooManyRequests(): String
 }
