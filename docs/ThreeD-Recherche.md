@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 739 |
+| Kotlin gesamt | 698 | 740 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -8368,6 +8368,107 @@ belegte Fehler war die Dauer, nicht die Zeilenzahl.
 | 209 Zeichen | 4 s | 10 s (genug für 150) |
 | „Modell gespeichert" | 4 s | 4 s (unverändert) |
 | Kotlin gesamt | 734 | 739 (`SnackbarTimingTest`, 5 Tests) |
+
+---
+
+
+---
+
+## 108. Drei Funktionen, die niemand rief
+
+### 108.1 Der Befund
+
+Statt zu raten, wo noch etwas liegt, habe ich die Skripte nach Funktionen
+durchsucht, deren Name genau **einmal** vorkommt — also nur in der eigenen
+Definition:
+
+```
+hooks.js          56 Funktionen, ohne weitere Erwähnung: 2
+decode_glb.js      8 Funktionen, ohne weitere Erwähnung: 1
+three_export.js    7 Funktionen, ohne weitere Erwähnung: 0
+babylon_export.js  7 Funktionen, ohne weitere Erwähnung: 0
+```
+
+Die drei:
+
+| Funktion | Wo | Was sie tut |
+|---|---|---|
+| `uintsFromBuffer` | `hooks.js` | liest einen Puffer als U32-Liste |
+| `ushortsFromBuffer` | `hooks.js` | dasselbe als U16 |
+| `blobUrlFromBase64` | `decode_glb.js` | Base64 → Blob-URL |
+
+Keine davon wird irgendwo gerufen — auch nicht in den Tests.
+
+### 108.2 Warum das teurer ist als es aussieht
+
+Der aktuelle Index-Leser heißt `indexValues` und hat eine ausführliche
+Begründung, warum er den Typ **aus dem Zeichenaufruf** nimmt statt zu raten.
+Daneben lagen zwei Funktionen, die genau das Gegenteil tun: Sie raten die
+Breite aus der Pufferlänge.
+
+Wer den Index-Leser anfasst und `ushortsFromBuffer` für den aktuellen hält,
+ändert eine Funktion, die nie läuft — und merkt es nicht, weil nichts
+fehlschlägt. Toter Code ist nicht nur Ballast; er sieht wie eine Alternative
+aus.
+
+`blobUrlFromBase64` ist aus einem anderen Grund irreführend: Es sieht aus wie
+der Weg, auf dem die Decoder-Dateien in die Seite kommen. Sie kommen aber über
+`https://threed.local/decoders/…` vom WebViewClient (siehe `getDecoderAsset`).
+Wer hier ein Speicherleck durch nicht freigegebene Blob-URLs vermutet, sucht an
+der falschen Stelle.
+
+### 108.3 Dasselbe in Kotlin
+
+Dieselbe Suche über `app/src/main/java` fand 25 Kandidaten. Die meisten sind
+kein toter Code:
+
+- `@JavascriptInterface` — wird von der Seite gerufen, nicht von Kotlin
+- öffentliche API mit Tests aber ohne Aufrufer in der App (`needsExplanation`,
+  `isModelUrl`, …) — absichtlich testbar
+- Compose-Callbacks (`onCreateWindow`)
+
+Drei blieben übrig:
+
+| Funktion | Befund |
+|---|---|
+| `urlKey(url)` | Delegation an `normalizedKey` — die wird direkt benutzt |
+| `resetCounters()` | setzte `_savedCount` und `exportSequence` zurück, wurde nie gerufen |
+| `clearDetected()` | Duplikat von `resetDetected()` (das zusätzlich `_savedUrls` leert) |
+
+`clearDetected` ist der interessanteste Fall: Es sah wie die Aufräumfunktion
+aus, und `resetDetected` — die tatsächlich gerufene — leert **zwei** Dinge.
+Wer `clearDetected` benutzt hätte, hätte die Liste geleert und die Menge der
+gespeicherten URLs stehen gelassen; die neue Seite hätte Modelle der alten als
+„schon gespeichert" gezeigt.
+
+### 108.4 Der Test
+
+Damit die Liste nicht wieder wächst:
+
+```kotlin
+val definiert = Regex("^\\s*function\\s+(\\w+)\\s*\\(", RegexOption.MULTILINE)
+    .findAll(hooks).map { it.groupValues[1] }.toSet()
+val ungerufen = definiert.filter { name ->
+    Regex("\\b" + Regex.escape(name) + "\\b").findAll(hooks).count() <= 1
+}
+assertTrue("Funktionen ohne Aufrufer: $ungerufen", ungerufen.isEmpty())
+```
+
+Gegenprobe: eine Funktion `zzToteProbe` eingesetzt ⇒ der Test wäre rot.
+
+Der Test deckt bewusst nur `hooks.js` ab. Eine Suche über alle vier Skripte
+fände auch Funktionen, die von der Seite aus gerufen werden (die Export-Skripte
+setzen `window.__THREED_*`) — das wäre eine Ausnahmeliste, die selbst pflegebedürftig
+ist.
+
+### 108.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| JS-Funktionen ohne Aufrufer | 3 | 0 |
+| Kotlin-Funktionen ohne Aufrufer und ohne Test | 3 | 0 |
+| JS-Tests | 199 | 199 |
+| Kotlin `ParserFieldCoverageTest` | 15 | 16 |
 
 ---
 

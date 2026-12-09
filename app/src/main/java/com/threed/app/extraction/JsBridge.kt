@@ -293,8 +293,6 @@ class JsBridge(
     /** Schlüssel, der dieselbe Datei trotz Cache-Buster erkennt. */
     private fun normalizedKey(url: String): String = com.threed.app.data.UrlKey.of(url)
 
-    /** Schlüssel zum Wiedererkennen bereits gespeicherter URLs. */
-    internal fun urlKey(url: String): String = normalizedKey(url)
 
     /**
      * Strategie E: Das Hook-Skript hat WebGL-Puffer aufgezeichnet und
@@ -479,11 +477,6 @@ class JsBridge(
      */
     private val exportSequence = java.util.concurrent.atomic.AtomicLong(0)
 
-    /** Anzahl der per Szene-Export/WebGL erzeugten und gespeicherten Modelle. */
-    fun resetCounters() {
-        _savedCount.value = 0
-        exportSequence.set(0)
-    }
 
     // ------------------------------------------------------------------
     // Entpack-Ergebnis (komprimierte Modelle)
@@ -1014,7 +1007,4 @@ class JsBridge(
     @Volatile
     var currentPageUrl: String = ""
 
-    fun clearDetected() {
-        _detected.update { emptyList() }
-    }
 }

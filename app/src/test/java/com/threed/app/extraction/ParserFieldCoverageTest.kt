@@ -168,6 +168,30 @@ class ParserFieldCoverageTest {
     }
 
     @Test
+    fun `keine Funktion im Skript ist ungerufen`() {
+        // Kapitel 108: Drei Funktionen standen in den Skripten und wurden
+        // nirgends gerufen — `uintsFromBuffer`, `ushortsFromBuffer` (Reste
+        // eines frueheren Index-Lesers) und `blobUrlFromBase64` (die
+        // Decoder-Pfade laufen ueber den WebViewClient, nicht ueber Blobs).
+        //
+        // Toter Code in einem Skript ist teurer als anderswo: Er sieht wie
+        // eine Alternative aus. Wer den Index-Leser anfasst und
+        // `ushortsFromBuffer` fuer den aktuellen haelt, aendert nichts und
+        // merkt es nicht.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        val definiert = Regex("^\\s*function\\s+(\\w+)\\s*\\(", RegexOption.MULTILINE)
+            .findAll(hooks).map { it.groupValues[1] }.toSet()
+        val ungerufen = definiert.filter { name ->
+            Regex("\\b" + Regex.escape(name) + "\\b").findAll(hooks).count() <= 1
+        }
+        assertTrue("Funktionen ohne Aufrufer: $ungerufen", ungerufen.isEmpty())
+    }
+
+    @Test
     fun `die WebGL-Byte-Grenze steht nur an einer Stelle`() {
         // Kapitel 105: In Kapitel 103 hatte ich `"24"` als Literal an die
         // Meldung geschrieben — derselbe Fehler wie das Literal aus

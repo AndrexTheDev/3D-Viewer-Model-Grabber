@@ -1628,22 +1628,6 @@
     return { values: Array.prototype.slice.call(u16), width: 2 };
   }
 
-  function uintsFromBuffer(data) {
-    var count = Math.floor(data.byteLength / 4);
-    var out = new Uint32Array(count);
-    var view = new DataView(data);
-    for (var i = 0; i < count; i++) out[i] = view.getUint32(i * 4, true);
-    return out;
-  }
-
-  function ushortsFromBuffer(data) {
-    var count = Math.floor(data.byteLength / 2);
-    var out = new Uint32Array(count);
-    var view = new DataView(data);
-    for (var i = 0; i < count; i++) out[i] = view.getUint16(i * 2, true);
-    return out;
-  }
-
   // Bekannte Attribut-Layouts des aktuell gebundenen Programms.
   // Ohne VertexAttribPointer-Wissen war die Zuordnung „größter Puffer =
   // Position" reine Vermutung. Hier wird mitgeschrieben, welche
