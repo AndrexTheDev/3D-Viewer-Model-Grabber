@@ -8367,7 +8367,7 @@ belegte Fehler war die Dauer, nicht die Zeilenzahl.
 | 937 Zeichen | 4 s (60 Zeichen sichtbar) | steht, bis geschlossen |
 | 209 Zeichen | 4 s | 10 s (genug für 150) |
 | „Modell gespeichert" | 4 s | 4 s (unverändert) |
-| Kotlin gesamt | 734 | 742 (korrigierte Zaehlung, `SelectionModelTest` 14) |
+| Kotlin gesamt | 734 | 749 (`SelectionModelTest` 14, `GlbBuilderTest` +7) |
 
 ---
 
@@ -8702,6 +8702,128 @@ file.readLines().count { it.trimStart().startsWith("@Test") }
 | Kotlin-Tests (echte Annotationen) | 728 | 742 |
 | JS-Tests | 199 | 199 |
 | Zahl im README | 743 | 742 |
+
+---
+
+
+---
+
+## 111. Indizes, die ins Nichts zeigen
+
+### 111.1 Der Befund
+
+`Geometry.isValid()` prüfte acht Bedingungen — alle betrafen **Längen**:
+
+```kotlin
+positions.isNotEmpty() &&
+    positions.size % 3 == 0 &&
+    vertexCount >= (if (lines != null && indices == null) 2 else 3) &&
+    (normals == null || normals.size == positions.size) &&
+    ...
+```
+
+Was die **Werte** der Indizes angeht: nichts. Ein Index, der auf keinen Vertex
+zeigt, ging ungeprüft in die Datei.
+
+Der Recorder schreibt Indizes als `UNSIGNED_INT`. Ein negativer Index wird
+damit zu:
+
+```
+-1  →  4294967295
+```
+
+Im Betrachter ist das ein Lesevorgang außerhalb des Vertexpuffers: Dreiecke
+durch den Ursprung, oder der Zeichenaufruf bricht ab — je nach Treiber.
+glTF 2.0 verlangt, dass jeder Index kleiner ist als die Vertexanzahl; der
+Khronos-Validator meldet den Verstoß als **`ACCESSOR_INDEX_OOB`**:
+
+> Indices accessor element at index `%1` has value `%2` that is greater than
+> the maximum vertex index available (`%3`).
+
+Erreichbar ist der Fall ohne böswillige Seite: Der Recorder begrenzt die
+Vertexzahl auf die Puffergröße (`neededVertices = Math.min(maxVertices, …)`),
+die Indizes selbst kommen aber unverändert aus dem Elementpuffer. Zeichnet eine
+Seite mit einem Index über den Puffer hinaus — ein Fehler in der Seite, kein
+Angriff —, landet er im Export.
+
+### 111.2 Warum nicht einfach ablehnen
+
+Der erste Anlauf war eine Zeile in `isValid()`:
+
+```kotlin
+indices.all { it in 0 until vertexCount } && ...
+```
+
+Das ist richtig und falsch zugleich. Richtig, weil es die Regel durchsetzt.
+Falsch, weil `build()` bei `isValid() == false` wirft — und `fromHookPayload`
+fängt das ab und gibt `null` zurück. **Ein einziger kaputter Index in einem
+Modell mit 50 000 Dreiecken hätte den ganzen Export verworfen.** Aus „ein
+Dreieck ist kaputt" wäre „das Modell fehlt" geworden.
+
+Stattdessen:
+
+```kotlin
+val kaputteDreiecke = invalidIndexTriangles(geometry)
+val bereinigt = if (kaputteDreiecke > 0) {
+    geometry.copy(indices = dropInvalidIndexTriangles(geometry))
+} else geometry
+```
+
+Ein Dreieck mit einem ungültigen Index ist nicht halb darstellbar — es fällt
+ganz weg, dreiecksweise. Die Zahl steht in `HookResult.invalidIndexTriangles`
+und geht in dieselbe Meldung wie `droppedTriangles`: Für den Nutzer ist es
+derselbe Verlust, zwei Meldungen hintereinander wären eine Wand aus Text.
+
+### 111.3 Der Folgefehler: eine leere Datei, die formal ungültig war
+
+Fällt **jedes** Dreieck weg, bleibt eine leere Indexliste. Der Builder legte
+dafür trotzdem an:
+
+```json
+"bufferViews": [{ "byteOffset": 144, "byteLength": 0, "target": 34963 }],
+"accessors":   [{ "bufferView": 3, "componentType": 5125, "count": 0, "type": "SCALAR" }]
+```
+
+Beide Werte haben laut Spec **Minimum 1** (`count`, `byteLength`); der Validator
+meldet `ACCESSOR_COUNT_OUT_OF_RANGE`. Weil kein Primitiv den Accessor
+referenzierte, zeigte kein Betrachter einen Fehler — die Datei war trotzdem
+formal ungültig. Das ist die unangenehmste Sorte Fehler: unsichtbar, aber
+vorhanden.
+
+Behoben, indem View **und** Accessor nur entstehen, wenn es Indizes gibt. Das
+Primitiv entstand schon vorher nur dann (der Kommentar dort nannte die Regel
+bereits — der Accessor daneben hielt sich nicht daran).
+
+### 111.4 Was geprüft und in Ordnung war
+
+| Validator-Regel | Befund |
+|---|---|
+| `ACCESSOR_INDEX_OOB` | **Verstoß** — behoben |
+| `ACCESSOR_COUNT_OUT_OF_RANGE` | **Verstoß** im Leerfall — behoben |
+| `MESH_PRIMITIVE_ACCESSOR_UNALIGNED` | jeder Block ist ein Vielfaches von 4 |
+| `ACCESSOR_OFFSET_ALIGNMENT` | alle Offsets 4-aligned, nachgerechnet |
+| `MESH_PRIMITIVE_ACCESSOR_WITHOUT_BYTESTRIDE` | jede View hat genau einen Accessor |
+| Mipmap-Hinweis (`minFilter` 9987) | **kein** Verstoß: die Spec verlangt `generateMipmap()` zur Laufzeit, nicht Mipmaps in der Datei |
+
+Die letzte Zeile war ein Verdacht, den ich verworfen habe: `minFilter =
+LINEAR_MIPMAP_LINEAR` bei einem einzelnen PNG sah nach einem Spec-Verstoß aus.
+Die Spec sagt dazu:
+
+> **Mipmapping Implementation Note**: When a sampler's minification filter uses
+> mipmapping, any texture referencing the sampler needs to have mipmaps, e.g.,
+> by calling GL's `generateMipmap()` function.
+
+Das ist eine Pflicht des Laufzeitsystems, nicht des Exporteurs.
+
+### 111.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Indexgrenzen geprüft | nein | ja, dreiecksweise |
+| verworfenes Dreieck wird gemeldet | nein | ja (`invalidIndexTriangles`) |
+| Accessor/View mit Größe 0 möglich | ja | nein |
+| `GlbBuilderTest` | 38 | 45 |
+| Kotlin-Tests | 742 | 749 |
 
 ---
 

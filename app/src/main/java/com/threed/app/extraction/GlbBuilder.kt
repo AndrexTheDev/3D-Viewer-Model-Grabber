@@ -123,6 +123,52 @@ object GlbBuilder {
     }
 
     /**
+     * Kapitel 111: Indizes, die auf keinen Vertex zeigen.
+     *
+     * glTF 2.0 verlangt, dass jeder Index kleiner ist als die Vertexanzahl.
+     * Geprueft wurde das nirgends — nur die Laenge der Listen.
+     *
+     * Der Recorder schreibt Indizes als u32. Ein negativer Index wird damit
+     * zu 4294967295. Im Betrachter ist das ein Lesevorgang ausserhalb des
+     * Vertexpuffers: Muell-Dreiecke durch den Ursprung, oder der
+     * Zeichenaufruf bricht ab — je nach Treiber. Eine Datei, die das
+     * verletzt, ist ungueltig, auch wenn sie sich oeffnen laesst.
+     *
+     * Bewusst KEINE Ablehnung der ganzen Geometrie: Ein einziger kaputter
+     * Index in einem Modell mit 50000 Dreiecken wuerde sonst alles
+     * verwerfen. Stattdessen bleiben nur vollstaendige Dreiecke uebrig, und
+     * die Zahl der verworfenen steht im Ergebnis.
+     */
+    fun invalidIndexTriangles(geometry: Geometry): Int {
+        val indices = geometry.indices ?: return 0
+        val limit = geometry.vertexCount
+        var kaputt = 0
+        var t = 0
+        while (t + 2 < indices.size) {
+            val a = indices[t]; val b = indices[t + 1]; val c = indices[t + 2]
+            if (a !in 0 until limit || b !in 0 until limit || c !in 0 until limit) kaputt++
+            t += 3
+        }
+        return kaputt
+    }
+
+    /** Die Indizes ohne die Dreiecke aus [invalidIndexTriangles]. */
+    fun dropInvalidIndexTriangles(geometry: Geometry): IntArray? {
+        val indices = geometry.indices ?: return null
+        val limit = geometry.vertexCount
+        val out = ArrayList<Int>(indices.size)
+        var t = 0
+        while (t + 2 < indices.size) {
+            val a = indices[t]; val b = indices[t + 1]; val c = indices[t + 2]
+            if (a in 0 until limit && b in 0 until limit && c in 0 until limit) {
+                out.add(a); out.add(b); out.add(c)
+            }
+            t += 3
+        }
+        return out.toIntArray()
+    }
+
+    /**
      * Erzeugt den GLB-Container.
      * @throws IllegalArgumentException wenn die Geometrie unbrauchbar ist.
      */
@@ -264,16 +310,29 @@ object GlbBuilder {
             addFloatAccessor(addView(it.first, it.second, ARRAY_BUFFER), vertexCount, "VEC4", componentCount = 4)
         }
 
-        val indexView = addView(indexOffset, indexLength, ELEMENT_ARRAY_BUFFER)
-        accessors.add(
-            buildJsonObject {
-                put("bufferView", indexView)
-                put("componentType", ComponentType.UNSIGNED_INT.gltfValue)
-                put("count", indices.size)
-                put("type", "SCALAR")
-            }
-        )
-        val indexAccessor = accessors.size - 1
+        // Kapitel 111: Ein Accessor mit count 0 ist laut Spec ungueltig
+        // (count hat Minimum 1, glTF-Validator: ACCESSOR_COUNT_OUT_OF_RANGE).
+        // Das kann jetzt eintreten: Wenn alle Dreiecke wegen ungueltiger
+        // Indizes wegfallen, bleibt eine leere Liste — und die bekam bisher
+        // trotzdem einen Accessor. Er wurde von keinem Primitiv referenziert,
+        // also zeigte kein Betrachter einen Fehler; die Datei war trotzdem
+        // formal ungueltig.
+        // Auch die bufferView darf nicht entstehen: byteLength hat laut Spec
+        // Minimum 1, und eine leere Indexliste ergaebe 0 Bytes.
+        val indexAccessor = if (indices.isEmpty()) {
+            null
+        } else {
+            val indexView = addView(indexOffset, indexLength, ELEMENT_ARRAY_BUFFER)
+            accessors.add(
+                buildJsonObject {
+                    put("bufferView", indexView)
+                    put("componentType", ComponentType.UNSIGNED_INT.gltfValue)
+                    put("count", indices.size)
+                    put("type", "SCALAR")
+                }
+            )
+            accessors.size - 1
+        }
 
         // Linien-Accessor, falls vorhanden. Gleicher Aufbau wie der
         // Dreiecks-Accessor: UNSIGNED_INT, SCALAR, ELEMENT_ARRAY_BUFFER.
@@ -354,7 +413,7 @@ object GlbBuilder {
                             // Ein Accessor mit count 0 waere laut Spec
                             // ungueltig, und ein Rueckfall auf "alle
                             // Vertices" wuerde bei Linien Flaechen erfinden.
-                            if (indices.isNotEmpty()) {
+                            if (indices.isNotEmpty() && indexAccessor != null) {
                                 add(
                                     buildJsonObject {
                                         put("attributes", attributes)
@@ -492,6 +551,13 @@ object GlbBuilder {
         val glb: ByteArray,
         val meshCount: Int = 1,
         val droppedTriangles: Int = 0,
+        /**
+         * Kapitel 111: Dreiecke, deren Indizes auf keinen Vertex zeigten und
+         * die deshalb entfernt wurden. Getrennt von [droppedTriangles]: Das
+         * zaehlt, was der Recorder schon weggeworfen hat — hier ist es erst
+         * beim Bauen aufgefallen.
+         */
+        val invalidIndexTriangles: Int = 0,
         /**
          * Zeichenaufrufe, die dieselben Dreiecke noch einmal beschreiben
          * (Kapitel 98).
@@ -752,12 +818,28 @@ object GlbBuilder {
                 },
                 imageMimeType = (root["imageMime"] as? JsonPrimitive)?.content
             )
-            val glb = build(geometry)
+            // Kapitel 111: Ein Index, der auf keinen Vertex zeigt, macht die
+            // Datei ungueltig. Vorher ging er ungeprueft durch, weil nur die
+            // Laenge der Listen geprueft wurde.
+            //
+            // Die betroffenen DREIECKE fallen weg, nicht der ganze Export:
+            // Ein einzelner kaputter Index in einem Modell mit 50000
+            // Dreiecken wuerde sonst alles verwerfen. Ein Dreieck mit einem
+            // ungueltigen Index ist nicht darstellbar — halb gezeichnet waere
+            // es eine Flaeche, die nie existierte.
+            val kaputteDreiecke = invalidIndexTriangles(geometry)
+            val bereinigt = if (kaputteDreiecke > 0) {
+                geometry.copy(indices = dropInvalidIndexTriangles(geometry))
+            } else {
+                geometry
+            }
+            val glb = build(bereinigt)
             HookResult(
                 glb = glb,
                 meshCount = (root["meshCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 1,
                 droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
+                invalidIndexTriangles = kaputteDreiecke,
                 repeatedDraws = (root["repeatedDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 skippedDraws = (root["skippedDraws"] as? JsonPrimitive)?.content
