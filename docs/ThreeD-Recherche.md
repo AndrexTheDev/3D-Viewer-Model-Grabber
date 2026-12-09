@@ -72,6 +72,10 @@
 51. [Ein Format, das niemand kannte](#51-ein-format-das-niemand-kannte)
 52. [Gemeldete Metadaten, die nie ankamen](#52-gemeldete-metadaten-die-nie-ankamen)
 53. [Die Client-Side-Capture: was WebGL preisgibt](#53-die-client-side-capture-was-webgl-preisgibt)
+54. [Drei Fehler im eigenen Code der letzten Runde](#54-drei-fehler-im-eigenen-code-der-letzten-runde)
+55. [Sechzehn Meshes — und kein Wort darüber](#55-sechzehn-meshes--und-kein-wort-darüber)
+56. [Zwei Befunde am selben Kommentar](#56-zwei-befunde-am-selben-kommentar)
+57. [`first` wurde gespeichert und nie benutzt](#57-first-wurde-gespeichert-und-nie-benutzt)
 
 ---
 
@@ -4181,7 +4185,7 @@ löschen — der schlimmere Fehler.
 
 | Nicht erfasst | Grund |
 |---|---|
-| `compressedTexImage2D` | Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC). Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine externen Abhängigkeiten". Gemeldet über `textureBlocked`. |
+| `compressedTexImage2D` | Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC). Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine externen Abhängigkeiten". Seit Kapitel 69 **erkannt und gemeldet** (`WEBGL_COMPRESSED_TEXTURES`). Die frühere Behauptung, es laufe über `textureBlocked`, war falsch — der Hook war gar nicht angehängt. |
 | Uniforms außer Modell-Matrizen | Siehe 53.4 — der Name ordnet zu, aber nur für Matrizen mit `model`/`object` im Namen. Licht-, Material- und Zeit-Uniforms sind kein Bestandteil der Geometrie. |
 | Shader allgemein | Der Vertrag der Rekonstruktion ist Geometrie plus Modelltransformation plus Basistextur. Alles darüber wäre eine Nachbildung des Renderers, nicht eine Messung. |
 | `WebAssembly.Memory` | Nur auf ausdrückliche Konfiguration. Ein Hook auf den gesamten linearen Speicher ist ein Performance-Risiko ersten Grades und liefert ohne Kenntnis des WASM-Moduls keine Zuordnung. |
@@ -4222,6 +4226,3339 @@ löschen — der schlimmere Fehler.
 | Texturen | nie | erste TEXTURE_2D als PNG |
 | FLIP_Y | unbekannt | mitgeschrieben |
 | JS-Tests | 71 | 92 |
+
+## 54. Drei Fehler im eigenen Code der letzten Runde
+
+Die Prüfung der eigenen Erweiterung brachte drei Befunde — alle erst durch
+Tests sichtbar, die einen Fall prüfen, den der erste Test nicht abdeckte.
+Das ist die Lehre dieser Runde: **Ein Test für den Normalfall prüft nicht
+die Randfälle derselben Funktion.**
+
+### 54.1 Eine Spiegelung dreht die Indizes um
+
+`applyModelMatrix` spiegelte die Positionen und ließ die Indizes stehen.
+Damit kehrt sich das Winding der Dreiecke um: Die Vorderseite zeigt nach
+innen, das Modell sieht von außen wie ein Loch aus.
+
+Gemessen an einer Spiegelung an x, Dreieck `(0,0,0),(1,0,0),(0,1,0)`:
+
+```
+Positionen vorher  (0,0,0) (1,0,0) (0,1,0)   Flächennormale +z
+Positionen nachher (0,0,0) (-1,0,0) (0,1,0)  Flächennormale -z   ← falsch
+Indizes getauscht  [0,2,1]                    Flächennormale +z
+```
+
+**Lösung:** Ist die Determinante der oberen 3×3-Matrix negativ, werden je
+Dreieck zwei Indizes getauscht. Die Determinante ist die richtige Bedingung,
+nicht „irgendein negativer Eintrag": Eine Drehung um 90° hat negative
+Einträge und Determinante +1 — ihr Winding bleibt richtig.
+
+### 54.2 Normalen brauchen die inverse Transponierte
+
+`applyModelMatrix` transformierte Normalen mit dem oberen 3×3-Teil und
+normierte danach. Bei gleichförmiger Skalierung ist das folgenlos; bei einer
+**nicht** gleichförmigen nicht. Nachgemessen für die Normale
+`(0.7071, 0.7071, 0)` bei Skalierung x·2:
+
+| Weg | Ergebnis | Winkel zur richtigen |
+|---|---|---|
+| 3×3-Teil + normieren | (0.894, 0.447, 0) | **36,9°** daneben |
+| inverse Transponierte | (0.447, 0.894, 0) | richtig |
+
+36,9° Beleuchtungsfehler sind sichtbar: Die Fläche liegt flach, die
+Helligkeit wandert an die falsche Kante.
+
+**Lösung:** Die Adjunkte der 3×3-Matrix (das ist die inverse Transponierte
+bis auf den Faktor Determinante, der beim Normieren herausfällt).
+
+### 54.3 Derselbe Puffer, zwei Bauteile
+
+Der Kommentar an `splitUnits` behauptete:
+
+> Mehrere Zeichenaufrufe auf denselben Puffer sind Materialgruppen **eines**
+> Meshes — und haben dieselbe Modellmatrix.
+
+Der erste Halbsatz stimmt. Der zweite ist falsch: Ein Viewer kann denselben
+Puffer für mehrere Bauteile an verschiedenen Stellen benutzen (eine Bank,
+drei Mal aufgestellt). Weil der Schlüssel nur Puffer und Stride enthielt,
+galt die Matrix des ersten Aufrufs für alle.
+
+Gemessen: Zwei Dreiecke in einem Puffer, das zweite mit y+10 — es blieb bei
+y=0. `meshCount` war 1 statt 2.
+
+**Lösung:** Die Modellmatrix gehört in den Schlüssel, mit Toleranz 1e-5
+(ein Viewer rechnet sie jeden Frame neu; exakte Gleichheit würde jede
+Materialgruppe zu einem eigenen Mesh machen). Materialgruppen mit gleicher
+Matrix bleiben weiterhin ein Mesh — die Gegenprobe steht im Test.
+
+### 54.4 Die Lehre
+
+Dreimal war der eigene Kommentar die Fehlerquelle — dieselbe Beobachtung wie
+in Kapitel 49.2, jetzt im neuen Code. Der Kommentar in 54.3 hätte die
+Prüfung ersetzt, die er beschrieb. **Ein Kommentar ist keine Prüfung** —
+auch nicht, wenn er vom selben Autor stammt und plausibel klingt.
+
+Dazu eine methodische Lehre: Die erste Fassung des Testhelfers für die
+Flächennormale rechnete mit den Vertices 0,1,2 in Pufferreihenfolge und
+ignorierte die Indizes. Sie hätte den Winding-Fehler nie gezeigt. Ein Helfer,
+der die Sache *vereinfacht*, prüft nicht mehr die Sache.
+
+### 54.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Spiegelung | Winding gedreht | Indizes getauscht |
+| Drehung/positive Determinante | richtig | richtig (Gegenprobe) |
+| nicht-gleichförmige Skalierung (Normalen) | 36,9° falsch | inverse Transponierte |
+| Puffer mit zwei Matrizen | ein Mesh, zweites Bauteil am Ursprung | zwei Meshes |
+| Materialgruppen gleicher Matrix | ein Mesh | ein Mesh (Gegenprobe) |
+| JS-Tests | 92 | 97 |
+
+## 55. Sechzehn Meshes — und kein Wort darüber
+
+### 55.1 Der Befund
+
+`MAX_DRAW_CALLS` stand auf 16. Eine Szene mit zwanzig Bauteilen — ein
+Regal, ein Gebäude mit Fenstern, ein Fahrzeug mit Rädern — verlor damit
+vier Meshes.
+
+Gemessen:
+
+```
+20 Meshes gezeichnet  ->  drawCount 20
+aufgezeichnet         ->  16 (Limit)
+meshCount im Payload  ->  16
+tooManyDraws          ->  true     ← gesetzt, aber nirgends gelesen
+```
+
+Der Zähler war also **vorhanden** und wurde **nie übertragen**. Das ist die
+Fehlerart aus Kapitel 49: Die Schicht weiß es, sagt es aber nicht weiter.
+Der Export sah wie ein vollständiger aus.
+
+### 55.2 Warum 16 zu wenig ist
+
+Sechzehn Zeichenaufrufe sind keine große Szene. Eine materialgetrennte
+Darstellung erzeugt leicht zwei Aufrufe je Objekt; ein Möbelstück mit
+Holz-, Stoff- und Metallteil belegt drei. Ein Regal mit fünf Fächern ist
+damit am Limit.
+
+### 55.3 Die Lösung — beide Hälften
+
+**Mehr Platz:** 256 Aufrufe. Das ist billig: Je Aufruf werden nur
+Layout-Referenzen gehalten, keine Bytes. Die Bytes hängen am Puffer
+(`MAX_PAYLOAD_BYTES`, 24 MB) und sind davon unberührt.
+
+**Und eine Meldung, wenn es nicht reicht:** `skippedDraws` zählt die
+Aufrufe, die das Limit verworfen hat, und steht im Payload:
+
+```
+260 Meshes  ->  meshCount 256, skippedDraws 4, Summe 260  ✓
+```
+
+In Kotlin liest `GlbBuilder` das Feld, `JsBridge` meldet
+`WEBGL_SKIPPED_MESHES` mit der Zahl, die Oberfläche übersetzt:
+
+> „4 Bauteile fehlen: Die Szene hat mehr Meshes, als in einem Durchgang
+> aufgezeichnet werden können. Lade die Seite neu und exportiere erneut —
+> oder sichere das Modell über die Netzwerk-Sicherung."
+
+Ein höheres Limit allein wäre keine Lösung: Irgendwo muss die Grenze sein
+(WebView-Speicher), und dann muss der Verlust sichtbar sein.
+
+### 55.4 Die Lehre
+
+Ein gesetzter Zähler ist keine Meldung. Bei der Prüfung war die Frage nicht
+„funktioniert das Limit?", sondern **„wird es jemandem gesagt, wenn es
+greift?"** — und die Antwort stand im Code als Flag ohne Leser.
+
+Der neue Test prüft die ganze Kette (Skript zählt → Parser liest → Brücke
+meldet → Text existiert). Jede Station für sich kann richtig aussehen; der
+Fehler lag zwischen zweien.
+
+### 55.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Meshes in einer Szene | 16 | 256 |
+| Verlust bei Überschreitung | unsichtbar | `skippedDraws` im Payload |
+| Meldung | keine | `WEBGL_SKIPPED_MESHES` mit Zahl |
+| Test der Kette | keiner | Skript → Parser → Brücke → Text |
+| JS-Tests | 97 | 99 |
+
+## 56. Zwei Befunde am selben Kommentar
+
+An `splitUnits` stand (seit Kapitel 54 berichtigt) der Satz, mehrere
+Zeichenaufrufe auf denselben Puffer seien Materialgruppen eines Meshes. Nach
+der Korrektur der Modellmatrix blieb der **Rest** des Satzes ungeprüft: dass
+die Gruppen auch ihre Indizes richtig einbringen. Sie taten es nicht.
+
+### 56.1 Eine zweite Materialgruppe fiel weg
+
+`unit.indexBuffer` nahm den ersten Indexpuffer der Einheit, und `readUnit`
+las ausschließlich aus ihm. Die zweite Gruppe mit eigenem Puffer wurde
+damit nie gelesen.
+
+Gemessen — ein Vertexpuffer, zwei Gruppen, zwei Indexpuffer:
+
+```
+indices vorher   [0,1,2]            ← die halbe Geometrie
+indices nachher  [0,1,2,3,4,5]
+```
+
+Ohne Fehlermeldung: Der Payload war gültig, es fehlte nur die Hälfte.
+
+### 56.2 Der Indextyp war global
+
+`recorder.indexType` war **ein** Wert für den ganzen Kontext — der des
+zuletzt ausgeführten Aufrufs. Zeichnet ein Viewer erst ein großes Mesh mit
+`UNSIGNED_INT` und danach ein kleines mit `UNSIGNED_SHORT`, wurde der
+U32-Puffer als U16 gelesen:
+
+```
+U32-Puffer [0,1,2]  = 12 Byte
+als U16 gelesen     = [0,0,1,0,2,0]
+geschnitten (3)     = [0,0,1]  →  maxIndex 1  →  2 Vertices
+readUnit            →  null    →  das ganze Mesh fehlt
+```
+
+Gemessen: `meshCount 1` statt 2. Ein Index über 65535 macht daraus
+zusätzlich einen falschen Wert (70000 → 4464) — dann bleiben zwar Dreiecke,
+sie zeigen aber auf die falschen Vertices.
+
+### 56.3 Die Lösung
+
+Jeder Chunk trägt jetzt, was zu **seinem** Zeichenaufruf gehört:
+
+```js
+unit.chunks.push({ offset, count, indexBuffer, indexType, kind });
+```
+
+`readUnit` liest je Chunk aus dessen eigenem Puffer mit dessen eigenem Typ,
+teilt den Byte-Offset durch die Elementbreite und hängt alle Teile aneinander.
+Der alte Fall — mehrere Aufrufe auf **einen** Indexpuffer mit Byte-Offset —
+bleibt gültig; die Gegenprobe steht im Test.
+
+### 56.4 Die Lehre
+
+Zweimal derselbe Fehler wie in Kapitel 49 und 54: Ein Kommentar behauptete
+eine Gleichheit („Materialgruppen, ein Mesh"), und die Prüfung, die er
+beschrieb, fehlte. Nach der Korrektur des *einen* Teils (Modellmatrix)
+blieb der *andere* Teil (Indizes) ungeprüft — weil der Test nur den Fall
+prüfte, den der Kommentar nannte.
+
+Eine Korrektur an einem Kommentar ist keine Prüfung des restlichen Satzes.
+
+### 56.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| zweite Gruppe mit eigenem Indexpuffer | fiel weg | kommt an |
+| gemischte Indextypen (U16/U32) | U32 als U16 gelesen, Mesh weg | je Aufruf gelesen |
+| ein Indexpuffer mit Byte-Offset | richtig | richtig (Gegenprobe) |
+| JS-Tests | 99 | 102 |
+
+## 57. `first` wurde gespeichert und nie benutzt
+
+### 57.1 Der Befund
+
+`drawArrays(mode, first, count)` zeichnet ab Vertex `first`. Der Rekorder
+schrieb den Wert brav in den Zeichenaufruf (`recordDraw('arrays', count,
+first, 0)`) — und `readUnit` las ihn nie.
+
+Gemessen an sechs Vertices, drei bei x = 0 und drei bei x = 100:
+
+```
+gl.drawArrays(gl.TRIANGLES, 3, 3)      // nur die zweiten drei
+positions vorher  [0,0,0, 1,0,0, 0,1,0, 100,0,0, 101,0,0, 100,1,0]
+positions nachher [100,0,0, 101,0,0, 100,1,0]
+```
+
+Vorher kamen **alle sechs**: die falschen plus die richtigen, verschmolzen
+zu einem Modell, das so nie gezeichnet wurde. Das ist schlimmer als ein
+fehlendes Mesh — es ist ein falsches, und es sieht gültig aus.
+
+Ein Viewer, der einen gemeinsamen Puffer in Stücken zeichnet (bei erzeugter
+Geometrie, Batching, gepackten Atlasdaten häufig), lieferte damit ein
+einziges unbrauchbares Mesh statt mehrerer richtiger.
+
+### 57.2 Die Lösung
+
+`readUnit` bestimmt den Vertexbereich getrennt nach Aufrufart:
+
+| Aufruf | Vertexbereich |
+|---|---|
+| `drawElements` | `0 … maxIndex + 1` (die Indizes bestimmen ihn) |
+| `drawArrays` | `first … first + count` |
+
+Dafür gibt es `readAttributeFrom(binding, size, count, startVertex)` — dieselbe
+Leseroutine, nur mit einem Vertex-Versatz. Wichtig: Der Versatz wird **auf
+den Puffer-Offset** gerechnet (`offset + startVertex * stride`), nicht auf
+die Vertexzahl. Bei interleaved Daten wäre alles andere um den Faktor
+Stride falsch.
+
+Der haeufige Fall `first = 0` bleibt unveraendert — die Gegenprobe steht im
+Test.
+
+### 57.3 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawArrays(mode, 0, count)` | richtig | richtig (Gegenprobe) |
+| `drawArrays(mode, first, count)` | alle Vertices ab 0 | ab `first` |
+| JS-Tests | 102 | 104 |
+
+---
+
+## 58. Der Zeichenmodus
+
+### 58.1 Befund
+
+`mode` wurde nirgends gespeichert. Jeder Zeichenaufruf galt als
+Dreiecksliste (`GL_TRIANGLES`), egal was die Seite anforderte.
+
+Gemessen: ein `drawElements(GL_TRIANGLE_STRIP, 4, ...)` mit den Indizes
+`[0,1,2,3]`. Laut Spezifikation sind das zwei Dreiecke. Der Export enthielt
+eines, nämlich `[0,1,2]`. Die Hälfte der Fläche fehlte.
+
+Umgekehrt — und schlimmer — ein `drawElements(GL_LINES, 4, ...)`: Aus vier
+Linienpunkten wurde ein „Dreieck" gebaut. Das ist keine fehlende Geometrie,
+das ist **erfundene**. Ein Drahtgittermodell exportierte als geschlossene
+Fläche, die nie gezeichnet wurde.
+
+### 58.2 Ursache
+
+Zwei Stellen, unabhängig voneinander:
+
+1. Die Aufzeichnung (`recordDraw`, `recordInstanced`) bekam den Modus gar
+   nicht erst als Parameter. Der Hook las ihn beim Abgreifen von
+   `drawElements`/`drawArrays` nicht aus.
+2. Auch mit gespeichertem Modus blieb die Rekonstruktion blind: Sie kopierte
+   die Indizes des Aufrufs. Für `TRIANGLES` ist das richtig, für alles andere
+   nicht.
+
+Beim Einbau kam eine dritte Stelle dazu, die man leicht übersieht: Der Modus
+wurde in `recordDraw` gesetzt, aber an der Sammelstelle `chunks.push` nicht
+weitergereicht. Die Probe blieb unverändert, ohne Fehlermeldung.
+
+### 58.3 Die Lösung
+
+`appendTriangles(out, values, mode)` übersetzt die Indizes des Aufrufs in
+eine Dreiecksliste nach Spezifikation:
+
+| Modus | Wert | Übersetzung |
+|---|---|---|
+| `POINTS` | 0 | keine Fläche |
+| `LINES` | 1 | keine Fläche |
+| `LINE_LOOP` | 2 | keine Fläche |
+| `LINE_STRIP` | 3 | keine Fläche |
+| `TRIANGLES` | 4 | unverändert |
+| `TRIANGLE_STRIP` | 5 | `(i-2,i-1,i)` für gerades `i`, `(i-1,i-2,i)` für ungerades |
+| `TRIANGLE_FAN` | 6 | `(0,i-1,i)` |
+
+Der Tausch der letzten beiden Indizes beim Streifen ist kein Schönheitsfehler:
+Ohne ihn zeigen bei jedem zweiten Dreieck die Flächennormalen nach innen. Das
+Modell erscheint gestreift, halb beleuchtet, halb schwarz.
+
+Ein Streifen `[0,1,2,3]` ergibt damit `[0,1,2, 2,1,3]` — und nicht etwa
+`[0,1,2, 1,2,3]`, was dieselbe Fläche mit umgekehrter Orientierung wäre.
+
+### 58.4 Die zweite Hälfte: Linien sind kein Mesh
+
+Die erste Fassung ließ Linien einfach weg — und stieß dabei auf ein zweites
+Problem, das schon vorher bestand: Der Rückfallweg in `buildPayload` greift
+sich den größten Vertexpuffer und baut daraus eine Dreiecksliste. Wer nur
+Linien zeichnet, fiel genau dorthin.
+
+Deshalb ist die Antwort jetzt nicht „leer", sondern `null`: Gab es
+Zeichen-Einheiten, aber keine hat ein Mesh ergeben, ist der Rückfallweg
+falsch. „Nichts" ist die ehrliche Antwort; der Nutzer bekommt den Status
+`no-geometry`, statt eine erfundene Fläche zu erhalten.
+
+Damit der Verlust nicht still bleibt, zählt `appendTriangles` die
+übersprungenen Grundformen in `skippedPrimitives`. Der Zähler geht über den
+Payload (`skippedPrimitives`) an `GlbBuilder.HookResult`, wird von `JsBridge`
+als `WEBGL_SKIPPED_PRIMITIVES` gemeldet und von der Oberfläche übersetzt —
+dieselbe Kette wie bei `skippedDraws`.
+
+### 58.5 Was auf der Strecke bleibt
+
+glTF 2.0 kennt die Modi selbst (`primitive.mode` 0…6). Ein Liniennetz ließe
+sich also verlustfrei ablegen. Der Builder setzt `mode` fest auf 4; Linien
+und Punkte als eigene Primitive zu führen ist der nächste Schritt — dann
+verschwindet auch die Meldung, weil nichts mehr fehlt.
+
+Bis dahin gilt: Der Export sagt, was er nicht kann. Er tut nicht so, als
+wäre nichts gewesen.
+
+### 58.6 Die Attrappe prüfte sich selbst
+
+Beim Umbau zeigte sich ein Fehler in den Tests, der schwerer wiegt als der
+eigentliche: Die WebGL-Attrappe definierte `drawElements()` **ohne
+Parameter**, und die Tests riefen sie mit der falschen Signatur auf —
+`drawElements(count, type, offset)` statt
+`drawElements(mode, count, type, offset)`. Der Hook las damit den `count` als
+Modus. In den meisten Tests war der `count` zufällig 4, also `GL_TRIANGLES`:
+Alles sah richtig aus.
+
+Ein Test mit `count = 5` hätte `GL_TRIANGLE_STRIP` bedeutet und wäre
+rot geworden — nur stand so ein Test nie in der Datei.
+
+Eine Attrappe, die die Signatur nicht nachbildet, prüft nicht die
+Wirklichkeit, sondern sich selbst. Sie bildet jetzt die echten Signaturen ab
+und merkt sich den letzten Aufruf.
+
+### 58.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawElements(TRIANGLES, …)` | richtig | richtig (Gegenprobe) |
+| `drawElements(TRIANGLE_STRIP, 4 Indizes)` | 1 Dreieck | 2 Dreiecke, Winding getauscht |
+| `drawElements(TRIANGLE_FAN, 4 Indizes)` | 1 Dreieck | 2 Dreiecke |
+| `drawElements(LINES, …)` | 1 erfundenes Dreieck | kein Mesh, `skippedPrimitives` |
+| Mischfall Dreiecke + Linien | Linien ignoriert | Dreiecke bleiben, Linien gezählt |
+| JS-Tests | 104 | 108 |
+
+---
+
+## 59. texSubImage2D: Argumente um eins verschoben
+
+### 59.1 Befund
+
+Ein vollständiger Textur-Upload über `texSubImage2D` — 2×2, RGBA, ohne
+Versatz — wurde nicht erfasst. Der Payload enthielt kein Bild,
+`textureCaptured` blieb leer.
+
+### 59.2 Ursache
+
+Die Signatur ist
+
+```
+texSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels)
+```
+
+Der Hook las:
+
+```js
+rgbaFromPixels(a[9], a[4], a[5], a[7], a[8])
+```
+
+`a[9]` existiert nicht. `data` war immer `undefined`, `rgbaFromPixels` gab
+`null` zurück, und `rememberTexture` wurde nie gerufen. Zusätzlich waren
+Format und Typ vertauscht. Richtig ist
+`rgbaFromPixels(a[8], a[4], a[5], a[6], a[7])`.
+
+Bei der Bildquellen-Variante
+(`texSubImage2D(target, level, xoffset, yoffset, format, type, source)`) war
+die Breite aus `a[5]` gelesen — das ist der **Typ**, nicht die Breite. Die
+Quelle bringt ihre eigene mit.
+
+### 59.3 Warum das niemandem auffiel
+
+Beide Wege — Teil-Update und Voll-Update — taten still nichts. Ein Fehler,
+der immer passiert, sieht aus wie ein Merkmal: „Der Rekonstruktionspfad
+erfasst keine Texturen." Es gab keinen Fall, in dem es funktionierte und
+einen, in dem es nicht funktionierte, den man hätte vergleichen können.
+
+Der vierte Test der Texturreihe (`texImage2D` mit Pixeldaten) lief über den
+**anderen** Hook und deckte diesen Pfad nie ab.
+
+---
+
+## 60. FLIP_Y: Texturen standen kopf
+
+### 60.1 Befund
+
+`flipped` wurde bei jeder erfassten Textur gesetzt — beim Pixel-Upload, beim
+Teil-Upload und beim Bild-Upload. Gelesen wurde das Feld an keiner Stelle:
+nicht in `encodeTexturePng`, nicht in `GlbBuilder.kt`.
+
+Mit `gl.pixelStorei(UNPACK_FLIP_Y_WEBGL, true)` liegt die **erste** Zeile
+der Quelldaten im GPU-Puffer unten. Wer die Bytes unverändert in ein PNG
+schreibt, bettet die Textur kopfstehend ein. Das Ergebnis ist ein Modell,
+das von hinten richtig aussieht und von vorne falsch — mit Schriftzügen auf
+dem Kopf.
+
+### 60.2 Die Lösung
+
+`encodeTexturePng` spiegelt die Zeilen, bevor es das `ImageData` schreibt:
+
+```js
+for (var r = 0; r < rows; r++) {
+  var from = (rows - 1 - r) * rowBytes;
+  imgData.data.set(texture.bytes.subarray(from, from + rowBytes), r * rowBytes);
+}
+```
+
+Ohne die Spiegelung bleibt alles, wie es war. glTF kennt kein FLIP_Y: Die
+Bilddaten müssen in der Lage gespeichert werden, in der sie gelesen werden
+sollen.
+
+### 60.3 Wie der Test die Spiegelung beweist
+
+Ein Test, der nur prüft, **dass** eine Textur ankommt, merkt nicht, wenn sie
+kopfsteht. Die Testattrappe hält deshalb die Pixel fest, die zum Kodieren
+geschrieben werden (`canvas.__pixels`), und `document.__created` sammelt die
+erzeugten Elemente — sonst käme der Test an den Canvas nicht heran.
+
+Die Probe: drei Zeilen, rot/grün/blau, `FLIP_Y` an. Gespeichert werden muss
+blau/grün/rot. Die Gegenprobe mit `FLIP_Y` aus erwartet die ursprüngliche
+Reihenfolge.
+
+### 60.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `texSubImage2D` vollständig | nie erfasst | im Payload |
+| `texSubImage2D` Teilrechteck | nie erfasst | bewusst nicht als ganze Textur |
+| `UNPACK_FLIP_Y_WEBGL` an | Textur steht kopf | gespiegelt |
+| `UNPACK_FLIP_Y_WEBGL` aus | richtig | richtig (Gegenprobe) |
+| JS-Tests | 108 | 112 |
+
+---
+
+## 61. Die Größengrenze schwieg bei teilweisem Verlust
+
+### 61.1 Befund
+
+`MAX_PAYLOAD_BYTES` begrenzt die aufgezeichneten Rohdaten auf 24 MB. Wird
+sie erreicht, setzt der Rekorder `oversize = true`. Gemeldet wurde das nur
+in einem einzigen Fall:
+
+```js
+if (recorder.oversize && recorded.length === 0) return 'too-large';
+```
+
+Das heißt: nur wenn **gar kein** Puffer durchkam. Gemessen an einem
+gezeichneten Dreieck plus einem 25-MB-Puffer:
+
+```
+oversize: true
+Status:   payload-sent      (also Erfolg)
+Felder:   …, skippedDraws, skippedPrimitives   (kein Hinweis)
+```
+
+Der Export enthielt das eine Dreieck. Das zweite Bauteil fehlte, und nichts
+sagte es. Ein Modell mit halbem Rumpf sieht aus wie ein Modell.
+
+Das ist derselbe Fehlertyp wie bei `MAX_DRAW_CALLS` (Kapitel 55): Ein
+Zähler läuft mit, aber der Verlust erreicht die Oberfläche nicht.
+
+### 61.2 Warum die Grenze in Bytes und nicht in Vertices zählt
+
+Weil die Bytes das sind, was den WebView-Speicher sprengt. Ein Payload aus
+20000 Vertices (280 KB roh) ergibt 1,15 MB JSON — Faktor 4,3 durch die
+Dezimaldarstellung der Fließkommazahlen. Die Grenze greift also, bevor der
+JSON-String unhandlich wird.
+
+### 61.3 Die Lösung
+
+`recorder.droppedBytes` zählt die verworfenen Bytes. Der Wert geht als
+`droppedBytes` in den Payload, wird zu `GlbBuilder.HookResult.droppedBytes`
+(`Long`, weil 24 MB × mehrere Puffer nicht in einen `Int` passen müssen)
+und von `JsBridge` als `WEBGL_PAYLOAD_TRUNCATED` in Megabyte gemeldet.
+
+MB statt Bytes, weil „25165824" niemand liest und „25 MB" jeder versteht.
+
+### 61.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Grenze komplett überschritten | `too-large` | `too-large` (unverändert) |
+| Grenze teilweise überschritten | Erfolg ohne Hinweis | Meldung mit MB-Zahl |
+| Ohne Verlust | kein Feld | `droppedBytes: 0` (Gegenprobe) |
+| JS-Tests | 112 | 114 |
+
+---
+
+## 62. Instanzierte Kopien versickerten im Payload
+
+### 62.1 Befund
+
+Das Skript zählte bei jedem `drawElementsInstanced`/`drawArraysInstanced`
+zwei Werte: `instanceDraws` und `instanceCount`. Beide standen im Payload.
+
+Gelesen hat sie **niemand**. `GlbBuilder` kannte die Felder nicht, `HookResult`
+hatte sie nicht, `JsBridge` meldete nichts. Gemessen an einem Dreieck mit
+zwei Instanzen:
+
+```
+instanceDraws: 1   instanceCount: 2
+Positionen:    [0,0,0, 1,0,0, 0,1,0]      — ein Dreieck
+```
+
+Die zweite Kopie fehlte. Das Modell sah aus wie ein Einzelstück, und nichts
+sagte, dass es zwei sein sollten.
+
+### 62.2 Warum die Kopien nicht einfach verdoppelt werden
+
+Weil das Raten wäre. Ein Instanz-Attribut ist ein `VEC3`, `VEC4` oder
+`MAT4` — was der Shader damit macht, steht im Shader, und den liest niemand.
+Die drei üblichen Deutungen:
+
+| Attribut | Shader benutzt es als | Ergebnis bei Raten |
+|---|---|---|
+| `VEC3` | Translation | Kopien an der richtigen Stelle |
+| `VEC3` | Farbe | Kopien am Ursprung, alle bunt |
+| `MAT4` | Modellmatrix | Kopien am Ursprung, falsch skaliert |
+
+Zwei von drei Deutungen erzeugen Kopien, die **wie echte aussehen und an der
+falschen Stelle stehen**. Der Verlust ist sichtbar (ein Teil fehlt), das
+Erfundene ist es nicht. Nach der Regel „im Zweifel die Zuordnung wählen,
+deren Fehler sichtbar und korrigierbar ist" bleibt es beim Melden.
+
+### 62.3 Die Lösung
+
+`HookResult.instanceCount` liest den Wert, `JsBridge` meldet
+`WEBGL_INSTANCES_FLATTENED`, wenn mehr als eine Instanz gezeichnet wurde. Die
+Meldung nennt die Zahl und sagt, warum die Kopien fehlen.
+
+Der nächste Schritt wäre, die Instanz-Attribute *mit* den Puffern
+aufzuzeichnen und den Shader zu lesen — dann lässt sich die Semantik belegen
+statt raten. Das ist ein eigener Auftrag.
+
+### 62.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawArraysInstanced(…, 2)` | 1 Kopie, keine Meldung | 1 Kopie, Meldung mit Zahl |
+| nicht instanzierte Szene | kein Feld | kein Feld (Gegenprobe) |
+| Kotlin liest `instanceCount` | nein | ja |
+| JS-Tests | 114 | 114 (unverändert) |
+
+---
+
+## 63. Der Rückfallweg meldete keinen Verlust
+
+### 63.1 Befund
+
+Neben dem Weg über Zeichen-Einheiten gibt es einen zweiten, älteren
+Rekonstruktionspfad (`v: 1`, `source: 'webgl-buffer'`). Er greift, wenn
+`splitUnits` nichts findet — also auf Seiten, die ihre Attribute
+ausschließlich in Vertex-Array-Objekten setzen und nie
+`vertexAttribPointer` im Hook-Zustand aufrufen.
+
+Dieser Weg schrieb nur `drawCount`. Gemessen an 300 Zeichenaufrufen:
+
+```
+skippedDraws im Recorder: 44
+Payload:                  v: 1, kein skippedDraws, kein meshCount
+Parser setzt:             meshCount = 1, skippedDraws = 0
+```
+
+44 fehlende Meshes, kein Wort. Dasselbe Muster wie in Kapitel 55, 58, 61
+und 62: Die Verlustfelder wurden bei jeder neuen Meldung nachgezogen — nur
+in diesem Zweig nicht.
+
+### 63.2 Warum das leicht übersehen wird
+
+Die beiden Zweige enden in **zwei** `return`-Anweisungen mit zwei fast
+gleichen Objekten. Wer ein Feld ergänzt, sieht nur den Zweig, den er gerade
+vor sich hat. Der zweite ist 250 Zeilen tiefer und wird von den meisten
+Tests nicht erreicht, weil die Testseiten Attribut-Layouts setzen.
+
+Eine Prüfung, die das systematisch findet: alle Felder des einen Payloads
+gegen den Parser halten. Genau so wurde dieser Befund gefunden — zwei Felder
+(`drawCount`, `instanceDraws`) tauchten im Parser nicht auf, die Suche nach
+dem Grund führte zum zweiten Zweig.
+
+### 63.3 Die Lösung
+
+Der v1-Payload bekommt dieselben Verlustfelder:
+
+```js
+meshCount: 1,
+droppedTriangles: 0,
+instanceDraws: recorder.instanceDraws || 0,
+instanceCount: recorder.instanceCount || 0,
+skippedDraws: recorder.skippedDraws || 0,
+skippedPrimitives: recorder.skippedPrimitives || 0,
+droppedBytes: recorder.droppedBytes || 0
+```
+
+`meshCount: 1` ist hier keine Schätzung: Dieser Weg baut **ein** Mesh aus
+einem Puffer. Bisher setzte der Parser denselben Wert als Vorgabe — jetzt
+steht er da, wo er hingehört.
+
+`drawCount` bleibt ohne Parser-Gegenstück: Es ist eine Zahl über die Szene,
+kein Verlust, und wird nicht gemeldet. Ein Feld, das nichts aussagt, muss
+niemand lesen.
+
+### 63.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| v1-Payload mit Verlust | kein Hinweis | `skippedDraws` gefüllt |
+| v1-Payload ohne Verlust | kein Hinweis | Werte 0 (Gegenprobe) |
+| Erreichbarkeit des Wegs | — | eigener Test mit layoutloser Attrappe |
+| JS-Tests | 114 | 116 |
+
+---
+
+## 64. Stille Filter: verworfene Quads und gesperrte Texturen
+
+### 64.1 Befund
+
+Zwei Zähler liefen im Skript und erreichten niemanden:
+
+| Feld | Bedeutung | gelesen von |
+|---|---|---|
+| `filteredQuads` | Vollbild-Quads, als Blit erkannt und verworfen | niemand |
+| `textureBlocked` | Textur war CORS-gesperrt, nicht lesbar | niemand |
+
+Ein systematischer Vergleich aller `recorder`-Felder gegen `GlbBuilder.kt`
+förderte beide zutage — dieselbe Prüfung, die in Kapitel 63 den zweiten
+Payload-Zweig aufdeckte.
+
+### 64.2 Warum das gegen die Vorgabe verstößt
+
+Der Nutzer hat Maximalfidelity verlangt. Ein Filter, der still arbeitet, ist
+das Gegenteil: Er nimmt Daten weg und sagt es nicht. Wer ein flaches Modell
+mit vier Vertices in `[-1,1]` exportiert, bekommt eine leere Datei — und
+erfährt nicht, dass sein Modell als Blit-Quad eingeordnet wurde.
+
+Bei `textureBlocked` ist es noch klarer: „Textur fehlt" ist bei fremden
+Modell-Hostern die häufigste Beobachtung. Der Grund (CORS) lag vor und wurde
+nicht mitgeteilt.
+
+### 64.3 Lösung
+
+Beide Felder gehen in beide Payload-Zweige, `HookResult` liest sie,
+`JsBridge` meldet `WEBGL_FILTERED_QUADS` (mit Anzahl) bzw.
+`WEBGL_TEXTURE_BLOCKED` (ohne Zahl). Die Attrappe kennt jetzt einen Schalter
+`taintedCanvas`, damit der CORS-Fall testbar ist.
+
+---
+
+## 65. texImage2D: Signaturen am Typ unterschieden
+
+### 65.1 Befund
+
+`texImage2D` hat zwei Signaturen:
+
+```
+texImage2D(target, level, internalformat, width, height, border, format, type, pixels)  // 9
+texImage2D(target, level, internalformat, format, type, source)                        // 6
+```
+
+Der Hook unterschied sie so:
+
+```js
+if (typeof a[3] === 'number' && typeof a[4] === 'number') { /* Pixel */ }
+else { /* Bildquelle */ }
+```
+
+Bei der kurzen Variante ist `a[3]` das **Format** (`RGBA` = 6408) und `a[4]`
+der **Typ** — beides Zahlen. Also lief **jeder Bild-Upload in den
+Pixelzweig**, las `a[8]` (bei sechs Argumenten `undefined`) und verwarf die
+Textur kommentarlos.
+
+### 65.2 Lösung
+
+Die Unterscheidung nach Argumentzahl, weil das die einzige verlässliche
+Angabe ist:
+
+```js
+if (a.length >= 9) { /* Pixel */ }
+else if (a.length >= 6 && a[5]) { /* Bildquelle, Format in a[3] */ }
+```
+
+### 65.3 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `texImage2D(…, w, h, …, pixels)` | erfasst | erfasst (Gegenprobe) |
+| `texImage2D(…, format, type, bild)` | verworfen | erfasst |
+
+---
+
+## 66. Der Bild-Upload warf und niemand merkte es
+
+### 66.1 Befund
+
+Nach den Korrekturen aus Kapitel 65 kam immer noch keine Textur an. Eine
+Instrumentierung des Pfades zeigte:
+
+```
+cis fmt=6408 w=2
+ctx=true
+remember
+REMEMBER-WURF rememberTexture is not defined
+```
+
+`captureImageSource` steht **außerhalb** von `installOn(gl)`;
+`rememberTexture` stand **innerhalb**. Der Aufruf warf bei jedem Bild-Upload
+einen `ReferenceError` — und der umgebende `try/catch` fing ihn ab.
+
+### 66.2 Warum das so lange unentdeckt blieb
+
+Drei Gründe, die zusammenkommen:
+
+1. **`try/catch` ohne Meldung.** Der Hook ist voll davon („darf die Seite
+   nicht stören"), und ein verschluckter `ReferenceError` sieht aus wie ein
+   fehlendes Feature.
+2. **Die anderen Texturwege lagen innerhalb von `installOn`** — Pixel- und
+   Teil-Upload funktionierten. Es gab also erfolgreiche Fälle, an denen man
+   sich orientieren konnte.
+3. **Genau der kaputte Weg ist der häufigste.** Ein Viewer lädt ein PNG und
+   ruft `texImage2D` mit dem Bild auf. Die funktionierenden Wege (rohe
+   Pixelpuffer) sind bei Modell-Viewern die Ausnahme.
+
+### 66.3 Lösung
+
+`rememberTexture` steht jetzt neben `capturedTexture`, also dort, wo beide
+Pfade sie sehen. Dazu ein Test, der den Bild-Upload abdeckt — vorher gab es
+keinen.
+
+### 66.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Bild-Upload (6 Argumente) | `ReferenceError`, keine Textur | Textur im Payload |
+| Bild ohne Maße | — | kein 1x1-Ersatzbild |
+| ohne Bildquelle | kein Feld | kein Feld (Gegenprobe) |
+| JS-Tests | 116 | 122 |
+
+---
+
+## 67. Linien gehören in die Datei, nicht in eine Meldung
+
+### 67.1 Befund
+
+Runde 58 hatte Linien korrekt von Dreiecken getrennt — und sie dann
+weggeworfen, nur mit einer Meldung. Das war ehrlich, aber falsch: glTF 2.0
+kennt `primitive.mode` selbst.
+
+| Modus | Wert | glTF kann es |
+|---|---|---|
+| POINTS | 0 | ja |
+| LINES | 1 | ja |
+| LINE_LOOP | 2 | ja |
+| LINE_STRIP | 3 | ja |
+| TRIANGLES | 4 | ja |
+
+Ein Drahtgittermodell ergab eine leere Datei, obwohl die Datei es hätte
+aufnehmen können. Die Meldung war der Ersatz für eine Funktion, die es
+schon gab.
+
+### 67.2 Die Lösung
+
+`appendTriangles` sammelt Linienindizes in eine zweite Liste (statt sie zu
+zählen):
+
+| Modus | Übersetzung |
+|---|---|
+| LINES | Paare: `(0,1), (2,3), …` |
+| LINE_STRIP | fortlaufend: `(0,1), (1,2), …` |
+| LINE_LOOP | fortlaufend **plus** `(n-1, 0)` |
+| POINTS | keine Linien — bleibt Meldung |
+
+`GlbBuilder` schreibt sie als zweites Primitiv mit `mode: 1`, das dieselben
+Attribut-Accessors teilt.
+
+### 67.3 Drei Fallen, die dabei auffielen
+
+1. **`!mode` fängt `mode === 0`.** In `appendTriangles` stand
+   `if (!mode || mode === GL_TRIANGLES)`. `!0` ist `true`, also wurde eine
+   **Punktwolke als Dreiecksliste kopiert**: aus vier Punkten ein Dreieck
+   plus ein überzähliger Index. Gemessen: `POINTS` mit vier Indizes ergab
+   `indices [0,1,2]`. Der Test dafür war der neue POINTS-Test — er war
+   zuerst rot und deckte damit einen Fehler auf, den die Runde davor
+   eingebaut hatte.
+2. **Der Rückfall „ohne Indizes = 0..n-1" gilt nur für Dreiecke.** Bei einem
+   Liniemodell hätte er aus den Linien-Vertices ein Flächennetz gebaut. Jetzt
+   bleibt die Dreiecksliste leer, und das Dreiecks-Primitiv entfällt — ein
+   Accessor mit `count 0` wäre laut Spec ungültig.
+3. **`vertexCount >= 3` ist für Linien zu streng.** Eine einzelne Linie hat
+   zwei Vertices. Die Validierung kennt jetzt den Unterschied.
+
+### 67.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawElements(LINES, 4)` | kein Mesh, Meldung | zwei Linien im GLB |
+| `LINE_STRIP` | Meldung | fortlaufende Paare |
+| `LINE_LOOP` | Meldung | geschlossener Ring |
+| `POINTS` | erfundenes Dreieck | kein Mesh, Meldung |
+| reines Liniemodell | leere Datei | nur Linien-Primitiv |
+| JS-Tests | 122 | 125 |
+
+---
+
+## 68. Geteilte Attribute wurden doppelt gezählt
+
+### 68.1 Befund
+
+Mit den Linien-Primitives aus Kapitel 67 teilen sich zwei Primitives eines
+Meshes dieselben Attribut-Accessors. `GlbParser` zählte aber:
+
+```kotlin
+if (positionCount != null) vertices += positionCount
+```
+
+je Primitiv. Ein Modell mit 4 Vertices, einem Dreiecks- und einem
+Linien-Primitiv ergab `vertexCount = 8`. Die Zahl steht in der
+Detailansicht — sie war dort schlicht falsch.
+
+### 68.2 Warum es auffiel
+
+Der Test für Kapitel 67 prüfte zunächst nur `triangleCount` und
+`lineCount` und blieb deshalb grün. Erst beim Nachrechnen der Erwartungen
+gegen die Parserlogik fiel auf, dass `vertices` zweimal addiert wird.
+Die Assertion auf `vertexCount` kam dazu — und wird den Fehler künftig
+fangen.
+
+### 68.3 Die Lösung
+
+Ein `Set` der bereits gezählten POSITION-Accessoren:
+
+```kotlin
+if (positionCount != null && positionIdx >= 0 &&
+    countedPositionAccessors.add(positionIdx)) {
+    vertices += positionCount
+}
+```
+
+Die Zähler für Dreiecke, Linien und Punkte bleiben je Primitiv richtig: Sie
+hängen am Modus und an den Indizes, nicht an den geteilten Attributen.
+
+### 68.4 Ein Testfehler, kein Produktionsfehler
+
+Der CI-Lauf 82 war rot, weil ein anderer Test in derselben Runde eine
+falsche Erwartung hatte:
+
+```kotlin
+assertCount(0L, stats.triangleCount, "keine erfundenen Flaechen")   // falsch
+```
+
+`GlbParser` lässt Zähler bei 0 auf `null` (`takeIf { it > 0 }`) — „kein
+Feld" und „null Dreiecke" sind dieselbe Aussage. Richtig ist
+`assertNull(stats.triangleCount)`. Die **Produktionslogik war korrekt**;
+korrigiert wurde der Test.
+
+### 68.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Modell mit geteilten Attributen | `vertexCount` doppelt | einfach gezählt |
+| reines Liniemodell | — | `triangleCount` null (Test) |
+| JS-Tests | 125 | 125 |
+
+---
+
+## 69. Eine Meldung, die es nie gab
+
+### 69.1 Befund
+
+Die Dokumentation führte `compressedTexImage2D` in der Tabelle „Nicht
+erfasst" und schrieb:
+
+> Ohne Dekoder nicht in ein Standardbild zu bringen; ein Dekoder wäre eine
+> eigene Bibliothek. **Gemeldet über `textureBlocked`.**
+
+Gemessen: der Hook existierte nicht.
+
+```
+compressedTexImage2D gepatcht: false
+textureBlocked: undefined
+textureCaptured: undefined
+```
+
+Der Zähler blieb leer. Ein Viewer mit ASTC-Texturen lieferte ein Modell ohne
+Textur und ohne Grund — und die Dokumentation behauptete das Gegenteil.
+
+### 69.2 Warum das die schlimmere Art Fehler ist
+
+Ein fehlender Hook fällt auf, wenn jemand den Fall prüft. Eine **Behauptung
+in der Dokumentation** verhindert genau diese Prüfung: Wer liest, dass der
+Fall gemeldet wird, prüft ihn nicht mehr. Der Fehler war damit an der Stelle
+gesichert, an der er hätte auffallen müssen.
+
+Beim Aufräumen einer Grenze gehört dazu, sie zu **messen**, nicht nur zu
+beschreiben.
+
+### 69.3 Die Lösung
+
+`compressedTexImage2D` und `compressedTexSubImage2D` werden angehängt und
+zählen in `recorder.compressedTextures`. Dekodiert wird nicht — das bleibt
+richtig begründet:
+
+- Die Bytes sind GPU-Kompression (ETC2, ASTC, S3TC), kein Bildformat.
+- glTF 2.0 kennt sie nicht. Basis Universal (`KHR_texture_basisu`) ist ein
+  anderes Format, kein Dekoder für diese Bytes.
+- Ein ASTC-Dekoder wäre eine eigene Bibliothek — gegen die Leitplanke „keine
+  externen Abhängigkeiten".
+
+Die Meldung nennt Anzahl und Format, damit klar ist, dass es nicht um eine
+einzelne Textur geht.
+
+### 69.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `compressedTexImage2D` | kein Hook, keine Meldung | gezählt, `WEBGL_COMPRESSED_TEXTURES` |
+| Dokumentation | behauptete eine Meldung | beschreibt den Hook |
+| JS-Tests | 125 | 127 |
+
+---
+
+## 70. drawArrays war für Linien ein Totalverlust
+
+### 70.1 Befund
+
+Nachdem Linien als eigenes Primitiv funktionierten (Kapitel 67), blieb eine
+Lücke: **per `drawArrays` gezeichnete Linien kamen gar nicht an.**
+
+`readUnit` übersprang jeden Index-Chunk, der nicht `elements` war:
+
+```js
+if (chunk.kind !== 'elements') continue;
+```
+
+Bei Dreiecken fiel das nicht auf: Der Rückfall „ohne Indizes = alle
+Vertices" traf oft dasselbe Ergebnis. Bei Linien war es Totalverlust —
+gemessen:
+
+```
+drawArrays(GL_LINES, 0, 4)  →  Status 'no-geometry'
+```
+
+Ein Drahtgitter, das per `drawArrays` gezeichnet wird (häufig bei erzeugter
+Geometrie), verschwand vollständig.
+
+### 70.2 Die Lösung, und zwei Folgefehler
+
+`drawArrays`-Chunks liefern die Indizes selbst (`0..count-1`). Beim Einbau
+zeigten sich zwei Fehler, die an der Grenze zwischen alter und neuer
+Berechnung lagen:
+
+1. **Doppelter Versatz.** Die Indizes aus `drawArrays` sind *relativ* zu
+   `first`, weil `readAttributeFrom` bereits um `vertexBase` verschiebt.
+   Absolute Indizes (`first + i`) verschoben doppelt: `drawArrays(TRIANGLES,
+   3, 3)` ergab plötzlich keinen Payload mehr. Die Indizes sind jetzt
+   relativ.
+2. **`neededVertices` aus relativen Indizes.** Die Formel `maxIdx + 1` gilt
+   nur ohne Versatz. Jetzt `vertexBase + maxIdx + 1`.
+
+### 70.3 Zwei Untergrenzen, die für Linien zu streng waren
+
+| Stelle | vorher | jetzt |
+|---|---|---|
+| `mergeUnits`: `totalVertices < 3` | eine Linie = kein Modell | 2, wenn Linien vorhanden |
+| `readUnit`: `spanEnd - first >= 3` | `first` ignoriert bei 2 Vertices | 2 für die Linienmodi |
+
+Der zweite war besonders unangenehm: Bei `drawArrays(LINES, 2, 2)` blieb
+`vertexBase` auf 0, gelesen wurden also die **ersten** beiden Vertices des
+Puffers statt der gezeichneten — (0,0,0),(1,0,0) statt (50,0,0),(51,0,0).
+Ein Modell an der richtigen Stelle, mit dem falschen Inhalt.
+
+### 70.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `drawArrays(LINES, 0, 4)` | `no-geometry` | zwei Linien |
+| `drawArrays(LINES, 2, 2)` | falsche Vertices | nur der gezeichnete Bereich |
+| `drawArrays(TRIANGLES, 3, 3)` | richtig | richtig (Gegenprobe) |
+| JS-Tests | 127 | 130 |
+
+---
+
+## 71. Die Untergrenzen lagen an der falschen Stelle
+
+### 71.1 Befund
+
+Nach der Linien-Arbeit (Kapitel 67–70) blieben zwei Grenzen übrig, die an
+den Puffer statt an den Zeichenmodus gebunden waren:
+
+**a) `maxVertices < 3`.** Ein Puffer mit genau zwei Vertices wurde
+abgelehnt, bevor der Modus überhaupt geprüft war. Gemessen:
+`drawArrays(GL_LINES, 0, 2)` auf einem Zwei-Vertex-Puffer ergab
+`no-geometry`. Eine einzelne Linie ist selten, aber sie ist ein Modell.
+
+**b) `spanEnd - firstVertex < 3` ohne Folge.** Wenn zu wenige Vertices für
+den Modus gezeichnet wurden, wurde der Block einfach **übersprungen** —
+und `neededVertices` blieb auf `maxVertices`, also *alle* Vertices im
+Puffer. Gemessen:
+
+```
+Puffer: 3 Vertices (0,0,0), (5,0,0), (0,5,0)
+Aufruf: drawArrays(GL_TRIANGLES, 0, 2)     ← nur zwei gezeichnet
+Export: positions alle drei, indices [0,1,2]
+```
+
+Ein Dreieck aus einem Vertex, der nie gezeichnet wurde. Genau der Fehlertyp,
+den die Linien-Runde abstellen sollte — und er steckte im eigenen Code
+dieser Runde.
+
+### 71.2 Die Lösung
+
+Die Grenze gehört dorthin, wo der Modus bekannt ist:
+
+```js
+var spanNeeded = (mode === LINES || mode === LINE_LOOP || mode === LINE_STRIP)
+  ? 2 : 3;
+if (spanEnd - firstVertex >= spanNeeded) { /* übernehmen */ }
+else { arrayChunkTooSparse = true; }        // ← der fehlende Zweig
+```
+
+Im `readUnit` fällt die Puffergrenze auf 2 (für Linien), im Rückfallweg
+bleibt sie bei 3 — dieser Weg baut **immer** ein Dreiecksnetz und kennt keinen
+Modus. Bei zwei Vertices wäre es dort eine erfundene Fläche.
+
+### 71.3 Warum mehrschichtige Verteidigung die Gegenprobe täuschte
+
+Eine Gegenprobe mit `vertexCount < 2` blieb grün: Eine zweite Prüfung
+(`indices.length < 3 && lines.length < 2` in `mergeUnits`) fing den Fall
+ab. Die Verteidigung ist also mehrschichtig — gut für die Laufzeit, schlecht
+für die Prüfbarkeit einer einzelnen Zeile. Erst die Mutation beider Schichten
+zusammen machte den Test rot.
+
+Das ist kein Fehler, aber eine Lehre: **Eine Gegenprobe, die grün bleibt,
+beweist nicht, dass die Zeile tot ist — sie kann auch doppelt gesichert
+sein.** Der Test 133 prüft das *Verhalten* (kein Modell aus zwei Vertices),
+und das ist die richtige Ebene.
+
+### 71.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| eine Linie (zwei Vertices) | `no-geometry` | Linie im GLB |
+| `drawArrays(TRIANGLES, 0, 2)` | erfundene Fläche | `no-geometry` |
+| `drawArrays(TRIANGLES, 0, 3)` | richtig | richtig (Gegenprobe) |
+| JS-Tests | 130 | 134 |
+
+---
+
+## 72. Eine Änderung, die nichts änderte
+
+### 72.1 Der Fehler in der Korrektur
+
+In Kapitel 71 habe ich zwei Grenzen im Rekorder angepasst. Die erste war
+richtig (zwei Vertices genügen für eine Linie, wenn der Modus bekannt ist).
+Die zweite war **wirkungslos** — und schlimmer: sie kam mit einem Kommentar,
+der eine Begründung behauptete, die nicht stimmte.
+
+```js
+// Zwei Vertices genuegen fuer eine Linie (siehe readUnit). Der
+// Rueckfallweg hat keine Modusinformation, aber ein Puffer mit zwei
+// VEC3 ist eher eine Linie als ein Fehler.
+if (hintedCount >= 2) { ... }
+```
+
+Zwei Dinge waren daran falsch:
+
+1. **Der Zweig kann keine Linie erzeugen.** Er ruft `readAttribute` auf und
+   füllt `positions` — aber die Modusinformation existiert in diesem Pfad
+   nicht. Aus zwei Vertices würde also nie eine Linie, sondern höchstens ein
+   Dreieck aus zwei Punkten.
+2. **Er war ohnehin wirkungslos.** Direkt darunter steht `vertexCount < 3 →
+   return null`. Was der Zweig bei zwei Vertices läse, würde gleich wieder
+   verworfen.
+
+### 72.2 Die Messung
+
+```
+Puffer: 2 Vertices, gebunden an Attribut 0, kein drawArrays
+  mit >= 2:  no-geometry, 0 Payloads
+  mit >= 3:  no-geometry, 0 Payloads     ← identisch
+Puffer: 3 Vertices, gleicher Aufbau
+  mit >= 2:  payload-sent, [0,0,0, 5,0,0, 0,5,0]
+```
+
+Die beiden Fassungen verhalten sich gleich. Die zweite Grenze schützt also
+nichts, was die erste nicht schon schützt. Und in der Heuristik darunter
+(`floatsFromBuffer`) liest der Rückfallweg sowieso denselben Puffer — die
+Verengung auf „nur wenn das Layout passt" ändert am Ergebnis nichts.
+
+### 72.3 Die Korrektur der Korrektur
+
+Die Grenze steht wieder auf 3, jetzt mit einem Kommentar, der die Messung
+nennt statt einer Absicht. Das ist der eigentliche Punkt dieses Kapitels:
+
+> Ein Kommentar, der eine Begründung behauptet, ist eine Behauptung wie jede
+> andere. Er muss gemessen werden.
+
+Beim Schreiben der Linien-Features entstanden in vier Runden **vier**
+Grenzen dieses Typs (Kapitel 70, 71, 72). Drei waren echte Fehler. Diese
+hier war keiner — aber sie sah aus wie einer, und das ist teurer als der
+Fehler selbst: Sie hätte den nächsten Leser glauben lassen, der Rückfallweg
+könne Linien.
+
+### 72.4 Stand
+
+| Prüfung | Ergebnis |
+|---|---|
+| zwei Vertices ohne Modus | `no-geometry` (unverändert) |
+| drei Vertices ohne Modus | Modell (unverändert) |
+| Kommentar im Code | nennt die Messung |
+| JS-Tests | 134/0 |
+
+---
+
+## 73. Die Tangente, die zur Farbe wurde
+
+### 73.1 Der Befund
+
+VEC4-Attribute sind in WebGL nicht eindeutig: `COLOR_0` (RGBA) und `TANGENT`
+(xyz + Vorzeichen in w) haben dieselbe Form. Der Rekorder unterscheidet sie
+an der Werteverteilung — `hasTangentShape` prüft, ob `w` fast immer ±1 ist
+und die Richtung auch ins Negative zeigt.
+
+Zwei Bedingungen verhinderten, dass diese Prüfung je zum Zug kam:
+
+```js
+if (!tangentLayout && uvLayout && cand.index > uvLayout.index &&   // (a)
+    hasTangentShape(cand, vertexCount)) { ... }
+
+// in hasTangentShape:
+if (!values || values.length < 16) return false;                    // (b)
+```
+
+* **(a)** verlangte eine UV-Ebene. Ein Modell mit Tangente, aber ohne
+  TEXCOORD — keine Normal Map, aber TANGENT im Puffer — fiel in den
+  Farbe-Zweig.
+* **(b)** verlangte vier Vertices. Ein einzelnes Dreieck hat drei.
+
+### 73.2 Die Messung
+
+```
+Tangente (-0.7, 0, 0.7, -1) je Vertex, 3 Vertices, kein UV
+  -> colors [-0.7, 0, 0.7, -1] x3, tangents: undefined
+
+gleiche Daten, 4 Vertices
+  -> tangents: JA
+```
+
+Der zweite Fall zeigt (b) isoliert: **ein Vertex mehr entscheidet**, ob die
+Tangente ankommt. Eine Grenze, die von der Vertexzahl eines Dreiecks
+abhängt, ist keine Eigenschaft der Geometrie.
+
+### 73.3 Warum die 16 dort stand
+
+`16` ist die Länge von vier VEC4-Werten — die Größe *eines halben
+Prüf-Samples*. Sie sollte sicherstellen, dass genug Werte für eine
+Verteilung vorliegen. Das ist ein legitimes Anliegen, aber die Zahl war an
+den Prüfstand gekoppelt, nicht an die Aussage: „w ist fast immer ±1" lässt
+sich ab zwei Vertices prüfen, darunter gibt es keine Verteilung.
+
+Der Fix setzt die Grenze auf `8` (zwei VEC4) und lockert (a) zu
+`(!uvLayout || cand.index > uvLayout.index)` — die Reihenfolge-Heuristik
+bleibt, wo sie greifen kann, und blockiert nicht mehr, wo sie es nicht kann.
+
+### 73.4 Was die Unterscheidung nicht kann
+
+Eine Tangente mit lauter positiven Komponenten und `w = 1` ist von einer
+Vertexfarbe **nicht** unterscheidbar — beide liegen in [0,1] mit vollem
+vierten Feld. Der Rekorder entscheidet dann für Farbe. Das ist die
+ehrlichere Wahl (ein violettes Modell fällt auf, eine fehlende Tangente
+nur bei Normal Mapping), und Test 137 hält es fest.
+
+### 73.5 Stand
+
+| Fall | vorher | jetzt |
+|---|---|---|
+| Tangente ohne UV, 3 Vertices | Vertexfarbe | Tangente |
+| Tangente ohne UV, 4 Vertices | Tangente | Tangente |
+| Tangente mit UV | Tangente | Tangente |
+| echte Vertexfarbe | Farbe | Farbe (Gegenprobe) |
+| JS-Tests | 134 | 137 |
+
+---
+
+## 74. Der Puffer, der nur eine Größe war
+
+### 74.1 Der Befund
+
+WebGL kennt zwei Wege, einen Puffer zu füllen. Der übliche ist ein Aufruf:
+
+```js
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(daten), gl.STATIC_DRAW);
+```
+
+Der zweite legt erst den Platz an und füllt ihn später in Teilen — das
+Muster, das Engines mit Chunk-Streaming, Worker-Threads oder nachträglich
+berechneten Daten verwenden:
+
+```js
+gl.bufferData(gl.ARRAY_BUFFER, 36, gl.STATIC_DRAW);   // nur die Größe
+gl.bufferSubData(gl.ARRAY_BUFFER,  0, new Float32Array([0, 0, 0]));
+gl.bufferSubData(gl.ARRAY_BUFFER, 12, new Float32Array([1, 0, 0]));
+gl.bufferSubData(gl.ARRAY_BUFFER, 24, new Float32Array([0, 1, 0]));
+```
+
+Der Rekorder verlor diesen zweiten Fall vollständig. Gemessen:
+
+```
+bufferData(size = 36) + 3x bufferSubData(0 | 12 | 24)
+  -> no-geometry, 0 Payloads
+```
+
+### 74.2 Warum
+
+Zwei Zeilen, die zusammen ein Loch ergaben:
+
+```js
+// in bufferData:
+if (typeof data !== 'number') { remember(...); }   // Zahl -> nichts gemerkt
+
+// in bufferSubData:
+if (buffer && buffer.__threedData && chunk) { /* in vorhandene Bytes */ }
+else if (chunk) { remember(gl, target, chunk, 0); }   // <- hier landete es
+```
+
+Weil `bufferData(size)` keine Bytes ablegte, hatte der Puffer kein
+`__threedData`. Der erste `bufferSubData` fiel damit in den `else`-Zweig und
+legte **das Teilstück als ganzen Puffer** ab — und zwar an Offset 0,
+unabhängig vom echten Offset. Danach hatte der Puffer Daten, also schrieben
+alle weiteren Aufrufe in ein 12-Byte-Array hinein, in das nichts mehr passte.
+
+Zwei Fehler in einem Zweig: falsche Länge **und** verlorener Versatz.
+
+### 74.3 Der Fix
+
+`bufferData(target, size)` merkt sich die Größe am Puffer
+(`__threedByteSize`). Der erste `bufferSubData` legt den Puffer in voller
+Größe an — genullt, wie die Spezifikation es für `bufferData` vorschreibt —
+und schreibt das Teilstück an seinen Offset. Jeder weitere Aufruf schreibt in
+die vorhandenen Bytes.
+
+Der Offset ist jetzt das, was er ist: eine Position im Puffer. Damit wird
+auch die Reihenfolge der Aufrufe gleichgültig — gemessen mit den Vertices in
+umgekehrter Folge (4, 3, 2, 1, 0), Ergebnis korrekt.
+
+### 74.4 Warum die Lücke so lange unentdeckt blieb
+
+Alle bisherigen Tests benutzten den Ein-Aufruf-Weg. Er ist der häufigere, und
+er funktionierte. Der Zwei-Schritt-Weg trat erst auf, als ich begann, die
+**stillen Ausnahmen** im Rekorder durchzugehen: 29 Stellen mit
+`catch (e) { /* ignore */ }`. Jede davon ist ein Ort, an dem ein Fehler
+verschwindet, ohne dass jemand es merkt — und dieser hier war keine Ausnahme,
+sondern ein `else`-Zweig, der etwas Falsches tat, statt nichts zu tun.
+
+`bufferSubData` ohne vorhergehendes `bufferData` bleibt weiterhin
+abgelehnt (`no-geometry`): Ohne bekannte Größe ist nicht entscheidbar, ob der
+Puffer vollständig ist, und ein geratener Rest wäre schlimmer als nichts.
+
+### 74.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| `bufferData(daten)` | Modell | Modell |
+| `bufferData(size)` + `bufferSubData` | `no-geometry` | Modell |
+| Teilfüllung in beliebiger Reihenfolge | `no-geometry` | Modell |
+| `bufferSubData` ohne `bufferData` | `no-geometry` | `no-geometry` |
+| Indexpuffer über `bufferSubData` | kein Index | Index |
+| JS-Tests | 137 | 141 |
+
+---
+
+## 75. Der stille `return`
+
+### 75.1 Der Befund
+
+`remember()` hütet drei Grenzen. Zwei davon meldeten ihren Verlust:
+
+```js
+if (recorded.length >= MAX_BUFFERS) return;              // 64 — keine Meldung
+if (totalRecordedBytes() + size > MAX_PAYLOAD_BYTES) {   // 24 MB
+  recorder.oversize = true;
+  recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
+  return;
+}
+```
+
+Die erste Zeile war ein nacktes `return`. Ein Puffer jenseits der
+Anzahlgrenze verschwand ohne Spur. Gemessen:
+
+```
+70 Puffer angelegt, der gezeichnete war der 70.
+  -> payload-sent, droppedBytes: 0, oversize: false
+```
+
+Ein Modell mit sieben Bauteilen erscheint mit einem — und keine Zahl im
+gesamten Export nennt die anderen sechs.
+
+### 75.2 Warum die Anzahlgrenze überhaupt existiert
+
+`MAX_BUFFERS = 64` ist eine Gedächtnisgrenze: Jeder Puffer liegt als Kopie
+im Speicher der WebView, und eine Szene mit hunderten kleinen Puffern
+(Partikel, Instanz-Attribute, Debug-Daten) würde den Export zum Stehen
+bringen. Die Grenze ist berechtigt — ihr **Schweigen** war es nicht.
+
+### 75.3 Der Fix und seine Folge
+
+Der Zweig zählt jetzt wie der darunter: Bytes, `oversize` und zusätzlich die
+Zahl der Puffer. Damit war der Verlust sichtbar — und sofort zeigte sich der
+nächste Fehler:
+
+```
+216 Byte verloren  ->  "Rund 1 MB Geometrie passten nicht in einen
+                       Durchgang (Grenze 24 MB)"
+```
+
+`megabytes = (droppedBytes / (1024*1024)).coerceAtLeast(1)` — die 1 war
+freundlich gemeint und machte aus 216 Byte eine Aussage über die
+**Bytegrenze**, die hier gar nicht gegriffen hatte. Sechs fehlende Puffer
+und zu wenig Bytes für einen einzigen sind zwei verschiedene Ursachen; sie
+in eine Meldung zu zwingen erzeugt eine Zahl, die falsch ist.
+
+Das Feld `droppedBuffers` trennt sie. Die neue Meldung nennt die Zahl der
+Puffer und die richtige Grenze (64). Die Byte-Meldung bleibt für den Fall,
+den sie beschreibt.
+
+### 75.4 Die Lehre
+
+Ein `return` ohne Zähler ist die kompakteste Form von stillem Verlust. Beim
+Durchgehen der 29 `catch (e) { /* ignore */ }`-Stellen war keine dabei, die
+etwas verschluckte — der Fehler stand in einem `if`, das gar keinen Fehler
+sah. **Stille ist nicht an `catch` gebunden.**
+
+### 75.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 70 Puffer, 64 erlaubt | `droppedBytes: 0`, keine Meldung | `droppedBuffers: 6`, Meldung |
+| Meldungstext | „Rund 1 MB (Grenze 24 MB)" bei 216 Byte | „6 Puffer (Grenze 64)" |
+| Export unter der Grenze | 0 | 0 (Gegenprobe) |
+| JS-Tests | 141 | 143 |
+
+---
+
+## 76. Der Fehler, den kein Test finden konnte
+
+### 76.1 Der Befund
+
+CI-Lauf 98 war rot. Die Ursache stand in einer Zeile, die ich in Kapitel 75
+geschrieben hatte:
+
+```kotlin
+Kind.WEBGL_DROPPED_BUFFERS ->
+    t.bridgeWebglDroppedBuffersFmt(value)        // value: String, erwartet Int
+```
+
+Fünf Nachbarzweige darüber machen es richtig (`value.toIntOrNull() ?: 0`).
+Diese eine Zeile nicht.
+
+### 76.2 Warum kein Test das gefunden hat
+
+Drei Prüfungen liefen vor dem Commit, alle grün:
+
+| Prüfung | Was sie sieht | Was sie nicht sieht |
+|---|---|---|
+| JS-Test 142/143 | Feld `droppedBuffers` im Payload | den Kotlin-Aufruf |
+| Kotlin-Test (neu) | Text in DE und EN, Zahl, Grenze | ob der Aufruf typkorrekt ist |
+| Quelltext-Inspektion | ob `WEBGL_DROPPED_BUFFERS` irgendwo steht | ob es kompiliert |
+
+Das ist keine Lücke im Testdesign, sondern eine Eigenschaft der Testpyramide:
+**Typen prüft der Compiler, nicht der Test.** Ein Test, der `text(Kind, "6", t)`
+aufruft, ist selbst typkorrekt — er kann den falschen Aufruf daneben nicht
+bemerken.
+
+### 76.3 Die Konsequenz für diese Umgebung
+
+In dieser Sandbox gibt es kein JDK und kein Android-SDK. Kotlin wird
+**nicht** kompiliert; geprüft wird per Quelltext-Inspektion. Damit ist die
+CI die erste Instanz, die Typfehler sieht — mit rund neun Minuten Latenz
+und ohne Logzugriff.
+
+Das ist eine harte Grenze und keine Ausrede. Was daraus folgt:
+
+* Bei jeder Änderung an `BridgeMessages.text` gehört ein Blick auf die
+  **Signatur** der aufgerufenen Methode, nicht nur auf ihren Namen.
+* `value` ist immer ein `String`. Jede `…Fmt(count: Int)` braucht
+  `value.toIntOrNull() ?: 0`; jede `…Fmt(reason: String)` nimmt `value`.
+* Ein grüner JS-Test sagt nichts über Kotlin, ein grüner Inspektions-Test
+  sagt nichts über Typen.
+
+### 76.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| CI-Lauf 98 | rot (Typfehler) | — |
+| CI-Lauf 100 | — | grün |
+| JS-Tests | 143 | 143 |
+| Doku | Kapitel 75 | Kapitel 76 |
+
+---
+
+## 77. Der Puffer, der in Stücken gezeichnet wird
+
+### 77.1 Der Befund
+
+Ein Puffer, der in mehreren `drawArrays`-Aufrufen stückweise gezeichnet
+wird, ist das häufigste Muster **erzeugter** Geometrie: Chunk-Streaming,
+Worker-Threads, Text-Atlas, Terrain-Kacheln.
+
+```js
+gl.drawArrays(gl.TRIANGLES, 0, 3);   // Dreieck A, Vertices 0..2
+gl.drawArrays(gl.TRIANGLES, 3, 3);   // Dreieck B, Vertices 3..5
+```
+
+Gemessen:
+
+```
+positions: [0,0,0, 1,0,0, 0,1,0]          ← nur drei Vertices
+indices:   [0,1,2, 0,1,2]                 ← Dreieck A doppelt, B fehlt
+```
+
+Beide Aufrufe landen in **einer** Einheit (gleicher Puffer, gleicher
+Stride, gleiche Matrix) — das ist richtig. Aber `readUnit` kannte nur
+**einen** `arrays`-Bereich, den ersten:
+
+```js
+var arrayChunk = null;
+for (...) { if (chunk.kind === 'arrays') { arrayChunk = chunk; break; } }
+```
+
+Sein `first` wurde zur Basis für alles. Der zweite Bereich erzeugte seine
+Indizes 0..count-1 — relativ zu seinem *eigenen* `first`, also wieder ab
+null. Zwei Dreiecke, die auf verschiedene Vertices zeigen, wurden zu einem
+doppelten.
+
+### 77.2 Die Ironie
+
+Der Kommentar an dieser Stelle beschrieb den Fall bereits korrekt:
+
+> Ein Viewer, der einen gemeinsamen Puffer in Stücken zeichnet (häufig bei
+> erzeugter Geometrie), lieferte damit ein einziges unbrauchbares Mesh
+> statt mehrerer richtiger.
+
+Der Fix, der darunter stand, deckte aber nur den **ersten** Bereich ab. Die
+Diagnose war richtig, die Reparatur zu eng — und der Test dazu prüfte
+genau einen Aufruf.
+
+### 77.3 Der Fix
+
+Die Einheit umfasst jetzt den Bereich vom kleinsten `first` bis zum größten
+`first + count`. Jeder Bereich erzeugt seine Indizes relativ zu dieser
+gemeinsamen Basis:
+
+```js
+var spanFirst = Infinity, spanLast = 0;
+for (jeder arrays-Chunk) {
+  if (zu kurz fuer den Modus) { chunk.__threedTooShort = true; continue; }
+  spanFirst = min(spanFirst, first); spanLast = max(spanLast, first + count);
+}
+vertexBase = spanFirst; neededVertices = spanLast;
+// je Chunk:
+var firstOffset = chunk.first - vertexBase;
+seq = [firstOffset .. firstOffset + count - 1];
+```
+
+### 77.4 Die zwei Regeln, die zusammengehören
+
+Der erste Anlauf des Fixes brach Test 133 (Kapitel 71). Das ist eine
+nützliche Kollision, weil sie zeigt, dass zwei Aussagen gleichzeitig gelten
+müssen:
+
+1. **Ein zu kurzer Bereich wird übersprungen**, nicht die Einheit — ein
+   `drawArrays(TRIANGLES, 0, 2)` neben einem vollständigen Dreieck darf
+   das Dreieck nicht mitreißen.
+2. **Ist kein Bereich brauchbar, liefert die Einheit nichts** — sonst
+   greift der Rückfall „alle Vertices im Puffer", und aus zwei gezeichneten
+   Vertices wird ein Dreieck aus einem nie gezeichneten.
+
+Regel 1 allein lässt Kapitel 71 zurückkehren (gemessen: `positions
+[0,0,0, 5,0,0, 0,5,0]`, `indices [0,1,2]`). Regel 2 allein lässt 77.1
+zurückkehren. Beide zusammen sind der Fall:
+`arrayChunkTooSparse && spanNothingUsable`.
+
+### 77.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| Zwei Stücke, TRIANGLES | `[0,1,2,0,1,2]` | `[0,1,2,3,4,5]` |
+| Drei Stücke, gemischte Modi | Linie bei 0, Stück 3 fehlt | Dreieck+Linie+Dreieck getrennt |
+| Dreieck + zu kurzes Stück | `no-geometry` | Dreieck bleibt |
+| Einzelaufruf zu kurz | `no-geometry` | `no-geometry` (gehalten) |
+| JS-Tests | 143 | 146 |
+
+---
+
+## 78. Zwei Indexarten in einer Liste
+
+### 78.1 Der Befund
+
+Kapitel 77 machte sichtbar, dass `readUnit` mehrere `drawArrays`-Bereiche
+zusammenfassen muss. Dabei entstand ein Fehler, den es vorher nicht gab —
+weil vorher nur ein Bereich gelesen wurde:
+
+```js
+drawElements(4, 3, [0,1,2]);   // Indizes ABSOLUT: 0,1,2
+drawArrays(4, 3, 3);           // Vertices 3,4,5 — Indizes RELATIV zur Basis
+```
+
+Gemessen:
+
+```
+positions: [10,0,0, 11,0,0, 10,1,0]      ← nur die letzten drei
+indices:   [0,1,2, 0,1,2]                ← beide ab null
+```
+
+### 78.2 Warum
+
+Die beiden Indexarten haben verschiedene Bezugspunkte, und beides ist für
+sich richtig:
+
+* Ein **Element-Index** zeigt direkt in den Vertexpuffer. Er ist absolut;
+  er kann auf jeden Vertex zeigen, auch auf den letzten.
+* Ein **drawArrays-Index** ist eine Position innerhalb des Aufrufs. `first`
+  sagt, wo der Aufruf beginnt — der Index selbst zählt ab dort, also
+  relativ.
+
+In einer Einheit mit beiden Sorten gibt es keinen Versatz, der für beide
+stimmt. Wird die Basis aus den Arrays-Bereichen bestimmt, verschiebt sich
+die Vertexliste unter den Element-Indizes weg: Aus `[0,1,2]` auf die
+letzten drei Vertices wird `[0,1,2]` auf die falschen.
+
+### 78.3 Die Lösung
+
+**Sobald ein Element-Chunk in der Einheit ist, muss die Basis 0 sein.**
+
+Seine Indizes können auf jeden Vertex zeigen — also muss die Vertexliste
+bei 0 beginnen. Das kostet die Vertices vor dem ersten gezeichneten
+Bereich, wenn der Puffer am Anfang ungenutzt ist. In glTF ist ein
+Accessor mit unbenutzten Vertices erlaubt, und ein paar Kilobyte sind
+billiger als ein verschobenes Modell.
+
+Die Alternative — Element-Indizes um die Basis verschieben — wäre auch
+gegangen, aber sie ändert *absolute* Indizes, um sie an eine *relative*
+Konvention anzupassen. Die Basis auf 0 zu setzen lässt jede Indexart in
+ihrer eigenen Konvention und ist damit die kleinere Annahme.
+
+### 78.4 Eine Zeile, die nichts tat
+
+Der erste Anlauf enthielt zusätzlich:
+
+```js
+if (neededVertices < maxVertices) neededVertices = maxVertices;
+```
+
+Sie war wirkungslos. Die Zuweisung weiter unten (`maxVertices` gegen
+`vertexBase + maxIdx + 1`) setzt den Wert ohnehin — und mit `vertexBase = 0`
+liegt `maxIdx + 1` per Definition unter `maxVertices`, also wurde der
+frühere Wert überschrieben. Gemessen: entfernt, kein Test ändert sich.
+
+Das ist derselbe Typ wie Kapitel 72: eine Zeile mit plausiblem Kommentar,
+die nichts bewirkt. Der Unterschied ist, dass ich sie diesmal vor dem
+Commit gemessen habe statt danach.
+
+### 78.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| `drawElements` + `drawArrays`, gleicher Puffer | 3 von 6 Vertices, `[0,1,2,0,1,2]` | 6 Vertices, `[0,1,2,3,4,5]` |
+| nur `drawArrays` ab Vertex 3 | Basis = 3 | Basis = 3 (gegengeprüft) |
+| JS-Tests | 146 | 148 |
+
+---
+
+## 79. Das Attribut, das für alle wegfiel
+
+### 79.1 Der Befund
+
+Ein Modell mit Textur kam ohne Texturkoordinaten an — und alle acht
+Verlustfelder standen auf 0:
+
+```
+droppedTriangles=0 droppedBytes=0 skippedDraws=0 skippedPrimitives=0
+filteredQuads=0 textureBlocked=false compressedTextures=0 droppedBuffers=0
+uvs: FEHLEN
+```
+
+Der Aufbau, der das auslöst: ein Positionspuffer mit sechs Vertices, in
+zwei Stücken gezeichnet, mit **je eigenem UV-Puffer**:
+
+```js
+gl.drawArrays(4, 0, 3);   // UV-Puffer U1 (drei UVs)
+gl.drawArrays(4, 3, 3);   // UV-Puffer U2 (drei UVs, andere Werte)
+```
+
+### 79.2 Die Ursache
+
+Die beiden Aufrufe teilen den Positionspuffer, also landen sie nach Kapitel
+77 in **einer** Einheit. Die Einheit trägt aber nur *ein* Layout-Set — das
+des ersten Aufrufs:
+
+```js
+uvLayout = U1        // drei UVs, also sechs Werte
+vertexCount = 6      // die ganze Einheit
+readAttribute(uvLayout, 2, 6)   // braucht zwölf Werte, U1 hat sechs
+  -> null
+```
+
+`readAttribute` liefert korrekt nichts, weil der Puffer zu kurz ist. Das
+Ergebnis ist ebenfalls richtig — was falsch war, ist das **Schweigen**: Ein
+Attribut war vorhanden, wurde verworfen, und keine Zahl nannte es.
+
+### 79.3 Zwei verschiedene Stille
+
+Beim Nachgehen fanden sich zwei getrennte Wege, auf denen ein Attribut
+verschwinden kann, und beide waren stumm:
+
+1. **Eine Einheit, mehrere Puffer** (dieses Kapitel): Das Layout stammt vom
+   ersten Aufruf und ist zu kurz für die ganze Einheit. Der Verlust
+   entsteht in `readUnit`.
+2. **Mehrere Einheiten, teilweise vorhanden**: `mergeUnits` übernimmt ein
+   Attribut nur, wenn *jede* Einheit es hat — sonst bliebe die Ebene halb
+   gefüllt, und die fehlenden Einheiten bekämen UV (0,0), also die falsche
+   Texturstelle. Die Regel ist richtig, der Verlust war still.
+
+Beide zählen jetzt in `droppedAttributes`.
+
+### 79.4 Warum nicht einfach übernehmen
+
+Die naheliegende Reaktion wäre, den UV-Puffer U2 doch zu lesen. Das geht
+nicht: Das Attribut-Layout ist Teil der Einheit, nicht des Aufrufs. Um zwei
+verschiedene UV-Puffer in einer Einheit zu unterstützen, müsste jede Einheit
+in Aufrufe zerfallen — dann wären es zwei Meshes mit je drei Vertices, und
+die Geometrie wäre zerschnitten. Das ist ein eigener Umbau, kein Fix, und
+er würde die Fallback-Pfade treffen, die auf ganzen Einheiten arbeiten.
+
+Die ehrliche Zwischenlösung: nicht übernehmen (halb gefüllt wäre falsch),
+aber sagen.
+
+### 79.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| Sechs Vertices, zwei UV-Puffer (3+3) | `uvs` fehlt, keine Meldung | `uvs` fehlt, `droppedAttributes: 1`, Meldung |
+| Nur ein UV-Puffer für alle Stücke | UVs kommen an | UVs kommen an, Zähler 0 (Gegenprobe) |
+| JS-Tests | 148 | 150 |
+
+---
+
+## 80. Dieselbe Stille auf dem anderen Weg
+
+### 80.1 Der Befund
+
+Kapitel 79 hat `droppedAttributes` für den Hauptweg eingeführt. Der
+Rückfallweg — die Rekonstruktion ohne Zeichenaufrufe — hat dieselbe
+Längenprüfung und dieselbe Stille:
+
+```js
+var uvBinding = findBinding(2, 2, used);
+var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
+if (uvs && uvs.length !== vertexCount * 2) uvs = null;   // weg, ohne Zähler
+```
+
+Gemessen: sechs Positionen, drei UVs, kein `drawArrays`:
+
+```
+Status: payload-sent, v: 1
+uvs: fehlt
+droppedAttributes: 0
+```
+
+Ob der Nutzer eine Meldung bekam, hing damit davon ab, **welcher Pfad
+gegriffen hat** — und das ist eine Eigenschaft der Seite, nicht des
+Verlusts.
+
+### 80.2 Warum das ein eigener Befund ist
+
+Der Hauptweg und der Rückfallweg sind zwei Programme mit demselben
+Auftrag. Sie teilen sich Hilfsfunktionen (`readAttribute`,
+`findBinding`), aber nicht die Buchführung. Jede Verbesserung an der
+Meldung muss beide erreichen — sonst entsteht eine Berichterstattung, die
+von Implementierungsdetails abhängt.
+
+Das ist der dritte Fall dieser Art in dieser Runde (nach `droppedBuffers`,
+das nur im v2-Payload stand, bevor ich die Stelle prüfte, und
+`compressedTextures`, Kapitel 69). Die Lehre ist jedes Mal dieselbe: **Ein
+Feld, das nur auf einem Pfad gesetzt wird, ist ein Feld, das manchmal
+lügt.**
+
+### 80.3 Der Fix
+
+Drei Zähler im Rückfallweg, an denselben drei Stellen wie im Hauptweg:
+Normale, UVs, Farben. Die Bedingung ist jeweils `binding vorhanden &&
+Leseergebnis null` — also genau der Fall, in dem ein geprüfter Puffer
+verworfen wird. Ein fehlendes Layout zählt nicht: Das ist kein Verlust,
+sondern eine Szene ohne dieses Attribut.
+
+### 80.4 Stand
+
+| Pfad | Aufbau | vorher | jetzt |
+|---|---|---|---|
+| v2 (readUnit) | zwei UV-Puffer in einer Einheit | 0 | 1 |
+| v1 (Rückfall) | UV-Puffer zu kurz | 0 | 1 |
+| v1, passende Längen | — | 0 | 0 (Gegenprobe) |
+| JS-Tests | | 150 | 152 |
+
+---
+
+## 81. Die zweite UV-Ebene, die nur ein Pfad kannte
+
+### 81.1 Der Befund
+
+Der Hauptweg kennt seit Kapitel 67 zwei UV-Ebenen (`uvs`, `uvs2`) — für
+Lightmaps und Detailtexturen. Der Rückfallweg las nur **ein** VEC2:
+
+```js
+var uvBinding = findBinding(2, 2, used);
+var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
+```
+
+Gemessen mit zwei VEC2-Puffern und keinem `drawArrays`:
+
+```
+Status: payload-sent, v: 1
+uvs:   da
+uvs2:  fehlt        ← still
+```
+
+Ein Modell mit Lightmap kommt damit ohne zweite Ebene an. Die Textur landet
+auf der falschen Ebene oder gar nicht — und nichts sagt es.
+
+### 81.2 Die Reihenfolge war ebenfalls falsch
+
+Der erste Anlauf des Fixes las beide Ebenen, aber vertauscht: `uvs` bekam
+die Werte von U2, `uvs2` die von U1. Die Ursache:
+
+```js
+findBinding(preferredIndex, ...)   // 1. prüft preferredIndex, 2. die Schleife
+findBinding(2, 2, used)            // findet also U2 zuerst
+```
+
+`TEXCOORD_0` liegt konventionsgemäß an Attribut 1, `TEXCOORD_1` an 2. Der
+Aufruf bevorzugte für die *erste* Ebene den Index 2 und griff damit die
+zweite Ebene zuerst ab. Gemessen nach dem Fix: `uvs [0,0,1,0,0,1]`,
+`uvs2 [0.5,0.5,…]` — mit vertauschter Bevorzugung genau umgekehrt.
+
+Das ist der Grund, warum die Bevorzugung `findBinding(1, 2, used)` lautet und
+nicht `findBinding(2, 2, used)`: Die Zahl im Aufruf ist eine **Vermutung über
+die Konvention**, und eine falsche Vermutung tauscht still zwei Ebenen.
+
+### 81.3 Die Prüfung, dass die Bevorzugung nicht zu streng ist
+
+`findBinding` fällt auf die Schleife zurück, wenn der bevorzugte Index nicht
+passt. Gemessen mit dem UV-Puffer an Attribut 3 und an Attribut 7: beide
+Fälle liefern die UVs korrekt. Die Bevorzugung ordnet nur, sie schließt
+nichts aus.
+
+### 81.4 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| v1, zwei VEC2 an Index 1 und 2 | `uvs` da, `uvs2` fehlt | beide da, richtige Reihenfolge |
+| v1, ein VEC2 | `uvs` da | `uvs` da, `uvs2` weg (Gegenprobe) |
+| v1, VEC2 an Index 3 oder 7 | `uvs` da | `uvs` da (Bevorzugung schließt nichts aus) |
+| JS-Tests | 152 | 154 |
+
+---
+
+## 82. Die Tangente, die auf dem anderen Weg wieder Farbe wurde
+
+### 82.1 Der Befund
+
+Kapitel 73 hat für den Hauptweg geklärt, dass ein VEC4 eine Farbe **oder**
+eine Tangente sein kann. Der Rückfallweg hatte diese Unterscheidung nicht:
+
+```js
+var colorBinding = findBinding(3, 4, used);
+var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
+```
+
+Gemessen mit einer Tangente `(-0.7, 0, 0.7, -1)` an Attribut 6:
+
+```
+Status: payload-sent, v: 1
+colors: [-0.7, 0, 0.7, -1]      ← eine Richtung als Farbe
+tangents: (fehlt)
+```
+
+Negative Farbkomponenten sind in glTF nicht verboten, aber sie sind ein
+sicheres Zeichen: Eine Vertexfarbe liegt in `[0,1]`. Eine **negative**
+Farbe kommt praktisch nicht vor — eine Tangente mit `w = -1` schon.
+
+### 82.2 Der zweite, schwierigere Teil
+
+Der naheliegende Fix — „wenn es wie eine Tangente aussieht, ist es eine" —
+reicht nicht, denn eine Szene kann **beide** haben. Der erste Anlauf sah
+so aus:
+
+```js
+var colorBinding = findBinding(3, 4, used);
+if (colorBinding && hasTangentShape(colorBinding, vertexCount)) {
+  tangentBinding = colorBinding;
+  colorBinding = null;
+  var freiesVEC4 = findBinding(3, 4, used);   // sucht ERNEUT ab Index 3
+  ...
+}
+```
+
+`findBinding` liefert genau **ein** Layout — und das ist das erste
+passende. Lag die Farbe an Index 3 und die Tangente an 6, wurde das
+Farb-Layout als Tangente erkannt, und die erneute Suche begann wieder bei
+Index 3, wo die Farbe schon „verbraucht" war. Gemessen: `colors da,
+tangents FEHLT`.
+
+### 82.3 Die Lösung: erst sammeln, dann verteilen
+
+```js
+var vec4Kandidaten = [];         // ALLE freien VEC4-Layouts
+for (...) { if (size === 4 && frei) vec4Kandidaten.push(...); }
+vec4Kandidaten.sort(...)         // Farbe zuerst, dann nach Index
+for (jeder Kandidat) {
+  if (hasTangentShape(...)) tangentBinding = ...;
+  else                      colorBinding = ...;
+}
+```
+
+Der Sortierschlüssel ist die Form, nicht die Lage: Was wie eine Farbe
+aussieht, zuerst. Die Lage ordnet nur innerhalb der gleichen Form. Damit
+ist auch der vertauschte Fall abgedeckt — Tangente an Index 3, Farbe an
+6 —, gemessen und in Test 157 gehalten.
+
+### 82.4 Dieselbe Klasse, drittes Mal
+
+Kapitel 73 (Hauptweg), dieses Kapitel (Rückfallweg) und Kapitel 81 (zweite
+UV-Ebene) sind derselbe Fehlertyp: **eine Regel, die auf einem Pfad gilt
+und auf dem anderen fehlt.** Die drei Kapitel sind der Preis dafür, dass
+die beiden Programme getrennt gewachsen sind.
+
+### 82.5 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| v1: nur Tangente | `colors` = Richtung, `tangents` fehlt | `tangents` da, keine Farbe |
+| v1: nur Farbe | `colors` da | `colors` da (Gegenprobe) |
+| v1: Farbe@3 + Tangente@6 | nur Farbe | beide |
+| v1: Tangente@3 + Farbe@6 | nur Farbe | beide |
+| JS-Tests | 154 | 157 |
+
+---
+
+## 83. Die Farbe, die als Leuchtnormale exportiert wurde
+
+### 83.1 Der Befund
+
+Kapitel 82 hat den Rückfallweg für **VEC4** getrennt (Farbe oder Tangente).
+Für **VEC3** hatte er dieselbe Unterscheidung nie bekommen:
+
+```js
+var normalBinding = findBinding(1, 3, used);
+var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
+```
+
+glTF erlaubt `COLOR_0` mit **drei** Komponenten. Ein solches Modell hat
+also zwei VEC3-Attribute, die nicht zu unterscheiden sind — außer an der
+Form. Gemessen mit einer VEC3-Farbe `(0.2, 0.4, 0.6)` an Index 5:
+
+```
+Status: payload-sent
+normals: [0.20000000298023224, 0.4000000059604645, 0.6000000238418579]
+colors:  (fehlt)
+```
+
+Das Modell wird also mit einer „Normale" beleuchtet, die keine ist — es
+erscheint falsch schattiert und/oder fleckig —, und seine Vertexfarben
+fehlen. Es ist derselbe Fehlertyp wie Kapitel 82, nur eine Komponente
+kleiner.
+
+### 83.2 Was die Form hergibt
+
+`hasNormalShape` prüft: Einheitslänge (Toleranz 0.05) bei über 80 % der
+Vertices, sonst negative Anteile bei über 20 %. Gemessen an je drei
+Vertices:
+
+| Werte | Normale? | richtig? |
+|---|---|---|
+| `(0,0,1)` | ja | ja |
+| `(-1,0,0)` | ja | ja |
+| `(0.2,0.4,0.6)` | nein | ja |
+| weiss `(1,1,1)` | nein | ja |
+| `(0.5,0.5,0.5)` | nein | ja |
+| schwarz `(0,0,0)` | nein | ja |
+| rot `(1,0,0)` | ja | **falsch** |
+
+Der letzte Fall ist die Grenze der Methode, und sie ist unvermeidbar:
+`(1,0,0)` **ist** ein gültiger Einheitsvektor. Ein Modell mit einer
+einfarbigen roten Vertexfarbe wird als Normale gelesen. Die Entscheidung
+bleibt: **im Zweifel Normale**, weil eine falsche Normale nur die
+Beleuchtung trifft, eine falsche Farbe aber das ganze Aussehen. Dieselbe
+Güterabwägung wie in Kapitel 73.4.
+
+### 83.3 Die Umsetzung — und eine Sortierung, die nichts tat
+
+Die freien VEC3-Layouts werden gesammelt, und **jeder** Kandidat landet
+nach seiner Form in einem von zwei Fächern:
+
+```js
+for (jeder freie VEC3-Kandidat) {
+  if (hasNormalShape(kandidat)) { if (!normalBinding)  normalBinding  = kandidat; }
+  else                          { if (!color3Binding)  color3Binding  = kandidat; }
+}
+if (!normalBinding && !color3Binding && kandidaten.length) normalBinding = kandidaten[0];
+```
+
+Der erste Anlauf sortierte die Kandidaten vorher noch nach Form („Normale
+zuerst, dann nach Index"). Die Gegenprobe zeigte: **ohne diese Sortierung
+bleiben alle Tests grün.** Der Grund ist einleuchtend — die Schleife prüft
+die Form ohnehin für jeden Kandidaten selbst, die Sortierung konnte das
+Ergebnis gar nicht ändern. Sie ist entfernt; die Lage wirkt nur noch
+dadurch, dass die Kandidaten in Index-Reihenfolge gesammelt werden.
+
+Eine VEC3-Farbe wird auf **RGBA** erweitert (Alpha 1), weil der Builder
+`COLOR_0` als VEC4 schreibt. Ohne die Erweiterung wäre der Puffer ein
+Viertel zu kurz.
+
+### 83.4 Stand
+
+| Aufbau (v1) | vorher | jetzt |
+|---|---|---|
+| nur Normale `(0,0,1)` | Normale | Normale (Gegenprobe) |
+| nur Farbe `(0.2,0.4,0.6)` | Normale = Farbwerte | Farbe RGBA, keine Normale |
+| Normale@1 + Farbe@5 | nur Normale | beide |
+| Farbe@1 + Normale@5 | nur Normale | beide |
+| JS-Tests | 157 | 160 |
+
+Gegenproben: alte Logik (jedes VEC3 ist Normale) ⇒ 2 rot; Form immer
+„Normale" ⇒ 2 rot; RGB-Erweiterung entfernt ⇒ 2 rot; Farb-Fach entfernt
+⇒ 2 rot; Sortierung entfernt ⇒ **grün** (deshalb entfernt).
+
+---
+
+## 84. Die Farbe, die dieses Mal wirklich verschwand
+
+### 84.1 Der Befund
+
+Kapitel 83 hat dem Rückfallweg die VEC3-Farbe beigebracht — samt
+Umwandlung auf RGBA. Was das neue Stück **nicht** hatte, war ein Zähler
+für den Fall, dass es nicht funktioniert:
+
+```js
+if (!colors && color3Binding) {
+  var rgb3 = readAttribute(color3Binding, 3, vertexCount);
+  if (rgb3 && rgb3.length === vertexCount * 3) {   // stiller Ausgang
+    ...
+  }
+}
+```
+
+Gemessen mit einer VEC3-Farbe, die nur Werte für **zwei von drei**
+Vertices hat:
+
+```
+Status: payload-sent
+colors: (fehlt)
+droppedAttributes: 0
+```
+
+Die Farbe fehlt, und niemand erfährt es. Genau derselbe Fehler wie in
+Kapitel 60 und 80, ein Kapitel später als der Fix, der ihn hätte
+verhindern sollen. Das ist die wiederkehrende Eigenheit dieser
+Untersuchung: **Jedes neue Lesestück bringt seinen eigenen stillen
+Ausgang mit**, wenn man nicht sofort einen Zähler danebenstellt.
+
+### 84.2 Warum der vorhandene Zähler nicht greift
+
+Drei Zeilen weiter oben steht bereits:
+
+```js
+if (colorBinding && !colors) recorder.droppedAttributes = ... + 1;
+```
+
+Das half hier nicht, und zwar aus einem nachvollziehbaren Grund:
+`colorBinding` zeigt auf die **VEC4**-Farbe. Ist eine VEC3-Farbe im
+Spiel, ist `colorBinding` `null` — der Zweig wird nie betreten. Der neue
+Lesezugriff braucht seinen eigenen Zähler, direkt an seinem eigenen
+Ausgang:
+
+```js
+if (!rgb3 || rgb3.length !== vertexCount * 3) {
+  recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+}
+```
+
+### 84.3 Die Meldung ist vollständig
+
+Der Weg zum Nutzer war bereits gebaut (Kapitel 60):
+
+| Stufe | Feld | Zustand |
+|---|---|---|
+| Recorder (JS) | `droppedAttributes` | jetzt auch für VEC3-Farben |
+| Parser (Kotlin) | `HookResult.droppedAttributes` | liest das Feld (Zeile 639) |
+| Bridge (Kotlin) | `WEBGL_DROPPED_ATTRIBUTES` | `> 0` ⇒ Meldung (Zeile 389) |
+| Text (i18n) | DE/EN | seit Kapitel 79/60 vorhanden |
+
+Ein neuer Zähler ohne Leser wäre keine Information — hier ist der Leser
+schon da, es fehlte nur die Zahl.
+
+### 84.4 Stand
+
+| Aufbau (v1) | vorher | jetzt |
+|---|---|---|
+| VEC3-Farbe, 2 von 3 Vertices | `colors` fehlt, `droppedAttributes` 0 | `droppedAttributes` 1 |
+| VEC3-Farbe, vollständig | `colors` da, 0 | `colors` da, 0 (Gegenprobe) |
+| JS-Tests | 160 | 162 |
+
+Gegenproben: Zähler entfernt ⇒ 1 rot; Zähler immer ⇒ 1 rot (der
+Gegenproben-Test schlägt an, weil eine gelungene Farbe als Verlust
+gemeldet würde).
+
+---
+
+## 85. Die Knochen, die als Farbe exportiert wurden
+
+### 85.1 Der Befund
+
+Die Kapitel 73, 82, 83 und 84 haben den VEC4 auf **zwei** Bedeutungen
+untersucht: Farbe und Tangente. Ein VEC4 im Vertexpuffer kann aber **vier**
+Dinge sein, denn glTF legt Skinning-Daten genauso ab:
+
+| Attribut | Form | Wertebereich |
+|---|---|---|
+| `COLOR_0` | VEC4 (auch VEC3) | `[0,1]` |
+| `TANGENT` | VEC4 | `[-1,1]`, `w` = ±1 |
+| `WEIGHTS_0` | VEC4 | `[0,1]`, Summe je Vertex = 1 |
+| `JOINTS_0` | VEC4 ganzzahlig | kleine Indizes, 0…~64 |
+
+Gemessen, beide Wege, jeweils drei Vertices:
+
+```
+JOINTS_0   UBYTE (0,0,0,0)      -> colors [0,0,0,0]   x3, droppedAttributes 0
+WEIGHTS_0  FLOAT (1,0,0,0)      -> colors [1,0,0,0]   x3, droppedAttributes 0
+WEIGHTS_0  FLOAT (0.5,0.5,0,0)  -> colors [0.5,0.5,0,0] x3, droppedAttributes 0
+```
+
+Zwei sehr unangenehme Ergebnisse, und beide sind **stumm**:
+
+- `JOINTS_0` schreibt eine **schwarze** Vertexfarbe (alle Indizes 0). Das
+  Modell wird schwarz — und da glTF eine schwarze Farbe erlaubt, sieht es
+  aus wie ein Materialfehler, nicht wie ein Exportfehler.
+- `WEIGHTS_0` schreibt die Gewichte als Farbe. Bei der häufigsten
+  Ruhepose `(1,0,0,0)` wird das Modell **rot**.
+
+In beiden Fällen fehlt das eigentliche Attribut. Ein GLB ohne Skelett
+kann Skinning-Daten ohnehin nicht verwenden — aber es darf nicht
+**stattdessen** eine erfundene Farbe bekommen.
+
+### 85.2 Wie man sie unterscheidet
+
+Drei Merkmale, nach Verlässlichkeit geordnet:
+
+**1. Der Typ, mit `normalized` (sicher).** Die glTF-Spezifikation verlangt
+für `COLOR_0` aus Ganzzahlen ausdrücklich `normalized: true`; `JOINTS_0`
+wird dagegen **roh** gelesen, sonst wäre der Index kein Index. Die
+Unterscheidung ist damit keine Heuristik, sondern eine Zusage der Spec:
+
+```js
+var info = typeInfo(layout.type);
+if (!info || !info.int) return false;   // JOINTS_0 ist ganzzahlig
+if (layout.normalized) return false;    // und nie normalized
+```
+
+Der zweite Teil ist nicht überflüssig. Eine **weiße** Ganzzahl-Farbe
+`(255,255,255,255)` ist normiert lauter Einsen — also vier Ganzzahlen und
+damit exakt die Form von `JOINTS_0`. Ohne die `normalized`-Prüfung wird
+sie verworfen. Gemessen: mit Prüfung `colors [1,1,1,1]`, ohne Prüfung
+`colors` fehlt.
+
+**2. Die Summe (gute Vermutung).** Gewichte summieren sich je Vertex zu 1;
+das tut keine Farbe. Gemessen gegen je drei Vertices:
+
+| Werte | Summe = 1? | Farbe? |
+|---|---|---|
+| `(1,0,0,0)` | ja | nein |
+| `(0.5,0.5,0,0)` | ja | nein |
+| `(0.25,0.25,0.5,0)` | ja | nein |
+| `(0.2,0.4,0.6,1)` | nein | ja |
+| `(1,1,1,1)` | nein | ja |
+
+Die Grenze ist offensichtlich: Eine Farbe, deren vier Kanäle sich zu 1
+summieren, ist von Gewichten nicht zu unterscheiden. Deshalb steht diese
+Prüfung **zuletzt** — Typ und `normalized` entscheiden vorher.
+
+**3. Der Wertebereich (Gürtel und Hosenträger).** Knochen-Indizes sind
+kleine, nicht-negative Ganzzahlen.
+
+### 85.3 Der Fehler im Fehler
+
+Die erste Fassung des Fixes wirkte im Hauptweg und **nicht** im
+Rückfallweg — dieselbe Doppelspur wie in Kapitel 80 bis 84. Ursache war
+zwei Zeilen weiter unten:
+
+```js
+// Nichts passt auf „Farbe": das erste bleibt Farbe, damit kein Layout
+// ungenutzt liegen bleibt.
+if (!colorBinding && !tangentBinding && vec4Kandidaten.length > 0) {
+  colorBinding = vec4Kandidaten[0];
+}
+```
+
+Dieser Rückfall machte die eben getroffene Entscheidung zunichte: Das
+`JOINTS_0` war korrekt erkannt und verworfen — und wurde eine Zeile später
+doch als Farbe gesetzt. Gemessen: `jointBinding` gesetzt, `colors`
+trotzdem `[0,0,0,0]`. Der Rückfall gilt jetzt nur noch, wenn **kein**
+Skinning-Attribut erkannt wurde:
+
+```js
+if (!colorBinding && !tangentBinding && !jointBinding && !weightBinding && ...)
+```
+
+Das ist der lehrreichste Teil dieses Kapitels: Ein neuer Zweig am Anfang
+einer Kette kann von einem alten Rückfall am Ende der Kette aufgehoben
+werden. Wer nur den neuen Zweig prüft, sieht den Fehler nicht.
+
+### 85.4 `isFloatBinding` heißt nicht, was sie sagt
+
+Der erste Anlauf scheiterte an einer falsch verstandenen Hilfsfunktion:
+
+```js
+function isFloatBinding(b) {
+  return !!b && typeInfo(b.type) !== null;    // jeder BEKANNTE Typ
+}
+```
+
+Sie prüft nicht „ist Float", sondern „ist lesbar" — der Name stammt aus
+einer Zeit, in der nur Float gelesen werden konnte (der Kommentar an der
+Funktion sagt es inzwischen). Für `JOINTS_0` heißt das: Die Bedingung
+`!isFloatBinding(cand)` war **nie** wahr, und `UBYTE` fiel gar nicht erst
+in die Prüfung. Gebraucht wird `typeInfo(layout.type).int`.
+
+### 85.5 Stand
+
+| Aufbau (je drei Vertices) | vorher (v1 und v2) | jetzt |
+|---|---|---|
+| `JOINTS_0` UBYTE roh | `colors [0,0,0,0]`, 0 | keine Farbe, `droppedAttributes` 1 |
+| `JOINTS_0` UBYTE normiert | `colors [0,0,0,0]`, 0 | Farbe `[1,1,1,1]` (Gegenprobe) |
+| `WEIGHTS_0 (1,0,0,0)` | `colors [1,0,0,0]`, 0 | keine Farbe, `droppedAttributes` 1 |
+| `WEIGHTS_0 (0.5,0.5,0,0)` | `colors [0.5,0.5,0,0]`, 0 | keine Farbe, `droppedAttributes` 1 |
+| Farbe + `WEIGHTS_0` | Farbe | Farbe, kein Verlust gezählt |
+| echte Farbe | Farbe | Farbe (Gegenprobe) |
+| Tangente | Tangente | Tangente (unverändert) |
+| JS-Tests | 162 | 166 |
+
+Gegenproben (jede einzeln, Suite jeweils zurückgesetzt): `hasJointShape`
+immer falsch ⇒ 1 rot; `normalized`-Prüfung entfernt ⇒ 1 rot;
+`hasWeightShape` immer falsch ⇒ 1 rot; immer wahr ⇒ 6 rot; Rückfall ohne
+Skinning-Ausnahme ⇒ 2 rot.
+
+---
+
+## 86. Die Meldung, die etwas Falsches sagte
+
+### 86.1 Der Befund
+
+Kapitel 85 hat Skinning-Attribute erkannt und verworfen — mit einem
+Zähler, der gut aussah: `droppedAttributes` erhöht, Meldung erscheint,
+alles gemeldet. Nur stimmte der **Text** nicht. Er lautet (Kapitel 60):
+
+> „Ein Teil des Modells kam ohne Texturkoordinaten, Normalen oder Farben
+> an: Diese Angaben lagen nicht für alle Bauteile vor […]"
+
+Ein verworfenes `JOINTS_0` ist aber kein Fall von „nicht für alle
+Bauteile vorhanden". Es lag vollständig vor, für jeden Vertex — es wurde
+**absichtlich nicht übernommen**, weil ein GLB ohne Skelett nichts damit
+anfangen kann. Der Satz nennt drei mögliche Ursachen, und keine davon
+trifft zu:
+
+| Teil der Meldung | stimmt bei `JOINTS_0`? |
+|---|---|
+| „Texturkoordinaten, Normalen oder Farben" | nein, es sind Knochen |
+| „lagen nicht für alle Bauteile vor" | nein, sie lagen für alle vor |
+| „eine halb gefüllte Ebene wäre falsch" | nein, das Problem ist ein anderes |
+
+Das ist unangenehmer als ein fehlender Zähler. Ein **falscher** Satz ist
+schlechter als kein Satz: Er schickt den Suchenden in die falsche
+Richtung — wer „Texturkoordinaten" liest, prüft die UV-Ebenen und nicht
+das Skelett.
+
+### 86.2 Warum ein eigenes Feld und nicht ein anderer Text
+
+Man könnte die Meldung allgemeiner formulieren („einige Angaben fehlen"),
+aber dann sagt sie nichts mehr. Die Entscheidung aus Kapitel 60 war
+ausdrücklich *ursachengerecht* — und zwei verschiedene Ursachen brauchen
+zwei Texte. Also ein eigenes Feld, auf demselben Weg wie alle anderen:
+
+| Stufe | Name | Datei |
+|---|---|---|
+| Recorder | `recorder.skinningDropped` | `hooks.js` |
+| Payload (v1 **und** v2) | `skinningDropped` | `hooks.js` |
+| Parser | `HookResult.skinningDropped` | `GlbBuilder.kt` |
+| Bridge | `Kind.WEBGL_SKINNING_DROPPED` | `JsBridge.kt`, `BridgeMessages.kt` |
+| Text | `bridgeWebglSkinningDroppedFmt` | `StringsDe.kt`, `StringsEn.kt` |
+
+Der neue Text nennt Ursache **und** Ergebnis:
+
+> „Das Modell war für eine Knochenanimation vorbereitet: Seine
+> Knochenzuordnung (JOINTS_0) und/oder seine Gewichte (WEIGHTS_0) lagen im
+> Puffer, konnten aber nicht übernommen werden — ohne Skelett hätte eine
+> halbe Zuordnung falsch gewirkt. Gespeichert ist die starre Pose."
+
+Der letzte Satz ist der wichtigste. Der Nutzer soll nicht rätseln, ob das
+Modell kaputt ist: Es ist in Ordnung, es steht nur still.
+
+### 86.3 Was der Test festhält
+
+Zwei Tests halten nicht nur fest, *dass* eine Meldung erscheint, sondern
+was sie sagen darf und was nicht:
+
+- Sie muss „Knochen" und „Gewichte" nennen (englisch „joint", „weights").
+- Sie darf **nicht** „Texturkoordinaten" oder „colours" enthalten — genau
+  das war der Fehler.
+- Sie muss das Ergebnis nennen („starre Pose" / „rigid pose").
+- Sie muss sich bei gleicher Zahl vom alten Text unterscheiden, sonst wäre
+  die Trennung nur im Code vorhanden und nicht in der Anzeige.
+
+### 86.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `JOINTS_0` verworfen | `droppedAttributes` 1, Text über Texturkoordinaten | `skinningDropped` 1, Text über Knochen |
+| `WEIGHTS_0` verworfen | dito | dito |
+| `droppedAttributes` | — | zählt nur noch echte Teilverluste |
+| JS-Tests | 166 | 166 (Feld umgestellt) |
+| Kotlin `BridgeMessagesTest` | 17 | 19 |
+
+---
+
+## 87. Die Bedingung, die ihren Grund verloren hatte
+
+### 87.1 Der Befund
+
+Kapitel 86 hat dem Skinning-Verlust ein eigenes Feld gegeben. Eine
+Bedingung blieb dabei stehen, und sie war jetzt falsch:
+
+```js
+if (jointLayout && !colorLayout) recorder.skinningDropped++;
+if (weightLayout && !colorLayout) recorder.skinningDropped++;
+```
+
+Gemessen mit einer echten Farbe an Index 3 **und** einem Gewicht an
+Index 7 — beide Wege:
+
+```
+v1  Farbe@3 + WEIGHTS@7  ->  colors [0.2,0.4,0.6,1], skinningDropped 0
+v2  Farbe@3 + WEIGHTS@7  ->  colors [0.2,0.4,0.6,1], skinningDropped 0
+v1  Farbe@3 + JOINTS@8   ->  colors [0.2,0.4,0.6,1], skinningDropped 0
+```
+
+Das Gewicht wird verworfen — es kommt weder in die Datei noch in einen
+Zähler. Derselbe stille Verlust wie in Kapitel 60, 80 und 84, ein Kapitel
+später als der Fix, der ihn beseitigen sollte.
+
+### 87.2 Warum die Bedingung einmal richtig war
+
+`!colorLayout` war kein Zufall, sondern eine Notlösung: Solange Skinning
+in **`droppedAttributes`** zählte, hätte ein zweiter Zähler für dasselbe
+Layout doppelt gezählt — einmal als verworfene Farbe, einmal als
+verworfene Knochen. Die Bedingung verhinderte genau das.
+
+Mit dem eigenen Feld in Kapitel 86 ist dieser Grund **entfallen**, die
+Bedingung aber geblieben. Sie schützt jetzt nichts mehr und verdeckt einen
+echten Verlust. Das ist die allgemeine Form: **Eine Bedingung, die aus
+einem Grund entstand, der später wegfällt, wird zur Fehlerquelle.** Sie
+sieht weiterhin plausibel aus, weil sie einmal plausibel war.
+
+### 87.3 Derselbe Fehler, andere Stelle
+
+Im Hauptweg steckte die Prüfung nicht als `if`-Bedingung, sondern **in der
+Bedingung des Farbe-Zweigs**:
+
+```js
+} else if (!colorLayout && !hasWeightShape(cand, vertexCount)) {
+  colorLayout = cand;                 // Farbe
+} else if (!colorLayout) {
+  if (!weightLayout) weightLayout = cand;   // Gewicht — nie erreicht
+}
+```
+
+Ist `colorLayout` schon gesetzt, springt der erste Zweig nicht — und der
+zweite auch nicht, weil `!colorLayout` dort ebenfalls steht. Das
+Gewichts-Layout fällt durch **beide** Zweige. Gemessen:
+`Farbe@3 + WEIGHTS@7 -> skinningDropped 0`.
+
+Die beiden Wege hatten also denselben Fehler in zwei verschiedenen Formen:
+einmal als zusätzliche Bedingung, einmal als doppelte Verneinung in einer
+Zweigkette. Beide sind jetzt beseitigt:
+
+```js
+// Hauptweg
+} else if (hasWeightShape(cand, vertexCount)) {
+  if (!weightLayout) weightLayout = cand;   // unabhaengig von der Farbe
+} else if (!colorLayout) {
+  colorLayout = cand;
+}
+```
+
+### 87.4 Stand
+
+| Aufbau | vorher | jetzt (v1 **und** v2) |
+|---|---|---|
+| Farbe@3 + WEIGHTS@7 | Farbe, `skinningDropped` 0 | Farbe, `skinningDropped` 1 |
+| Farbe@3 + JOINTS@8 | Farbe, 0 | Farbe, 1 |
+| nur Farbe@3 | Farbe, 0 | Farbe, 0 (Gegenprobe) |
+| nur WEIGHTS@7 | keine Farbe, 1 | keine Farbe, 1 |
+| JS-Tests | 166 | 168 |
+
+Gegenproben: alte Bedingung wieder eingebaut ⇒ 1 rot; Zähler ohne Prüfung
+(immer) ⇒ 1 rot.
+
+### 87.5 Die Reihe
+
+| Kapitel | Was still verloren ging |
+|---|---|
+| 60 | Attribut, das nur ein Teil der Einheiten hatte |
+| 80 | dasselbe auf dem anderen Weg (v1) |
+| 84 | unlesbare VEC3-Farbe |
+| 86 | falscher Text zur richtigen Zahl |
+| 87 | Verlust neben einer echten Farbe |
+
+Fünf Kapitel für **einen** Zähler. Das ist keine Wiederholung, sondern
+derselbe Fehler in fünf Verkleidungen — und die Lehre ist jedes Mal
+dieselbe: Nach jedem Fix muss der Fall **kombiniert** mit dem vorherigen
+gemessen werden, nicht nur einzeln.
+
+---
+
+## 88. Die zweite Textur ohne die erste
+
+### 88.1 Der Befund
+
+Der Builder schreibt jede vorhandene UV-Ebene als eigenes Attribut:
+
+```kotlin
+uvAccessor?.let { put("TEXCOORD_0", it) }
+uv2Accessor?.let { put("TEXCOORD_1", it) }
+```
+
+Beide sind unabhängig `?.let` — `TEXCOORD_1` kann also ohne
+`TEXCOORD_0` in der Datei landen. Der Payload lässt das zu, denn Parser
+und Builder prüfen nur die **Länge** jeder Ebene, nicht ihre **Lage**:
+
+```kotlin
+(uvs  == null || uvs.size  == vertexCount * 2) &&
+(uvs2 == null || uvs2.size == vertexCount * 2) &&
+```
+
+Gemessen (nachgebildete `isValid`-Logik, alter und neuer Stand):
+
+| Geometrie | alt | neu |
+|---|---|---|
+| `uvs2` ohne `uvs` | **gültig** | ungültig |
+| `uvs` und `uvs2` | gültig | gültig |
+| nur `uvs` | gültig | gültig |
+| `uvs2` zu kurz | ungültig | ungültig |
+
+Die glTF-Spezifikation verlangt, dass Texturkoordinaten-Ebenen
+**lückenlos bei `TEXCOORD_0` beginnen**. Eine Datei mit nur
+`TEXCOORD_1` ist ungültig; ein Betrachter ignoriert die Ebene dann oder
+zeigt die Textur an der falschen Stelle — und es gibt keine Meldung,
+weil die Datei „gebaut" wurde.
+
+### 88.2 Warum nur eine Prüfung und keine Reparatur
+
+Naheliegend wäre, die fehlende Ebene **aufzufüllen** — `uvs2` als
+`TEXCOORD_0` schreiben und `TEXCOORD_1` weglassen. Das wäre aber eine
+stille Umdeutung: Die Werte sind für Ebene 1 gedacht (Lightmap,
+Detailtextur), nicht für Ebene 0. Sie auf Ebene 0 zu schieben zeigt die
+Lightmap als Haupttextur — sichtbar falsch, aber schwer zu erkennen.
+
+`isValid()` abzulehnen ist die ehrliche Antwort. Der Nutzer bekommt über
+`INVALID_GEOMETRY` eine Meldung statt einer Datei, die aussieht wie ein
+Modell und keins ist.
+
+### 88.3 Die Meldung nennt jetzt die richtigen Zahlen
+
+`build()` gibt bei ungültiger Geometrie die Größen mit aus:
+
+```kotlin
+value = "${vertexCount} (positions=…, normals=…, uvs=…, uvs2=…)"
+```
+
+Vorher standen dort nur `positions` und `normals`. Für **genau diesen**
+Fehlerfall hätte die Meldung nichts gezeigt: Beide Zahlen sähen richtig
+aus, und die Ursache — `uvs` null bei gesetztem `uvs2` — wäre unsichtbar
+geblieben. Eine Fehlermeldung, die die entscheidende Zahl weglässt, ist
+eine halbe Meldung.
+
+### 88.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `uvs2` ohne `uvs` | Datei mit `TEXCOORD_1`, kein Fehler | abgelehnt |
+| beide Ebenen | gültig | gültig (Gegenprobe) |
+| nur `uvs` | gültig | gültig (Gegenprobe) |
+| Fehlertext | nennt `positions`, `normals` | zusätzlich `uvs`, `uvs2` |
+| Kotlin `GlbBuilderTest` | 24 | 25 |
+
+---
+
+## 89. Der Fix, der die Datei abgelehnt hätte
+
+### 89.1 Der Befund kam aus dem eigenen Fix
+
+Kapitel 88 hat `uvs2` ohne `uvs` für ungültig erklärt — richtig, denn glTF
+verlangt lückenlose UV-Ebenen. Die Frage, die danach zu stellen war:
+**Kann der Recorder so einen Payload überhaupt liefern?** Gemessen, beide
+Wege, erste Ebene zu kurz (zwei Vertices statt drei), zweite vollständig:
+
+```
+v1  UV0 zu kurz + UV1 ok  ->  uvs: -, uvs2: da, dropped 1
+v2  UV0 zu kurz + UV1 ok  ->  uvs: -, uvs2: da, dropped 2
+```
+
+Ja. Und das heißt: Der neue `isValid()`-Test hätte diese Szenen **komplett
+abgelehnt**. Der Nutzer hätte nicht ein Modell mit einer Textur bekommen,
+sondern eine Fehlermeldung und **gar nichts**. Ein Fix, der eine ungültige
+Datei verhindert, kann auf diesem Weg schlimmer sein als der Fehler.
+
+### 89.2 Die Regel gehört in den Recorder
+
+Die zweite Ebene fällt mit der ersten — sie allein ist nicht darstellbar:
+
+```js
+if (!uvs && uvs2) {
+  uvs2 = null;
+  recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+}
+```
+
+Ein Umdeuten auf Ebene 0 wäre die Alternative, aber falsch: Die Werte
+gehören zur Lightmap, nicht zur Haupttextur. Sie auf Ebene 0 zu schieben
+zeigt die Lightmap als Haupttextur — sichtbar falsch, und schwer zu
+erkennen, weil das Modell „eine Textur hat".
+
+### 89.3 Die zwei stillen Ausgänge daneben
+
+Beim Nachmessen fielen zwei weitere Lücken auf, beide im Hauptweg:
+
+**a) Zu kurze zweite Ebene ohne Zähler.** Der Zähler stand nur am
+Wegfallen der **ersten** Ebene:
+
+```
+v1  UV1 zu kurz, UV0 ok  ->  uvs: da, uvs2: -, dropped 1
+v2  UV1 zu kurz, UV0 ok  ->  uvs: da, uvs2: -, dropped 0   <- still
+```
+
+**b) `someUvs2` gab es nicht.** In `mergeUnits` werden fünf Attribute
+darauf geprüft, ob sie in **jeder** Einheit liegen; für vier gab es ein
+`some…`-Gegenstück, für `uvs2` nicht:
+
+```js
+var allUvs2 = true;                                    // vorhanden
+var someUvs = false, someColors = false, …;            // someUvs2 fehlt
+if (!read[k].uvs2) allUvs2 = false;                    // kein else-Zweig
+```
+
+Zwei Einheiten, eine mit vollständiger zweiter Ebene, die andere mit zu
+kurzem Puffer — gemessen: `uvs2` fehlt (richtig), `droppedAttributes 0`
+(falsch).
+
+### 89.4 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| UV0 zu kurz, UV1 vollständig | `uvs2` allein → Builder lehnt ab | beide weg, gezählt |
+| UV1 zu kurz, UV0 vollständig (v2) | `uvs2` weg, **0** | `uvs2` weg, 1 |
+| zwei Einheiten, eine mit UV2 (v2) | `uvs2` weg, **0** | `uvs2` weg, 1 |
+| beide Ebenen vollständig | beide da | beide da (Gegenprobe) |
+| zwei Einheiten, beide mit UV2 | beide da | beide da (Gegenprobe) |
+| JS-Tests | 168 | 173 |
+
+Gegenproben: Regel „ohne erste keine zweite" entfernt ⇒ 1 rot; Regel
+löscht **immer** `uvs2` ⇒ 3 rot; `someUvs2`-Meldung entfernt ⇒ 1 rot;
+Meldung immer ⇒ 2 rot.
+
+### 89.5 Die Lehre
+
+Ein Fix am **Verbraucher** (Builder) verändert, was der **Erzeuger**
+(Recorder) liefern darf. Wer nur eine Seite ändert, verschiebt den Fehler:
+aus „ungültige Datei" wird „keine Datei". Beide Seiten gehören in dieselbe
+Runde — und die Frage „kann mein Erzeuger das erzeugen?" gehört **vor** den
+Fix, nicht danach.
+
+---
+
+## 90. Die Meldung, die etwas erfunden hat
+
+### 90.1 Der Befund
+
+Kapitel 85 hat Knochen von Farben an der **Summe** unterschieden: Gewichte
+summieren sich je Vertex zu 1, Farben nicht. Der Test lief mit
+Fließkomma-Farben. Mit einer **ganzzahligen** Farbe fällt die Regel um:
+
+```js
+gl.bufferData(34962, new Int8Array([0,0,0,127, 0,0,0,127, 0,0,0,127]));
+gl.vertexAttribPointer(3, 4, 5120, true, 4, 0);   // BYTE, normalized
+```
+
+Byte `127` heißt normiert `1.0`. Nach dem Einlesen ist die Farbe also
+`(0,0,0,1)` — und das summiert sich zu **1**. Gemessen, beide Wege:
+
+```
+BYTE (0,0,0,127) normiert  ->  colors: -,  skinningDropped: 1
+BYTE (0,0,0,0)   normiert  ->  colors [0,0,0,0], 0
+BYTE (127,0,0,127) normiert ->  colors [1,0,0,1], 0
+```
+
+Eine **schwarze** Vertexfarbe, ganzzahlig gespeichert — in glTF der
+Normalfall für `COLOR_0`, weil Ganzzahlen ein Viertel des Platzes
+brauchen — verschwindet. Und das Modell bekommt die Meldung, es sei „für
+eine Knochenanimation vorbereitet" gewesen.
+
+Das ist die unangenehmste Sorte Fehler in dieser Reihe: nicht ein
+fehlender Satz, sondern ein **erfundener**. Wer die Meldung liest, sucht
+ein Skelett, das es nie gab.
+
+### 90.2 Die Zuspitzung
+
+Gemessen gegen je drei Vertices, mit der alten Regel (Summe = 1):
+
+| Werte (nach dem Einlesen) | Summe = 1 | aktive Kanäle | alt | richtig |
+|---|---|---|---|---|
+| `(0.5,0.5,0,0)` Gewicht | ja | 2 | Gewicht | Gewicht |
+| `(0.25,0.25,0.5,0)` Gewicht | ja | 3 | Gewicht | Gewicht |
+| `(1,0,0,0)` Gewicht | ja | **1** | Gewicht | mehrdeutig |
+| `(0,0,0,1)` schwarze Farbe | ja | **1** | Gewicht | Farbe |
+| `(1,0,0,1)` rote Farbe | nein | 2 | Farbe | Farbe |
+| `(1,1,1,1)` weiße Farbe | nein | 4 | Farbe | Farbe |
+| `(0.2,0.4,0.6,1)` Farbe | nein | 4 | Farbe | Farbe |
+
+Die Unterscheidung ist **Anzahl aktiver Kanäle**: Ein Gewicht hat
+typischerweise zwei bis vier beteiligte Knochen, eine Farbe kann auch nur
+einen haben. Mit „mindestens zwei aktive Kanäle" trennen sich alle obigen
+Fälle richtig — bis auf `(1,0,0,0)` und `(0,0,0,1)`, die **identisch**
+sind, sobald sie als Zahlen vorliegen.
+
+### 90.3 Die Abwägung
+
+`(1,0,0,0)` und `(0,0,0,1)` lassen sich nicht unterscheiden. Eine der
+beiden Deutungen muss falsch sein. Die Entscheidung:
+
+> **Im Zweifel Farbe.** Lieber eine Farbe behalten, die vielleicht ein
+> Gewicht ist, als eine Farbe erfinden, die sicher keine ist.
+
+Warum: Ein behaltenes Gewicht als Farbe färbt das Modell rot — sichtbar
+falsch, und der Nutzer sieht sofort, dass etwas nicht stimmt. Eine
+erfundene Meldung dagegen behauptet etwas über das Modell, das nicht
+stimmt, und schickt die Suche in eine falsche Richtung. Sichtbarer Fehler
+ist besser als unsichtbarer.
+
+Damit verliert die Erkennung einen Fall: `WEIGHTS_0` in der
+Ein-Knochen-Ruhepose `(1,0,0,0)` wird wieder als Farbe gelesen. Das ist
+bekannt, gemessen und in Kapitel 90.4 als Grenze festgehalten — nicht als
+offener Fehler. Wer ein Modell sieht, das in einer Ruhepose rot ist, weiß
+jetzt, warum.
+
+### 90.4 Stand
+
+| Aufbau | vorher | jetzt |
+|---|---|---|
+| `BYTE (0,0,0,127)` normiert | `colors` fehlt, `skinningDropped` 1 | `colors [0,0,0,1]`, 0 |
+| `(0.5,0.5,0,0)` Gewicht | erkannt | erkannt (Gegenprobe) |
+| `(0.25,0.25,0.5,0)` Gewicht | erkannt | erkannt (Gegenprobe) |
+| `(1,0,0,0)` Gewicht | erkannt | **als Farbe gelesen** (Grenze) |
+| übrige Farben | Farbe | Farbe |
+| JS-Tests | 173 | 175 |
+
+Gegenproben: Zusatzbedingung entfernt (nur Summe) ⇒ 1 rot;
+Zusatzbedingung verschärft (drei aktive Kanäle) ⇒ 2 rot. Die Bedingung ist
+damit von beiden Seiten eingeengt.
+
+---
+
+## 91. Der Eckpunkt, der in den Ursprung fiel
+
+### 91.1 Der Befund
+
+`JSON` kennt weder `NaN` noch `Infinity`. `JSON.stringify` macht daraus
+still `null`:
+
+```
+positions im Recorder: [0,0,0, 1,0,0, NaN,1,0]
+nach JSON.stringify:   [0,0,0, 1,0,0, null,1,0]
+```
+
+Im Parser stand dann:
+
+```kotlin
+out[i] = (el as? JsonPrimitive)?.content?.toFloatOrNull() ?: 0f
+```
+
+Gemessen (Wert → was ankommt):
+
+| im Puffer | nach JSON | im GLB |
+|---|---|---|
+| `NaN` | `null` | `0.0` |
+| `Infinity` | `null` | `0.0` |
+| alle `NaN` | alles `null` | alles `0.0` |
+
+Zwei Folgen, beide stumm:
+
+- **Ein Vertex** mit `NaN` liegt danach im Ursprung. Das Dreieck, zu dem er
+  gehört, ist verbogen — nicht weg, sondern falsch. Kein Zähler, keine
+  Meldung.
+- **Alle** Werte `NaN` ⇒ alle Positionen `0.0` ⇒ das Modell kollabiert zu
+  einem Punkt, und `isValid()` sagt weiterhin „gültig": Länge stimmt,
+  Teilbarkeit stimmt, Vertexzahl stimmt.
+
+Der zweite Fall ist der unangenehme: Eine Datei, die formal einwandfrei
+ist und beim Öffnen nichts zeigt.
+
+### 91.2 Warum das keine Erfindung ist
+
+`NaN` in einem Vertexpuffer entsteht nicht durch Fantasie, sondern durch
+Rechnung: eine Division durch null im Vertex-Shader, ein nicht
+initialisierter Puffer (manche Engines schreiben `NaN` als „noch nicht
+gesetzt"), ein `normalize()` auf einen Vektor der Länge 0.
+
+Der Recorder kann es nicht abfangen: Er liest Bytes, und `NaN` **ist** ein
+gültiges Bitmuster in einem `FLOAT`-Puffer. Erst beim Serialisieren wird
+daraus `null` — und genau dort geht die Information verloren, dass hier
+etwas kaputt war.
+
+### 91.3 Die Umsetzung
+
+`parseFloatArray` zählt jetzt, was es ersetzen musste:
+
+```kotlin
+val wert = (el as? JsonPrimitive)?.content?.toFloatOrNull()
+if (wert == null || !wert.isFinite()) {   // null ODER unendlich
+    kaputt++
+    out[i] = 0f
+}
+```
+
+`null` und `0` sind dabei **nicht** dasselbe: Eine 0 im Feld ist ein
+gültiger Koordinatenwert, ein `null` heißt „nicht lesbar". In `kotlinx`
+1.13 ist `JsonNull` kein `JsonPrimitive`, der Typcheck liefert also von
+selbst `null` — der Fall wird ohne Sonderbehandlung erkannt.
+
+Die Zahl geht als `nonFinitePositions` durch `HookResult` und `JsBridge`
+in eine eigene Meldung:
+
+> „Ein Eckpunkt des Modells hatte keine gültige Position: Im Puffer stand
+> eine Zahl, die keine ist (unendlich oder nicht darstellbar). Er wurde in
+> den Ursprung gesetzt — das Modell kann an dieser Stelle verbogen oder
+> verzerrt aussehen."
+
+Sie sagt, **was** passiert ist, **warum**, und **was der Nutzer sieht**.
+Das ist die Form, die sich in Kapitel 86 bewährt hat.
+
+### 91.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| ein `NaN` in den Positionen | Vertex im Ursprung, keine Meldung | `nonFinitePositions` 1, Meldung |
+| alle `NaN` | Modell = ein Punkt, „gültig" | Meldung nennt alle Werte |
+| brauchbare Positionen | — | 0 (Gegenprobe) |
+| Kotlin `GlbBuilderTest` | 25 | 27 |
+
+---
+
+## 92. Der Satz, der mehr behauptete als der Fehler
+
+### 92.1 Der Befund
+
+Die Meldung aus Kapitel 91 lautete in der Einzahl-Fassung:
+
+> „**Ein Eckpunkt** des Modells hatte keine gültige Position: […] **Er**
+> wurde in den Ursprung gesetzt"
+
+Der Zähler zählt aber **Werte**, nicht Eckpunkte. Ein Eckpunkt hat drei
+Koordinaten. Ein einzelner unbrauchbarer Wert verschiebt ihn in **einer
+Achse** — `(NaN, 1, 0)` wird zu `(0, 1, 0)`, nicht zu `(0, 0, 0)`. Der
+Satz behauptete damit etwas Stärkeres als der Fehler: Er beschrieb einen
+Eckpunkt im Ursprung, wo nur eine Achse auf null gesetzt wurde.
+
+Bei **drei** falschen Werten stimmt die Aussage — dann landet der Eckpunkt
+tatsächlich im Ursprung. Bei einem oder zwei nicht.
+
+### 92.2 Warum das zählt
+
+Das ist die zweite Verfeinerung derselben Meldung, und sie ist von
+derselben Art wie Kapitel 86: Ein Text, der präzise klingt und es nicht
+ist. Der Unterschied ist die Richtung — dort war der Satz **falsch**
+(Texturkoordinaten statt Knochen), hier ist er **zu stark** (Eckpunkt statt
+Wert). Beides schickt den Lesenden in eine falsche Erwartung: Wer „im
+Ursprung" liest, sucht das Loch an der falschen Stelle.
+
+### 92.3 Die neue Fassung
+
+> „**Ein Positionswert** des Modells war keine gültige Zahl (unendlich oder
+> nicht darstellbar) und wurde auf 0 gesetzt. Das Modell kann dadurch
+> verbogen oder verzerrt aussehen."
+
+Der Text nennt jetzt genau das, was der Zähler zählt, und was getan wurde
+(„auf 0 gesetzt"). Die Wirkung bleibt als vorsichtige Aussage („kann
+verbogen aussehen") — nicht als Behauptung über einen bestimmten Punkt.
+
+Englisch entsprechend: „One **position value** … was set to 0."
+
+### 92.4 Der Test hält es fest
+
+```kotlin
+assertTrue(!de1.contains("Eckpunkt"))     // nicht mehr behaupten
+assertTrue(de1.contains("Positionswert")) // sondern das Richtige
+assertTrue(de1.contains("0 gesetzt"))     // und was getan wurde
+```
+
+Die Verneinung ist dabei so wichtig wie die Behauptung: Ein Test, der nur
+prüft, dass „Positionswert" vorkommt, hätte die alte Fassung nicht
+erkannt — sie enthielt das Wort „Position" ebenfalls.
+
+### 92.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Einzahl-Fassung | „Ein Eckpunkt … in den Ursprung" | „Ein Positionswert … auf 0" |
+| englische Fassung | „One corner … at the origin" | „One position value … set to 0" |
+| Kotlin `BridgeMessagesTest` | 19 | 20 |
+
+---
+
+## 93. Die Normale, die zur Vertexfarbe wurde
+
+### 93.1 Der Befund
+
+Kapitel 91 hat `NaN` in den **Positionen** behandelt. Die anderen Attribute
+haben dieselbe Lücke — und bei einem davon ist die Folge schlimmer.
+Gemessen, beide Wege, je drei Vertices, ein einziger `NaN`:
+
+| Attribut | Ergebnis vorher |
+|---|---|
+| Positionen | `null` im Payload → `0.0` im GLB (Kapitel 91) |
+| **Normale** | **`normals` fehlt, `colors [0,0,1,1]`** |
+| UV | `uvs [0,0,null,0,0,1]` |
+| Farbe | `colors [0.2,0.4,0.6,1,null,…]` |
+
+Die zweite Zeile ist die interessante: Eine Normale `(0,0,1)` mit **einem**
+`NaN` wird nicht nur verworfen — sie wird zur **Vertexfarbe**. Das Modell
+bekommt eine grüne Einfärbung und keine Beleuchtungsnormalen.
+
+### 93.2 Warum
+
+`hasNormalShape` fragt zwei Dinge:
+
+```js
+var len = Math.sqrt(x * x + y * y + z * z);
+if (Math.abs(len - 1) < 0.05) unitCount++;      // Einheitsvektor?
+if (x < 0 || y < 0 || z < 0) negCount++;        // negative Anteile?
+```
+
+Mit `NaN` ist beides **falsch**: `Math.sqrt(NaN)` ist `NaN`, und jeder
+Vergleich mit `NaN` ist `false`. Das Layout ist damit „weder Einheitsvektor
+noch negativ" — und genau das ist die Bedingung für „das ist eine Farbe in
+`[0,1]`". Die Fehlklassifikation ist nicht Zufall, sondern die logische
+Folge einer Prüfung, die `NaN` nicht kennt.
+
+`NaN` ist dabei der einzige Wert, der **nicht gleich sich selbst** ist
+(`NaN !== NaN`); `Infinity` bleibt `Infinity`. Beides zählt:
+
+```js
+if (v !== v || v === Infinity || v === -Infinity) n++;
+```
+
+### 93.3 Die Umsetzung: prüfen vor der Bedeutung
+
+Der naheliegende Fix — die Prüfung in `hasNormalShape` ergänzen — ist
+**wirkungslos**. Das habe ich gemessen: Mit und ohne die Zusatzprüfung
+bleiben alle Tests grün, weil der Zuordnungszweig die Ebene schon vorher
+verwirft.
+
+Die Prüfung gehört deshalb **vor** die Bedeutung, an eine Stelle, die für
+alle Attribute gilt:
+
+```js
+if (nonFiniteBroken(cand, size, vertexCount)) {
+  nonFiniteLayout = cand;            // verworfen, gezaehlt
+} else if (!normalLayout && hasNormalShape(cand, vertexCount)) { … }
+```
+
+Das ist die eigentliche Lehre dieses Kapitels: **Eine Prüfung an der
+falschen Stelle ist so gut wie keine** — und man sieht es nur, wenn man
+die Gegenprobe macht. Drei eingefügte Prüfungen in `hasNormalShape`,
+`hasTangentShape` und `hasWeightShape` wurden nach der Gegenprobe wieder
+entfernt.
+
+### 93.4 Stand
+
+| Aufbau | vorher | jetzt (v1 **und** v2) |
+|---|---|---|
+| Normale mit `NaN` | `normals` fehlt, `colors [0,0,1,1]` | beides weg, `droppedAttributes` 1 |
+| UV mit `NaN` | `uvs` mit `null` | `uvs` weg, gezählt |
+| Farbe mit `NaN` | `colors` mit `null` | `colors` weg, gezählt |
+| saubere Normale/Farbe | bleiben | bleiben (Gegenprobe) |
+| JS-Tests | 175 | 179 |
+
+Gegenproben: `nonFiniteCount` immer 0 ⇒ 3 rot; `nonFiniteCount` findet
+alles ⇒ 38 rot (jedes Attribut verschwindet); Prüfung in
+`hasNormalShape` entfernt ⇒ **grün** (deshalb entfernt).
+
+### 93.5 Was noch offen ist
+
+Verworfen wird bisher nur im **Recorder**. Der Kotlin-Parser hat für die
+Positionen den Zähler `nonFinitePositions` (Kapitel 91); für Normale, UVs
+und Farben gibt es ihn noch nicht. Ein `NaN`, das auf einem anderen Weg in
+den Payload kommt — etwa aus einem älteren Extraktionslauf oder von Hand —
+würde dort weiterhin zu `0.0`. Der Recorder ist die einzige Quelle, also
+ist die Lücke derzeit theoretisch; sie zu schließen wäre der nächste
+Schritt.
+
+---
+
+## 94. Die zweite Tür
+
+### 94.1 Der Befund
+
+Kapitel 91 hat dem Kotlin-Parser einen Zähler für unbrauchbare
+Positionswerte gegeben. Kapitel 93 hat dasselbe Problem im Recorder für
+**alle** Attribute behoben. Zwischen beiden lag eine Lücke, die ich selbst
+in Kapitel 93.5 notiert hatte:
+
+```kotlin
+positions = …,                                        // zaehlt
+normals = parseFloatArray(root["normals"]),            // zaehlt nicht
+uvs = parseFloatArray(root["uvs"]),                    // zaehlt nicht
+colors = parseFloatArray(root["colors"]),              // zaehlt nicht
+```
+
+Der Recorder verwirft unbrauchbare Ebenen inzwischen, also kommt über ihn
+kein `NaN` mehr durch. Aber der Parser ist eine **zweite Tür**: Ein Payload
+aus einem älteren Extraktionslauf, ein nachgebauter Test, eine Datei von
+Hand — alles, was nicht durch den aktuellen Recorder lief, käme weiterhin
+als `0.0` an. Die Lücke war derzeit theoretisch; ein Zähler, der nur eine
+von fünf Quellen kennt, bleibt trotzdem falsch.
+
+### 94.2 Zwei Korrekturen, die zusammengehören
+
+**Der Zähler zählt jetzt alle Attribute.** `unbrauchbar[0]` wird an allen
+fünf `parseFloatArray`-Aufrufen mitgeführt:
+
+```kotlin
+normals = parseFloatArray(root["normals"], unbrauchbar, 0),
+uvs     = parseFloatArray(root["uvs"],     unbrauchbar, 0),
+…
+```
+
+**Der Name war danach falsch.** `nonFinitePositions` nannte eines von
+fünf Attributen. Ein Feldname, der weniger sagt als der Wert bedeutet,
+ist genau der Fehler aus Kapitel 92 in anderer Form — ein Text, der zu
+eng ist. Er heißt jetzt `nonFiniteValues`.
+
+### 94.3 Derselbe Fehler im Meldungstext
+
+Die Meldung sprach von „einem **Positionswert**". Nach der Erweiterung ist
+das wieder zu eng — sie sagt jetzt „ein **Wert**" und nennt die drei
+Folgen, die auftreten können:
+
+> „Ein Wert im Modell war keine gültige Zahl (unendlich oder nicht
+> darstellbar) und wurde auf 0 gesetzt. Das Modell kann dadurch verbogen,
+> falsch beleuchtet oder falsch texturiert aussehen."
+
+Die drei Folgen entsprechen den drei Attributgruppen: Positionen
+(verbogen), Normalen (Beleuchtung), UVs (Texturierung). Vorher stand nur
+„verbogen" da — richtig für Positionen, falsch für den Rest.
+
+### 94.4 Die Prüfkette in Kapitel 92 musste mitziehen
+
+Der Test aus Kapitel 92 verlangte, dass die Meldung **nicht** „Eckpunkt"
+enthält und **„Positionswert"** schon. Nach der Erweiterung ist die zweite
+Hälfte falsch geworden. Der Test prüft jetzt beides:
+
+```kotlin
+assertTrue (de1.contains("Wert"))            // nennt, was gezaehlt wird
+assertFalse(de1.contains("Positionswert"))   // aber nicht zu eng
+```
+
+Das ist die nützliche Eigenschaft dieser Testform: Sie hält eine Aussage
+**von zwei Seiten** fest, und wenn sich die Sache ändert, fällt eine der
+beiden Seiten um. Ein Test, der nur „enthält Wert" prüfte, wäre bei der
+alten Fassung ebenfalls grün gewesen.
+
+### 94.5 Der Test hat einen zweiten Fehler gefunden
+
+Der erste Anlauf dieser Runde war grün im Klammerprüfer und rot in CI. Die
+Ursache stand seit Kapitel 91 im Code und fiel bei einem einzigen Attribut
+nicht auf:
+
+```kotlin
+if (nonFinite != null) nonFinite[slot] = kaputt   // setzen
+```
+
+Alle fünf Attribute übergeben **denselben Slot** (`0`). Mit `=` gewann
+also das zuletzt gelesene Attribut — die Farben. Ein `NaN` in einer
+Normale, ein `NaN` in den UVs: beide wurden korrekt gezählt und im
+nächsten Aufruf wieder gelöscht. Der Zähler war damit nicht „zu klein",
+sondern er zeigte auf ein beliebiges Attribut, nämlich das letzte.
+
+Correct ist `+=`:
+
+```kotlin
+if (nonFinite != null) nonFinite[slot] += kaputt
+```
+
+Bemerkenswert ist, **welcher** Test das gefunden hat: nicht die paarweise
+Prüfung „NaN in einer Normale wird gezählt" (die war grün — die Normale
+war das vorletzte Attribut, und nach ihr kam nur noch `colors`, das im
+Test fehlte und damit `null` zurückgab, ohne den Zähler anzufassen). Rot
+wurde erst `unbrauchbare Werte in mehreren Attributen werden zusammen
+gezaehlt`, weil dort drei Werte in zwei Attributen lagen und der letzte
+Aufruf einen davon überschrieb.
+
+Die Lehre: Ein Zähler, den mehrere Quellen füllen, braucht einen Test mit
+**mehr als einer** Quelle. Ein Test pro Quelle beweist nur, dass die
+letzte Quelle ankommt.
+
+### 94.6 Mein eigener neuer Test war auch falsch
+
+Der dritte Test dieser Runde — „saubere Farben dürfen den Normale-Fund
+nicht löschen" — fiel in CI durch, und zwar an sich selbst. Die Farben
+brauchen in glTF **vier** Werte pro Vertex (RGBA), ich hatte drei gegeben:
+neun Werte für drei Vertices. Damit scheiterte `isValid()`:
+
+```kotlin
+(colors == null || colors.size == vertexCount * 4) &&
+```
+
+`fromHookPayloadDetailed` lieferte `null`, `assertNotNull` schlug fehl —
+und der Bericht sagte nur `AssertionError`, nicht „erwartet 1, war 0". Der
+Test zeigte damit auf die falsche Stelle: nicht auf den Zähler, sondern
+auf das Payload. Ein Test, der `null` nicht von einem falschen Wert
+unterscheidet, kostet eine ganze CI-Runde. Die Attrappen müssen **an der
+Längenprüfung vorbei** — sonst prüft der Test die Prüfung, nicht die
+Sache.
+
+### 94.7 Eine Zahl, die niemand nachzog
+
+Beim Nachziehen der Testzahl fiel auf, dass die Angabe im README seit
+Pull Request #17 unverändert stand: **630**. Sie war damals richtig und
+blieb danach stehen, während die JS-Zahl in derselben Zeile mehrfach
+mitwuchs (92 → 179).
+
+Statisch gezählt — `@Test`-Annotationen unter `app/src/test`, 60 Dateien,
+kein `@Ignore`:
+
+```bash
+grep -rc "@Test" app/src/test/java --include=*.kt | awk -F: '{s+=$2} END {print s}'
+# 698 vor dieser Runde, 701 danach
+```
+
+Der erste Anlauf dieser Runde schrieb **633** ins README — 630 plus meine
+drei neuen Tests. Das war doppelt falsch: Die 630 war schon vorher zu
+klein, und die drei neuen Tests sind nur drei der 71 fehlenden.
+
+Die Lehre ist die alte: Eine Zahl, die niemand prüft, veraltet still. Die
+JS-Zahl daneben blieb richtig, weil `tools/js-tests/run.js` sie bei jedem
+Lauf ausgibt. Für die Kotlin-Zahl gibt es keinen solchen Ausdruck — sie
+entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
+
+### 94.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `NaN` in Positionen | gezählt | gezählt |
+| `NaN` in Normalen/UVs/Tangenten/Farben | **still zu 0.0** | gezählt |
+| Zähler bei mehreren Attributen | letztes Attribut gewann | Summe |
+| Feldname | `nonFinitePositions` | `nonFiniteValues` |
+| Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
+| Kotlin `GlbBuilderTest` | 27 | 30 |
+| Kotlin gesamt | 698 | 714 |
+| Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
+
+---
+
+## 95. Ein Zähler, der eine andere Frage beantwortet
+
+### 95.1 Der Befund
+
+Kapitel 94 hat den NaN-Verlust in `droppedAttributes` gemeldet. Der
+Meldungstext dazu lautet:
+
+> „$count Arten von Zusatzangaben (Texturkoordinaten, Normalen, Farben) …"
+
+Der Zähler zählt aber **Vorkommnisse**. Gemessen mit dem Recorder gegen
+eine WebGL-Attrappe:
+
+| Fall | `droppedAttributes` | Was der Text daraus macht |
+|---|---|---|
+| zwei Einheiten, die zweite mit einer NaN-Normale | 2 | „zwei Arten" — es ist **eine** Art |
+| Normale *und* UV mit NaN | 1 | „eine Art" — es sind **zwei** |
+| zwei Einheiten, eine ohne UV | 1 | „eine Art" — richtig, aus Zufall |
+
+Der zweite Fall ist der schlimmere: Der NaN-Zweig merkte sich mit
+`if (!nonFiniteLayout) nonFiniteLayout = cand;` nur das **erste** kaputte
+Layout. Das ist wörtlich derselbe Fehler wie in Kapitel 93, nur eine Ebene
+tiefer — damals stand die Prüfung am falschen Ort, jetzt sammelt sie zu
+wenig.
+
+### 95.2 Zwei Zahlen statt einer
+
+Ein Zähler kann nicht gleichzeitig „wie oft" und „wie viele verschiedene"
+beantworten. Also zwei:
+
+```js
+droppedAttributes:      recorder.droppedAttributes || 0,      // Vorkommnisse
+droppedAttributeKinds:  droppedKindCount(),                   // Arten
+```
+
+`markDropped('normalen')` merkt sich die Art in einem Objekt — zweimal
+dieselbe Art bleibt eine Art. Der Text liest die Artenzahl, das Log die
+Vorkommniszahl.
+
+Die Arten sind genau die, die der Text nennen darf: `normalen`,
+`texturkoordinaten`, `farben`, `tangenten`, `zweite-uv-ebene`. Die letzten
+beiden nannte der alte Text **gar nicht** — er behauptete, es gäbe nur
+drei.
+
+### 95.3 Drei weitere Fehler, die beim Umbau auffielen
+
+**Der NaN-Zweig sammelte nur das erste Layout.** Aus `nonFiniteLayout`
+wurde eine Liste; jedes kaputte Layout trägt seine Art bei.
+
+**Ein NaN-Layout wurde doppelt gezählt.** Im v2-Weg räumte der NaN-Zweig
+`uvLayout` nicht ab, die Prüfung darunter sah darum eine zweite, erfundene
+Ursache. Im v1-Weg wurde das Layout nicht als benutzt markiert, und
+`findBinding(2, 2, used)` fand **dasselbe** Layout als zweite UV-Ebene.
+Beide Wege zählten eine einzige kaputte UV-Ebene als zwei Vorkommnisse.
+
+**Der Tangenten-Zweig hatte gar keinen Zähler.** Bei Normalen und UVs
+stand die Prüfung „Layout da, Werte nicht lesbar" daneben, bei Tangenten
+fehlte sie in beiden Wegen — und im v2-Weg zusätzlich für **Farben**. Ein
+Tangenten-Puffer, der zu kurz ist, wird von `hasTangentShape` nicht als
+Tangente erkannt (die Heuristik liest die Werte, und die sind nicht da)
+und landet im Farbe-Zweig, wo dieselbe Länge fehlt. Gemessen: sechs
+Vertices, vier Tangenten-Vertices → weder `tangents` noch `colors`, und
+`droppedAttributes` **0**.
+
+### 95.4 Was die Tests gefunden haben, und was nicht
+
+Drei der fünf neuen JS-Tests waren zuerst falsch gebaut:
+
+1. Eine Tangente mit zwei Vertices — die Heuristik braucht mindestens
+   acht Werte, also wurde die Ebene gar nicht erst als Tangente geprüft.
+   Der Test maß einen anderen Fehler als den, den er beschreiben sollte.
+2. Eine Tangente mit `(0.7, 0, 0.7, 1)` — `hasTangentShape` verlangt auch
+   eine negative Richtung, sonst ist es eine Farbe. Die Ebene landete im
+   Farbe-Zweig.
+3. Eine Tangente für drei Vertices in einem Dreieck — das ist kein Fehler,
+   sondern der Normalfall.
+
+Erst der realistische Fall (sechs Vertices in der Einheit, vier im
+Tangenten-Puffer) traf die Lücke. Die Lehre aus Kapitel 94.6 gilt weiter:
+Eine Attrappe, die an einer anderen Prüfung scheitert, zeigt auf die
+falsche Stelle.
+
+### 95.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Arten im Text | Vorkommnisse | Arten (`droppedAttributeKinds`) |
+| Normale + UV mit NaN | 1 Art | 2 Arten |
+| zwei Einheiten, eine kaputte Normale | 2 Arten | 1 Art |
+| eine kaputte UV-Ebene | 2 Vorkommnisse | 1 |
+| Tangenten-Zweig ohne Zähler | still | gezählt |
+| Farb-Zweig ohne Zähler (v2) | still | gezählt |
+| Aufzählung im Text | 3 Arten | 5 Arten |
+| JS-Tests | 179 | 184 |
+| Kotlin `GlbBuilderTest` | 30 | 32 |
+| Kotlin `BridgeMessagesTest` | 20 | 22 |
+
+---
+
+## 96. Die Zahl neben dem Zähler
+
+### 96.1 Der Befund
+
+Kapitel 95 hat gezeigt, dass ein Zähler und sein Text zwei verschiedene
+Fragen beantworten können. Diese Runde sucht nach dem Muster — und zwar
+systematisch, nicht durch Hinsehen.
+
+Zuerst eine Aufzählung: welche `recorder`-Felder werden **gesetzt**, und
+welche stehen im **Payload**?
+
+```python
+set_fields     = re.findall(r'recorder\.(\w+)\s*=', js)
+payload_fields = re.findall(r'^      (\w+):', js, re.M)
+```
+
+Vier Felder werden gesetzt und stehen nicht im Payload: `droppedKinds`
+(der neue Zähler aus 95, wird über `droppedKindCount()` gelesen),
+`indexCount`, `modelMatrixCaptured`, `oversize` und `tooManyDraws`.
+Davon ist `tooManyDraws` redundant (`skippedDraws` deckt es ab), und
+`oversize` wirkt über `droppedBytes`. Kein Fehler.
+
+Dann die zweite Richtung: welche Payload-Felder schreiben ein **Literal**,
+obwohl daneben ein Zähler steht?
+
+```python
+re.match(r'\s*(\w+):\s*(0|false|null),?', line)   # Zaehlerfelder mit Literal
+```
+
+Eine Zeile blieb übrig — und sie war falsch.
+
+### 96.2 Der Rückfallweg schrieb eine feste 0
+
+```js
+meshCount: 1,
+droppedTriangles: 0,          // <— hier
+```
+
+Direkt darüber zählt derselbe Weg:
+
+```js
+if (dropped > 0) recorder.droppedTriangles = dropped;
+```
+
+Der Zähler wurde also gesetzt, und der Payload ignorierte ihn. Gemessen mit
+acht Vertices und vier Dreiecken, davon zwei ungültig:
+
+| | vorher | jetzt |
+|---|---|---|
+| `indices` | `[0,1,2,6,7,8]` | `[0,1,2,6,7,8]` |
+| `droppedTriangles` | **0** | 2 |
+
+Die Geometrie war korrekt — zwei Dreiecke fielen weg, zwei blieben. Nur die
+Meldung „Dreiecke fehlen" erschien nie. Ein Fehler, der sich in der Datei
+nicht sieht, sondern nur darin, dass niemand etwas sagt.
+
+### 96.3 Ein Text, der Bauteile erfindet
+
+Der zweite Fund kam aus derselben Frage, eine Ebene höher: Zählt der Text
+dasselbe wie sein Zähler?
+
+`skinningDropped` wird an vier Stellen erhöht, je einmal für JOINTS_0 und
+WEIGHTS_0. Der Text sagt:
+
+> „$count **Bauteile** waren für eine Knochenanimation vorbereitet."
+
+Gemessen:
+
+| Fall | `skinningDropped` | Text sagt |
+|---|---|---|
+| ein Bauteil, JOINTS_0 | 1 | „ein Bauteil" — richtig |
+| ein Bauteil, JOINTS + WEIGHTS getrennt | **2** | „zwei Bauteile" — es ist **eines** |
+| zwei Bauteile, eines mit JOINTS | **2** | „zwei Bauteile" — es ist **eines** |
+
+Im zweiten Fall liegen beide Attribute im selben Bauteil, und der Zähler
+zählt sie einzeln. Im dritten Fall hat das zweite Bauteil gar keine
+Knochenangabe — der Zähler zählt es trotzdem mit, weil `readUnit` je
+Einheit zählt und das Layout in beiden Einheiten gesetzt war.
+
+Der Zähler ist nicht falsch: „zwei Angaben verworfen" ist die genauere
+Aussage als „ein Bauteil betroffen". Falsch war das **Nomen** im Text.
+
+### 96.4 Was ich nicht geändert habe
+
+Man könnte den Zähler auf „betroffene Bauteile" umstellen. Dagegen spricht,
+dass die Einheit dann von der Zählstelle abhinge — ein Bauteil mit zwei
+Attributen wäre eine Einheit, ein Bauteil mit einem ebenfalls. Die
+Attributzahl ist die Zahl, die man im Puffer sieht. Der Text wurde
+angepasst, nicht der Zähler.
+
+### 96.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Payload-Felder mit Literal statt Zähler | 2 | 1 (`drawCount`-Init, korrekt) |
+| `droppedTriangles` im Rückfallweg | immer 0 | der Zähler |
+| Skinning-Text | „$count Bauteile" | „$count Knochen-Angaben" |
+| JS-Tests | 184 | 186 |
+| Kotlin `BridgeMessagesTest` | 22 | 23 |
+
+---
+
+## 97. Zwei Stellen, zwei Einheiten
+
+### 97.1 Der Befund
+
+`skippedPrimitives` wird an zwei Stellen erhöht:
+
+```js
+if (mode === 0) {                                   // POINTS
+  recorder.skippedPrimitives += values.length;       // VERTICES
+  return;
+}
+…
+recorder.skippedPrimitives += Math.floor(values.length / 2);   // PAARE
+```
+
+Dieselben sechs Punkte ergeben damit je nach Weg **6** oder **3**. Gemessen:
+
+| Fall | `skippedPrimitives` |
+|---|---|
+| `drawArrays(POINTS, 0, 6)` + ein Dreieck | 6 |
+| dieselben sechs Punkte ohne Zeichenaufruf | 0 (Rückfallweg leer) |
+
+Der Text nennt eine dritte Einheit, die zu keiner der beiden passt:
+
+> „6 **Linien oder Punkte** fehlen"
+
+Sechs Werte in einem POINTS-Aufruf sind sechs Punkte. Von Linien ist keine
+Rede, und „6 Linien" wären zwölf Werte.
+
+### 97.2 Der zweite Befund: eine falsche Diagnose
+
+Beim Messen fiel auf, dass ein Modell aus **nur** Punkten gar keinen Payload
+erzeugt — der Status ist `no-geometry`. Das ist richtig: Punkte lassen sich
+nicht als Dreiecke schreiben, und ein erfundener Flächenzug wäre schlimmer
+als eine ehrliche Absage.
+
+Falsch war, was die App daraus machte:
+
+```kotlin
+val started = result.startsWith("exporting") || result == "payload-sent"
+if (started) { onFinished?.invoke() }
+else { runStage(view, stages, index + 1, onFinished) }
+```
+
+`no-geometry` galt als „diese Stufe war nicht zuständig". Die Kette lief
+weiter, alle Stufen fielen durch, und am Ende stand:
+
+> „Keine exportierbare Szene gefunden. Lade die Seite neu …"
+
+Das ist eine **falsche Diagnose**. Die Szene ist da; sie besteht aus Punkten.
+Wer daraufhin neu lädt, sucht an der falschen Stelle. Jetzt gibt es ein
+eigenes `NO_SURFACES_FOUND`:
+
+> „Die Ansicht zeichnet nur Punkte, keine Flächen. Punkte lassen sich nicht
+> als Dreiecksnetz speichern — das Modell selbst ist da, es hat nur keine
+> Oberfläche."
+
+### 97.3 Warum das zusammengehört
+
+Beide Befunde sind derselbe: Eine Zahl wurde an zwei Stellen mit zwei
+Einheiten gefüllt, und der Text beschrieb eine dritte. Der zweite Befund ist
+die Folge — hätte der Punkte-Zweig gezählt, was er verwirft (Vertices), wäre
+aufgefallen, dass ein reines Punktemodell nur aus Verworfenem besteht.
+
+### 97.4 Der Compiler hat es gefunden, nicht ich
+
+`bridgeNoSurfacesFound` habe ich in `StringsDe` und `StringsEn` angelegt —
+aber nicht im Interface `Strings`. Der Kotlin-Compiler brach mit
+`UNRESOLVED_REFERENCE` ab, in der CI, nicht hier: In dieser Umgebung läuft
+kein Kotlin.
+
+Genau diese Lücke kann ein Test hier nicht schließen (er braucht den
+Compiler), aber ein **anderer** Test kann sie sichtbar machen: Jede eigene
+Eigenschaft eines Sprachobjekts, die das Interface nicht kennt, ist ein
+Text, den die Oberfläche nie erreicht.
+
+```kotlin
+val declared = Strings::class.memberProperties.map { it.name }.toSet()
+listOf("StringsDe" to StringsDe::class, "StringsEn" to StringsEn::class)
+    .forEach { (label, k) ->
+        assertEquals(emptyList<String>(), k.memberProperties
+            .filter { it.name !in declared }.map { it.name })
+    }
+```
+
+Der erste Anlauf dieses Tests prüfte, ob jede Interface-Eigenschaft in beiden
+Sprachen gefüllt ist — das taten `english/german texts are filled` längst.
+Der Fehler war die andere Richtung, und nur die ist neu.
+
+### 97.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Punkte-Zählung, zwei Zweige | `values.length` und `/2` | `values.length` |
+| Text der Punktmeldung | „Linien oder Punkte" | „Punkte … je ein Vertex" |
+| reines Punktwolken-Modell | „Keine exportierbare Szene gefunden" | eigene Meldung |
+| JS-Tests | 186 | 189 |
+| Kotlin `BridgeMessagesTest` | 23 | 25 |
+| Kotlin `StringsParityTest` | 10 | 12 |
 
 ---
 

@@ -528,6 +528,11 @@ object StringsEn : Strings {
     override val bridgeNoSceneFound =
         "No exportable scene found. Reload the page or use the detected models list."
 
+    override val bridgeNoSurfacesFound =
+        "The view draws points only, no surfaces. Points cannot be saved as a " +
+            "triangle mesh — the model is there, it just has no surface. A " +
+            "point-cloud export would be a separate feature."
+
     override val bridgeLostAnimationAndRigging =
         "Animations and rigging are missing from the export"
     override val bridgeLostAnimationsOnly =
@@ -549,6 +554,72 @@ object StringsEn : Strings {
     override fun bridgeWebglDroppedTrianglesFmt(count: Int) =
         "$count triangles are missing: they pointed at vertices that do not " +
             "exist in the buffer. The rest is complete."
+    override fun bridgeWebglSkippedMeshesFmt(count: Int) =
+        "$count parts are missing: the scene has more meshes than can be " +
+            "recorded in one pass. Reload the page and export again — or " +
+            "save the model via network capture."
+    override fun bridgeWebglSkippedPrimitivesFmt(count: Int) =
+        // The counter counts VERTICES, not lines and not points (chapter 97).
+        "$count points from the view are missing: each is a single vertex " +
+            "and cannot be represented as a surface. Lines are carried over, " +
+            "points are not. The model may be shown as a point cloud."
+    override fun bridgeWebglNonFiniteFmt(count: Int) =
+        if (count == 1) {
+            "One value in the model was not a valid number (infinite or not " +
+                "representable) and was set to 0. The model may look bent, " +
+                "wrongly lit or wrongly textured as a result."
+        } else {
+            "$count values in the model were not valid numbers (infinite or " +
+                "not representable) and were set to 0. The model may look " +
+                "bent, wrongly lit or wrongly textured at those points."
+        }
+    override fun bridgeWebglSkinningDroppedFmt(count: Int) =
+        if (count == 1) {
+            "The model was prepared for skeletal animation: its joint indices " +
+                "(JOINTS_0) and/or weights (WEIGHTS_0) were present in the " +
+                "buffer but could not be carried over — without a skeleton a " +
+                "half-filled mapping would have been wrong. What is saved is " +
+                "the rigid pose."
+        } else {
+            // The counter counts ATTRIBUTES, not parts (chapter 96): one part
+            // with a separate joint mapping and separate weights gave
+            // `skinningDropped` 2, and the text claimed two parts.
+            "$count bone attributes (joint indices and/or weights) could not " +
+                "be carried over because the export contains no skeleton. " +
+                "Without a skeleton a half-filled mapping would look wrong. " +
+                "What is saved is the rigid pose."
+        }
+    override fun bridgeWebglDroppedAttributesFmt(count: Int) =
+        if (count == 1) {
+            "One kind of extra data (texture coordinates, normals, colours, " +
+                "tangents or a second UV set) is missing: it was not present " +
+                "for every part, and a half-filled layer would be wrong. The " +
+                "model is plainer than the original at that point."
+        } else {
+            "$count kinds of extra data (texture coordinates, normals, " +
+                "colours, tangents, second UV set) were not present for every " +
+                "part and are missing. A half-filled layer would have been " +
+                "wrong. The model is plainer than the original at those points."
+        }
+    override fun bridgeWebglDroppedBuffersFmt(count: Int) =
+        "The model is incomplete: $count buffers were not recorded " +
+            "(limit 64 per pass). The rest is saved."
+    override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
+        "The model is incomplete: about $megabytes MB of geometry did not fit " +
+            "into one pass (limit 24 MB). The rest is saved."
+    override fun bridgeWebglInstancesFlattenedFmt(count: Int) =
+        "This view draws $count copies of the same part. Only one is saved: " +
+            "how the shader places the copies is not in the buffers."
+    override fun bridgeWebglFilteredQuadsFmt(count: Int) =
+        "$count full-screen faces were discarded: they are screen passes, " +
+            "not parts. A flat model with four vertices would look the same."
+    override val bridgeWebglTextureBlocked =
+        "The texture could not be read: it comes from a foreign address and " +
+            "the browser blocks the pixels. The model was saved without an image."
+    override fun bridgeWebglCompressedTexturesFmt(count: Int) =
+        "$count textures are in a GPU format (ASTC, ETC2 or S3TC). They cannot " +
+            "be stored as an image without a decoder; the model was saved " +
+            "without them."
     override val bridgeLostAnimationsAndMaterials =
         "Animations and materials are missing from the export"
 }

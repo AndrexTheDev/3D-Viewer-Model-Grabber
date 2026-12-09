@@ -333,6 +333,104 @@ class JsBridge(
                         result.droppedTriangles.toString()
                     )
                 }
+                // Zeichenaufrufe, die das Limit nicht mehr erreicht hat:
+                // Jeder ist ein Mesh, das in der Datei fehlt.
+                if (result.skippedDraws > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_SKIPPED_MESHES,
+                        result.skippedDraws.toString()
+                    )
+                }
+                // Linien und Punkte: Sie lassen sich nicht als Dreiecke
+                // darstellen. Wer nur Linien sieht, soll erfahren, dass die
+                // Datei deshalb leer ist — nicht raten.
+                if (result.skippedPrimitives > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES,
+                        result.skippedPrimitives.toString()
+                    )
+                }
+                // Bytes jenseits der Groessengrenze: Ein Teil des Modells
+                // fehlt. Gemeldet in MB, weil die Zahl sonst niemand liest.
+                // Instanzierte Kopien: Der Rekonstruktionspfad legt nur
+                // eine ab. Die Zahl nennt, wie viele es eigentlich sind.
+                // Bisher las sie niemand — `instanceCount` stand im
+                // Payload und versickerte.
+                if (result.instanceCount > 1) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED,
+                        result.instanceCount.toString()
+                    )
+                }
+                // Verworfene Blit-Quads: Nach Maximalfidelity darf ein
+                // Filter nicht still arbeiten — er ist sichtbar zu machen.
+                if (result.filteredQuads > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_FILTERED_QUADS,
+                        result.filteredQuads.toString()
+                    )
+                }
+                // Textur gesperrt (CORS): Der Nutzer bekommt ein Modell
+                // ohne Bild und soll wissen, warum.
+                if (result.textureBlocked) {
+                    pushMessage(BridgeMessages.Kind.WEBGL_TEXTURE_BLOCKED)
+                }
+                // Komprimierte Texturen (ASTC/ETC2/S3TC): Ohne Dekoder
+                // bleibt nur die Meldung. Sie nennt die Zahl, damit klar
+                // ist, dass es nicht um eine einzelne Textur geht.
+                if (result.compressedTextures > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_COMPRESSED_TEXTURES,
+                        result.compressedTextures.toString()
+                    )
+                }
+                // Attribute, die nur ein Teil der Einheiten hatte: nicht
+                // uebernommen (halb gefuellt waere falsch), aber gemeldet.
+                if (result.droppedAttributes > 0) {
+                    // Der Text nennt ARTEN, nicht Vorkommnisse (Kapitel 95).
+                    // Aeltere Payloads kennen das Feld nicht; dann bleibt die
+                    // Vorkommniszahl — besser als "0 Arten" bei einem
+                    // gemeldeten Verlust.
+                    val kinds = if (result.droppedAttributeKinds > 0) {
+                        result.droppedAttributeKinds
+                    } else {
+                        result.droppedAttributes
+                    }
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES,
+                        kinds.toString()
+                    )
+                }
+                // Knochenzuordnung/Gewichte: eigene Ursache, eigene Meldung.
+                if (result.skinningDropped > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_SKINNING_DROPPED,
+                        result.skinningDropped.toString()
+                    )
+                }
+                // Unendliche/nicht darstellbare Positionswerte: kein Verlust,
+                // sondern kaputte Daten (Kapitel 91).
+                if (result.nonFiniteValues > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_NON_FINITE,
+                        result.nonFiniteValues.toString()
+                    )
+                }
+                // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
+                // Ursache verschweigen (siehe HookResult.droppedBuffers).
+                if (result.droppedBuffers > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS,
+                        result.droppedBuffers.toString()
+                    )
+                }
+                if (result.droppedBytes > 0) {
+                    val megabytes = (result.droppedBytes / (1024 * 1024)).coerceAtLeast(1)
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED,
+                        megabytes.toString()
+                    )
+                }
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.WEBGL_FAILED, e.message.orEmpty())
             }

@@ -90,6 +90,18 @@ object BridgeMessages {
         /** Keine exportierbare Szene auf der Seite. */
         NO_SCENE_FOUND,
 
+        /**
+         * Eine Szene war da, aber ohne Flaechen (Kapitel 97).
+         *
+         * Der Befund: Der Recorder liefert fuer ein reines Punktwolken-Modell
+         * `no-geometry` — korrekt, Punkte lassen sich nicht als Dreiecke
+         * schreiben. Die Stufenkette wertete das aber wie "keine Szene" und
+         * meldete am Ende "Keine exportierbare Szene gefunden". Das ist eine
+         * falsche Diagnose: Die Szene existiert, sie besteht nur aus Punkten.
+         * Wer danach die Seite neu laedt, sucht an der falschen Stelle.
+         */
+        NO_SURFACES_FOUND,
+
         /** glTF mit Begleitdateien wurde zu einem GLB gepackt. */
         GLTF_PACKED,
 
@@ -97,7 +109,86 @@ object BridgeMessages {
          * Beim Zusammenfuehren der WebGL-Puffer sind Dreiecke weggefallen,
          * weil sie auf nicht vorhandene Vertices zeigten. Detail: Anzahl.
          */
-        WEBGL_DROPPED_TRIANGLES
+        WEBGL_DROPPED_TRIANGLES,
+
+        /**
+         * Beim Aufzeichnen der WebGL-Puffer sind Zeichenaufrufe
+         * weggefallen, weil das Limit erreicht war. Jeder entspricht einem
+         * Mesh, das in der Datei fehlt. Detail: Anzahl.
+         *
+         * Der Befund: Der Zaehler war im Skript vorhanden, wurde aber nie
+         * uebertragen — ein Export mit 256 statt 300 Meshes sah wie ein
+         * vollstaendiger aus.
+         */
+        WEBGL_SKIPPED_MESHES,
+
+        /**
+         * Gezeichnete Linien und Punkte, die nicht zu Dreiecken wurden.
+         * Detail: Anzahl.
+         *
+         * Der Befund: Der Zaehler lief im Skript mit, erreichte den Payload
+         * aber nie. Ein Liniennetz ergab eine leere Datei ohne Erklaerung.
+         */
+        WEBGL_SKIPPED_PRIMITIVES,
+
+        /**
+         * Die Aufzeichnung hat die Groessengrenze erreicht; ein Teil des
+         * Modells fehlt. Detail: verworfene Megabytes.
+         *
+         * Der Befund: Bei teilweiser Ueberschreitung schwieg der Export —
+         * ein unvollstaendiges Modell sah vollstaendig aus.
+         */
+        WEBGL_PAYLOAD_TRUNCATED,
+
+        /**
+         * Die Szene zeichnet Kopien per Instanzierung; der Export enthaelt
+         * die Form nur einmal. Detail: Anzahl der Instanzen.
+         *
+         * Der Befund: `instanceCount` stand im Payload, wurde aber nie
+         * gelesen — ein instanzierter Aufruf mit 2 Instanzen ergab ein
+         * Modell mit einer.
+         */
+        WEBGL_INSTANCES_FLATTENED,
+
+        /**
+         * Vollbild-Quads, die als Blit-Schritt erkannt und verworfen
+         * wurden. Detail: Anzahl.
+         *
+         * Der Befund: Der Filter lief, der Zaehler kam aber nie an. Nach
+         * der Maximalfidelity-Vorgabe muss ein Filter sichtbar sein.
+         */
+        WEBGL_FILTERED_QUADS,
+
+        /** Die Textur liess sich nicht lesen (CORS-Sperre des Canvas). */
+        WEBGL_TEXTURE_BLOCKED,
+
+        /**
+         * Komprimierte Textur-Uploads (ETC2, ASTC, S3TC). Detail: Anzahl.
+         *
+         * Der Befund: `compressedTexImage2D` war nicht angehaengt, die
+         * Dokumentation behauptete eine Meldung, die es nicht gab.
+         */
+        WEBGL_COMPRESSED_TEXTURES,
+
+        /** Anzahlgrenze: Puffer, die nicht mehr aufgezeichnet wurden. */
+        WEBGL_DROPPED_BUFFERS,
+
+        /** Attribute, die nur ein Teil der Einheiten hatte. */
+        WEBGL_DROPPED_ATTRIBUTES,
+
+        /**
+         * JOINTS_0/WEIGHTS_0 lagen im Puffer und kamen nicht ins GLB.
+         * Getrennt von [WEBGL_DROPPED_ATTRIBUTES], weil die Ursache eine
+         * andere ist (Kapitel 86).
+         */
+        WEBGL_SKINNING_DROPPED,
+
+        /**
+         * Positionswerte, die keine Zahlen waren (NaN/Infinity) und durch 0
+         * ersetzt wurden. Getrennt von allen Verlustfeldern, weil hier
+         * nichts weggefallen ist — die Zahl war schon vorher keine.
+         */
+        WEBGL_NON_FINITE
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -195,8 +286,30 @@ object BridgeMessages {
             Kind.EXPORT_NOT_STARTED -> t.bridgeExportNotStarted
             Kind.EXPORT_CHUNK_FAILED -> t.bridgeExportChunkFailedFmt(value)
             Kind.NO_SCENE_FOUND -> t.bridgeNoSceneFound
+            Kind.NO_SURFACES_FOUND -> t.bridgeNoSurfacesFound
             Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_DROPPED_TRIANGLES ->
                 t.bridgeWebglDroppedTrianglesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_SKIPPED_MESHES ->
+                t.bridgeWebglSkippedMeshesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_SKIPPED_PRIMITIVES ->
+                t.bridgeWebglSkippedPrimitivesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_PAYLOAD_TRUNCATED ->
+                t.bridgeWebglPayloadTruncatedFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_INSTANCES_FLATTENED ->
+                t.bridgeWebglInstancesFlattenedFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_FILTERED_QUADS ->
+                t.bridgeWebglFilteredQuadsFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_TEXTURE_BLOCKED -> t.bridgeWebglTextureBlocked
+            Kind.WEBGL_DROPPED_BUFFERS ->
+                t.bridgeWebglDroppedBuffersFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_DROPPED_ATTRIBUTES ->
+                t.bridgeWebglDroppedAttributesFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_SKINNING_DROPPED ->
+                t.bridgeWebglSkinningDroppedFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_NON_FINITE ->
+                t.bridgeWebglNonFiniteFmt(value.toIntOrNull() ?: 0)
+            Kind.WEBGL_COMPRESSED_TEXTURES ->
+                t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }
 }

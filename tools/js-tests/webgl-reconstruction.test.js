@@ -58,10 +58,22 @@ function createGl(options) {
     vertexAttribPointer(...args) {
       this.__lastAttrib = args;
     },
-    drawElements() {
+    // Echte WebGL-Signaturen: drawElements(mode, count, type, offset),
+    // drawArrays(mode, first, count).
+    //
+    // Der Befund: Hier stand `drawElements() {...}` ohne Parameter — die
+    // Attrappe verschluckte den Modus, und die Tests riefen
+    // `drawElements(count, type, offset)` mit drei Argumenten. Der Hook las
+    // dann den count als mode. Zufaellig war das 4 (GL_TRIANGLES) in den
+    // meisten Faellen — aber ein Test mit count 5 bekam LINE_STRIP. Eine
+    // Attrappe, die die Signatur nicht nachbildet, prueft nicht die
+    // Wirklichkeit, sondern sich selbst.
+    drawElements(mode, count, type, offset) {
+      this.__lastDraw = { mode, count, type, offset };
       this.__draws = (this.__draws || 0) + 1;
     },
-    drawArrays() {
+    drawArrays(mode, first, count) {
+      this.__lastDraw = { mode, first, count };
       this.__draws = (this.__draws || 0) + 1;
     }
   };
@@ -302,7 +314,7 @@ test('Rekonstruktion: zwei Meshes mit verschiedenen Puffern kommen beide an', ()
   upload(gl, 34962, b);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0,1,2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -328,7 +340,7 @@ test('PROBE: zwei Draw-Calls mit verschiedenen Puffern', () => {
   upload(gl, 34962, b);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   const ib = upload(gl, 34963, new Uint16Array([0,1,2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -351,7 +363,8 @@ test('Rekonstruktion: ein ungueltiges Index verschiebt nicht die anderen Dreieck
   upload(gl, 34962, data);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 99, 4]));
-  gl.drawElements(5, 6, 5123, 0);
+  // count 6 = zwei Dreiecke; das zweite (3,99,4) ist ungueltig (99 >= 5).
+  gl.drawElements(4, 6, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -366,7 +379,7 @@ test('Rekonstruktion: ein kaputtes Dreieck am Ende verfaelscht die davor nicht',
   upload(gl, 34962, data);
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2, 0, 2, 3, 1, 3, 77]));
-  gl.drawElements(5, 9, 5123, 0);
+  gl.drawElements(4, 9, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -606,7 +619,7 @@ test('Quantisiert: unnormalisierte Ganzzahlen bleiben roh', () => {
   upload(gl, 34962, new Int16Array([0, 0, 32767, 0, 0, 32767, 0, 0, 32767]));
   gl.vertexAttribPointer(1, 3, 5122, false, 6, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -704,8 +717,8 @@ test('VAO: zwei Meshes in eigenen VAOs kommen beide an', () => {
   upload(gl, 34962, new Float32Array([10, 10, 10, 11, 10, 10, 10, 11, 10]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
 
-  gl.bindVertexArray(vaoA); gl.drawArrays(0, 0, 3);
-  gl.bindVertexArray(vaoB); gl.drawArrays(0, 0, 3);
+  gl.bindVertexArray(vaoA); gl.drawArrays(4, 0, 3);
+  gl.bindVertexArray(vaoB); gl.drawArrays(4, 0, 3);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -725,7 +738,7 @@ test('VAO: createVertexArray aendert den Zustand nicht', () => {
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   // Zweites VAO anlegen, ohne zu binden — die Bindung bleibt `first`.
   gl.createVertexArray();
-  gl.drawArrays(0, 0, 3);
+  gl.drawArrays(4, 0, 3);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -790,7 +803,7 @@ function drawTriangle(gl) {
   upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
   gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 }
 
 test('Textur: texImage2D mit Pixeldaten landet im Payload', () => {
@@ -913,7 +926,7 @@ function drawWithMatrix(gl, name, matrix) {
   upload(gl, 34963, new Uint16Array([0, 1, 2]));
   const loc = gl.getUniformLocation({}, name);
   gl.uniformMatrix4fv(loc, false, new Float32Array(matrix));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 }
 
 test('Matrix: eine Modellmatrix verschiebt die Geometrie', () => {
@@ -972,7 +985,7 @@ test('Matrix: Normalen werden gedreht, nicht verschoben', () => {
   const loc = gl.getUniformLocation({}, 'modelMatrix');
   gl.uniformMatrix4fv(loc, false,
     new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1]));
-  gl.drawElements(3, 3, 5123, 0);
+  gl.drawElements(4, 3, 5123, 0);
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
@@ -1003,7 +1016,7 @@ test('OffscreenCanvas im Hauptthread wird aufgezeichnet', () => {
   upload(ctx, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
   ctx.vertexAttribPointer(0, 3, 5126, false, 12, 0);
   upload(ctx, 34963, new Uint16Array([0, 1, 2]));
-  ctx.drawElements(3, 3, 5123, 0);
+  ctx.drawElements(4, 3, 5123, 0);
 
   assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.drawCount, 1, 'Zeichnen erkannt');
   assert.strictEqual(state.sandbox.__THREED_exportWebGLBuffers(), 'payload-sent');
@@ -1048,4 +1061,2329 @@ test('Vollbild-Quad: ein echtes flaches Modell bleibt erhalten', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.meshCount, 1, 'das Modell bleibt');
   assert.strictEqual(p.positions.length, 12, 'alle vier Vertices');
+});
+
+// ---------------------------------------------------------------------
+// Modellmatrix: Spiegelung und nicht-gleichfoermige Skalierung
+//
+// Beide Befunde stammen aus dem eigenen Code der letzten Runde. Der alte
+// Test prueft nur eine Verschiebung — bei der ist beides folgenlos.
+// ---------------------------------------------------------------------
+
+/**
+ * Flaechennormale des ersten Dreiecks, in Indexreihenfolge gerechnet.
+ *
+ * Die erste Fassung dieser Hilfe rechnete mit den Vertices 0,1,2 in
+ * Pufferreihenfolge und ignorierte die Indizes — sie haette einen Fehler
+ * beim Winding nie gezeigt.
+ */
+function faceNormalZ(positions, indices) {
+  const A = [positions[indices[0] * 3], positions[indices[0] * 3 + 1]];
+  const B = [positions[indices[1] * 3], positions[indices[1] * 3 + 1]];
+  const C = [positions[indices[2] * 3], positions[indices[2] * 3 + 1]];
+  const abx = B[0] - A[0], aby = B[1] - A[1];
+  const acx = C[0] - A[0], acy = C[1] - A[1];
+  return abx * acy - aby * acx;
+}
+
+test('Matrix: Spiegelung dreht die Indizes um', () => {
+  // Der Befund: applyModelMatrix spiegelte die Positionen, liess die
+  // Indizes aber stehen. Damit drehte sich das Winding: Die Vorderseite
+  // zeigte nach innen, das Modell sah von aussen wie ein Loch aus.
+  // Nachgemessen: Flaechennormale vorher +1, nach der Spiegelung -1.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  // Spiegelung an x: x -> -x, Determinante -1
+  drawWithMatrix(gl, 'modelMatrix', [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, -1, 0, 0, 0, 1, 0], 'gespiegelt');
+  assert.deepStrictEqual(p.indices, [0, 2, 1], 'Indizes getauscht');
+  assert.ok(faceNormalZ(p.positions, p.indices) > 0, 'Vorderseite bleibt vorn');
+});
+
+test('Matrix: ohne Spiegelung bleiben die Indizes', () => {
+  // Gegenprobe: Ein Tausch ohne Spiegelung wuerde jedes normale Modell
+  // umdrehen — der schlimmere Fehler.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawWithMatrix(gl, 'modelMatrix', [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2], 'unveraendert');
+  assert.ok(faceNormalZ(p.positions, p.indices) > 0, 'Vorderseite vorn');
+});
+
+test('Matrix: Normalen folgen der inversen Transponierten', () => {
+  // Der Befund: Normalen wurden mit dem 3x3-Teil transformiert. Bei
+  // nicht-gleichfoermiger Skalierung ist das falsch — nachgemessen 36,9
+  // Grad Abweichung fuer die Normale (1,1,0) bei Skalierung x*2.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  const stride = 24;
+  // Die Normale MUSS ein Einheitsvektor sein — (1,1,0) ist keiner, und
+  // hasNormalShape ordnet ein solches VEC3 als Farbe ein. Nachgerechnet:
+  // 1/sqrt(2) = 0.7071.
+  const q = Math.SQRT1_2;
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, q, q, 0,
+    1, 0, 0, q, q, 0,
+    0, 1, 0, q, q, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  // x mit 2 skalieren
+  const loc = gl.getUniformLocation({}, 'modelMatrix');
+  gl.uniformMatrix4fv(loc, false, new Float32Array([2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  // inverse Transponierte von diag(2,1,1) = diag(1/2,1,1);
+  // (1,1,0) -> (0.5,1,0), normiert (0.4472, 0.8944, 0)
+  assert.ok(Math.abs(p.normals[0] - 0.4472) < 0.001, 'x-Anteil: ' + p.normals[0]);
+  assert.ok(Math.abs(p.normals[1] - 0.8944) < 0.001, 'y-Anteil: ' + p.normals[1]);
+});
+
+// ---------------------------------------------------------------------
+// Derselbe Puffer, mehrere Bauteile
+//
+// Der Befund stammt aus dem eigenen Kommentar der letzten Runde: "Mehrere
+// Zeichenaufrufe auf denselben Puffer sind Materialgruppen eines Meshes —
+// und haben dieselbe Modellmatrix." Der zweite Halbsatz ist falsch.
+// ---------------------------------------------------------------------
+
+function twoTrianglesOneBuffer(gl, matrixA, matrixB) {
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    100, 0, 0, 101, 0, 0, 100, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 4, 5]));
+  const loc = gl.getUniformLocation({}, 'modelMatrix');
+  gl.uniformMatrix4fv(loc, false, new Float32Array(matrixA));
+  gl.drawElements(4, 3, 5123, 0);
+  gl.uniformMatrix4fv(loc, false, new Float32Array(matrixB));
+  gl.drawElements(4, 3, 5123, 6);
+}
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const SHIFT_Y10 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 10, 0, 1];
+
+test('Puffer: derselbe Puffer mit zwei Matrizen sind zwei Bauteile', () => {
+  // Ein Viewer stellt dieselbe Bank dreimal auf: derselbe Puffer, drei
+  // Zeichenaufrufe, drei Modellmatrizen. Vorher galt die Matrix des ersten
+  // Aufrufs fuer alle — gemessen blieb das zweite Dreieck bei y=0 statt y=10.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  twoTrianglesOneBuffer(gl, IDENTITY, SHIFT_Y10);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 2, 'zwei Bauteile');
+  assert.ok(p.positions.includes(10), 'Verschiebung des zweiten Bauteils angekommen');
+  // Das zweite Dreieck liegt bei y=10..11
+  const last = p.positions.slice(-9);
+  assert.deepStrictEqual(last, [100, 10, 0, 101, 10, 0, 100, 11, 0]);
+});
+
+test('Puffer: gleiche Matrix bleibt ein Mesh (Materialgruppen)', () => {
+  // Gegenprobe: Ohne sie wuerde jede Materialgruppe ein eigenes Mesh —
+  // ein Modell mit hundert Kopien, und die Vertexzahl verhundertfacht.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  twoTrianglesOneBuffer(gl, IDENTITY, IDENTITY);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 1, 'eine Matrix, ein Mesh');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'beide Gruppen in einem Mesh');
+});
+
+// ---------------------------------------------------------------------
+// Das Zeichenaufruf-Limit
+//
+// Der Befund: MAX_DRAW_CALLS war 16. Eine Szene mit zwanzig Bauteilen
+// verlor vier Meshes — und erfuhr es nicht: `tooManyDraws` wurde gesetzt,
+// aber nie in den Payload geschrieben.
+// ---------------------------------------------------------------------
+
+/** Zeichnet n Meshes, jedes mit eigenem Puffer. */
+function drawManyMeshes(gl, n) {
+  for (let i = 0; i < n; i++) {
+    upload(gl, 34962, new Float32Array([i, 0, 0, i + 1, 0, 0, i, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    upload(gl, 34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+  }
+}
+
+test('Limit: zwanzig Meshes kommen alle an', () => {
+  // Mit dem alten Limit von 16 kamen 16 an. Zwanzig Bauteile sind keine
+  // grosse Szene — ein Regal, ein Gebaeude mit Fenstern.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  drawManyMeshes(gl, 20);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 20, 'alle zwanzig');
+  assert.strictEqual(p.skippedDraws, 0, 'nichts uebersprungen');
+});
+
+test('Limit: ueber dem Limit wird die Zahl der fehlenden Meshes gemeldet', () => {
+  // Gegenprobe: Ein Limit muss es geben (Speicher), aber ein Verlust darf
+  // nicht unsichtbar sein. Geprueft wird die Zahl, nicht nur das Flag.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  drawManyMeshes(gl, 260);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.tooManyDraws, true, 'Limit erreicht');
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 256, 'das Limit');
+  assert.strictEqual(p.skippedDraws, 4, 'genau die vier fehlenden');
+  assert.strictEqual(p.meshCount + p.skippedDraws, 260, 'die Summe stimmt');
+});
+
+// ---------------------------------------------------------------------
+// Indizes je Materialgruppe
+//
+// Zwei Befunde am selben Ort. Der Kommentar an splitUnits behauptete,
+// Materialgruppen eines Meshes wuerden zusammengefasst — bei getrennten
+// Indexpuffern oder gemischten Indextypen stimmte das nicht.
+// ---------------------------------------------------------------------
+
+test('Indizes: eine zweite Materialgruppe mit eigenem Indexpuffer kommt an', () => {
+  // Der Befund: `unit.indexBuffer` nahm nur den ersten Puffer, und gelesen
+  // wurde ausschliesslich aus ihm. Gemessen: indices [0,1,2] statt
+  // [0,1,2,3,4,5] — die halbe Geometrie fehlte, ohne Meldung.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  // Ein Vertexpuffer, zwei Materialgruppen mit je eigenem Indexpuffer
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    5, 0, 0, 6, 0, 0, 5, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5123, 0);
+  upload(gl, 34963, new Uint16Array([3, 4, 5]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'beide Gruppen');
+  assert.strictEqual(p.positions.length / 3, 6, 'alle sechs Vertices');
+});
+
+test('Indizes: gemischte Indextypen werden je Aufruf gelesen', () => {
+  // Der Befund: `recorder.indexType` war EIN globaler Wert, also der des
+  // letzten Aufrufs. Zeichnet ein Viewer erst ein grosses Mesh mit
+  // UNSIGNED_INT und dann ein kleines mit UNSIGNED_SHORT, wurde der
+  // U32-Puffer als U16 gelesen: Aus [0,1,2] (12 Byte) wurde
+  // [0,0,1,0,2,0], geschnitten [0,0,1] — zwei Vertices, Mesh weg.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  // Erstes Mesh: U32-Indizes
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint32Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5125, 0);
+  // Zweites Mesh: U16-Indizes — setzte vorher den globalen Typ
+  upload(gl, 34962, new Float32Array([5, 0, 0, 6, 0, 0, 5, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 2, 'beide Meshes');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'mit Versatz, beide korrekt');
+});
+
+test('Indizes: Offset in einem einzelnen Puffer bleibt korrekt', () => {
+  // Gegenprobe: Der Umbau darf den alten Fall nicht brechen — mehrere
+  // Zeichenaufrufe auf EINEN Indexpuffer mit Byte-Offset.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    5, 0, 0, 6, 0, 0, 5, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 3, 4, 5]));
+  gl.drawElements(4, 3, 5123, 0);        // erste drei
+  gl.drawElements(4, 3, 5123, 6);        // Byte-Offset 6 = Index 3
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.meshCount, 1, 'ein Mesh, zwei Gruppen');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5], 'Offset in Elementen gerechnet');
+});
+
+test('drawArrays: first bestimmt den Vertexbereich', () => {
+  // Der Befund: `first` wurde in recordDraw abgelegt, aber nie benutzt.
+  // Gemessen an sechs Vertices mit drawArrays(MODE, 3, 3): Es kamen alle
+  // sechs — die falschen plus die richtigen, verschmolzen zu einem Modell,
+  // das so nie gezeichnet wurde.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    100, 0, 0, 101, 0, 0, 100, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [100, 0, 0, 101, 0, 0, 100, 1, 0],
+    'nur die drei ab Index 3');
+});
+
+test('drawArrays: ohne first beginnt es bei null', () => {
+  // Gegenprobe: Der haeufige Fall (first = 0) darf sich nicht aendern.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
+
+// ---------------------------------------------------------------------
+// Der Zeichenmodus
+//
+// Der Befund: `mode` wurde nirgends gespeichert. Jeder Aufruf galt als
+// Dreiecksliste. Ein TRIANGLE_STRIP mit vier Indizes (laut Spec zwei
+// Dreiecke) ergab eines; aus Linienpunkten entstand ein "Dreieck", das nie
+// gezeichnet wurde.
+// ---------------------------------------------------------------------
+
+/** Vier Vertices, ein Indexpuffer — fuer alle Modi gleich. */
+function quadWithIndices(gl, mode) {
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 3]));
+  gl.drawElements(mode, 4, 5123, 0);
+}
+
+test('Modus: TRIANGLE_STRIP ergibt zwei Dreiecke mit Winding', () => {
+  // Spec: aus n Indizes werden n-2 Dreiecke, abwechselnd vorwaerts und
+  // rueckwaerts. Ohne den Tausch zeigen bei jedem zweiten Dreieck die
+  // Flaechennormalen nach innen — das Modell sieht gestreift aus.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 5);   // GL_TRIANGLE_STRIP
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 2, 1, 3], 'zwei Dreiecke, zweites gedreht');
+});
+
+test('Modus: TRIANGLE_FAN ergibt zwei Dreiecke', () => {
+  // FAN: jedes Dreieck beginnt am ersten Vertex.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 6);   // GL_TRIANGLE_FAN
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 0, 2, 3]);
+});
+
+test('Modus: LINES wird nicht zu Dreiecken, sondern zu Linien', () => {
+  // Der Befund (Runde 58): Linien ergaben ein erfundenes Dreieck; die erste
+  // Korrektur warf sie weg und zaehlte sie nur. Das war ehrlich, aber
+  // falsch: glTF 2.0 kennt `primitive.mode` 1 (LINES) — ein Drahtgitter
+  // laesst sich verlustfrei ablegen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 1);   // GL_LINES mit vier Indizes = zwei Linien
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.indices, null, 'keine erfundenen Flaechen');
+  assert.deepStrictEqual(p.lines, [0, 1, 2, 3], 'zwei Linien als Paare');
+  assert.strictEqual(p.skippedPrimitives, 0, 'nichts verworfen');
+});
+
+test('Modus: LINE_STRIP ergibt fortlaufende Paare', () => {
+  // STRIP: (0,1), (1,2), (2,3) — vier Indizes, drei Linien.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 3);   // GL_LINE_STRIP
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.lines, [0, 1, 1, 2, 2, 3]);
+});
+
+test('Modus: LINE_LOOP schliesst den Ring', () => {
+  // LOOP: (0,1), (1,2), (2,3), (3,0) — vier Linien aus vier Punkten.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 2);   // GL_LINE_LOOP
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.lines, [0, 1, 1, 2, 2, 3, 3, 0]);
+});
+
+test('Modus: POINTS ergibt kein Primitiv, sondern eine Meldung', () => {
+  // Ein Punkt ohne Groesse ist in keinem Betrachter sichtbar. Statt ein
+  // unsichtbares Primitiv zu schreiben, wird gezaehlt und gemeldet.
+  const { gl, state } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 0);   // GL_POINTS
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry', 'kein Modell aus Punkten');
+});
+
+test('Modus: TRIANGLES bleibt unveraendert', () => {
+  // Gegenprobe: Der haeufige Fall darf sich nicht aendern.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  quadWithIndices(gl, 4);   // GL_TRIANGLES
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2], 'wie uebergeben');
+});
+
+// ---------------------------------------------------------------------
+// Texturen: texSubImage2D und FLIP_Y
+// ---------------------------------------------------------------------
+
+test('texSubImage2D: ein vollstaendiger Upload kommt an', () => {
+  // Der Befund: Die Argumente standen um eins verschoben —
+  // rgbaFromPixels(a[9], ..., a[7], a[8]) statt (a[8], ..., a[6], a[7]).
+  // a[9] gibt es bei texSubImage2D nicht, also war `data` immer undefined
+  // und die Textur wurde nie erfasst. Gemessen an einem vollstaendigen
+  // Upload (2x2, RGBA, x=y=0): textureCaptured blieb leer.
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.texSubImage2D(3553, 0, 0, 0, 2, 2, 6408, 5121, new Uint8Array([
+    255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255
+  ]));
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.textureCaptured, true,
+    'Textur wurde erfasst');
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.imageBase64, 'Bild muss im Payload stehen');
+});
+
+test('texSubImage2D: ein Teil-Update wird nicht als ganze Textur genommen', () => {
+  // Gegenprobe: Ein Upload in ein Teilrechteck (x=1, y=1) ist ein
+  // Ausschnitt. Wer ihn als ganze Textur speichert, liefert ein Bild, das
+  // an der falschen Stelle sitzt — und niemand sieht, dass es fehlt.
+  const gl = createTextureGl();
+  const { state } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.texSubImage2D(3553, 0, 1, 1, 2, 2, 6408, 5121, new Uint8Array(16));
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.textureCaptured, undefined,
+    'Teilrechteck ergibt kein vollstaendiges Bild');
+});
+
+test('FLIP_Y: die Zeilen werden beim Einbetten gespiegelt', () => {
+  // Der Befund: `flipped` wurde bei jeder Textur gesetzt und nirgends
+  // gelesen — weder im Skript noch in Kotlin. Mit UNPACK_FLIP_Y_WEBGL
+  // liegt die erste Zeile im Puffer unten. Ohne Spiegelung steht die
+  // Textur in der GLB kopf: Ein Gesicht traegt die Augen am Kinn.
+  const gl = createTextureGl();
+  const { state } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  // Drei Zeilen, eindeutig: rot, gruen, blau.
+  gl.pixelStorei(37440, true);
+  gl.texImage2D(3553, 0, 6408, 1, 3, 0, 6408, 5121,
+    new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]));
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+
+  // Die Pixel, die zum Kodieren geschrieben wurden, stehen am erzeugten
+  // Canvas (Attrappe haelt sie). Erwartet: umgekehrte Reihenfolge.
+  const canvases = state.dom.document.__created.filter((e) => e.__pixels);
+  assert.strictEqual(canvases.length, 1, 'ein Canvas wurde befuellt');
+  const got = Array.from(canvases[0].__pixels.data);
+  assert.deepStrictEqual(got, [
+    0, 0, 255, 255,   // blau (war zuletzt)
+    0, 255, 0, 255,   // gruen
+    255, 0, 0, 255    // rot (war zuerst)
+  ], 'Zeilen gespiegelt');
+});
+
+test('FLIP_Y aus: die Zeilen bleiben in der Reihenfolge', () => {
+  // Gegenprobe: Ohne FLIP_Y darf nicht gespiegelt werden — sonst steht
+  // jede Textur kopf, die es richtig gemacht hat.
+  const gl = createTextureGl();
+  const { state } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.pixelStorei(37440, false);
+  gl.texImage2D(3553, 0, 6408, 1, 3, 0, 6408, 5121,
+    new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]));
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const canvases = state.dom.document.__created.filter((e) => e.__pixels);
+  assert.strictEqual(canvases.length, 1);
+  const got = Array.from(canvases[0].__pixels.data);
+  assert.deepStrictEqual(got, [
+    255, 0, 0, 255,
+    0, 255, 0, 255,
+    0, 0, 255, 255
+  ], 'unveraendert');
+});
+
+// ---------------------------------------------------------------------
+// Die Groessengrenze
+// ---------------------------------------------------------------------
+
+test('Groessengrenze: teilweise verworfene Puffer werden gemeldet', () => {
+  // Der Befund: `oversize` wurde nur gemeldet, wenn GAR KEIN Puffer
+  // durchkam. Ueberschritt die Szene die Grenze nur teilweise, entstand
+  // ein Modell mit fehlenden Bauteilen — und der Status war
+  // 'payload-sent', also ein Erfolg. Gemessen an einem gezeichneten
+  // Dreieck plus einem 25-MB-Puffer: keine Meldung, kein Feld.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+
+  // Erster Puffer: klein, wird gezeichnet und kommt durch.
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  // Zweiter Puffer: 25 MB, ueber der Grenze von 24 MB.
+  const big = new Float32Array(25 * 1024 * 1024 / 4);
+  upload(gl, 34962, big);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.oversize, true,
+    'Grenze wurde erreicht');
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  // Die Zahl muss die verworfenen Bytes nennen, nicht nur "irgendwas".
+  assert.ok(p.droppedBytes >= 25 * 1024 * 1024,
+    'verworfene Bytes stehen im Payload: ' + p.droppedBytes);
+  // Und das Modell selbst ist noch da (Teil-Erfolg, kein Totalausfall).
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
+
+test('Groessengrenze: ohne Verlust bleibt das Feld null', () => {
+  // Gegenprobe: Wer immer eine Meldung schickt, macht jede Meldung
+  // wertlos. Ohne Verwurf muss der Wert 0 sein.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedBytes, 0, 'kein Verlust');
+});
+
+// ---------------------------------------------------------------------
+// Der Rueckfallweg (v1): Seiten ohne Attribut-Layout
+// ---------------------------------------------------------------------
+
+/**
+ * WebGL ohne Layout-Zustand: `vertexAttribPointer` merkt sich nichts,
+ * es gibt nur einen Vertex-Array-Zustand, den der Hook nicht kennt.
+ * So verhalten sich Seiten, die ihre Attribute ausschliesslich in VAOs
+ * setzen — dann greift `splitUnits` nicht und der alte Weg laeuft.
+ */
+function createLayoutlessGl() {
+  const gl = createGl({ webgl2: true });
+  gl.vertexAttribPointer = function () { /* kein Layout */ };
+  return gl;
+}
+
+test('Rueckfallweg: Verlustmeldungen stehen auch im v1-Payload', () => {
+  // Der Befund: Dieser Weg schrieb nur `drawCount`. Gemessen: 300
+  // Zeichenaufrufe, davon 44 ueber dem Limit — `skippedDraws` stand im
+  // Recorder, der Payload enthielt das Feld nicht, der Parser setzte 0.
+  // 44 fehlende Meshes, kein Wort.
+  const gl = createLayoutlessGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+
+  for (let i = 0; i < 300; i++) gl.drawElements(4, 3, 5123, 0);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.skippedDraws > 0, true,
+    'Aufrufe ueber dem Limit werden gezaehlt');
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'der alte Weg ist erkennbar');
+  assert.ok(p.skippedDraws > 0, 'Verlust steht im Payload: ' + p.skippedDraws);
+  assert.strictEqual(typeof p.meshCount, 'number', 'Meshzahl ist gesetzt');
+});
+
+test('Rueckfallweg: ohne Verlust bleiben die Felder null', () => {
+  // Gegenprobe: Wer immer eine Meldung schickt, macht jede Meldung
+  // wertlos.
+  const gl = createLayoutlessGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1);
+  assert.strictEqual(p.skippedDraws, 0, 'kein Verlust');
+  assert.strictEqual(p.droppedBytes, 0);
+});
+
+// ---------------------------------------------------------------------
+// Stille Filter
+// ---------------------------------------------------------------------
+
+test('Blit-Quad: die verworfene Flaeche wird gezaehlt und gemeldet', () => {
+  // Der Befund: `recorder.filteredQuads` wurde bei jedem erkannten
+  // Vollbild-Quad erhoeht — der Zaehler erreichte weder Payload noch
+  // Oberflaeche. Nach der Maximalfidelity-Vorgabe darf ein Filter nicht
+  // still arbeiten: Wer ein flaches Modell mit vier Vertices in [-1,1]
+  // exportiert, soll erfahren, dass es als Blit-Quad eingeordnet wurde.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+
+  // Ein Quad ueber [-1,1]^2 — die Signatur eines Blits: VIER Vertices im
+  // Puffer (die Erkennung prueft die Pufferlaenge, nicht die Indexzahl),
+  // sechs Indizes. Mit sechs Vertices im Puffer greift sie bewusst nicht:
+  // dann koennte es ein flaches Modell sein.
+  upload(gl, 34962, new Float32Array([
+    -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2, 0, 2, 3]));
+  gl.drawElements(4, 6, 5123, 0);
+
+  // Ein echtes Dreieck dazu. Ohne es besteht die Szene nur aus dem
+  // gefilterten Quad: Dann gibt es keine Zeichen-Einheit, der alte Weg v1
+  // greift — und der Test prueft die falsche Stelle. (Beim ersten Anlauf
+  // war genau das der Fall: Der Test blieb gruen, auch als der v2-Payload
+  // den Wert fest auf 0 setzte.)
+  upload(gl, 34962, new Float32Array([0, 0, 0, 2, 0, 0, 0, 3, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  // Der Filter laeuft beim Export (in splitUnits), nicht beim Zeichnen —
+  // vor dem Export ist der Zaehler daher leer.
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 2, 'der Hauptweg ist aktiv');
+  assert.strictEqual(p.filteredQuads, 1, 'Zahl steht im Payload');
+});
+
+test('Blit-Quad: ohne Verwurf ist der Zaehler null', () => {
+  // Gegenprobe: Wer immer eine Meldung schickt, macht jede wertlos.
+  const gl = createGl({ webgl2: true });
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.filteredQuads, 0);
+  assert.strictEqual(p.textureBlocked, false);
+});
+
+test('gesperrte Textur (CORS): der Grund steht im Payload', () => {
+  // Der Befund: `textureBlocked` wurde gesetzt, wenn `getImageData` an
+  // einem getainteten Canvas scheiterte (Bild von fremder Adresse ohne
+  // CORS), und von niemandem gelesen. Der Nutzer bekam ein Modell ohne
+  // Textur und keinen Grund — die haeufigste Ursache fuer "Textur fehlt"
+  // bei fremden Modell-Hostern.
+  const gl = createTextureGl();
+  const img = { width: 2, height: 2, src: 'https://cdn.example/x.png' };
+  const { bridge, calls } = H.createBridge();
+  const canvas = { getContext: (t) => (t === '2d' ? null : gl), style: {} };
+  const state = H.runScript({
+    script: H.readScript('hooks.js'),
+    bridge,
+    domOptions: {
+      title: 'l', readyState: 'complete', taintedCanvas: true,
+      canvases: [canvas]
+    },
+    filename: 'hooks.js', installFetch: false
+  });
+  drawTriangle(gl);
+
+  gl.texImage2D(3553, 0, 6408, 6408, 5121, img);
+
+  assert.strictEqual(state.sandbox.__THREED_GL_RECORDER__.textureBlocked, true,
+    'Sperre erkannt');
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.textureBlocked, true, 'Grund steht im Payload');
+  assert.ok(!p.imageBase64, 'kein halbes Bild');
+});
+
+// ---------------------------------------------------------------------
+// Textur ueber eine Bildquelle (HTMLImageElement/ImageBitmap/Canvas)
+// ---------------------------------------------------------------------
+
+test('Bildquelle: eine Textur vom Bild-Upload kommt an', () => {
+  // Der Befund: `rememberTexture` stand innerhalb von `installOn(gl)`,
+  // `captureImageSource` aber ausserhalb und rief sie auf. Jeder
+  // Bild-Upload warf `ReferenceError: rememberTexture is not defined`;
+  // der umgebende try/catch verschluckte ihn. Ergebnis: kein Fehler, keine
+  // Meldung, keine Textur — und zwar auf dem Weg, den die meisten Viewer
+  // nehmen (Bild -> texImage2D mit sechs Argumenten).
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  // Kurze Signatur: texImage2D(target, level, internalformat, format, type, source)
+  gl.texImage2D(3553, 0, 6408, 6408, 5121, { width: 4, height: 4 });
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.imageBase64, 'Bild muss im Payload stehen');
+  assert.strictEqual(p.imageMime, 'image/png');
+});
+
+test('Bildquelle: ohne Bildquelle bleibt der Payload ohne Textur', () => {
+  // Gegenprobe: Der haeufige Fall (nur Pixel-Upload) darf kein leeres
+  // Bildfeld bekommen.
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.imageBase64, undefined);
+});
+
+test('Bildquelle: ein Bild ohne Masse wird nicht eingebettet', () => {
+  // Ein <img>, das noch laedt, hat width/height 0. Wer es trotzdem
+  // kodiert, bekommt ein 1x1-Bild und ersetzt die Basisfarbe durch einen
+  // Punkt.
+  const gl = createTextureGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  gl.texImage2D(3553, 0, 6408, 6408, 5121, { width: 0, height: 0 });
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.imageBase64, undefined, 'kein 1x1-Ersatzbild');
+});
+
+test('komprimierte Textur: erkannt und gezaehlt, nicht dekodiert', () => {
+  // Der Befund: `compressedTexImage2D` war gar nicht angehaengt. Die
+  // Dokumentation behauptete, solche Uploads wuerden ueber
+  // `textureBlocked` gemeldet — gemessen: der Hook existierte nicht, der
+  // Zaehler blieb leer. Ein Viewer mit ASTC-Texturen lieferte ein Modell
+  // ohne Textur und ohne Grund.
+  const gl = createTextureGl();
+  gl.compressedTexImage2D = function () { this.__compressed = (this.__compressed || 0) + 1; };
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  // (target, level, internalformat, width, height, border, data)
+  gl.compressedTexImage2D(3553, 0, 0x9278, 64, 64, 0, new Uint8Array(1024));
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.compressedTextures, 1, 'Upload gezaehlt');
+  assert.ok(!p.imageBase64, 'kein halbes Bild aus GPU-Bytes');
+  assert.strictEqual(gl.__compressed, 1, 'Original wurde gerufen');
+});
+
+test('komprimierte Textur: ohne Upload bleibt der Zaehler null', () => {
+  // Gegenprobe: Wer immer meldet, macht jede Meldung wertlos.
+  const gl = createTextureGl();
+  gl.compressedTexImage2D = function () {};
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  drawTriangle(gl);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.compressedTextures, 0);
+});
+
+test('drawArrays mit LINES: die Linien kommen an', () => {
+  // Der Befund: In `readUnit` stand `if (chunk.kind !== 'elements')
+  // continue;`. Damit wurde jeder drawArrays-Aufruf bei den Indizes
+  // uebersprungen. Fuer Dreiecke fiel das nicht auf (der Rueckfall "alle
+  // Vertices" trifft oft dasselbe) — fuer Linien war es Totalverlust:
+  // Gemessen ergab drawArrays(LINES, 0, 4) den Status 'no-geometry'. Ein
+  // Drahtgitter, das per drawArrays gezeichnet wird (haeufig bei erzeugter
+  // Geometrie), verschwand vollstaendig.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(1, 0, 4);          // GL_LINES, vier Vertices = zwei Linien
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.lines, [0, 1, 2, 3], 'zwei Linien');
+  assert.strictEqual(p.indices, null, 'keine erfundenen Flaechen');
+});
+
+test('drawArrays mit LINES und first: nur der gezeichnete Bereich', () => {
+  // Gegenprobe zur Verschiebung: Die Indizes aus drawArrays sind relativ zu
+  // `first`. Wer sie absolut eintraegt, wendet den Versatz doppelt an.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0,
+    50, 0, 0, 51, 0, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(1, 2, 2);          // GL_LINES ab Vertex 2
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [50, 0, 0, 51, 0, 0], 'nur ab Vertex 2');
+  assert.deepStrictEqual(p.lines, [0, 1], 'relativ zur Basis');
+});
+
+test('drawArrays mit TRIANGLES bleibt bei den gezeichneten Vertices', () => {
+  // Der Fall aus Kapitel 57 darf sich nicht aendern: `first` bestimmt den
+  // Vertexbereich, und die Indizes sind relativ dazu.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    100, 0, 0, 101, 0, 0, 100, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [100, 0, 0, 101, 0, 0, 100, 1, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2], 'relativ zur Basis');
+});
+
+test('eine einzelne Linie ergibt ein Modell', () => {
+  // Der Befund: In `readUnit` stand `if (maxVertices < 3) return null;`.
+  // Ein Puffer mit genau zwei Vertices — also eine einzelne Linie — wurde
+  // abgelehnt, bevor die Linien ueberhaupt geprueft waren. Gemessen:
+  // drawArrays(LINES, 0, 2) auf einem Zwei-Vertex-Puffer ergab
+  // 'no-geometry'.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(1, 0, 2);          // GL_LINES mit zwei Vertices
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 5, 0, 0]);
+  assert.deepStrictEqual(p.lines, [0, 1]);
+  assert.strictEqual(p.indices, null, 'keine erfundene Flaeche');
+});
+
+test('zwei Vertices ohne Linienmodus ergeben kein Modell', () => {
+  // Gegenprobe: Die Ausnahme gilt nur fuer Linien. Ein Dreiecksaufruf mit
+  // zwei Vertices ist kein Dreieck — daraus eine Flaeche zu bauen waere
+  // erfunden.
+  const { gl, state } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 2);          // GL_TRIANGLES mit zwei Vertices
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry');
+});
+
+test('zu wenige gezeichnete Vertices fuer ein Dreieck: kein Modell', () => {
+  // Der Befund: Bei drawArrays(TRIANGLES, 0, 2) — zwei gezeichnete
+  // Vertices, drei im Puffer — blieb `neededVertices` auf `maxVertices`
+  // (alle drei). Der Export enthielt positions (0,0,0),(5,0,0),(0,5,0)
+  // mit indices [0,1,2]: ein Dreieck aus einem Vertex, der nie gezeichnet
+  // wurde.
+  const { gl, state } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0, 0, 5, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 2);          // GL_TRIANGLES mit zwei Vertices
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry', 'kein Dreieck aus zwei Vertices');
+});
+
+test('genau drei gezeichnete Vertices ergeben ein Dreieck', () => {
+  // Gegenprobe: Der Grenzfall darunter muss weiter funktionieren.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 5, 0, 0, 0, 5, 0, 9, 9, 9]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 5, 0, 0, 0, 5, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+});
+
+test('Tangente ohne UV-Ebene wird als Tangente erkannt', () => {
+  // Der Befund: In der VEC4-Auswahl stand `uvLayout &&` — ein Modell mit
+  // TANGENT, aber ohne TEXCOORD (keine Normal Map) fiel in den Farbe-Zweig.
+  // Gemessen: Tangente (0.707, 0, 0.707, 1) wurde als Vertexfarbe
+  // geschrieben — das Modell wird hellviolett, die Tangente fehlt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const tan = gl.createBuffer();
+  gl.bindBuffer(34962, tan);
+  const d = new Float32Array(12);
+  for (let i = 0; i < 3; i++) {
+    d[i * 4] = -0.7; d[i * 4 + 1] = 0; d[i * 4 + 2] = 0.7; d[i * 4 + 3] = -1;
+  }
+  gl.bufferData(34962, d);
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente muss ankommen');
+  assert.strictEqual(p.tangents[0], -0.699999988079071);
+  assert.strictEqual(p.colors, undefined, 'keine erfundene Vertexfarbe');
+});
+
+test('Tangente in einem einzelnen Dreieck wird erkannt', () => {
+  // Der Befund: `values.length < 16` verlangte vier Vertices. Ein Dreieck
+  // hat drei — und verlor seine Tangente. Gemessen: 3 Vertices -> keine
+  // Tangente, 4 Vertices -> Tangente. Die 16 war eine Pruefstands-Groesse,
+  // keine Anforderung der Geometrie.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  // Vorzeichen wie bei einer echten Tangente — eine Tangente mit lauter
+  // positiven Werten ist von einer Vertexfarbe nicht zu unterscheiden und
+  // wird bewusst als Farbe gelesen (siehe Test 137).
+  const tan = gl.createBuffer();
+  gl.bindBuffer(34962, tan);
+  const d = new Float32Array(12);
+  for (let i = 0; i < 3; i++) {
+    d[i * 4] = -0.707; d[i * 4 + 1] = 0; d[i * 4 + 2] = 0.707; d[i * 4 + 3] = -1;
+  }
+  gl.bufferData(34962, d);
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente im Dreieck muss ankommen');
+  assert.strictEqual(p.tangents.length, 12);
+});
+
+test('eine echte Vertexfarbe bleibt eine Vertexfarbe', () => {
+  // Gegenprobe: Die gelockerte Grenze darf Farbe nicht zur Tangente machen.
+  const faelle = [[0.2, 0.4, 0.6, 1], [1, 1, 1, 1], [0.5, 0.5, 0.5, 1]];
+  for (const vals of faelle) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = gl.createBuffer();
+    gl.bindBuffer(34962, pos);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+    const col = gl.createBuffer();
+    gl.bindBuffer(34962, col);
+    const d = new Float32Array(12);
+    for (let i = 0; i < 3; i++) {
+      d[i * 4] = vals[0]; d[i * 4 + 1] = vals[1];
+      d[i * 4 + 2] = vals[2]; d[i * 4 + 3] = vals[3];
+    }
+    gl.bufferData(34962, d);
+    gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.tangents, undefined, `Farbe ${vals} darf keine Tangente sein`);
+    assert.ok(p.colors, 'Farbe muss ankommen');
+  }
+});
+
+test('Puffer per bufferData(size) allokiert und mit bufferSubData gefuellt', () => {
+  // Der Befund: `bufferData(target, size)` legte keinen Puffer an, und der
+  // folgende `bufferSubData(offset, data)` fiel auf `remember()` — das
+  // ERSTE Teilstueck wurde als ganzer Puffer abgelegt. Gemessen:
+  // bufferData(36) + 3x bufferSubData(0|12|24) ergab 'no-geometry'.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, 36, 35044);              // nur die Groesse
+  gl.bufferSubData(34962, 0, new Float32Array([0, 0, 0]));
+  gl.bufferSubData(34962, 12, new Float32Array([1, 0, 0]));
+  gl.bufferSubData(34962, 24, new Float32Array([0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+});
+
+test('Teilfuellung in beliebiger Reihenfolge ergibt den ganzen Puffer', () => {
+  // Die Reihenfolge der bufferSubData-Aufrufe darf keine Rolle spielen:
+  // Der Puffer wird beim ersten Aufruf vollstaendig angelegt, jeder
+  // weitere schreibt an seinen Offset.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, 5 * 12, 35044);
+  const verts = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [2, 2, 2], [3, 3, 3]];
+  [4, 3, 2, 1, 0].forEach((i) => gl.bufferSubData(34962, i * 12, new Float32Array(verts[i])));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 5);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 2, 2, 3, 3, 3]);
+});
+
+test('ungenutzte Bereiche eines allokierten Puffers bleiben null', () => {
+  // Gegenprobe: `bufferData(size)` fuellt laut Spezifikation mit Nullen.
+  // Ein nicht geschriebener Vertex darf nicht als Zufallswert erscheinen,
+  // und der Puffer darf nicht auf die geschriebene Laenge schrumpfen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, 4 * 12, 35044);
+  gl.bufferSubData(34962, 12, new Float32Array([1, 0, 0]));
+  gl.bufferSubData(34962, 24, new Float32Array([0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
+
+test('Indexpuffer per bufferData(size) allokiert und gefuellt', () => {
+  // Dieselbe Luecke traf den Element-Puffer: Ohne Bytes am Objekt fand
+  // drawElements keine Indizes.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const vb = gl.createBuffer();
+  gl.bindBuffer(34962, vb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, 6, 35044);               // 3 x UNSIGNED_SHORT
+  gl.bufferSubData(34963, 0, new Uint16Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+  assert.deepStrictEqual(p.positions, [0, 0, 0, 1, 0, 0, 0, 1, 0]);
+});
+
+test('Puffer jenseits der Anzahlgrenze werden gezaehlt', () => {
+  // Der Befund: Bei `recorded.length >= MAX_BUFFERS` (64) machte das Skript
+  // nur `return`. Gemessen: 70 Puffer angelegt, der gezeichnete war der
+  // 70.; er fehlte im Export, `droppedBytes` blieb 0. Ein Verlust ohne
+  // jede Zahl.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  let last = null;
+  for (let i = 0; i < 70; i++) {
+    const b = gl.createBuffer();
+    gl.bindBuffer(34962, b);
+    gl.bufferData(34962, new Float32Array([i, i, i, i + 1, i, i, i, i + 1, i]));
+    last = b;
+  }
+  gl.bindBuffer(34962, last);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedBuffers, 6, 'sechs Puffer fehlen');
+  assert.ok(p.droppedBytes > 0, 'die Bytes muessen mitgezaehlt werden');
+  assert.strictEqual(p.droppedBytes, 6 * 36);
+});
+
+test('ohne Grenzverlust bleibt der Puffer-Zaehler null', () => {
+  // Gegenprobe: Drei Puffer sind weit unter der Grenze. Das Feld darf
+  // nicht aus Gewohnheit gesetzt sein — sonst meldet jeder Export einen
+  // Verlust, und die Meldung wird ignoriert.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedBuffers, 0);
+  assert.strictEqual(p.droppedBytes, 0);
+});
+
+test('ein stueckweise gezeichneter Puffer ergibt beide Dreiecke', () => {
+  // Der Befund: `readUnit` kannte nur EINEN drawArrays-Bereich
+  // (`arrayChunk`, Einzahl). Jeder weitere Bereich bekam seine Indizes
+  // relativ zu seinem eigenen `first`, also 0..count-1. Gemessen an sechs
+  // Vertices mit drawArrays(4,0,3) + drawArrays(4,3,3):
+  //   indices [0,1,2,0,1,2] statt [0,1,2,3,4,5]
+  // Das zweite Dreieck fehlte, das erste stand doppelt. Ein Puffer, der
+  // stueckweise gezeichnet wird, ist das haeufigste Muster erzeugter
+  // Geometrie (Chunk-Streaming, Worker, Text-Atlas).
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5]);
+  assert.strictEqual(p.positions.length, 18, 'beide Dreiecke');
+  assert.deepStrictEqual(p.positions.slice(9), [10, 0, 0, 11, 0, 0, 10, 1, 0]);
+});
+
+test('drei Stuecke in gemischten Modi bleiben getrennt', () => {
+  // Der Grenzfall: Erst ein Dreieck, dann eine Linie, dann wieder ein
+  // Dreieck — alles in einem Puffer. Jeder Bereich muss seinen eigenen
+  // Modus behalten und seine eigenen Indizes bekommen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,      // 0..2 Dreieck
+    5, 0, 0, 6, 0, 0,                // 3..4 Linie
+    20, 0, 0, 21, 0, 0, 20, 1, 0     // 5..7 Dreieck
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.drawArrays(1, 3, 2);
+  gl.drawArrays(4, 5, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 5, 6, 7]);
+  assert.deepStrictEqual(p.lines, [3, 4]);
+});
+
+test('ein zu kurzes Stueck verwirft die anderen nicht', () => {
+  // Gegenprobe zur Gegenprobe: Ein drawArrays mit zwei Vertices im
+  // Dreiecksmodus ist kein Dreieck — aber die beiden gueltigen Bereiche
+  // daneben muessen erhalten bleiben. Vorher brach die ganze Einheit ab.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    9, 9, 9, 8, 8, 8
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.drawArrays(4, 3, 2);          // zu kurz fuer ein Dreieck
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+  assert.strictEqual(p.positions.length, 9, 'kein ungezeichneter Vertex');
+});
+
+test('drawElements und drawArrays im selben Puffer vertragen sich', () => {
+  // Der Befund: Element-Indizes sind ABSOLUT, drawArrays-Indizes RELATIV
+  // zur gemeinsamen Basis. Wurde die Basis aus den Arrays-Bereichen
+  // bestimmt, verschob sich die Vertexliste unter den Element-Indizes weg.
+  // Gemessen: drawElements(4,3,[0,1,2]) + drawArrays(4,3,3) auf sechs
+  // Vertices ergab positions [10,0,0, 11,0,0, 10,1,0] (nur die letzten
+  // drei) und indices [0,1,2,0,1,2].
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const vb = gl.createBuffer();
+  gl.bindBuffer(34962, vb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5123, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.positions.length, 18, 'alle sechs Vertices');
+  assert.deepStrictEqual(p.positions.slice(0, 3), [0, 0, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 3, 4, 5]);
+});
+
+test('ohne Element-Chunk bleibt die Basis der drawArrays-Versatz', () => {
+  // Gegenprobe: Die Basis-0-Regel gilt NUR bei gemischten Einheiten. Ein
+  // reiner drawArrays-Bereich ab Vertex 3 darf nicht die ersten drei
+  // Vertices mitschleppen — das war Kapitel 70 (gemessen: drawArrays
+  // (LINES,2,2) lieferte (0,0,0),(1,0,0) statt (50,0,0),(51,0,0)).
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const b = gl.createBuffer();
+  gl.bindBuffer(34962, b);
+  gl.bufferData(34962, new Float32Array([
+    9, 9, 9, 8, 8, 8,
+    50, 0, 0, 51, 0, 0, 50, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 2, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.positions, [50, 0, 0, 51, 0, 0, 50, 1, 0]);
+  assert.deepStrictEqual(p.indices, [0, 1, 2]);
+});
+
+test('Attribute aus mehreren Puffern werden gezaehlt statt verschwiegen', () => {
+  // Der Befund: Eine Einheit aus mehreren Zeichenaufrufen mit JE EIGENEM
+  // UV-Puffer (die Layouts stammen vom ersten Aufruf, siehe Kapitel 77)
+  // verliert die UVs vollstaendig — die Laengenpruefung in readUnit
+  // schlaegt fehl, weil der erste UV-Puffer zu kurz fuer die ganze Einheit
+  // ist. Gemessen: sechs Vertices, zwei UV-Dreiergruppen -> uvs null, und
+  // alle acht Verlustfelder standen auf 0.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u1 = gl.createBuffer();
+  gl.bindBuffer(34962, u1);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 0, 3);
+  const u2 = gl.createBuffer();
+  gl.bindBuffer(34962, u2);
+  gl.bufferData(34962, new Float32Array([0.5, 0.5, 0.6, 0.5, 0.5, 0.6]));
+  gl.bindBuffer(34962, pb);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.bindBuffer(34962, u2);
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.uvs, undefined, 'halb gefuellt wird nicht uebernommen');
+  assert.ok(p.droppedAttributes > 0, 'der Verlust muss gezaehlt werden');
+});
+
+test('ein einheitlicher UV-Puffer bleibt ohne Meldung', () => {
+  // Gegenprobe: Wenn alle Stuecke denselben UV-Puffer benutzen, kommt das
+  // Attribut an — und der Zaehler bleibt null. Sonst meldet jeder Export
+  // einen Verlust, und die Meldung wird ignoriert.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 1, 0, 0, 1,
+    0.5, 0.5, 0.6, 0.5, 0.5, 0.6
+  ]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 0, 3);
+  gl.bindBuffer(34962, pb);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.bindBuffer(34962, u);
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  gl.drawArrays(4, 3, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.uvs.length, 12);
+  // FLOAT32-Praezision: 0.6 wird als 0.6000000238 gespeichert.
+  const nahe = (a, b) => Math.abs(a - b) < 1e-6;
+  const erwartet = [0.5, 0.5, 0.6, 0.5, 0.5, 0.6];
+  p.uvs.slice(6).forEach((v, i) =>
+    assert.ok(nahe(v, erwartet[i]), `uv[${i}] = ${v}, erwartet ${erwartet[i]}`));
+  assert.strictEqual(p.droppedAttributes, 0);
+});
+
+test('auch der Rueckfallweg zaehlt verworfene Attribute', () => {
+  // Der Befund: Der Hauptweg (readUnit) zaehlte seit Kapitel 79, der
+  // Rueckfallweg (v1, ohne Zeichenaufrufe) nicht. Ein UV-Puffer, der zu
+  // kurz fuer die Vertexzahl ist, fiel dort weg - gemessen: sechs
+  // Positionen, drei UVs -> uvs fehlt, droppedAttributes 0. Ob der Nutzer
+  // eine Meldung bekam, hing damit davon ab, welcher Pfad griff.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0, 10, 0, 0, 11, 0, 0, 10, 1, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));   // zu kurz
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  // KEIN drawArrays -> v1-Weg
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'Rueckfallweg');
+  assert.strictEqual(p.uvs, undefined);
+  assert.strictEqual(p.droppedAttributes, 1);
+});
+
+test('v1 ohne Verlust meldet nichts', () => {
+  // Gegenprobe: Passende Laengen duerfen den Zaehler nicht setzen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedAttributes, 0);
+  assert.ok(p.uvs, 'UVs muessen ankommen');
+});
+
+test('der Rueckfallweg liest beide UV-Ebenen', () => {
+  // Der Befund: Dieser Weg las nur EIN VEC2-Attribut. Modelle mit
+  // Lightmap oder Detailtextur tragen zwei, und der Hauptweg kann beide.
+  // Der Rueckfallweg verwarf die zweite Ebene still — gemessen: zwei
+  // VEC2-Puffer, kein drawArrays -> uvs da, uvs2 fehlt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u1 = gl.createBuffer();
+  gl.bindBuffer(34962, u1);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+  const u2 = gl.createBuffer();
+  gl.bindBuffer(34962, u2);
+  gl.bufferData(34962, new Float32Array([0.5, 0.5, 0.6, 0.5, 0.5, 0.6]));
+  gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'Rueckfallweg');
+  assert.deepStrictEqual(p.uvs, [0, 0, 1, 0, 0, 1], 'erste Ebene aus Index 1');
+  assert.ok(p.uvs2, 'zweite Ebene muss ankommen');
+  assert.ok(Math.abs(p.uvs2[0] - 0.5) < 1e-6, 'zweite Ebene aus Index 2');
+});
+
+test('mit nur einer UV-Ebene bleibt uvs2 weg', () => {
+  // Gegenprobe: Ein einzelnes VEC2 ergibt genau eine Ebene. Sonst
+  // entstuende eine zweite Ebene, die auf (0,0) steht — die falsche
+  // Texturstelle fuer eine Lightmap, die es nicht gibt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const u = gl.createBuffer();
+  gl.bindBuffer(34962, u);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.uvs, [0, 0, 1, 0, 0, 1]);
+  assert.strictEqual(p.uvs2, undefined);
+});
+
+test('der Rueckfallweg unterscheidet Tangente und Farbe', () => {
+  // Der Befund: Dieser Weg nahm das erste VEC4 als Farbe — war es eine
+  // Tangente, wurde eine Richtung als Farbe geschrieben (das Modell wird
+  // rosa) und die Tangente fehlte. Gemessen: VEC4 (-0.7,0,0.7,-1) an
+  // Index 6 ergab colors [-0.7,0,0.7,-1], tangents undefined.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const t = gl.createBuffer();
+  gl.bindBuffer(34962, t);
+  gl.bufferData(34962, new Float32Array([
+    -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1
+  ]));
+  gl.vertexAttribPointer(6, 4, 5126, false, 16, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente muss ankommen');
+  assert.strictEqual(p.colors, undefined, 'keine erfundene Vertexfarbe');
+});
+
+test('der Rueckfallweg behaelt eine echte Farbe', () => {
+  // Gegenprobe: Ein VEC4 in [0,1] bleibt Farbe. Sonst wuerde die neue
+  // Unterscheidung jede Vertexfarbe zur Tangente machen.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+  ]));
+  gl.vertexAttribPointer(6, 4, 5126, false, 16, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.strictEqual(p.tangents, undefined);
+});
+
+test('Tangente und Farbe nebeneinander kommen beide an', () => {
+  // Der schwierigste Fall: zwei VEC4-Layouts in derselben Szene. Der erste
+  // Anlauf des Fixes lieferte nur die Farbe — `findBinding` gibt ein
+  // Layout zurueck, und die Tangente war damit uebersprungen. Gemessen:
+  // Farbe@3, Tangente@6 -> colors da, tangents FEHLT.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+  ]));
+  gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+  const t = gl.createBuffer();
+  gl.bindBuffer(34962, t);
+  gl.bufferData(34962, new Float32Array([
+    -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1, -0.7, 0, 0.7, -1
+  ]));
+  gl.vertexAttribPointer(6, 4, 5126, false, 16, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.ok(p.tangents, 'Tangente muss ankommen');
+  assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, 'Farbe hat die Farbwerte');
+  assert.ok(Math.abs(p.tangents[3] + 1) < 1e-6, 'Tangente hat w = -1');
+});
+
+test('der Rueckfallweg unterscheidet VEC3-Normale und VEC3-Farbe', () => {
+  // Der Befund: Dieser Weg nahm jedes VEC3 als Normale. Eine VEC3-Farbe
+  // (0.2, 0.4, 0.6) — glTF erlaubt COLOR_0 mit drei Komponenten — wurde
+  // als Normale geschrieben: falsche Beleuchtung, keine Vertexfarben.
+  // Gemessen: colors undefined, normals [0.2, 0.4, 0.6].
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 0.2, 0.4, 0.6, 0.2, 0.4, 0.6
+  ]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.normals, undefined, 'keine erfundene Normale');
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6);
+  assert.strictEqual(p.colors[3], 1, 'RGB wird auf RGBA erweitert');
+});
+
+test('der Rueckfallweg behaelt eine echte Normale', () => {
+  // Gegenprobe: (0,0,1) ist ein Einheitsvektor und bleibt eine Normale.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const n = gl.createBuffer();
+  gl.bindBuffer(34962, n);
+  gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.deepStrictEqual(p.normals.slice(0, 3), [0, 0, 1]);
+  assert.strictEqual(p.normals.length, 9, 'drei Vertices, je drei Werte');
+  assert.strictEqual(p.colors, undefined);
+});
+
+test('Normale und VEC3-Farbe nebeneinander kommen beide an', () => {
+  // Der schwierigste Fall: zwei VEC3-Layouts. Die Form entscheidet, die
+  // Lage ordnet nur — gemessen in beiden Reihenfolgen (Normale@1/Farbe@5
+  // und Farbe@1/Normale@5), beide korrekt.
+  for (const reihenfolge of ['normalZuerst', 'farbeZuerst']) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const a = gl.createBuffer();
+    gl.bindBuffer(34962, a);
+    const ersterWert = reihenfolge === 'normalZuerst' ? [0, 0, 1] : [0.2, 0.4, 0.6];
+    const d1 = [];
+    for (let i = 0; i < 3; i++) d1.push(...ersterWert);
+    gl.bufferData(34962, new Float32Array(d1));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const b = gl.createBuffer();
+    gl.bindBuffer(34962, b);
+    const zweiterWert = reihenfolge === 'normalZuerst' ? [0.2, 0.4, 0.6] : [0, 0, 1];
+    const d2 = [];
+    for (let i = 0; i < 3; i++) d2.push(...zweiterWert);
+    gl.bufferData(34962, new Float32Array(d2));
+    gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.deepStrictEqual(p.normals.slice(0, 3), [0, 0, 1], `${reihenfolge}: Normale falsch`);
+    assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${reihenfolge}: Farbe falsch`);
+  }
+});
+
+test('eine unlesbare VEC3-Farbe wird gezaehlt, nicht verschwiegen', () => {
+  // Der Befund: Ein VEC3-Layout, das als Farbe erkannt wurde, aber nicht
+  // vollstaendig lesbar ist, verschwand ohne Meldung. Gemessen: VEC3-Farbe
+  // mit Werten fuer zwei von drei Vertices -> colors fehlt,
+  // droppedAttributes 0.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([0.2, 0.4, 0.6, 0.2, 0.4, 0.6]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.colors, undefined);
+  assert.strictEqual(p.droppedAttributes, 1, 'Verlust muss gemeldet werden');
+});
+
+test('eine lesbare VEC3-Farbe meldet keinen Verlust', () => {
+  // Gegenprobe: Sonst zaehlt der neue Zaehler jeden gelungenen Fall mit,
+  // und die Meldung waere dauerhaft falsch.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const c = gl.createBuffer();
+  gl.bindBuffer(34962, c);
+  gl.bufferData(34962, new Float32Array([
+    0.2, 0.4, 0.6, 0.2, 0.4, 0.6, 0.2, 0.4, 0.6
+  ]));
+  gl.vertexAttribPointer(5, 3, 5126, false, 12, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.colors, 'Farbe muss ankommen');
+  assert.ok(!p.droppedAttributes, 'kein Verlust gemeldet');
+});
+
+test('JOINTS_0 wird nicht als Vertexfarbe gelesen', () => {
+  // Der Befund: JOINTS_0 (Knochen-Indizes) ist ein VEC4 wie eine Farbe. Als
+  // Farbe gelesen ergab es eine schwarze Vertexfarbe (alle Indizes 0) —
+  // das Modell wird schwarz, ohne dass etwas fehlt. Gemessen: UBYTE VEC4
+  // (0,0,0,0) an Index 8 -> colors [0,0,0,0] x3, droppedAttributes 0.
+  // Unterschieden wird am Typ: COLOR_0 aus Ganzzahlen MUSS normalized sein,
+  // JOINTS_0 wird roh gelesen.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    gl.bufferData(34962, new Uint8Array([
+      0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0
+    ]));
+    gl.vertexAttribPointer(8, 4, 5121, false, 4, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+    // Eigener Zaehler: Ein verworfenes JOINTS_0 ist keine fehlende
+    // Texturkoordinate (Kapitel 86).
+    assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+    assert.ok(!p.droppedAttributes, `${wo}: nicht als Attributverlust gezaehlt`);
+  }
+});
+
+test('eine ganzzahlige Farbe bleibt eine Farbe', () => {
+  // Gegenprobe: COLOR_0 als UBYTE mit normalized:true ist eine Farbe und
+  // darf nicht als JOINTS_0 verworfen werden.
+  for (const webgl2 of [true, false]) {
+    // Zwei Faelle: eine Farbe mit gebrochenen Werten und — der schaerfere —
+    // Weiss (255,255,255,255). Normiert ergibt Weiss lauter Einsen, und
+    // vier Einsen summieren sich zu vier; ohne normierte Werte waeren es
+    // vier Ganzzahlen, also genau die Form von JOINTS_0. Nur das
+    // `normalized`-Merkmal haelt die beiden auseinander.
+    for (const bytes of [[200, 100, 50, 255], [255, 255, 255, 255]]) {
+      const { gl, state, calls } = startRecorder({ webgl2 });
+      const pb = gl.createBuffer();
+      gl.bindBuffer(34962, pb);
+      gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      const c = gl.createBuffer();
+      gl.bindBuffer(34962, c);
+      gl.bufferData(34962, new Uint8Array([
+        ...bytes, ...bytes, ...bytes
+      ]));
+      gl.vertexAttribPointer(3, 4, 5121, true, 4, 0);
+
+      state.sandbox.__THREED_exportWebGLBuffers();
+      const p = JSON.parse(calls.geometry[0]);
+      const wo = `${webgl2 ? 'v2' : 'v1'} ${bytes[0]}`;
+      assert.ok(p.colors, `${wo}: Farbe muss ankommen`);
+      assert.ok(Math.abs(p.colors[0] - bytes[0] / 255) < 1e-6, `${wo}: Wert normiert`);
+      assert.ok(!p.droppedAttributes, `${wo}: kein Verlust`);
+    }
+  }
+});
+
+test('WEIGHTS_0 wird nicht als Vertexfarbe gelesen', () => {
+  // Der Befund: WEIGHTS_0 wurde als Farbe geschrieben — ein Modell im
+  // Ruhezustand wurde rot. Gewichte summieren sich je Vertex zu 1; das tut
+  // keine Farbe.
+  //
+  // Seit Kapitel 90 gehoert eine zweite Bedingung dazu: mindestens zwei
+  // aktive Kanaele. (1,0,0,0) hat nur einen und ist darum NICHT mehr sicher
+  // als Gewicht zu erkennen — es ist von einer schwarzen Vertexfarbe
+  // (0,0,0,1) nicht zu unterscheiden (beide summieren sich zu 1, beide
+  // haben einen aktiven Kanal). Die Abwaegung: lieber eine Farbe behalten,
+  // die vielleicht ein Gewicht ist, als eine Farbe erfinden, die sicher
+  // keine ist. Siehe den Test `eine schwarze Vertexfarbe bleibt eine Farbe`.
+  for (const webgl2 of [true, false]) {
+    for (const werte of [[0.5, 0.5, 0, 0], [0.25, 0.25, 0.5, 0]]) {
+      const { gl, state, calls } = startRecorder({ webgl2 });
+      const pb = gl.createBuffer();
+      gl.bindBuffer(34962, pb);
+      gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      const w = gl.createBuffer();
+      gl.bindBuffer(34962, w);
+      const d = [];
+      for (let i = 0; i < 3; i++) d.push(...werte);
+      gl.bufferData(34962, new Float32Array(d));
+      gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+
+      state.sandbox.__THREED_exportWebGLBuffers();
+      const p = JSON.parse(calls.geometry[0]);
+      const wo = `${webgl2 ? 'v2' : 'v1'} ${werte.join(',')}`;
+      assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+      assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+      assert.ok(!p.droppedAttributes, `${wo}: nicht als Attributverlust gezaehlt`);
+    }
+  }
+});
+
+test('eine echte Farbe neben Skinning-Attributen bleibt Farbe', () => {
+  // Der schwierigste Fall: Farbe und WEIGHTS_0 in derselben Szene. Die
+  // Farbe muss gewinnen, und der Gewichtsverlust darf nicht als
+  // Farbverlust gezaehlt werden.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+    const w = gl.createBuffer();
+    gl.bindBuffer(34962, w);
+    gl.bufferData(34962, new Float32Array([
+      1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0
+    ]));
+    gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${wo}: Farbe gewinnt`);
+    assert.ok(!p.droppedAttributes, `${wo}: kein Verlust gezaehlt`);
+  }
+});
+
+test('Skinning-Verlust wird auch neben einer echten Farbe gemeldet', () => {
+  // Der Befund (Kapitel 87): Die Meldung hing an `!colorLayout` bzw.
+  // `!colorBinding`. Die Bedingung stammte aus der Zeit, als Skinning in
+  // `droppedAttributes` zaehlte — dort haette ein zweiter Zaehler doppelt
+  // gezaehlt. Seit Kapitel 86 gibt es ein eigenes Feld, die Bedingung war
+  // damit falsch: Lag eine echte Farbe daneben, wurde das Skinning-Attribut
+  // ebenso verworfen, aber nicht gezaehlt. Gemessen: Farbe@3 + WEIGHTS@7
+  // -> colors korrekt, skinningDropped 0.
+  for (const webgl2 of [true, false]) {
+    for (const art of ['gewicht', 'joint']) {
+      const { gl, state, calls } = startRecorder({ webgl2 });
+      const pb = gl.createBuffer();
+      gl.bindBuffer(34962, pb);
+      gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      const c = gl.createBuffer();
+      gl.bindBuffer(34962, c);
+      gl.bufferData(34962, new Float32Array([
+        0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+      ]));
+      gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+      const s = gl.createBuffer();
+      gl.bindBuffer(34962, s);
+      if (art === 'gewicht') {
+        gl.bufferData(34962, new Float32Array([
+          1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0
+        ]));
+        gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+      } else {
+        gl.bufferData(34962, new Uint8Array([0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]));
+        gl.vertexAttribPointer(8, 4, 5121, false, 4, 0);
+      }
+
+      state.sandbox.__THREED_exportWebGLBuffers();
+      const p = JSON.parse(calls.geometry[0]);
+      const wo = `${webgl2 ? 'v2' : 'v1'} ${art}`;
+      assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${wo}: Farbe gewinnt`);
+      assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust muss gemeldet werden`);
+      assert.ok(!p.droppedAttributes, `${wo}: nicht der allgemeine Zaehler`);
+    }
+  }
+});
+
+test('ohne Skinning-Attribut wird nichts gemeldet', () => {
+  // Gegenprobe: Sonst zaehlt die neue Bedingung jede Szene mit einer Farbe
+  // als Skinning-Verlust, und die Meldung waere dauerhaft falsch.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.colors, `${wo}: Farbe muss ankommen`);
+    assert.ok(!p.skinningDropped, `${wo}: kein Skinning-Verlust`);
+  }
+});
+
+test('ohne erste UV-Ebene wird die zweite nicht allein exportiert', () => {
+  // Der Befund (Kapitel 89): glTF verlangt, dass UV-Ebenen lueckenlos bei
+  // TEXCOORD_0 beginnen. Faellt die erste Ebene weg (zu kurzer Puffer) und
+  // die zweite bleibt, entsteht eine Datei mit nur TEXCOORD_1 — die der
+  // Builder seit Kapitel 88 zu Recht ablehnt. Der Nutzer bekaeme dann GAR
+  // NICHTS statt eines Modells mit einer Textur. Gemessen: UV0 zu kurz
+  // (2 Vertices), UV1 vollstaendig -> uvs null, uvs2 gesetzt.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    // Ebene 0: nur zwei Vertices — zu kurz fuer drei.
+    const uv0 = gl.createBuffer();
+    gl.bindBuffer(34962, uv0);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    // Ebene 1: vollstaendig.
+    const uv1 = gl.createBuffer();
+    gl.bindBuffer(34962, uv1);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.uvs, undefined, `${wo}: erste Ebene ist weg`);
+    assert.strictEqual(
+      p.uvs2, undefined, `${wo}: zweite Ebene darf nicht allein stehen`);
+    assert.ok(p.droppedAttributes > 0, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('zwei vollstaendige UV-Ebenen bleiben beide', () => {
+  // Gegenprobe: Sonst wuerde die neue Regel jede zweite Ebene entfernen.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const uv0 = gl.createBuffer();
+    gl.bindBuffer(34962, uv0);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const uv1 = gl.createBuffer();
+    gl.bindBuffer(34962, uv1);
+    gl.bufferData(34962, new Float32Array([0.5, 0.5, 1, 0.5, 0.5, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.uvs, `${wo}: erste Ebene muss ankommen`);
+    assert.ok(p.uvs2, `${wo}: zweite Ebene muss ankommen`);
+    assert.ok(!p.droppedAttributes, `${wo}: kein Verlust`);
+  }
+});
+
+test('eine zu kurze zweite UV-Ebene wird gezaehlt', () => {
+  // Der Befund (Kapitel 89): Der Zaehler griff nur beim Wegfallen der
+  // ERSTEN Ebene. Gemessen: UV1 zu kurz, UV0 vollstaendig -> uvs2 null,
+  // droppedAttributes 0 (v1 zaehlte 1).
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const uv0 = gl.createBuffer();
+    gl.bindBuffer(34962, uv0);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const uv1 = gl.createBuffer();
+    gl.bindBuffer(34962, uv1);
+    gl.bufferData(34962, new Float32Array([0.5, 0.5, 1, 0.5]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.uvs, `${wo}: erste Ebene bleibt`);
+    assert.strictEqual(p.uvs2, undefined, `${wo}: zweite Ebene zu kurz`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine teilweise vorhandene zweite UV-Ebene wird gezaehlt', () => {
+  // Der Befund (Kapitel 89): Fuer die zweite UV-Ebene gab es `allUvs`-
+  // Logik, aber kein `someUvs2` — einer von fuenf Faellen hatte keinen
+  // Zeugen. Zwei Einheiten, eine mit vollstaendiger zweiter Ebene, die
+  // andere mit zu kurzem Puffer: uvs2 faellt fuer alle weg (richtig, eine
+  // halb gefuellte Ebene waere falsch), und niemand erfuhr es.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  function einheit(mitUv2, y) {
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, y, 0, 1, y, 0, 0, y + 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const u2 = gl.createBuffer();
+    gl.bindBuffer(34962, u2);
+    gl.bufferData(34962, mitUv2
+      ? new Float32Array([0.5, 0.5, 1, 0.5, 0.5, 1])
+      : new Float32Array([0, 0]));               // zu kurz fuer drei Vertices
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    const eb = gl.createBuffer();
+    gl.bindBuffer(34963, eb);
+    gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+  }
+  einheit(true, 0);
+  einheit(false, 10);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.uvs, 'erste Ebene muss ankommen');
+  assert.strictEqual(p.uvs2, undefined, 'halb gefuellte Ebene wird verworfen');
+  assert.strictEqual(p.droppedAttributes, 1, 'Verlust muss gemeldet werden');
+});
+
+test('zwei Einheiten mit zweiter UV-Ebene melden keinen Verlust', () => {
+  // Gegenprobe: Sonst zaehlt jede Szene mit zwei Einheiten einen Verlust.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  function einheit(y) {
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, y, 0, 1, y, 0, 0, y + 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    const u2 = gl.createBuffer();
+    gl.bindBuffer(34962, u2);
+    gl.bufferData(34962, new Float32Array([0.5, 0.5, 1, 0.5, 0.5, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    const eb = gl.createBuffer();
+    gl.bindBuffer(34963, eb);
+    gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+  }
+  einheit(0);
+  einheit(10);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.uvs, 'erste Ebene da');
+  assert.ok(p.uvs2, 'zweite Ebene da');
+  assert.ok(!p.droppedAttributes, 'kein Verlust');
+});
+
+test('eine schwarze Vertexfarbe bleibt eine Farbe', () => {
+  // Der Befund (Kapitel 90): Eine echte BYTE-Farbe (0,0,0,127) mit
+  // normalized ist nach dem Einlesen (0,0,0,1) — und das summiert sich zu
+  // 1, genau wie ein Gewicht. Gemessen: colors fehlte, skinningDropped 1.
+  // Das Modell verlor seine schwarzen Vertexfarben und bekam die Meldung,
+  // es sei fuer eine Knochenanimation vorbereitet gewesen — eine Meldung,
+  // die etwas erfunden hat.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Int8Array([
+      0, 0, 0, 127, 0, 0, 0, 127, 0, 0, 0, 127
+    ]));
+    gl.vertexAttribPointer(3, 4, 5120, true, 4, 0);   // BYTE, normalized
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.colors, `${wo}: schwarze Farbe muss ankommen`);
+    assert.deepStrictEqual(
+      p.colors.slice(0, 4), [0, 0, 0, 1], `${wo}: Werte stimmen`);
+    assert.ok(!p.skinningDropped, `${wo}: keine erfundene Knochenmeldung`);
+  }
+});
+
+test('ein Gewicht mit zwei aktiven Kanaelen wird erkannt', () => {
+  // Gegenprobe zur Verschaerfung: Sonst wuerde die neue Bedingung jedes
+  // Gewicht zur Farbe machen und das Modell rot faerben.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const w = gl.createBuffer();
+    gl.bindBuffer(34962, w);
+    gl.bufferData(34962, new Float32Array([
+      0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0
+    ]));
+    gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+    assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine Normale mit NaN wird nicht zur Vertexfarbe', () => {
+  // Der Befund (Kapitel 93): Ein einziger NaN-Wert in einer Normale liess
+  // `hasNormalShape` falsch antworten — `Math.sqrt(NaN)` ist NaN, und jeder
+  // Vergleich mit NaN ist falsch. Das Layout war damit „weder Einheitsvektor
+  // noch negativ" und fiel in den Farbe-Zweig. Gemessen: Normale (0,0,1)x3
+  // mit einem NaN ergab `normals: -`, `colors: [0,0,1,1]` — das Modell
+  // bekommt eine gruene Vertexfarbe statt einer Normale.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 1, NaN, 0, 1, 0, 0, 1
+    ]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.normals, undefined, `${wo}: unbrauchbare Normale weg`);
+    assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine UV-Ebene mit NaN wird verworfen und gezaehlt', () => {
+  // Dieselbe Ursache, andere Ebene: `uvs` enthielt danach `null`, das im
+  // GLB zu 0.0 wird — jeder betroffene Vertex zeigt auf die Texturstelle
+  // (0,0) und bekommt dort die falsche Farbe.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, NaN, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.uvs, undefined, `${wo}: unbrauchbare Ebene weg`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('eine Farbe mit NaN wird verworfen und gezaehlt', () => {
+  // Gegenprobe in der anderen Richtung: Auch die Farbe selbst darf nicht
+  // mit `null` durchrutschen.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, NaN, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.colors, undefined, `${wo}: unbrauchbare Farbe weg`);
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: Verlust gemeldet`);
+  }
+});
+
+test('brauchbare Attribute bleiben bei der neuen Pruefung erhalten', () => {
+  // Gegenprobe: Sonst wuerde die neue Pruefung jede Ebene entfernen, denn
+  // ein falsch positiver NaN-Test traefe alle Attribute.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    gl.bufferData(34962, new Float32Array([
+      0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1, 0.2, 0.4, 0.6, 1
+    ]));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.ok(p.normals, `${wo}: Normale muss bleiben`);
+    assert.ok(p.colors, `${wo}: Farbe muss bleiben`);
+    assert.ok(!p.droppedAttributes, `${wo}: kein Verlust`);
+  }
+});
+
+test('zwei Einheiten mit derselben kaputten Normale sind EINE Art', () => {
+  // Der Befund (Kapitel 95): `droppedAttributes` zaehlt Vorkommnisse, der
+  // Meldungstext nennt ARTEN. Gemessen vor dem Fix: zwei Einheiten, die
+  // zweite mit einer NaN-Normale -> droppedAttributes 2, und die Meldung
+  // sagte "zwei Arten von Zusatzangaben". Es war eine Art in zwei Einheiten.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    gl.drawArrays(4, 0, 3);
+
+    const pb2 = gl.createBuffer();
+    gl.bindBuffer(34962, pb2);
+    gl.bufferData(34962, new Float32Array([5, 0, 0, 6, 0, 0, 5, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n2 = gl.createBuffer();
+    gl.bindBuffer(34962, n2);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, NaN, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributeKinds, 1, `${wo}: eine Art`);
+    assert.strictEqual(p.droppedAttributes, 2, `${wo}: zwei Vorkommnisse`);
+  }
+});
+
+test('Normale und UV mit NaN sind ZWEI Arten', () => {
+  // Der zweite Befund derselben Runde: Der NaN-Zweig merkte sich nur das
+  // ERSTE kaputte Layout (`if (!nonFiniteLayout)`). Gemessen: Normale mit
+  // NaN UND UV mit NaN ergaben eine Art statt zwei — derselbe Fehler wie in
+  // Kapitel 93, eine Ebene tiefer.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, NaN, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, NaN, 0, 0, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributeKinds, 2, `${wo}: zwei Arten`);
+  }
+});
+
+test('eine einzige kaputte UV-Ebene ist EIN Vorkommnis, nicht zwei', () => {
+  // Der dritte Befund: Das NaN-Layout raeumte `uvLayout` nicht ab (v2) bzw.
+  // markierte das Layout nicht als benutzt (v1). Danach fand die Pruefung
+  // fuer die ZWEITE UV-Ebene dasselbe Layout noch einmal und verwarf es ein
+  // zweites Mal. Gemessen: eine UV-Ebene mit NaN ergab Vorkommnisse 2.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, NaN, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 2, 5126, false, 8, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributes, 1, `${wo}: ein Vorkommnis`);
+    assert.strictEqual(p.droppedAttributeKinds, 1, `${wo}: eine Art`);
+  }
+});
+
+test('eine Tangente, deren Puffer zu kurz ist, wird gezaehlt', () => {
+  // Der Befund (Kapitel 95): Zwei Luecken auf einmal.
+  //
+  // Erstens hatte der Tangenten-Zweig in BEIDEN Wegen keinen Zaehler,
+  // waehrend Normale und UV daneben einen hatten.
+  //
+  // Zweitens fehlte im v2-Weg die Pruefung "Layout da, Werte nicht lesbar"
+  // fuer FARBEN. Ein Tangenten-Puffer, der zu kurz ist, wird von
+  // `hasTangentShape` nicht als Tangente erkannt (readAttribute liefert
+  // null) und landet darum im Farbe-Zweig — wo dieselbe Laenge fehlt und
+  // `colors` null wird. Gemessen vor dem Fix: weder `tangents` noch
+  // `colors`, und `droppedAttributes` 0.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    // Sechs Vertices in der Einheit ...
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 0, 0, 6, 0, 0, 5, 1, 0
+    ]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    // ... aber nur vier Vertices Tangenten-Daten. Die Form waere richtig
+    // (w = 1, negative Richtung), nur die Laenge nicht.
+    const t = gl.createBuffer();
+    gl.bindBuffer(34962, t);
+    gl.bufferData(34962, new Float32Array([
+      -0.7, 0, 0.7, 1, -0.7, 0, 0.7, 1, -0.7, 0, 0.7, 1, -0.7, 0, 0.7, 1
+    ]));
+    gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, 6);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.tangents, undefined, `${wo}: Tangente fehlt zu Recht`);
+    assert.ok(p.droppedAttributeKinds >= 1, `${wo}: Verlust nicht still`);
+  }
+});
+
+test('saubere Attribute zaehlen keine Art', () => {
+  // Gegenprobe: Sonst waere jede Meldung wahr und damit wertlos.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const n = gl.createBuffer();
+    gl.bindBuffer(34962, n);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    const u = gl.createBuffer();
+    gl.bindBuffer(34962, u);
+    gl.bufferData(34962, new Float32Array([0, 0, 1, 0, 0, 1]));
+    gl.vertexAttribPointer(2, 2, 5126, false, 8, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.droppedAttributeKinds, 0, `${wo}: keine Art`);
+    assert.strictEqual(p.droppedAttributes, 0, `${wo}: kein Vorkommnis`);
+  }
+});
+
+test('der Rueckfallweg meldet verworfene Dreiecke', () => {
+  // Der Befund (Kapitel 96): Der Rueckfallweg (Seiten ohne Attribut-Layout,
+  // etwa mit Vertex-Array-Objekten) zaehlte die verworfenen Dreiecke in
+  // `recorder.droppedTriangles` und schrieb in den Payload trotzdem die
+  // feste 0. Gemessen: acht Vertices, vier Dreiecke, davon zwei ungueltig
+  // -> `indices` enthielt korrekt zwei Dreiecke, `droppedTriangles` war 0,
+  // die Meldung "Dreiecke fehlen" erschien nie.
+  const { gl, state, calls } = startRecorder({ webgl2: false });
+
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  // ZWOELF Vertices: Der Rueckfallweg leitet `vertexCount` aus dem
+  // groessten Positionspuffer ab, und die Indizes muessen in diesen
+  // Bereich passen. Mit acht Vertices fielen zu viele Dreiecke weg, und
+  // der Test mass die Puffergroesse statt den Zaehler.
+  const positions = [];
+  for (let v = 0; v < 12; v++) positions.push(v, 0, 0);
+  gl.bufferData(34962, new Float32Array(positions));
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  // Vier Dreiecke; das zweite (3,99,5) und das vierte (9,88,77) zeigen auf
+  // Vertices, die es nicht gibt.
+  gl.bufferData(34963, new Uint16Array([
+    0, 1, 2, 3, 99, 5, 6, 7, 8, 9, 88, 77
+  ]));
+  // KEIN drawElements: dann gibt es keine Zeichen-Einheit, und der
+  // Rueckfallweg uebernimmt.
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.v, 1, 'der Rueckfallweg muss greifen');
+  assert.deepStrictEqual(p.indices, [0, 1, 2, 6, 7, 8], 'zwei gueltige Dreiecke');
+  assert.strictEqual(p.droppedTriangles, 2, 'zwei verworfene Dreiecke gemeldet');
+});
+
+test('der Hauptweg meldet ebenso viele Dreiecke wie er verwirft', () => {
+  // Gegenprobe zum Test darueber: Der Hauptweg zaehlt schon immer richtig.
+  // Waere er es nicht, waere der Befund oben kein Rueckfallweg-Fehler.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  // ZWOELF Vertices: Der Rueckfallweg leitet `vertexCount` aus dem
+  // groessten Positionspuffer ab, und die Indizes muessen in diesen
+  // Bereich passen. Mit acht Vertices fielen zu viele Dreiecke weg, und
+  // der Test mass die Puffergroesse statt den Zaehler.
+  const positions = [];
+  for (let v = 0; v < 12; v++) positions.push(v, 0, 0);
+  gl.bufferData(34962, new Float32Array(positions));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const ib = gl.createBuffer();
+  gl.bindBuffer(34963, ib);
+  gl.bufferData(34963, new Uint16Array([0, 1, 2, 3, 99, 5, 6, 7, 8, 9, 88, 77]));
+  gl.drawElements(4, 12, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.droppedTriangles, 2, 'gleiche Zahl wie im Rueckfallweg');
+});
+
+test('sechs Punkte sind sechs Vertices, nicht drei Linien', () => {
+  // Der Befund (Kapitel 97): Zwei Stellen im selben Feld zaehlten
+  // verschieden. Der Punkte-Zweig addierte `values.length` (Vertices), der
+  // Rueckfallweg `values.length / 2` (Paare). Dieselben sechs Punkte ergaben
+  // damit je nach Weg 6 oder 3 — und der Text nannte "Linien oder Punkte",
+  // eine Einheit, die zu keiner der beiden Zahlen passt.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0,
+      5, 0, 0, 6, 0, 0, 7, 0, 0
+    ]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    gl.drawArrays(0, 0, 6);   // POINTS: sechs Punkte
+    gl.drawArrays(4, 6, 3);   // dazu ein Dreieck, sonst gibt es keinen Payload
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.skippedPrimitives, 6, `${wo}: sechs Vertices`);
+  }
+});
+
+test('ein Liniennetz zaehlt keine verworfenen Punkte', () => {
+  // Gegenprobe: Linien werden uebernommen (seit Kapitel 73), sie duerfen
+  // den Punkte-Zaehler nicht fuellen. Sonst meldete jedes Drahtgitter
+  // "Punkte fehlen".
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0
+    ]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    gl.drawArrays(1, 0, 6);   // LINES: drei Linien
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.skippedPrimitives, 0, `${wo}: keine verworfenen Punkte`);
+    assert.strictEqual(p.lines.length, 6, `${wo}: drei Linien uebernommen`);
+  }
+});
+
+test('ein reines Punktwolken-Modell liefert no-geometry', () => {
+  // Der zweite Befund: Ohne ein einziges Dreieck gibt es keinen Payload.
+  // Das ist richtig — Punkte lassen sich nicht als Dreiecke schreiben —,
+  // aber die Stufenkette in der App las es als "keine Szene". Der Test
+  // haelt den STATUS fest, damit die App ihn unterscheiden kann.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0
+  ]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(0, 0, 6);   // nur Punkte
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry', 'Status ist no-geometry');
+  assert.strictEqual(calls.geometry.length, 0, 'kein Payload');
 });

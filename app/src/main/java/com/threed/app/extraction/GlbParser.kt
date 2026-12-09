@@ -214,6 +214,14 @@ object GlbParser {
         var lines = 0L
         var primitiveTotal = 0
         var hasMorph = false
+        // Jeder POSITION-Accessor wird EINMAL gezaehlt.
+        //
+        // Der Befund: `vertices += positionCount` stand je Primitiv. Ein
+        // Mesh mit zwei Primitives, die dieselben Attribute teilen (etwa
+        // Dreiecke und Linien aus derselben Vertexliste, siehe Kapitel 67),
+        // zaehlte die Vertices doppelt: 4 Vertices ergaben 8. Die Zahl
+        // steht in der Detailansicht und war dort schlicht falsch.
+        val countedPositionAccessors = mutableSetOf<Int>()
 
         meshes?.forEach { meshEl ->
             val primitives = (meshEl as? JsonObject)?.arrayOrNull("primitives") ?: return@forEach
@@ -227,7 +235,11 @@ object GlbParser {
                     ?.getOrNull(positionIdx)
                     ?.let { (it as? JsonObject)?.longOrNull("count") }
 
-                if (positionCount != null) vertices += positionCount
+                if (positionCount != null && positionIdx >= 0 &&
+                    countedPositionAccessors.add(positionIdx)
+                ) {
+                    vertices += positionCount
+                }
 
                 val indicesIdx = prim.longOrNull("indices")?.toInt() ?: -1
                 val indexCount = accessors

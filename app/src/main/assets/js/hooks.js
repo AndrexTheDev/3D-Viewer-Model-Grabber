@@ -459,9 +459,93 @@
   var recorder = {
     maxBytes: MAX_PAYLOAD_BYTES,
     oversize: false,
-    drawCount: 0
+    // Verworfene Bytes wegen der Groessengrenze.
+    //
+    // Der Befund: `oversize` wurde nur gemeldet, wenn GAR KEIN Puffer
+    // durchkam (`recorded.length === 0`). Ueberschritt die Szene die
+    // Grenze nur teilweise, entstand ein Modell mit fehlenden Teilen, das
+    // wie ein vollstaendiges aussah. Gemessen: erster Puffer klein und
+    // gezeichnet, zweiter 25 MB verworfen -> Status 'payload-sent',
+    // kein Feld im Payload, das den Verlust nennt.
+    droppedBytes: 0,
+    // Komprimierte Textur-Uploads (ETC2, ASTC, S3TC).
+    //
+    // Der Befund: `compressedTexImage2D` wurde gar nicht angehaengt. Die
+    // Dokumentation behauptete, solche Uploads wuerden ueber
+    // `textureBlocked` gemeldet — gemessen: der Hook existierte nicht, der
+    // Zaehler blieb leer. Ein Viewer mit ASTC-Texturen lieferte ein Modell
+    // ohne Textur und ohne Grund.
+    //
+    // Dekodieren ist keine Option: Die Bytes sind GPU-Kompression, ein
+    // Dekoder waere eine eigene Bibliothek (gegen die Leitplanke "keine
+    // externen Abhaengigkeiten"). glTF kennt diese Formate nur ueber
+    // KHR_texture_basisu (Basis Universal), das ist ein anderes Format.
+    // Also: erkennen und melden.
+    compressedTextures: 0,
+    drawCount: 0,
+    // Welche ATTRIBUTARTEN verworfen wurden — je Art hoechstens einmal.
+    //
+    // Der Befund (Kapitel 95): `droppedAttributes` zaehlt VORKOMMNISSE, der
+    // Meldungstext nennt aber ARTEN ("Texturkoordinaten, Normalen oder
+    // Farben"). Gemessen: ein NaN in einer einzigen Normale ergab 1, zwei
+    // Einheiten mit je einer NaN-Normale ergaben 2 — und "zwei Arten von
+    // Zusatzangaben" war gelogen, es war eine Art in zwei Einheiten. Noch
+    // schlimmer: Normale UND UV mit NaN ergaben ebenfalls 1 (der NaN-Zweig
+    // zaehlt je Einheit nur einmal, egal wie viele Attribute betroffen sind).
+    //
+    // Dieses Objekt zaehlt die Arten. `droppedAttributes` bleibt die Summe
+    // der Vorkommnisse — beide Zahlen sind wahr, sie beantworten
+    // verschiedene Fragen.
+    droppedKinds: {}
   };
   window.__THREED_GL_RECORDER__ = recorder;
+
+  /**
+   * Merkt sich, dass eine ATTRIBUTART verworfen wurde.
+   *
+   * Die Arten sind genau die, die der Meldungstext nennt (Normalen,
+   * Texturkoordinaten, Farben) plus die beiden, die der Text nicht nennt und
+   * darum auch nie behaupten darf: Tangenten und die zweite UV-Ebene.
+   *
+   * Getrennt von `droppedAttributes` gefuehrt, weil dieser Zaehler die ART
+   * nur einmal zaehlt: Zwei Einheiten mit derselben kaputten Normale sind
+   * ein Grund, nicht zwei.
+   */
+  function markDropped(kind) {
+    if (!kind) return;
+    if (!recorder.droppedKinds) recorder.droppedKinds = {};
+    recorder.droppedKinds[kind] = true;
+  }
+
+  /**
+   * Welche Art ein NaN-Layout ist — an seiner Breite erkannt.
+   *
+   * Die Zuordnung ist nicht in jedem Fall eindeutig: Ein VEC3 mit NaN ist
+   * entweder Normale oder RGB-Farbe, ein VEC4 Farbe oder Tangente. Beide
+   * landen unter 'farben' bzw. 'farben-oder-tangenten'? Nein — eine falsche
+   * Behauptung waere schlimmer als eine vorsichtige: VEC3/VEC4 heisst
+   * 'normalen-oder-farben' und wird im Text als moegliche Farbe genannt.
+   * Der Text nennt ohnehin alle Arten; entscheidend ist, dass eine
+   * unbekannte Breite NICHT still bleibt.
+   */
+  function nonFiniteKind(layout) {
+    if (!layout) return null;
+    if (layout.size === 2) return 'texturkoordinaten';
+    if (layout.size === 3) return 'normalen';
+    if (layout.size === 4) return 'farben';
+    return 'unbekannt';
+  }
+
+  /** Wie viele verschiedene Attributarten verworfen wurden. */
+  function droppedKindCount() {
+    var kinds = recorder.droppedKinds;
+    if (!kinds) return 0;
+    var n = 0;
+    for (var k in kinds) {
+      if (Object.prototype.hasOwnProperty.call(kinds, k) && kinds[k]) n++;
+    }
+    return n;
+  }
 
   function copyArrayBuffer(src) {
     if (!src) return null;
@@ -491,6 +575,27 @@
    */
   var pendingTextures = 0;
 
+  // WebGL-Konstanten an den ANFANG, nicht in den Hook-Block.
+  //
+  // Der Befund: `GL_TEXTURE_2D`, `GL_RGBA`, `GL_UNSIGNED_BYTE` und
+  // `GL_UNPACK_FLIP_Y_WEBGL` standen rund 450 Zeilen weiter unten, innerhalb
+  // der Textur-Hooks. `captureImageSource` benutzt `GL_RGBA` aber schon
+  // vorher. Wegen `var`-Hoisting ist die Variable dann `undefined` — kein
+  // Fehler, kein Wurf, nur ein Vergleich, der nie stimmt:
+  //
+  //   if (format !== undefined && format !== GL_RGBA && format !== 6407)
+  //     return;
+  //
+  // Bei format = 6408 (RGBA) ist `6408 !== undefined` wahr und
+  // `6408 !== 6407` auch — also kehrte JEDE Bildquelle hier um. Gemessen:
+  // texImage2D(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, bild) erzeugte
+  // kein Canvas, setzte kein `textureCaptured`, und auch der CORS-Fall
+  // (`textureBlocked`) wurde nie erreicht.
+  var GL_TEXTURE_2D = 3553;
+  var GL_RGBA = 6408;
+  var GL_UNSIGNED_BYTE = 5121;
+  var GL_UNPACK_FLIP_Y_WEBGL = 37440;
+
   /**
    * Die erfasste Basistextur: { width, height, bytes, source, flipped }.
    *
@@ -499,6 +604,31 @@
    * Haupt-Canvas) wuerden sonst gegeneinander antreten.
    */
   var capturedTexture = null;
+
+  /**
+   * Merkt sich die erste Textur.
+   *
+   * Der Befund: Diese Funktion stand INNERHALB von `installOn(gl)` —
+   * `captureImageSource` steht aber AUSSERHALB und rief sie auf. Ein
+   * `ReferenceError: rememberTexture is not defined`, jedes Mal, bei jedem
+   * Bild-Upload. Der umgebende `try/catch` fing ihn ab und tat nichts:
+   * kein Fehler, keine Meldung, keine Textur.
+   *
+   * Die Pixel- und Teil-Upload-Wege lagen innerhalb von `installOn` und
+   * funktionierten deshalb — nur der Weg ueber HTMLImageElement,
+   * ImageBitmap und Canvas nicht. Also genau der Weg, den die meisten
+   * Viewer nehmen.
+   */
+  function rememberTexture(info) {
+    if (!info) return;
+    // Die erste Textur gewinnt: Sie ist in praktisch allen Engines die
+    // Basisfarbe (Textur 0) des ersten Materials. Spaetere sind
+    // Normal-/Roughness-Maps; sie gehoeren nicht in dasselbe Feld, und
+    // ein Ersetzen wuerde die Basisfarbe durch eine Normal Map ersetzen.
+    if (capturedTexture) return;
+    capturedTexture = info;
+    recorder.textureCaptured = true;
+  }
 
   /**
    * Die zuletzt gebundene Modellmatrix (16 Zahlen, spaltenweise wie in
@@ -576,12 +706,16 @@
     recorder.droppedTriangles = 0;
     recorder.tooManyDraws = false;
     recorder.oversize = false;
+    recorder.droppedBytes = 0;
     recorder.drawCount = 0;
+    recorder.skippedDraws = 0;
+    recorder.skippedPrimitives = 0;
     capturedTexture = null;
     capturedModelMatrix = null;
     pendingTextures = 0;
     recorder.textureCaptured = false;
     recorder.textureBlocked = false;
+    recorder.compressedTextures = 0;
   }
 
   function totalRecordedBytes() {
@@ -627,9 +761,21 @@
       buffer.__threedBytes = size;
     }
 
-    if (recorded.length >= MAX_BUFFERS) return;
+    if (recorded.length >= MAX_BUFFERS) {
+      // Der Befund: Hier stand nur `return;`. Ein Puffer jenseits der
+      // Grenze (64) verschwand ohne jede Spur — `droppedBytes` blieb 0,
+      // `oversize` false. Gemessen: 70 Puffer angelegt, der gezeichnete
+      // war der 70. und am Ende fehlte er, ohne dass irgendwo eine Zahl
+      // stand. Nach der Maximalfidelity-Vorgabe darf kein Verlust still
+      // sein; die Bytes gehoeren in dieselbe Meldung wie der Fall darunter.
+      recorder.oversize = true;
+      recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
+      recorder.droppedBuffers = (recorder.droppedBuffers || 0) + 1;
+      return;
+    }
     if (totalRecordedBytes() + size > MAX_PAYLOAD_BYTES) {
       recorder.oversize = true;
+      recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
       return;
     }
     recorded.push({
@@ -653,10 +799,13 @@
    */
   var drawCalls = [];   // { kind, count, offset, type, layouts, indexBuffer }
 
-  function recordDraw(kind, count, offset, type) {
+  function recordDraw(kind, count, offset, type, mode) {
     if (!count) return;
     if (drawCalls.length >= MAX_DRAW_CALLS) {
       recorder.tooManyDraws = true;
+      // Wie viele Aufrufe fielen weg? Das ist die Zahl, die der Nutzer
+      // erfahren muss — "es fehlt etwas" ohne Zahl ist keine Auskunft.
+      recorder.skippedDraws = (recorder.skippedDraws || 0) + 1;
       return;
     }
     // Layout-Schnappschuss: welches Attribut lag auf welchem Puffer?
@@ -690,6 +839,23 @@
       type: type || 0,
       layouts: layouts,
       indexBuffer: ib,
+      // Der Zeichenmodus (Dreiecke, Streifen, Fächer, Linien).
+      //
+      // Der Befund: Er wurde nirgends gespeichert. Ein TRIANGLE_STRIP mit
+      // vier Indizes — laut Spec zwei Dreiecke — wurde als EINE Dreiecksliste
+      // gelesen: [0,1,2]. Das zweite Dreieck fehlte, und bei Linien
+      // (LINES, LINE_STRIP) entstand aus zwei Punkten ein "Dreieck", das
+      // nie gezeichnet wurde.
+      mode: mode || 0,
+      // Der Indextyp gilt JE AUFRUF.
+      //
+      // Der Befund: Er stand nur global in `recorder.indexType`, also
+      // zuletzt gesetzter Wert. Zeichnet ein Viewer ein grosses Mesh mit
+      // UNSIGNED_INT und danach ein kleines mit UNSIGNED_SHORT, wurde der
+      // U32-Puffer als U16 gelesen. Gemessen: Aus [0,1,2] (12 Byte) wurde
+      // [0,0,1,0,2,0], geschnitten [0,0,1] — zwei Vertices, das Mesh fiel
+      // ganz weg (meshCount 1 statt 2), ohne Meldung.
+      indexType: type || 0,
       // Die Modellmatrix gilt **je Zeichenaufruf**: Viewer setzen sie
       // zwischen zwei Meshes neu. Sie hier einzufrieren ist der einzige
       // Zeitpunkt, an dem die Zuordnung Matrix→Mesh feststeht.
@@ -703,8 +869,21 @@
   /** Der Kontext, dessen Bindung fuer recordDraw gerade gilt. */
   var recordingGl = null;
 
-  /** Bis zu so viele Zeichenaufrufe werden unterschieden. */
-  var MAX_DRAW_CALLS = 16;
+  /**
+   * Bis zu so viele Zeichenaufrufe werden unterschieden.
+   *
+   * Der Befund: Der Wert war 16. Eine Szene mit zwanzig Bauteilen — ein
+   * Regal, ein Gebaeude mit Fenstern, ein Fahrzeug mit Raedern — verlor
+   * damit vier Meshes, **ohne dass es jemand erfuhr**: `tooManyDraws` wurde
+   * gesetzt, aber nie in den Payload geschrieben. Gemessen: 20 Meshes
+   * gezeichnet, meshCount 16.
+   *
+   * Ein hoeheres Limit ist billig (je Aufruf werden nur Layout-Referenzen
+   * gehalten, keine Bytes), aber es ist keine Loesung fuer unbegrenzte
+   * Szenen. Deshalb beides: mehr Platz UND eine Meldung, wenn es nicht
+   * reicht.
+   */
+  var MAX_DRAW_CALLS = 256;
 
   function installOn(gl) {
     if (!gl || gl.__threedPatched) return;
@@ -889,17 +1068,6 @@
       };
     }
 
-    function rememberTexture(info) {
-      if (!info) return;
-      // Die erste Textur gewinnt: Sie ist in praktisch allen Engines die
-      // Basisfarbe (Textur 0) des ersten Materials. Spaetere sind
-      // Normal-/Roughness-Maps; sie gehoeren nicht in dasselbe Feld, und
-      // ein Ersetzen wuerde die Basisfarbe durch eine Normal Map ersetzen.
-      if (capturedTexture) return;
-      capturedTexture = info;
-      recorder.textureCaptured = true;
-    }
-
     /** Wandelt Pixeldaten in RGBA-Bytes (immer 4 Byte je Pixel). */
     function rgbaFromPixels(data, width, height, format, type) {
       try {
@@ -918,10 +1086,6 @@
       }
     }
 
-    var GL_TEXTURE_2D = 3553;
-    var GL_RGBA = 6408;
-    var GL_UNSIGNED_BYTE = 5121;
-    var GL_UNPACK_FLIP_Y_WEBGL = 37440;
 
     var origTexImage2D = gl.texImage2D;
     if (origTexImage2D) {
@@ -932,8 +1096,20 @@
           //   texImage2D(target, level, internalformat, width, height, border, format, type, pixels)
           //   texImage2D(target, level, internalformat, format, type, source)
           if (a[0] === GL_TEXTURE_2D && a[1] === 0) {
-            if (typeof a[3] === 'number' && typeof a[4] === 'number') {
-              // Variante mit expliziter Groesse und Pixelpuffer
+            // Die beiden Signaturen unterscheiden sich in der ARGUMENTZAHL:
+            //   texImage2D(target, level, internalformat, width, height,
+            //              border, format, type, pixels)          -> 9
+            //   texImage2D(target, level, internalformat, format,
+            //              type, source)                          -> 6
+            //
+            // Der Befund: Hier stand `typeof a[3] === 'number' &&
+            // typeof a[4] === 'number'`. Bei der kurzen Variante ist a[3]
+            // aber das FORMAT (RGBA = 6408) und a[4] der TYP — beide
+            // Zahlen. Also lief jeder Bild-Upload in den Pixelzweig, las
+            // `a[8]` (undefined) und verwarf die Textur kommentarlos.
+            // Gemessen: texImage2D(TEXTURE_2D, 0, RGBA, RGBA,
+            // UNSIGNED_BYTE, bild) setzte kein `textureCaptured`.
+            if (a.length >= 9) {
               var rgba = rgbaFromPixels(a[8], a[3], a[4], a[6], a[7]);
               if (rgba) {
                 rememberTexture({
@@ -941,8 +1117,8 @@
                   source: 'pixels', flipped: !!gl.__threedFlipY
                 });
               }
-            } else if (a[5]) {
-              captureImageSource(a[5], a[4]);
+            } else if (a.length >= 6 && a[5]) {
+              captureImageSource(a[5], a[3]);
             }
           }
         } catch (e) { /* ignore */ }
@@ -958,9 +1134,23 @@
           // Nur ein vollstaendiger Upload ohne Versatz ist als *die*
           // Textur brauchbar. Ein Teil-Update (xoffset/yoffset > 0) wuerde
           // sonst als ganze Textur gelten — ein Ausschnitt statt des Bildes.
+          //
+          // Signaturen:
+          //   texSubImage2D(target, level, xoffset, yoffset, width, height,
+          //                 format, type, pixels)
+          //   texSubImage2D(target, level, xoffset, yoffset, format, type, source)
+          //
+          // Der Befund: Hier standen die Argumente um eins verschoben und
+          // Format/Typ vertauscht — `rgbaFromPixels(a[9], ..., a[7], a[8])`.
+          // `a[9]` gibt es nicht, also war `data` immer `undefined`, die
+          // Funktion gab `null` zurueck und die Textur wurde nie erfasst.
+          // Gemessen an einem vollstaendigen Upload (2x2, RGBA, x=y=0):
+          // `textureCaptured` blieb leer, der Payload enthielt kein Bild.
+          // Der Fehler konnte niemandem auffallen, weil beide Wege —
+          // Teil-Update und Voll-Update — still nichts taten.
           if (a[0] === GL_TEXTURE_2D && a[1] === 0 && a[2] === 0 && a[3] === 0) {
             if (typeof a[4] === 'number' && typeof a[5] === 'number') {
-              var rgba = rgbaFromPixels(a[9], a[4], a[5], a[7], a[8]);
+              var rgba = rgbaFromPixels(a[8], a[4], a[5], a[6], a[7]);
               if (rgba) {
                 rememberTexture({
                   width: a[4], height: a[5], bytes: rgba,
@@ -968,11 +1158,44 @@
                 });
               }
             } else if (a[6]) {
-              captureImageSource(a[6], a[5]);
+              // Bildquelle: Breite steht in a[6], nicht in a[5].
+              captureImageSource(a[6], a[6] && a[6].width);
             }
           }
         } catch (e) { /* ignore */ }
         return origTexSubImage2D.apply(gl, arguments);
+      };
+    }
+
+    // Komprimierte Texturen: nur zaehlen, nicht dekodieren.
+    //
+    // Signaturen:
+    //   compressedTexImage2D(target, level, internalformat, width, height,
+    //                        border, data)
+    //   compressedTexSubImage2D(target, level, xoffset, yoffset, width,
+    //                           height, format, data)
+    var origCompressedTexImage2D = gl.compressedTexImage2D;
+    if (origCompressedTexImage2D) {
+      gl.compressedTexImage2D = function () {
+        try {
+          var a = arguments;
+          if (a[0] === GL_TEXTURE_2D) {
+            recorder.compressedTextures = (recorder.compressedTextures || 0) + 1;
+          }
+        } catch (e) { /* ignore */ }
+        return origCompressedTexImage2D.apply(gl, arguments);
+      };
+    }
+
+    var origCompressedTexSubImage2D = gl.compressedTexSubImage2D;
+    if (origCompressedTexSubImage2D) {
+      gl.compressedTexSubImage2D = function () {
+        try {
+          if (arguments[0] === GL_TEXTURE_2D) {
+            recorder.compressedTextures = (recorder.compressedTextures || 0) + 1;
+          }
+        } catch (e) { /* ignore */ }
+        return origCompressedTexSubImage2D.apply(gl, arguments);
       };
     }
 
@@ -1035,6 +1258,15 @@
           // dort gibt es keine Bytes zu merken. Nur echte Daten aufzeichnen.
           if (typeof data !== 'number') {
             remember(gl, target, copyArrayBuffer(data), usage);
+          } else if (data > 0) {
+            // Die Groesse trotzdem merken: Ein spaeterer bufferSubData kann
+            // den Puffer damit vollstaendig anlegen (siehe dort).
+            var allocBuffer = (target === GL_ELEMENT_ARRAY_BUFFER)
+              ? gl.__threedBoundElementBuffer
+              : gl.__threedBoundBuffer;
+            if (allocBuffer && !allocBuffer.__threedData) {
+              allocBuffer.__threedByteSize = data;
+            }
           }
         } catch (e) { /* ignore */ }
         return origBufferData.apply(gl, arguments);
@@ -1051,7 +1283,30 @@
             ? gl.__threedBoundElementBuffer
             : gl.__threedBoundBuffer;
           var chunk = copyArrayBuffer(data);
-          if (buffer && buffer.__threedData && chunk) {
+          if (buffer && !buffer.__threedData && chunk) {
+            // Der Befund: Ein Puffer, der mit `bufferData(target, size)`
+            // nur der GROESSE nach angelegt und danach per bufferSubData
+            // gefuellt wurde, hatte keine Bytes am Objekt. Der Zweig fiel
+            // auf `remember(...)` und legte das ERSTE Teilstueck als
+            // ganzen Puffer ab — bei Offset 0 also die Bytes von Vertex 0
+            // an Position 0, danach wurde nie mehr geschrieben (der
+            // Puffer hatte ja jetzt Daten). Gemessen:
+            //   bufferData(36) + 3x bufferSubData(0|12|24) -> no-geometry
+            // Bei offset 0 kam sogar ein falscher Vertex heraus, weil das
+            // Teilstueck ohne Versatz abgelegt wurde.
+            //
+            // Jetzt wird der Puffer bei bekanntem `size` vollstaendig
+            // angelegt (genullt, wie die Spezifikation es vorschreibt) und
+            // das Teilstueck an seinen Offset geschrieben.
+            var hint = buffer.__threedByteSize || 0;
+            var need = (offset || 0) + chunk.byteLength;
+            var total = Math.max(hint, need);
+            if (total > 0) {
+              var fresh = new ArrayBuffer(total);
+              new Uint8Array(fresh).set(new Uint8Array(chunk), offset || 0);
+              remember(gl, target, fresh, 0);
+            }
+          } else if (buffer && buffer.__threedData && chunk) {
             var view = new Uint8Array(buffer.__threedData);
             var start = offset || 0;
             var end = Math.min(start + chunk.byteLength, view.length);
@@ -1135,7 +1390,7 @@
           // Zuordnung Puffer→Zeichenaufruf zweifelsfrei bekannt ist.
           // Ohne sie bleibt nur "der letzte gebundene Puffer" — und damit
           // kam bei mehreren Meshes nur das letzte an.
-          recordDraw('elements', count, offset, type);
+          recordDraw('elements', count, offset, type, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawElements.apply(gl, arguments);
@@ -1145,7 +1400,7 @@
       gl.drawArrays = function (mode, first, count) {
         try {
           recorder.indexType = 0;
-          recordDraw('arrays', count, first || 0, 0);
+          recordDraw('arrays', count, first || 0, 0, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawArrays.apply(gl, arguments);
@@ -1172,10 +1427,10 @@
     // — die Verschiebung je Instanz ist ohne Zugriff auf die Uniforms nicht
     // rekonstruierbar (siehe Kapitel 53.4). Gemeldet wird das.
     // ------------------------------------------------------------------
-    function recordInstanced(kind, count, offset, type, instanceCount) {
+    function recordInstanced(kind, count, offset, type, instanceCount, mode) {
       if (!count) return;
       if (!instanceCount || instanceCount < 1) return;
-      recordDraw(kind, count, offset, type);
+      recordDraw(kind, count, offset, type, mode);
       // Vermerken, dass dieser Aufruf mehrfach gezeichnet wurde. Die Zahl
       // ist eine Aussage ueber die Szene, auch wenn wir die Kopien nicht
       // auseinanderhalten koennen.
@@ -1192,7 +1447,7 @@
         try {
           recorder.indexType = type;
           recorder.indexCount = count;
-          recordInstanced('elements', count, offset, type, instanceCount);
+          recordInstanced('elements', count, offset, type, instanceCount, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawElementsInstanced.apply(gl, arguments);
@@ -1204,7 +1459,7 @@
       gl.drawArraysInstanced = function (mode, first, count, instanceCount) {
         try {
           recorder.indexType = 0;
-          recordInstanced('arrays', count, first || 0, 0, instanceCount);
+          recordInstanced('arrays', count, first || 0, 0, instanceCount, mode);
         } catch (e) { /* ignore */ }
         recorder.drawCount++;
         return origDrawArraysInstanced.apply(gl, arguments);
@@ -1424,6 +1679,53 @@
     }
   }
 
+  /**
+   * Zaehlt Werte, die keine endliche Zahl sind (NaN, Infinity, -Infinity).
+   *
+   * Der Befund (Kapitel 93): `NaN` in einer Normale machte aus ihr eine
+   * VERTEXFARBE. Der Grund liegt in `hasNormalShape`: `Math.sqrt(NaN)` ist
+   * NaN, `Math.abs(NaN - 1) < 0.05` ist falsch, und `NaN < 0` ist ebenfalls
+   * falsch — also „weder Einheitsvektor noch negativ", und damit fiel das
+   * Layout in den Farbe-Zweig. Gemessen: Normale (0,0,1)x3 mit einem NaN
+   * ergab `normals: -`, `colors: [0,0,1,1]` (Alpha aus der RGB-Erweiterung).
+   * Das Modell bekommt eine gruene Vertexfarbe statt einer Normale.
+   *
+   * Geprueft wird VOR der Bedeutung, in `nonFiniteBroken`: Ein Attribut mit
+   * unbrauchbaren Werten ist keine Normale, keine Farbe, keine Tangente und
+   * keine UV-Ebene — es wird verworfen. Eine Pruefung in `hasNormalShape`
+   * selbst war wirkungslos (in einer Gegenprobe nachgewiesen), weil der
+   * Zuordnungszweig schon vorher verwirft.
+   *
+   * `NaN` ist der einzige Wert, der nicht gleich sich selbst ist; `Infinity`
+   * bleibt Infinity. Beides wird hier gezaehlt.
+   */
+  /**
+   * Hat dieses Layout unbrauchbare Werte in den ersten `size` Komponenten?
+   *
+   * Anders als `hasNormalShape` & Co. fragt diese Funktion nicht nach der
+   * BEDEUTUNG, sondern nur nach der Brauchbarkeit — sie gilt fuer jedes
+   * Attribut gleich.
+   */
+  function nonFiniteBroken(layout, size, vertexCount) {
+    try {
+      var values = readAttribute(layout, size, Math.min(vertexCount, 64));
+      if (!values) return false;
+      return nonFiniteCount(values) > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function nonFiniteCount(values) {
+    if (!values) return 0;
+    var n = 0;
+    for (var i = 0; i < values.length; i++) {
+      var v = values[i];
+      if (v !== v || v === Infinity || v === -Infinity) n++;
+    }
+    return n;
+  }
+
   function hasTangentShape(layout, vertexCount) {
     try {
       // `vertexCount` wird hereingereicht, nicht aus `unit` gelesen: Die
@@ -1431,7 +1733,15 @@
       // (Beim ersten Anlauf stand hier unit.vertexCount — undefined, und
       // die Erkennung lief nie.)
       var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
-      if (!values || values.length < 16) return false;
+      // Der Befund: Hier stand `values.length < 16` — also „mindestens vier
+      // Vertices". Ein einzelnes Dreieck (drei Vertices, 12 Werte) fiel
+      // damit durch die Tangens-Erkennung und landete im Farbe-Zweig:
+      // Gemessen bei (-0.7, 0, 0.7, -1) je Vertex — 3 Vertices: keine
+      // Tangente, colors gesetzt; 4 Vertices: Tangente da. Die 16 war eine
+      // Pruefstands-Groesse (ein halbes Sample), keine Anforderung der
+      // Geometrie. Zwei Vertices genuegen, um „w ist fast immer ±1" zu
+      // sehen; darunter gibt es keine Verteilung.
+      if (!values || values.length < 8) return false;
       var signCount = 0;
       var negCount = 0;
       var total = values.length / 4;
@@ -1442,6 +1752,92 @@
       }
       // Tangenten: w fast immer ±1, und die Richtung zeigt auch ins Negative.
       return signCount > total * 0.8 && negCount > total * 0.2;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Sieht das Layout wie Skinning-Gewichte aus (WEIGHTS_0)?
+   *
+   * Der Befund: Ein WEIGHTS_0 (1,0,0,0) — die häufigste Ruhepose — wurde als
+   * Vertexfarbe gelesen: colors [1,0,0,0] x3, das Modell wird rot, und die
+   * Gewichte fehlen. Gewichte erfüllen eine Eigenschaft, die keine Farbe
+   * hat: Sie summieren sich **je Vertex zu 1** (glTF verlangt es, die GPU
+   * nicht — aber jede Engine liefert es so). Gemessen an je drei Vertices:
+   * (0.5,0.5,0,0) und (0.25,0.25,0.5,0) summieren zu 1, die Farben
+   * (0.2,0.4,0.6,1) und (1,1,1,1) nicht.
+   *
+   * Grenze: Eine Farbe, deren vier Kanäle sich zu 1 summieren, ist von
+   * Gewichten nicht zu unterscheiden. Deshalb entscheidet diese Form
+   * zuletzt — Lage und normalized bleiben die stärkeren Kriterien.
+   *
+   * Der Befund (Kapitel 90): Die Summe allein reichte nicht. Eine echte
+   * schwarze Vertexfarbe, als BYTE mit `normalized` gespeichert, ist nach
+   * dem Einlesen (0,0,0,1) — und das summiert sich zu 1. Gemessen: colors
+   * fehlte, skinningDropped 1. Das Modell verlor seine schwarzen
+   * Vertexfarben und bekam stattdessen die Meldung, es sei für eine
+   * Knochenanimation vorbereitet gewesen. Das ist die unangenehmste Sorte
+   * Fehler: eine Meldung, die etwas erfindet.
+   *
+   * Zusatzbedingung: Gewichte haben typischerweise **mehrere** aktive
+   * Kanäle (zwei bis vier Knochen), eine Farbe kann auch nur einen haben.
+   * Gemessen an je drei Vertices: (1,0,0,0) und (0,0,0,1) haben einen
+   * aktiven Kanal, (0.5,0.5,0,0), (0.25,0.25,0.5,0) und (0.5,0.5,0,0)
+   * als Farbe zwei oder mehr. Die Grenze bleibt, ist aber deutlich
+   * schmaler: Nur eine Farbe mit genau einem aktiven Kanal, dessen Wert
+   * exakt 1 ist, wird noch als Gewicht gelesen.
+   */
+  function hasWeightShape(layout, vertexCount) {
+    try {
+      var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
+      if (!values || values.length < 8) return false;
+      var total = values.length / 4;
+      var sumCount = 0;
+      var negCount = 0;
+      var multiCount = 0;
+      for (var i = 0; i < total; i++) {
+        var a = values[i * 4], b = values[i * 4 + 1];
+        var c = values[i * 4 + 2], d = values[i * 4 + 3];
+        if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
+        if (a < 0 || b < 0 || c < 0 || d < 0) negCount++;
+        var aktiv = (a > 1e-3 ? 1 : 0) + (b > 1e-3 ? 1 : 0) +
+                    (c > 1e-3 ? 1 : 0) + (d > 1e-3 ? 1 : 0);
+        if (aktiv >= 2) multiCount++;
+      }
+      return sumCount > total * 0.8 && negCount === 0 && multiCount > total * 0.8;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /**
+   * Ist das Layout ein JOINTS_0?
+   *
+   * JOINTS_0 enthält Knochen-Indizes. Als Vertexfarbe gelesen wird daraus
+   * eine schwarze Farbe (alle Indizes 0) — das Modell wird schwarz, ohne
+   * dass etwas fehlt. Zwei Merkmale, die eine Farbe nie hat:
+   *  - ganzzahliger Typ und **nicht** normalized. glTF verlangt für
+   *    ganzzahlige COLOR_0 ausdrücklich `normalized: true`; JOINTS_0
+   *    dagegen wird roh gelesen (sonst wäre der Index kein Index).
+   *  - kleine, nicht-negative Ganzzahlen: Knochen-Indizes zählen von 0
+   *    aufwärts, selten über ein paar Dutzend.
+   * Gemessen: UBYTE VEC4 (0,0,0,0) an 8 wurde colors [0,0,0,0] x3.
+   */
+  function hasJointShape(layout, vertexCount) {
+    try {
+      // `isFloatBinding` prueft nur, ob der Typ BEKANNT ist — sie heisst
+      // irrefuehrend. Gebraucht wird `int`.
+      var info = typeInfo(layout.type);
+      if (!info || !info.int) return false;          // JOINTS_0 ist immer ganzzahlig
+      if (layout.normalized) return false;           // und nie normalized
+      var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
+      if (!values || values.length < 8) return false;
+      for (var i = 0; i < values.length; i++) {
+        var v = values[i];
+        if (v < 0 || v > 64 || Math.abs(v - Math.round(v)) > 1e-3) return false;
+      }
+      return true;
     } catch (e) {
       return false;
     }
@@ -1477,6 +1873,17 @@
    * @return {Float32Array|null} komponentenweise, Laenge = count * size
    */
   function readAttribute(binding, componentCount, count) {
+    return readAttributeFrom(binding, componentCount, count, 0);
+  }
+
+  /**
+   * Wie `readAttribute`, aber ab einem Vertex-Versatz.
+   *
+   * Gebraucht fuer `drawArrays(first, count)`: Der Vertexbereich beginnt
+   * bei `first`, nicht bei 0. Ohne diesen Versatz las das Modell die
+   * falschen Vertices (siehe readUnit).
+   */
+  function readAttributeFrom(binding, componentCount, count, startVertex) {
     if (!binding || !binding.buffer || !binding.buffer.__threedData) return null;
     var data = binding.buffer.__threedData;
     var size = binding.size || componentCount;
@@ -1495,7 +1902,7 @@
     // ist nicht dasselbe wie "Stride absichtlich 0": Auch dann gilt
     // derselbe Wert, die Formel ist also in beiden Faellen richtig.
     var stride = binding.stride || (size * typeSize);
-    var offset = binding.offset || 0;
+    var offset = (binding.offset || 0) + (startVertex || 0) * (binding.stride || (size * typeSize));
     var needed = offset + stride * (count - 1) + size * typeSize;
     if (needed > data.byteLength) return null;
 
@@ -1606,6 +2013,23 @@
   }
 
   /**
+   * Sind zwei Modellmatrizen gleich? (Beide null gilt als gleich.)
+   *
+   * Zahlengleichheit mit kleiner Toleranz: Ein Viewer rechnet die Matrix
+   * jeden Frame neu, und Float-Rundung wuerde sonst jede Materialgruppe
+   * zu einem eigenen Mesh machen — ein Modell mit hundert Kopien.
+   */
+  function sameMatrix(a, b) {
+    if (!a && !b) return true;
+    if (!a || !b) return false;
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (Math.abs(a[i] - b[i]) > 1e-5) return false;
+    }
+    return true;
+  }
+
+  /**
    * Zerlegt die Aufzeichnung in **Zeichen-Einheiten** (Meshes).
    *
    * Ein Eintrag entsteht je Zeichenaufruf mit eigenem Positionspuffer.
@@ -1658,9 +2082,24 @@
       }
 
       var unit = null;
+      // Der Schluessel enthaelt die Modellmatrix.
+      //
+      // Der Befund: Hier stand nur Puffer + Stride, und der Kommentar
+      // darunter behauptete "mehrere Zeichenaufrufe auf denselben Puffer
+      // sind Materialgruppen eines Meshes und haben dieselbe Modellmatrix".
+      // Das stimmt nicht immer: Ein Viewer kann denselben Puffer fuer
+      // mehrere Bauteile an verschiedenen Stellen benutzen (eine Bank, drei
+      // Mal aufgestellt). Gemessen: Zwei Dreiecke in einem Puffer, das
+      // zweite mit y+10 — es blieb bei y=0, weil die Matrix des ersten
+      // Aufrufs fuer beide galt.
+      //
+      // Materialgruppen *eines* Meshes haben tatsaechlich dieselbe Matrix;
+      // sie werden durch den Schluessel weiterhin zusammengefasst.
+      var callMatrix = call.modelMatrix || null;
       for (var u = 0; u < byPositions.length; u++) {
         if (byPositions[u].buffer === posView.buffer &&
-            byPositions[u].stride === (posView.stride || 12)) {
+            byPositions[u].stride === (posView.stride || 12) &&
+            sameMatrix(byPositions[u].modelMatrix, callMatrix)) {
           unit = byPositions[u];
           break;
         }
@@ -1676,12 +2115,35 @@
         byPositions.push(unit);
         units.push(unit);
       }
-      // Die erste Matrix einer Einheit gilt fuer das ganze Mesh. Mehrere
-      // Zeichenaufrufe auf denselben Puffer sind Materialgruppen **eines**
-      // Meshes — und haben dieselbe Modellmatrix.
-      if (!unit.modelMatrix && call.modelMatrix) unit.modelMatrix = call.modelMatrix;
-      unit.chunks.push({ offset: call.offset || 0, count: call.count });
+      // Nur Linien/Punkte in dieser Einheit? Dann ist sie kein Mesh.
+      if (call.mode === 0 || call.mode === 1 || call.mode === 2 || call.mode === 3) {
+        unit.nonTriangles = (unit.nonTriangles || 0) + 1;
+      } else {
+        unit.triangles = (unit.triangles || 0) + 1;
+      }
+      // Die Matrix steht schon im Schluessel (siehe oben); hier nur
+      // uebernehmen, falls die Einheit noch keine hat.
+      if (!unit.modelMatrix && callMatrix) unit.modelMatrix = callMatrix;
+      // Jede Materialgruppe bringt ihren eigenen Indexpuffer und ihren
+      // eigenen Typ mit. Der Befund: Hier stand nur `offset` und `count`,
+      // und der Indexpuffer der Einheit war der erste — eine zweite
+      // Materialgruppe mit eigenem Indexpuffer fiel damit still weg.
+      unit.chunks.push({
+        offset: call.offset || 0,
+        count: call.count,
+        indexBuffer: call.indexBuffer || null,
+        indexType: call.indexType || 0,
+        mode: call.mode || 0,
+        kind: call.kind
+      });
       if (!unit.indexBuffer && call.indexBuffer) unit.indexBuffer = call.indexBuffer;
+    }
+
+    // Einheiten, in denen nur Linien/Punkte gezeichnet wurden, sind keine
+    // Flaechen. Sie werden markiert und fallen in readUnit weg.
+    for (var k = 0; k < units.length; k++) {
+      units[k].hasOnlyNonTriangles = !units[k].triangles &&
+        !!units[k].nonTriangles;
     }
 
     // Rueckfallebene: Seiten ohne Attribut-Layout (VAOs, kein
@@ -1689,6 +2151,106 @@
     // alte Heuristik — aber nur dort.
     if (units.length === 0) return null;
     return units;
+  }
+
+  /**
+   * Haengt die Dreiecke eines Zeichenaufrufs an `out` — gemaess `mode`.
+   *
+   * Der Befund: Der Modus wurde nicht gespeichert, jeder Aufruf galt als
+   * Dreiecksliste. Gemessen an einem TRIANGLE_STRIP mit vier Indizes: Es
+   * kam [0,1,2] an (ein Dreieck) statt [0,1,2, 2,1,3] (zwei).
+   *
+   * Die Winding-Regel im Streifen ist keine Zierde: Ab dem zweiten Dreieck
+   * wechselt die Reihenfolge, weil der Streifen abwechselnd vorwaerts und
+   * rueckwaerts laeuft. Ohne den Tausch zeigen bei jedem zweiten Dreieck
+   * die Flaechennormalen nach innen — das Modell sieht gestreift aus.
+   *
+   * Linien und Punkte werden **nicht** zu Dreiecken: Aus zwei Linienpunkten
+   * ein Dreieck zu bauen, hiesse Geometrie zu erfinden.
+   */
+  function appendTriangles(out, values, mode, lines) {
+    var GL_TRIANGLES = 4;
+    var GL_TRIANGLE_STRIP = 5;
+    var GL_TRIANGLE_FAN = 6;
+    var i;
+    // Nur `undefined` gilt als Dreiecksliste (Rueckfall fuer alte Aufrufer).
+    //
+    // Der Befund: Hier stand `if (!mode || mode === GL_TRIANGLES)`. `!mode`
+    // ist auch bei `mode === 0` wahr — und 0 ist GL_POINTS. Eine Punktwolke
+    // wurde damit als Dreiecksliste kopiert: Aus vier Punkten wurden ein
+    // Dreieck plus ein ueberzaehliger Index. Gemessen:
+    // drawElements(POINTS, 4) ergab indices [0,1,2].
+    if (mode === undefined || mode === null || mode === GL_TRIANGLES) {
+      for (i = 0; i < values.length; i++) out.push(values[i]);
+      return;
+    }
+    if (mode === GL_TRIANGLE_STRIP) {
+      for (i = 2; i < values.length; i++) {
+        // Ungerade i: Reihenfolge tauschen (Spec, Abschnitt 3.7.2).
+        if (i % 2 === 1) {
+          out.push(values[i - 1], values[i - 2], values[i]);
+        } else {
+          out.push(values[i - 2], values[i - 1], values[i]);
+        }
+      }
+      return;
+    }
+    if (mode === GL_TRIANGLE_FAN) {
+      for (i = 2; i < values.length; i++) {
+        out.push(values[0], values[i - 1], values[i]);
+      }
+      return;
+    }
+    // POINTS (0), LINES (1), LINE_LOOP (2), LINE_STRIP (3): keine Flaechen.
+    //
+    // Sie werden NICHT zu Dreiecken umgedeutet — aber auch nicht mehr
+    // verworfen: glTF 2.0 kennt die Modi selbst (`primitive.mode` 0..3).
+    // Der Befund: Der Export warf Linien weg und meldete nur die Zahl. Ein
+    // Drahtgittermodell ergab eine leere Datei, obwohl die Datei es haette
+    // aufnehmen koennen.
+    //
+    // Gesammelt wird in `lines` (Indizes in derselben Vertexliste wie die
+    // Dreiecke). `skippedPrimitives` zaehlt weiter mit — fuer PUNKTE, die
+    // kein Primitiv ergeben (glTF kennt POINTS, aber ein einzelner Punkt
+    // ohne Groesse ist in keinem Betrachter sichtbar; das bleibt eine
+    // Meldung).
+    if (mode === 0) {
+      recorder.skippedPrimitives = (recorder.skippedPrimitives || 0) +
+        values.length;
+      return;
+    }
+    if (lines) {
+      if (mode === 1) {                       // LINES: Paare
+        for (i = 0; i + 1 < values.length; i += 2) {
+          lines.push(values[i], values[i + 1]);
+        }
+        return;
+      }
+      if (mode === 2) {                       // LINE_LOOP: geschlossen
+        for (i = 0; i + 1 < values.length; i++) {
+          lines.push(values[i], values[i + 1]);
+        }
+        if (values.length > 2) lines.push(values[values.length - 1], values[0]);
+        return;
+      }
+      if (mode === 3) {                       // LINE_STRIP: fortlaufend
+        for (i = 0; i + 1 < values.length; i++) {
+          lines.push(values[i], values[i + 1]);
+        }
+        return;
+      }
+    }
+    // Ohne Sammler (Rueckfallweg) bleibt es beim Zaehlen.
+    //
+    // Der Befund (Kapitel 97): Hier stand `values.length / 2`, oben im
+    // Punkte-Zweig `values.length`. Dieselben sechs Punkte ergaben damit
+    // je nach Weg 6 oder 3 — und der Text nennt eine Einheit, die zu keiner
+    // von beiden passt ("6 Linien oder Punkte" bei sechs PUNKTEN).
+    //
+    // Gezaehlt werden jetzt VERTICES, in beiden Zweigen. Das ist die Zahl,
+    // die im Puffer steht, und der Text nennt sie beim Namen.
+    recorder.skippedPrimitives = (recorder.skippedPrimitives || 0) +
+      values.length;
   }
 
   /**
@@ -1710,49 +2272,238 @@
     var byteLength = posLayout.buffer.__threedData.byteLength;
     var stride = posLayout.stride || 12;
     var maxVertices = Math.floor((byteLength - (posLayout.offset || 0)) / stride);
-    if (maxVertices < 3) return null;
+    // Zwei Vertices genuegen fuer eine Linie, drei fuer ein Dreieck.
+    //
+    // Der Befund: Hier stand `if (maxVertices < 3) return null;`. Ein
+    // Puffer mit genau zwei Vertices — also eine einzelne Linie — wurde
+    // abgelehnt, bevor die Linien ueberhaupt geprueft waren. Gemessen:
+    // drawArrays(LINES, 0, 2) auf einem Zwei-Vertex-Puffer ergab
+    // 'no-geometry'. Ein Drahtgitter aus wenigen Linien ist selten, aber
+    // die Grenze gehoert an die Stelle, die sie begruendet (die
+    // Zeichenmodi), nicht an den Puffer.
+    if (maxVertices < 2) return null;
 
     // Indizes zuerst: Sie bestimmen, wie viele Vertices wirklich gebraucht
     // werden.
     var indices = null;
     var neededVertices = maxVertices;
-    if (unit.indexBuffer && unit.indexBuffer.__threedData !== undefined) {
-      var type = recorder.indexType;
-      var read = indexValues(unit.indexBuffer.__threedData, type);
-      var all = read.values;
-      // Bei mehreren Zeichenaufrufen auf denselben Puffer: nur der
-      // ausgewaehlte Bereich gehoert zu diesem Mesh.
-      //
-      // `offset` in drawElements ist ein **Byte**-Offset (Spec), die
-      // Indexliste ist aber in **Elementen** indiziert. Der Fehler waere
-      // ein Faktor 2 bzw. 4: Aus [0,1,2,1,3,2] mit offset 12 wurde
-      // [2,1,3,2] statt [1,3,2] — und mit `start + count` als Laenge
-      // zusaetzlich ein Element zu weit. Deshalb: Byte-Offset durch die
-      // Elementbreite, Laenge in Elementen.
-      var start = Math.floor((unit.chunks[0].offset || 0) / read.width);
-      var length = 0;
-      for (var c = 0; c < unit.chunks.length; c++) length += unit.chunks[c].count;
-      var slice = (start === 0 && length >= all.length)
-        ? all.slice()
-        : all.slice(start, start + length);
-      if (slice.length >= 3) {
-        indices = slice;
-        var maxIdx = 0;
-        for (var m = 0; m < indices.length; m++) if (indices[m] > maxIdx) maxIdx = indices[m];
-        neededVertices = Math.min(maxVertices, maxIdx + 1);
+    var vertexBase = 0;   // erster benutzter Vertex (bei drawArrays)
+
+    // drawArrays ohne Indexpuffer: `first` und `count` bestimmen den
+    // Vertexbereich.
+    //
+    // Der Befund: `first` wurde in recordDraw abgelegt, aber nie benutzt.
+    // Gemessen an sechs Vertices mit `drawArrays(MODE, 3, 3)`: Es kamen
+    // alle sechs, statt der drei ab Index 3 — also die falschen plus die
+    // richtigen, verschmolzen zu einem Modell, das so nie gezeichnet wurde.
+    // Ein Viewer, der einen gemeinsamen Puffer in Stuecken zeichnet (haeufig
+    // bei erzeugter Geometrie), lieferte damit ein einziges unbrauchbares
+    // Mesh statt mehrerer richtiger.
+    // ALLE drawArrays-Bereiche, nicht nur den ersten.
+    //
+    // Der Befund: Hier stand `arrayChunk` (Einzahl) — der erste Bereich
+    // bestimmte `vertexBase` fuer die ganze Einheit, und jeder weitere
+    // Bereich bekam seine Indizes relativ zu SEINEM `first`, also ab 0.
+    // Gemessen an sechs Vertices (zwei Dreiecke) mit
+    // drawArrays(4,0,3) + drawArrays(4,3,3): indices [0,1,2,0,1,2] statt
+    // [0,1,2,3,4,5] — das zweite Dreieck fehlte, das erste stand doppelt.
+    // Ein Puffer, der stueckweise gezeichnet wird, ist das haeufigste
+    // Muster erzeugter Geometrie (Chunk-Streaming, Worker, Text-Atlas).
+    //
+    // Die Einheit umfasst jetzt den Bereich vom kleinsten `first` bis zum
+    // groessten `first + count`; die Indizes jedes Bereichs sind relativ
+    // zu dieser gemeinsamen Basis.
+    var arrayChunks = [];
+    for (var ac = 0; ac < unit.chunks.length; ac++) {
+      if (unit.chunks[ac].kind === 'arrays') arrayChunks.push(unit.chunks[ac]);
+    }
+    var hasArrays = arrayChunks.length > 0;
+    var arrayChunkTooSparse = false;
+    var spanNothingUsable = false;
+    if (hasArrays) {
+      var spanFirst = Infinity;
+      var spanLast = 0;
+      for (var ac2 = 0; ac2 < arrayChunks.length; ac2++) {
+        var acChunk = arrayChunks[ac2];
+        var acFirst = Math.floor(acChunk.offset || 0);
+        var acEnd = Math.min(maxVertices, acFirst + (acChunk.count || 0));
+        var acNeed = (acChunk.mode === 1 || acChunk.mode === 2 ||
+          acChunk.mode === 3) ? 2 : 3;
+        if (acEnd - acFirst < acNeed) {
+          // Diesen Bereich ueberspringen, nicht die ganze Einheit: Ein zu
+          // kurzer Aufruf sagt nichts ueber die anderen.
+          acChunk.__threedTooShort = true;
+          arrayChunkTooSparse = true;
+          continue;
+        }
+        if (acFirst < spanFirst) spanFirst = acFirst;
+        if (acEnd > spanLast) spanLast = acEnd;
+      }
+      if (spanFirst !== Infinity) {
+        vertexBase = spanFirst;
+        neededVertices = spanLast;
+      } else {
+        // Kein einziger Bereich war lang genug fuer seinen Modus.
+        spanNothingUsable = true;
       }
     }
 
-    var vertexCount = neededVertices;
-    if (vertexCount < 3) return null;
+    // Gemischte Einheit: Element-Indizes und drawArrays-Bereiche im
+    // SELBEN Puffer.
+    //
+    // Der Befund: Element-Indizes sind ABSOLUT (sie zeigen direkt in den
+    // Puffer), drawArrays-Indizes sind RELATIV zur gemeinsamen Basis. Wird
+    // die Basis aus den Arrays-Bereichen bestimmt, verschiebt sich die
+    // Vertexliste unter den Element-Indizes weg. Gemessen:
+    //   drawElements(4,3,[0,1,2]) + drawArrays(4,3,3) auf 6 Vertices
+    //   -> positions [10,0,0, 11,0,0, 10,1,0]   (nur die letzten drei)
+    //      indices   [0,1,2, 0,1,2]
+    // Erwartet: alle sechs Vertices und [0,1,2, 3,4,5].
+    //
+    // Sobald ein Element-Chunk dabei ist, MUSS die Basis 0 sein: Seine
+    // Indizes koennen auf jeden Vertex zeigen, also muss die Vertexliste
+    // bei 0 beginnen. Das kostet ein paar unbenutzte Vertices am Anfang —
+    // in glTF erlaubt und billiger als ein verschobenes Modell.
+    var hasElementChunk = false;
+    for (var eh = 0; eh < unit.chunks.length; eh++) {
+      if (unit.chunks[eh].kind === 'elements') { hasElementChunk = true; break; }
+    }
+    if (hasElementChunk && hasArrays) {
+      // Nur die Basis. Eine zusaetzliche Anhebung von `neededVertices` auf
+      // `maxVertices` stand hier kurz und war wirkungslos: Die Zuweisung
+      // weiter unten (`maxVertices` gegen `vertexBase + maxIdx + 1`) setzt
+      // den Wert ohnehin, und mit `vertexBase = 0` liegt sie per
+      // Definition darunter. Gemessen: entfernt, kein Test aendert sich.
+      vertexBase = 0;
+    }
 
-    var positions = readAttribute(posLayout, 3, vertexCount);
+    // Zwei Regeln, die zusammengehoeren:
+    //
+    //   1. Ein zu kurzer Bereich wird uebersprungen, nicht die Einheit.
+    //      Vorher stand hier `if (arrayChunkTooSparse) return null;` — das
+    //      war richtig, solange es nur EINEN Bereich gab. Jetzt gibt es
+    //      mehrere, und ein zu kurzer Aufruf sagt nichts ueber die anderen.
+    //      Gemessen: Dreieck + zu kurzer Zweitaufruf ergab 'no-geometry',
+    //      obwohl das Dreieck vollstaendig gezeichnet war.
+    //
+    //   2. Ist KEIN Bereich brauchbar, liefert die Einheit nichts.
+    //      Ohne diese Sperre greift der Rueckfall „alle Vertices im
+    //      Puffer" — und aus einem Dreiecksaufruf mit zwei Vertices wird
+    //      ein Dreieck aus einem nie gezeichneten Vertex. Genau der
+    //      Befund aus Kapitel 71 kehrte zurueck, als ich (1) einbaute:
+    //      gemessen positions [0,0,0, 5,0,0, 0,5,0], indices [0,1,2] bei
+    //      drawArrays(TRIANGLES, 0, 2).
+    if (arrayChunkTooSparse && spanNothingUsable) return null;
+
+    // Indizes je Materialgruppe lesen.
+    //
+    // Der Befund: Hier wurde EIN Indexpuffer mit EINEM globalen Typ
+    // gelesen und der Bereich aus dem Offset des ersten Chunks gebildet.
+    // Das setzt voraus, dass alle Zeichenaufrufe einer Einheit denselben
+    // Indexpuffer benutzen — was fuer Materialgruppen eines Meshes stimmt
+    // und sonst nicht:
+    //   - eine zweite Gruppe mit **eigenem** Indexpuffer fiel still weg
+    //     (gemessen: indices [0,1,2] statt [0,1,2,3,4,5]),
+    //   - ein U32-Puffer wurde als U16 gelesen, wenn der naechste Aufruf
+    //     U16 meldete (gemessen: meshCount 1 statt 2, Mesh ganz verloren).
+    //
+    // Jeder Chunk traegt daher seinen eigenen Puffer und Typ. Der
+    // Byte-Offset wird durch die Elementbreite geteilt — `offset` in
+    // drawElements ist ein Byte-Wert (Spec), die Indexliste ist in
+    // Elementen indiziert.
+    var collected = [];
+    var lineIndices = [];
+    for (var ci = 0; ci < unit.chunks.length; ci++) {
+      var chunk = unit.chunks[ci];
+      // drawArrays: Es gibt keinen Indexpuffer — die Indizes sind der
+      // Vertexbereich first..first+count.
+      //
+      // Der Befund: Hier stand `if (chunk.kind !== 'elements') continue;`.
+      // Damit wurde jeder drawArrays-Aufruf bei den Indizes uebersprungen.
+      // Fuer Dreiecke fiel das nicht auf (der Rueckfall "alle Vertices"
+      // trifft oft dasselbe). Fuer Linien war es Totalverlust: Gemessen
+      // ergab drawArrays(LINES, 0, 4) den Status 'no-geometry' — ein
+      // Drahtgitter, das per drawArrays gezeichnet wird (haeufig bei
+      // erzeugter Geometrie), verschwand vollstaendig.
+      if (chunk.kind === 'arrays') {
+        // Indizes RELATIV zur gemeinsamen Basis (`vertexBase`), nicht zum
+        // eigenen `first` und nicht absolut.
+        //
+        // Der Befund: Hier standen die Indizes 0..count-1 je Bereich. Bei
+        // einem einzigen Bereich stimmt das, weil `vertexBase` sein `first`
+        // war. Bei mehreren Bereichen bekam jeder seine 0..count-1 —
+        // gemessen an drawArrays(4,0,3) + drawArrays(4,3,3):
+        // indices [0,1,2,0,1,2] statt [0,1,2,3,4,5]. Das zweite Dreieck
+        // fehlte, das erste stand doppelt.
+        //
+        // `firstOffset` ist der Abstand des Bereichsanfangs von der
+        // gemeinsamen Basis. Die absoluten Indizes 3..5 zeigen nach dem
+        // Versatz von `vertexBase` (= 0 hier) korrekt auf Vertex 3..5;
+        // der Leser (`readAttributeFrom`) verschiebt um `vertexBase`.
+        if (chunk.__threedTooShort) continue;
+        var firstOffset = Math.floor(chunk.offset || 0) - vertexBase;
+        if (firstOffset < 0) firstOffset = 0;
+        var seq = [];
+        for (var si = 0; si < (chunk.count || 0); si++) seq.push(firstOffset + si);
+        appendTriangles(collected, seq, chunk.mode, lineIndices);
+        continue;
+      }
+      if (chunk.kind !== 'elements') continue;
+      var ibData = chunk.indexBuffer && chunk.indexBuffer.__threedData;
+      if (ibData === undefined || ibData === null) continue;
+      var chunkRead = indexValues(ibData, chunk.indexType);
+      var start = Math.floor((chunk.offset || 0) / chunkRead.width);
+      var part = chunkRead.values.slice(start, start + (chunk.count || 0));
+      appendTriangles(collected, part, chunk.mode, lineIndices);
+    }
+    if (collected.length >= 3 || lineIndices.length >= 2) {
+      // Beide Listen zeigen in dieselbe Vertexliste; der Vertexbereich ist
+      // das Maximum aus beiden.
+      indices = collected.length >= 3 ? collected : null;
+      var maxIdx = 0;
+      var scan = collected.concat(lineIndices);
+      for (var m = 0; m < scan.length; m++) if (scan[m] > maxIdx) maxIdx = scan[m];
+      // Bei drawArrays sind die Indizes RELATIV zu `vertexBase`; der
+      // Bereich endet also bei base + maxIdx. Wer nur maxIdx nimmt,
+      // bekommt einen negativen vertexCount — gemessen:
+      // drawArrays(TRIANGLES, 3, 3) ergab keinen Payload mehr.
+      neededVertices = Math.min(
+        maxVertices, (hasArrays ? vertexBase : 0) + maxIdx + 1);
+    } else if (unit.hasOnlyNonTriangles && lineIndices.length < 2) {
+      // Nur Punkte gezeichnet (oder Linien ohne brauchbare Paare): Das ist
+      // kein Mesh. Ohne diese Sperre fiel die Einheit in den Rueckfallweg
+      // "ohne Indizes -> alle Vertices als Dreiecksliste" und erfand aus
+      // einem Liniennetz Flaechen. Gemessen: drawElements(LINES, 4) ergab
+      // ein Dreieck.
+      //
+      // Linien selbst sind inzwischen erlaubt (siehe appendTriangles):
+      // glTF kann sie als eigenes Primitiv aufnehmen. Nur wenn weniger als
+      // zwei Linienpunkte herauskommen, bleibt nichts uebrig.
+      return null;
+    }
+
+    // Anzahl der benutzten Vertices: bei Indizes ergibt sie sich aus dem
+    // groessten Index (ab 0), bei drawArrays aus first..first+count.
+    var vertexCount = hasArrays ? (neededVertices - vertexBase) : neededVertices;
+    // Drei Vertices fuer Dreiecke, zwei fuer Linien.
+    if (vertexCount < (indices ? 3 : 2)) return null;
+
+    var positions = readAttributeFrom(posLayout, 3, vertexCount, vertexBase);
     if (!positions || positions.length !== vertexCount * 3) return null;
 
     var used = {};
     used[0] = true;
 
     var normalLayout = null, uvLayout = null, uv2Layout = null, colorLayout = null;
+    // Skinning-Attribute: erkannt, nicht als Farbe missbraucht (Kapitel 85).
+    var jointLayout = null, weightLayout = null;
+    // Ein Layout, dessen Werte keine Zahlen sind: weder Normale noch Farbe
+    // noch UV noch Tangente — verworfen und gezaehlt (Kapitel 93).
+    // Kapitel 95: eine LISTE, kein einzelnes Layout. Mit
+    // `if (!nonFiniteLayout)` wurde nur das ERSTE kaputte Layout gemerkt —
+    // gemessen: Normale UND UV mit NaN ergab eine Art statt zwei. Dieselbe
+    // Form von Fehler wie in Kapitel 93, eine Ebene tiefer.
+    var nonFiniteLayouts = [];
     var color3Layout = null, tangentLayout = null;
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
@@ -1769,11 +2520,29 @@
       if (cand.size === 3 && cand.index !== 0) {
         // VEC3 ist Normale ODER RGB-Farbe. Unterschieden an der Lage und
         // den Werten (siehe hasNormalShape).
-        if (!normalLayout && hasNormalShape(cand, vertexCount)) normalLayout = cand;
+        //
+        // Der Befund (Kapitel 93): Ein einziger NaN-Wert in einer Normale
+        // liess `hasNormalShape` falsch antworten (jeder Vergleich mit NaN
+        // ist falsch), und das Layout landete im Farbe-Zweig. Gemessen:
+        // Normale (0,0,1) mit einem NaN ergab `normals: -`,
+        // `colors: [0,0,1,1]`. Verworfen wird nur noch, wenn die Werte
+        // unbrauchbar sind — dann ist das Attribut weder Normale noch
+        // Farbe, und es wird gezaehlt.
+        if (nonFiniteBroken(cand, 3, vertexCount)) {
+          nonFiniteLayouts.push(cand);
+        } else if (!normalLayout && hasNormalShape(cand, vertexCount)) normalLayout = cand;
         else if (!color3Layout) color3Layout = cand;
       }
-      else if (cand.size === 2 && !uvLayout) uvLayout = cand;
-      else if (cand.size === 2 && !uv2Layout) uv2Layout = cand;
+      else if (cand.size === 2) {
+        // Kapitel 93: auch eine UV-Ebene mit NaN ist unbrauchbar.
+        if (nonFiniteBroken(cand, 2, vertexCount)) {
+          nonFiniteLayouts.push(cand);
+        } else if (!uvLayout) {
+          uvLayout = cand;
+        } else if (!uv2Layout) {
+          uv2Layout = cand;
+        }
+      }
       // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen)
       // haben dieselbe Form. Der Kommentar oben nannte den Konflikt schon,
       // der Code loeste ihn nicht — ein TANGENT wurde als Farbe gelesen und
@@ -1788,9 +2557,49 @@
       // Engines legen TANGENT direkt hinter TEXCOORD_0, COLOR_0 dagegen
       // meist davor oder ganz hinten.
       else if (cand.size === 4) {
-        if (!tangentLayout && uvLayout && cand.index > uvLayout.index &&
-            hasTangentShape(cand, vertexCount)) {
+        // Der Befund: Hier stand `uvLayout &&` in der Bedingung. Ein Modell
+        // mit Tangente, aber ohne UV (keine Normal Map, aber TANGENT im
+        // Puffer) fiel damit in den Farbe-Zweig: Eine Tangente
+        // (0.707, 0, 0.707, 1) wurde als Vertexfarbe geschrieben — das
+        // Modell wird hellviolett, und die Tangente fehlt. Gemessen:
+        // colors [0.707, 0, 0.707, 1] x3, tangents undefined.
+        //
+        // Die UV-Ebene ist fuer die Unterscheidung nicht noetig:
+        // hasTangentShape prueft die Werteverteilung (w fast immer ±1,
+        // Richtung auch negativ), und das gilt mit wie ohne UVs. Die
+        // Reihenfolge-Heuristik bleibt als zweites Kriterium, wenn es eine
+        // UV-Ebene gibt.
+        // Ein VEC4 ist nicht nur Farbe oder Tangente: JOINTS_0 (Knochen-
+        // Indizes) und WEIGHTS_0 (Gewichte) haben dieselbe Form. Beide
+        // wurden bisher als Farbe gelesen — ein Modell im Ruhezustand
+        // wurde rot (Gewichte 1,0,0,0) oder schwarz (Indizes 0,0,0,0).
+        // Gemessen: WEIGHTS (1,0,0,0) -> colors [1,0,0,0] x3;
+        // UBYTE VEC4 (0,0,0,0) -> colors [0,0,0,0] x3.
+        //
+        // Die Prüfungen stehen in dieser Reihenfolge, weil sie
+        // unterschiedlich verlässlich sind: Ganzzahlig-und-nicht-normalized
+        // ist ein sicheres Merkmal (glTF verlangt für COLOR_0 aus
+        // Ganzzahlen `normalized: true`), die Summe-zu-1-Regel dagegen nur
+        // eine gute Vermutung.
+        if (nonFiniteBroken(cand, 4, vertexCount)) {
+          // Kapitel 93: unbrauchbare Werte sind weder Farbe noch Tangente
+          // noch Gewicht noch Knochen.
+          nonFiniteLayouts.push(cand);
+        } else if (!tangentLayout && hasTangentShape(cand, vertexCount) &&
+            (!uvLayout || cand.index > uvLayout.index)) {
           tangentLayout = cand;
+        } else if (hasJointShape(cand, vertexCount)) {
+          // JOINTS_0 ohne Farbe: verworfen, aber nicht still (siehe unten).
+          if (!jointLayout) jointLayout = cand;
+        } else if (hasWeightShape(cand, vertexCount)) {
+          // Sieht wie Gewichte aus: keine Farbe — auch dann, wenn schon
+          // eine Farbe gefunden ist. Der Befund (Kapitel 87): Die Pruefung
+          // stand in der Bedingung des Farbe-Zweigs (`!colorLayout &&
+          // !hasWeightShape`). Lag eine echte Farbe vor, wurde der Zweig
+          // uebersprungen und das Gewichts-Layout fiel durch — ohne Zaehler.
+          // Gemessen: Farbe@3 + WEIGHTS@7 -> colors korrekt,
+          // skinningDropped 0.
+          if (!weightLayout) weightLayout = cand;
         } else if (!colorLayout) {
           colorLayout = cand;
         }
@@ -1799,14 +2608,108 @@
 
     var normals = normalLayout ? readAttribute(normalLayout, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
+    if (normalLayout && !normals) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('normalen');
+    }
     var uvs = uvLayout ? readAttribute(uvLayout, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
+    // Ein Layout war da, die Laenge passt aber nicht: Das Attribut wird
+    // verworfen. Der haeufigste Grund ist der, der auch hier stand — die
+    // Einheit umfasst mehrere Zeichenaufrufe mit EIGENEN Attributpuffern
+    // (siehe Kapitel 77), und `unit.layouts` stammt vom ersten Aufruf.
+    // Dessen Puffer ist zu kurz fuer die ganze Einheit, also faellt das
+    // Attribut fuer alle weg. Gemessen: zwei UV-Puffer zu je drei Vertices
+    // in einer Einheit mit sechs Vertices -> uvs null, ohne Meldung.
+    // Kapitel 95: Das NaN-Layout raeumt `uvLayout` NICHT ab — die Pruefung
+    // hier sah darum eine zweite, erfundene Ursache ("Layout da, Laenge
+    // passt nicht") und zaehlte dasselbe Layout ein zweites Mal. Gemessen:
+    // eine UV-Ebene mit NaN ergab Vorkommnisse 2 statt 1, waehrend die
+    // Artenzahl mit 1 richtig blieb. Der Fehler war nur in der Summe.
+    if (uvLayout && !uvs && nonFiniteLayouts.indexOf(uvLayout) < 0) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('texturkoordinaten');
+    }
     var uvs2 = uv2Layout ? readAttribute(uv2Layout, 2, vertexCount) : null;
-    if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
+    if (uvs2 && uvs2.length !== vertexCount * 2) {
+      uvs2 = null;
+      // Der Befund (Kapitel 89): Der Zaehler darunter griff nur, wenn die
+      // ERSTE Ebene wegfiel. Eine zu kurze ZWEITE verschwand still.
+      // Gemessen: UV1 zu kurz, UV0 vollstaendig -> uvs2 null,
+      // droppedAttributes 0 (der Rueckfallweg zaehlte 1).
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
+    }
+    // Der Befund (Kapitel 89): glTF verlangt, dass die UV-Ebenen lueckenlos
+    // bei TEXCOORD_0 beginnen. Faellt die erste Ebene weg (zu kurzer Puffer)
+    // und die zweite bleibt, entstuende eine Datei mit nur TEXCOORD_1 — die
+    // der Builder seit Kapitel 88 zu Recht ablehnt. Dann bekaeme der Nutzer
+    // GAR NICHTS statt eines Modells mit einer Textur. Gemessen: UV0 zu
+    // kurz (2 Vertices), UV1 vollstaendig -> uvs null, uvs2 gesetzt.
+    // Die zweite Ebene faellt mit der ersten: Sie allein ist nicht
+    // darstellbar, und ein Umdeuten auf Ebene 0 waere falsch (die Werte
+    // gehoeren zur Lightmap, nicht zur Haupttextur).
+    if (!uvs && uvs2) {
+      uvs2 = null;
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
+    }
+    // Ein erkanntes JOINTS_0/WEIGHTS_0 wird nicht uebernommen: Ein GLB ohne
+    // Skelett und ohne Animation kann damit nichts anfangen, und als Farbe
+    // geschrieben war es falsch. Es wird aber gezaehlt — sonst waere der
+    // Verlust still, und genau das war der Befund.
+    // Eigener Zaehler, nicht `droppedAttributes`: Dort landen Attribute, die
+    // fuer einen TEIL der Bauteile fehlten. Hier ist die Ursache eine
+    // andere — absichtlich verworfen, weil ein GLB ohne Skelett damit
+    // nichts anfangen kann (Kapitel 86, gemessen: die Meldung sprach von
+    // "Texturkoordinaten, Normalen oder Farben", obwohl es Knochen waren).
+    // Der Befund (Kapitel 87): Hier stand `&& !colorLayout`. Die Bedingung
+    // stammte aus der Zeit, als Skinning noch in `droppedAttributes`
+    // zaehlte — dort haette ein zweiter Zaehler fuer dasselbe Layout
+    // doppelt gezaehlt. Mit einem eigenen Feld ist sie falsch: Das
+    // JoINTS_0 wird AUCH dann verworfen, wenn eine echte Farbe daneben
+    // liegt, und der Verlust war dann still. Gemessen: Farbe an Index 3
+    // und JOINTS an 8 -> colors korrekt, skinningDropped 0.
+    if (jointLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    if (weightLayout) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    // Ein Attribut mit NaN/Infinity: verworfen und gemeldet (Kapitel 93).
+    //
+    // Kapitel 95: Die Art haengt am Layout, nicht am Zaehler. Die Liste
+    // enthaelt JEDES kaputte Layout der Einheit, also traegt jedes seine
+    // eigene Art bei: 2 = UV, 3 = Normale oder Farbe, 4 = Farbe oder
+    // Tangente.
+    // Je kaputtem Layout ein Vorkommnis (wie bisher: der Zaehler zaehlt
+    // Layouts, nicht Einheiten) — und JEDE Art wird vermerkt.
+    if (nonFiniteLayouts.length) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + nonFiniteLayouts.length;
+      for (var nfl = 0; nfl < nonFiniteLayouts.length; nfl++) {
+        markDropped(nonFiniteKind(nonFiniteLayouts[nfl]));
+      }
+    }
     var colors = colorLayout ? readAttribute(colorLayout, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
+    // Der Befund (Kapitel 95): Diese Pruefung fehlte im v2-Weg, waehrend
+    // Normale und UV sie daneben hatten. Ein VEC4, das die
+    // Tangenten-Heuristik nicht als Tangente erkennt (zu kurzer Puffer!),
+    // landet im Farbe-Zweig — und `readAttribute` liefert dann `null`, weil
+    // derselbe Puffer zu kurz ist. Gemessen: 4 Tangenten-Vertices in einer
+    // Einheit mit 6 Vertices ergaben weder `tangents` noch `colors` und
+    // `droppedAttributes` 0. Der Verlust war vollstaendig still.
+    if (colorLayout && !colors) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('farben');
+    }
     var tangents = tangentLayout ? readAttribute(tangentLayout, 4, vertexCount) : null;
     if (tangents && tangents.length !== vertexCount * 4) tangents = null;
+    // Der Befund (Kapitel 95): Dieser Zweig hatte gar keinen Zaehler. Eine
+    // Tangente, die zu kurz gelesen wurde, verschwand still — bei Normalen
+    // und UVs stand die Pruefung daneben, hier fehlte sie. Gemessen: eine
+    // Einheit mit Tangenten-Layout, dessen Puffer zu kurz ist, ergab
+    // `tangents` fehlend und `droppedAttributes` 0.
+    if (tangentLayout && !tangents) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('tangenten');
+    }
     // RGB-Farbe auf RGBA erweitern: glTF erlaubt beides, der Builder
     // schreibt COLOR_0 als VEC4. Ohne Alpha waere der Puffer zu kurz.
     if (!colors && color3Layout) {
@@ -1831,6 +2734,7 @@
       colors: colors,
       tangents: tangents,
       indices: indices,
+      lineIndices: lineIndices.length >= 2 ? lineIndices : null,
       vertexCount: vertexCount
     };
   }
@@ -1859,6 +2763,45 @@
    * in der Matrix steht: Das Modell waere an der richtigen Stelle, aber
    * falsch beleuchtet.
    */
+  /**
+   * Determinante der oberen 3x3-Matrix.
+   *
+   * Das Vorzeichen sagt, ob die Modellmatrix die Orientierung umkehrt
+   * (Spiegelung). In dem Fall dreht sich das Winding der Dreiecke, und sie
+   * muessen umgestellt werden — sonst zeigt die Vorderseite nach innen.
+   */
+  function det3(m) {
+    return m[0] * (m[5] * m[10] - m[6] * m[9]) -
+      m[4] * (m[1] * m[10] - m[2] * m[9]) +
+      m[8] * (m[1] * m[6] - m[2] * m[5]);
+  }
+
+  /**
+   * Inverse Transponierte der oberen 3x3-Matrix.
+   *
+   * Die richtige Transformation fuer Normalen. Der Befund: Hier wurde nur
+   * der 3x3-Teil angewandt und normiert. Bei gleichfoermiger Skalierung ist
+   * das folgenlos, bei einer **nicht** gleichfoermigen nicht: Skaliert die
+   * Matrix x mit 2, kommt aus der Normale (1,1,0) mit dem alten Weg
+   * (0.894, 0.447, 0) statt (0.447, 0.894, 0) — nachgemessen 36,9 Grad
+   * falsch. Die Beleuchtung zeigt dann in eine andere Richtung als die
+   * Oberflaeche.
+   */
+  function normalMatrix3(m) {
+    // Adjunkte (transponierte Kofaktoren) = Inverse * Determinante.
+    // Da normiert wird, genuegt die Adjunkte.
+    var a0 = m[5] * m[10] - m[6] * m[9];
+    var a1 = m[6] * m[8] - m[4] * m[10];
+    var a2 = m[4] * m[9] - m[5] * m[8];
+    var a3 = m[2] * m[9] - m[1] * m[10];
+    var a4 = m[0] * m[10] - m[2] * m[8];
+    var a5 = m[1] * m[8] - m[0] * m[9];
+    var a6 = m[1] * m[6] - m[2] * m[5];
+    var a7 = m[2] * m[4] - m[0] * m[6];
+    var a8 = m[0] * m[5] - m[1] * m[4];
+    return [a0, a1, a2, a3, a4, a5, a6, a7, a8];
+  }
+
   function applyModelMatrix(positions, normals, m, vertexCount) {
     if (!m || m.length !== 16) return { positions: positions, normals: normals };
     var outP = new Float32Array(vertexCount * 3);
@@ -1871,13 +2814,15 @@
     var outN = null;
     if (normals) {
       outN = new Float32Array(vertexCount * 3);
+      // Inverse Transponierte statt der Matrix selbst — siehe normalMatrix3.
+      // Die Adjunkte ist das Transponierte davon bis auf den Faktor
+      // Determinante, und der faellt beim Normieren heraus.
+      var nm = normalMatrix3(m);
       for (var n = 0; n < vertexCount; n++) {
         var nx = normals[n * 3], ny = normals[n * 3 + 1], nz = normals[n * 3 + 2];
-        // Nur der 3x3-Teil, danach normieren: Eine Skalierung in der Matrix
-        // wuerde die Normale sonst verkuerzen.
-        var tx = m[0] * nx + m[4] * ny + m[8] * nz;
-        var ty = m[1] * nx + m[5] * ny + m[9] * nz;
-        var tz = m[2] * nx + m[6] * ny + m[10] * nz;
+        var tx = nm[0] * nx + nm[3] * ny + nm[6] * nz;
+        var ty = nm[1] * nx + nm[4] * ny + nm[7] * nz;
+        var tz = nm[2] * nx + nm[5] * ny + nm[8] * nz;
         var len = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
         outN[n * 3] = tx / len;
         outN[n * 3 + 1] = ty / len;
@@ -1898,17 +2843,70 @@
 
     var totalVertices = 0;
     for (var r = 0; r < read.length; r++) totalVertices += read[r].vertexCount;
-    if (totalVertices < 3) return null;
+    // Eine Linie hat zwei Vertices, ein Dreieck drei.
+    //
+    // Der Befund: Hier stand `if (totalVertices < 3) return null;`. Eine
+    // Szene aus einer einzigen Linie (zwei Vertices) fiel damit weg, obwohl
+    // `readUnit` sie durchlaesst und glTF sie darstellen kann. Gemessen:
+    // drawArrays(LINES, 2, 2) ergab keinen Payload.
+    var hasAnyLine = false;
+    for (var rl = 0; rl < read.length; rl++) {
+      if (read[rl].lineIndices) { hasAnyLine = true; break; }
+    }
+    if (totalVertices < (hasAnyLine ? 2 : 3)) return null;
 
     var positions = new Float32Array(totalVertices * 3);
     var allNormals = true, allUvs = true, allUvs2 = true, allColors = true, allTangents = true;
+    var someNormals = false, someUvs = false, someColors = false, someTangents = false;
+    // Der Befund (Kapitel 89): Fuer die zweite UV-Ebene gab es `allUvs2`,
+    // aber kein `someUvs2` — einer von fuenf Faellen hatte keinen Zeugen.
+    // Gemessen: zwei Einheiten, eine mit zweiter Ebene -> uvs2 null,
+    // droppedAttributes 0.
+    var someUvs2 = false;
     for (var k = 0; k < read.length; k++) {
-      if (!read[k].normals) allNormals = false;
-      if (!read[k].uvs) allUvs = false;
-      if (!read[k].uvs2) allUvs2 = false;
-      if (!read[k].colors) allColors = false;
-      if (!read[k].tangents) allTangents = false;
+      if (!read[k].normals) allNormals = false; else someNormals = true;
+      if (!read[k].uvs) allUvs = false; else someUvs = true;
+      if (!read[k].uvs2) allUvs2 = false; else someUvs2 = true;
+      if (!read[k].colors) allColors = false; else someColors = true;
+      if (!read[k].tangents) allTangents = false; else someTangents = true;
     }
+    // Teilweise vorhandene Attribute: NICHT uebernehmen, aber MELDEN.
+    //
+    // Der Befund: Die Regel „nur wenn JEDE Einheit das Attribut hat" ist
+    // richtig — eine halb gefuellte UV-Ebene setzt die fehlenden Einheiten
+    // auf (0,0) und damit auf die falsche Texturstelle. Aber sie arbeitete
+    // still: Gemessen an zwei Einheiten mit je eigenem UV-Puffer (die
+    // Layouts gehoeren je Einheit, siehe splitUnits) verschwanden die UVs
+    // vollstaendig, und alle acht Verlustfelder standen auf 0. Ein Modell
+    // mit Textur kommt dann ohne Texturkoordinaten an, und niemand sagt
+    // warum.
+    //
+    // Nach der Maximalfidelity-Vorgabe darf kein Filter still arbeiten:
+    // Der Verlust wird gezaehlt (Einheiten, die das Attribut hatten) und
+    // ueber `droppedAttributes` gemeldet. Uebernommen wird weiter nichts.
+    if (!allUvs && someUvs) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('texturkoordinaten');
+    }
+    if (!allNormals && someNormals) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('normalen');
+    }
+    if (!allColors && someColors) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('farben');
+    }
+    if (!allTangents && someTangents) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('tangenten');
+    }
+    if (!allUvs2 && someUvs2) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
+    }
+    // (Der Fall „eine Einheit, mehrere Puffer" wird schon in readUnit
+    // gezaehlt; hier steht nur der Fall „mehrere Einheiten, teilweise
+    // vorhanden".)
     var normals = allNormals ? new Float32Array(totalVertices * 3) : null;
     var uvs = allUvs ? new Float32Array(totalVertices * 2) : null;
     // Zweite UV-Ebene nur, wenn JEDE Einheit eine hat — eine teilweise
@@ -1918,6 +2916,7 @@
     var colors = allColors ? new Float32Array(totalVertices * 4) : null;
     var tangents = allTangents ? new Float32Array(totalVertices * 4) : null;
     var indices = [];
+    var lines = [];      // Linien-Indizes, gleiche Vertexliste
     var dropped = 0;
     var vertexBase = 0;
 
@@ -1930,6 +2929,14 @@
         var moved = applyModelMatrix(unit.positions, unit.normals, unit.modelMatrix, unit.vertexCount);
         unit.positions = moved.positions;
         if (moved.normals) unit.normals = moved.normals;
+        // Spiegelung: Die Determinante ist negativ, also kehrt sich die
+        // Orientierung um und das Winding der Dreiecke dreht sich mit. Wer
+        // nichts tut, liefert ein Modell, dessen Vorderseite nach innen
+        // zeigt — es sieht von aussen wie ein Loch aus, oder die
+        // Beleuchtung liegt verkehrt. Gemessen an einer Spiegelung an x:
+        // Die Flaechennormale des Dreiecks zeigte vorher +z, danach -z.
+        // Die Korrektur ist billig: zwei Indizes je Dreieck tauschen.
+        if (det3(unit.modelMatrix) < 0) unit.flipWinding = true;
       }
       positions.set(unit.positions, vertexBase * 3);
       if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);
@@ -1943,22 +2950,39 @@
         for (var t = 0; t + 2 < unit.indices.length; t += 3) {
           var a0 = unit.indices[t], a1 = unit.indices[t + 1], a2 = unit.indices[t + 2];
           if (a0 < unit.vertexCount && a1 < unit.vertexCount && a2 < unit.vertexCount) {
-            indices.push(a0 + vertexBase, a1 + vertexBase, a2 + vertexBase);
+            // Bei gespiegelter Modellmatrix die Reihenfolge tauschen,
+            // damit die Vorderseite vorn bleibt.
+            if (unit.flipWinding) {
+              indices.push(a0 + vertexBase, a2 + vertexBase, a1 + vertexBase);
+            } else {
+              indices.push(a0 + vertexBase, a1 + vertexBase, a2 + vertexBase);
+            }
           } else {
             dropped++;
           }
         }
-      } else {
-        // Ohne Indizes: alle Vertices als Dreiecksliste
+      } else if (!unit.lineIndices) {
+        // Ohne Indizes: alle Vertices als Dreiecksliste.
+        //
+        // Nur wenn die Einheit NICHT aus Linien besteht: Bei einem
+        // Liniennetz waeren die Vertices als Dreiecke eine erfundene
+        // Flaeche (siehe appendTriangles).
         for (var v = 0; v + 2 < unit.vertexCount; v += 3) {
           indices.push(vertexBase + v, vertexBase + v + 1, vertexBase + v + 2);
+        }
+      }
+      // Linien des Mesh in die gemeinsame Vertexliste verschieben.
+      if (unit.lineIndices) {
+        for (var li = 0; li < unit.lineIndices.length; li++) {
+          lines.push(unit.lineIndices[li] + vertexBase);
         }
       }
       vertexBase += unit.vertexCount;
     }
 
     if (dropped > 0) recorder.droppedTriangles = dropped;
-    if (indices.length < 3) return null;
+    // Ein Modell darf aus lauter Linien bestehen (Drahtgitter).
+    if (indices.length < 3 && lines.length < 2) return null;
 
     return {
       v: 2,
@@ -1969,7 +2993,11 @@
       uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
       tangents: tangents ? Array.prototype.slice.call(tangents) : undefined,
-      indices: indices,
+      indices: indices.length >= 3 ? indices : null,
+      // Linien als eigenes Primitiv (glTF mode 1). Der Befund: Sie wurden
+      // verworfen und nur gezaehlt — ein Drahtgittermodell ergab eine leere
+      // Datei, obwohl glTF Linien aufnehmen kann.
+      lines: lines.length >= 2 ? lines : null,
       doubleSided: true,
       source: 'webgl-buffer',
       meshCount: read.length,
@@ -1979,7 +3007,47 @@
       // eine Aussage ueber die Szene; die Kopien selbst sind ohne Zugriff
       // auf die Uniforms nicht rekonstruierbar.
       instanceDraws: recorder.instanceDraws || 0,
-      instanceCount: recorder.instanceCount || 0
+      instanceCount: recorder.instanceCount || 0,
+      // Wie viele Zeichenaufrufe fielen wegen des Limits weg? Ohne diese
+      // Zahl war der Verlust unsichtbar (siehe MAX_DRAW_CALLS).
+      skippedDraws: recorder.skippedDraws || 0,
+      // Linien und Punkte: Sie werden nicht zu Dreiecken (siehe
+      // appendTriangles). Bisher verschwanden sie still — ein Modell aus
+      // Linien sah aus wie ein Modell ohne Geometrie.
+      skippedPrimitives: recorder.skippedPrimitives || 0,
+      // Bytes, die die Groessengrenze nicht mehr durchgelassen hat. Jeder
+      // fehlende Puffer ist ein Bauteil, das im Export fehlt.
+      droppedBytes: recorder.droppedBytes || 0,
+      // Puffer jenseits der Anzahlgrenze (MAX_BUFFERS): eigenes Feld, weil
+      // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
+      // Rundungsfehler aus, 6 fehlende Puffer nicht.
+      droppedBuffers: recorder.droppedBuffers || 0,
+      // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
+      // (halb gefuellt waere falsch), aber gezaehlt.
+      //
+      // ACHTUNG (Kapitel 95): Das ist die Zahl der VORKOMMNISSE. Der
+      // Meldungstext nennt ARTEN und passte darum nicht — gemessen: zwei
+      // Einheiten mit je einer kaputten Normale ergaben 2 und damit "zwei
+      // Arten von Zusatzangaben", obwohl es eine Art war.
+      droppedAttributes: recorder.droppedAttributes || 0,
+      // Wie viele verschiedene Attributarten wirklich verworfen wurden.
+      // Diese Zahl gehoert zum Text, `droppedAttributes` bleibt fuer die
+      // genaue Summe (und fuer die Meldung im Log).
+      droppedAttributeKinds: droppedKindCount(),
+      // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
+      skinningDropped: recorder.skinningDropped || 0,
+      // Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
+      //
+      // Der Befund: Der Filter lief (recorder.filteredQuads), aber der
+      // Zaehler erreichte weder Payload noch Oberflaeche. Nach der
+      // Maximalfidelity-Vorgabe darf ein Filter nicht still arbeiten: Wer
+      // ein flaches Modell mit vier Vertices in [-1,1] exportiert, soll
+      // erfahren, dass es als Blit-Quad eingeordnet wurde.
+      filteredQuads: recorder.filteredQuads || 0,
+      // Textur nicht lesbar (Canvas durch fremde Quelle gesperrt).
+      textureBlocked: !!recorder.textureBlocked,
+      // Komprimierte Uploads: gezaehlt, nicht dekodiert (siehe Hook).
+      compressedTextures: recorder.compressedTextures || 0
     };
   }
 
@@ -2008,8 +3076,34 @@
       canvas.height = texture.height;
       var ctx = canvas.getContext('2d');
       if (!ctx) { callback(null); return; }
+      // Spiegeln, falls der Upload mit UNPACK_FLIP_Y_WEBGL lief.
+      //
+      // Der Befund: `flipped` wurde bei jeder erfassten Textur gesetzt —
+      // und nirgends gelesen. Weder hier noch auf der Kotlin-Seite. Mit
+      // FLIP_Y liegt die **erste** Zeile im GPU-Puffer unten; ohne die
+      // Spiegelung landet die Textur in der GLB kopfstehend. Sichtbar,
+      // aber erst nach dem Export, und dann ohne erkennbare Ursache:
+      // Ein Gesicht traegt die Augen am Kinn.
+      //
+      // glTF kennt kein FLIP_Y — die Bilddaten muessen in der Lage
+      // gespeichert werden, in der sie gelesen werden sollen.
+      var flipped = !!texture.flipped;
       var imgData = ctx.createImageData(texture.width, texture.height);
-      imgData.data.set(texture.bytes);
+      if (flipped) {
+        var rowBytes = texture.width * 4;
+        var rows = texture.height;
+        for (var r = 0; r < rows; r++) {
+          var from = (rows - 1 - r) * rowBytes;
+          var to = r * rowBytes;
+          imgData.data.set(
+            texture.bytes.subarray ? texture.bytes.subarray(from, from + rowBytes)
+              : Array.prototype.slice.call(texture.bytes, from, from + rowBytes),
+            to
+          );
+        }
+      } else {
+        imgData.data.set(texture.bytes);
+      }
       ctx.putImageData(imgData, 0, 0);
       // PNG statt JPEG: verlustfrei. Die Textur wird nicht neu kompressioniert,
       // und ein Alpha-Kanal bleibt erhalten.
@@ -2034,6 +3128,16 @@
     if (units && units.length > 0) {
       var merged = mergeUnits(units);
       if (merged) return merged;
+      // Es gab Zeichen-Einheiten, aber keine hat ein Mesh ergeben (nur
+      // Linien/Punkte, oder alle Daten unbrauchbar). Dann ist der
+      // Rueckfallweg unten FALSCH: Er nimmt den groessten Puffer und baut
+      // daraus eine Dreiecksliste — bei einem Liniennetz erfindet er
+      // Flaechen, die nie gezeichnet wurden. Gemessen:
+      // drawElements(LINES, 4) ergab ein Dreieck.
+      //
+      // "Nichts" ist hier die ehrliche Antwort. Der Nutzer erfaehrt ueber
+      // den Status `no-geometry`, dass dieser Viewer nichts hergibt.
+      return null;
     }
 
     var vertexBuffers = recorded.filter(function (r) { return r.target === 34962; });
@@ -2059,6 +3163,10 @@
       // enthielten dann Normalen und UVs als Koordinaten.
       var posStride = posBinding.stride || 12;
       var hintedCount = Math.floor(posBinding.buffer.__threedData.byteLength / posStride);
+        // Drei Vertices: dieser Zweig kennt keinen Zeichenmodus und baut
+      // immer ein Dreiecksnetz. Zwei Vertices hier zu lesen brachte nichts
+      // (die Pruefung unterhalb lehnt sie ohnehin ab, und die Heuristik
+      // darunter liest denselben Puffer) — gemessen, siehe Kapitel 72.
       if (hintedCount >= 3) {
         positions = readAttribute(posBinding, 3, hintedCount);
         positionBuffer = posBinding.buffer;
@@ -2078,6 +3186,10 @@
 
     // Nur vollstaendige VEC3-Tripel verwenden
     var vertexCount = Math.floor(positions.length / 3);
+    // Dieser Weg baut IMMER ein Dreiecksnetz (er kennt den Modus nicht).
+    // Dafuer braucht es drei Vertices — bei zweien waere es eine erfundene
+    // Flaeche. Die Ausnahme gilt nur im Hauptweg (readUnit), wo der
+    // Zeichenmodus bekannt ist.
     if (vertexCount < 3) return null;
     positions = positions.subarray(0, vertexCount * 3);
 
@@ -2089,19 +3201,243 @@
     // Nur uebernehmen, wenn die Laenge exakt zur Vertexzahl passt. Ein
     // Puffer mit anderer Laenge gehoert zu einem anderen Mesh — ihn
     // zuzuordnen wuerde die Geometrie stillschweigend verfaelschen.
-    var normalBinding = findBinding(1, 3, used);
+    // Der Befund: Auch dieser Weg verwarf Attribute still. Ein UV-Puffer,
+    // der zu kurz fuer die Vertexzahl ist (haeufig, wenn eine Seite den
+    // Positionspuffer fuer mehrere Meshes teilt und je Mesh eigene UVs
+    // hochlaedt), fiel weg — `droppedAttributes` blieb 0. Gemessen: sechs
+    // Positionen, drei UVs -> uvs fehlt, Zaehler 0. Der Hauptweg zaehlt
+    // seit Kapitel 79; dieser Weg muss dieselbe Aussage liefern, sonst
+    // haengt die Meldung davon ab, welcher Pfad gegriffen hat.
+    // VEC3 ist nicht eindeutig: NORMAL und COLOR_0 als RGB haben dieselbe
+    // Form (glTF erlaubt COLOR_0 mit drei Komponenten).
+    //
+    // Der Befund: Dieser Weg nahm jedes VEC3 als Normale. Eine VEC3-Farbe
+    // (0.2, 0.4, 0.6) wurde damit als Normale geschrieben: Das Modell
+    // bekommt falsche Beleuchtung, und die Vertexfarben fehlen. Gemessen:
+    // colors undefined, normals [0.2, 0.4, 0.6]. Der Hauptweg
+    // unterscheidet seit langem (hasNormalShape).
+    //
+    // Die Form entscheidet (hasNormalShape: Einheitsvektor oder negative
+    // Anteile), die Lage ordnet nur. Ein VEC3 direkt hinter der Position
+    // (Index 1) ist konventionsgemaess die Normale.
+    var vec3Kandidaten = [];
+    for (var v3 = 0; v3 < attribBindings.length; v3++) {
+      var c3 = attribBindings[v3];
+      if (!c3 || c3.size !== 3 || !isFloatBinding(c3)) continue;
+      if (!c3.buffer || used[v3] || c3.divisor > 0) continue;
+      vec3Kandidaten.push(c3);
+    }
+    // Keine Sortierung: Die Schleife prueft je Kandidat die Form selbst.
+    // Eine Sortierung nach Form waere wirkungslos (in einer Gegenprobe
+    // nachgewiesen) — jeder Kandidat landet in genau einem der beiden
+    // Faecher. Die Lage wirkt nur ueber die Reihenfolge, in der
+    // vec3Kandidaten gefuellt wird (Index aufsteigend).
+    var normalBinding = null, color3Binding = null;
+    // Kapitel 95: eine Liste, siehe Kommentar im v2-Zweig.
+    var nonFiniteBindings = [];
+    for (var v3k = 0; v3k < vec3Kandidaten.length; v3k++) {
+      // Kapitel 93: unbrauchbare Werte sind weder Normale noch Farbe.
+      if (nonFiniteBroken(vec3Kandidaten[v3k], 3, vertexCount)) {
+        nonFiniteBindings.push(vec3Kandidaten[v3k]);
+      } else if (hasNormalShape(vec3Kandidaten[v3k], vertexCount)) {
+        if (!normalBinding) normalBinding = vec3Kandidaten[v3k];
+      } else if (!color3Binding) {
+        color3Binding = vec3Kandidaten[v3k];
+      }
+    }
+    if (!normalBinding && !color3Binding && !nonFiniteBindings.length && vec3Kandidaten.length > 0) {
+      normalBinding = vec3Kandidaten[0];   // im Zweifel Normale (Doku 73.4)
+    }
     var normals = normalBinding ? readAttribute(normalBinding, 3, vertexCount) : null;
     if (normals && normals.length !== vertexCount * 3) normals = null;
+    if (normalBinding && !normals) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('normalen');
+    }
     if (normalBinding) used[normalBinding.index] = true;
 
-    var uvBinding = findBinding(2, 2, used);
+    var uvBinding = findBinding(1, 2, used);
+    // Kapitel 93: eine UV-Ebene mit NaN ist unbrauchbar.
+    //
+    // Kapitel 95: Sie wird trotzdem als BENUTZT markiert. Sonst fand
+    // `findBinding(2, 2, used)` gleich danach DASSELBE Layout als zweite
+    // UV-Ebene, verwarf es ein zweites Mal und zaehlte es ein zweites Mal.
+    // Gemessen: eine UV-Ebene mit NaN ergab v1 Vorkommnisse 2 statt 1 bei
+    // richtiger Artenzahl.
+    if (uvBinding && nonFiniteBroken(uvBinding, 2, vertexCount)) {
+      nonFiniteBindings.push(uvBinding);
+      used[uvBinding.index] = true;
+      uvBinding = null;
+    }
     var uvs = uvBinding ? readAttribute(uvBinding, 2, vertexCount) : null;
     if (uvs && uvs.length !== vertexCount * 2) uvs = null;
+    if (uvBinding && !uvs) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('texturkoordinaten');
+    }
     if (uvBinding) used[uvBinding.index] = true;
 
-    var colorBinding = findBinding(3, 4, used);
+    // Zweite UV-Ebene (TEXCOORD_1).
+    //
+    // Der Befund: Dieser Weg las nur EIN VEC2-Attribut. Modelle mit
+    // Lightmap oder Detailtextur tragen zwei, und der Hauptweg kann beide
+    // seit Kapitel 67 (`uvs2`). Der Rueckfallweg verwarf die zweite Ebene
+    // still — gemessen: zwei VEC2-Puffer, kein drawArrays -> uvs da,
+    // uvs2 fehlt. Eine Lightmap-Textur landet damit auf der falschen Ebene
+    // oder gar nicht.
+    var uv2Binding = findBinding(2, 2, used);
+    if (uv2Binding && nonFiniteBroken(uv2Binding, 2, vertexCount)) {
+      nonFiniteBindings.push(uv2Binding);
+      used[uv2Binding.index] = true;
+      uv2Binding = null;
+    }
+    var uvs2 = uv2Binding ? readAttribute(uv2Binding, 2, vertexCount) : null;
+    if (uvs2 && uvs2.length !== vertexCount * 2) uvs2 = null;
+    // Dieselbe Regel auf diesem Weg (Kapitel 89): ohne erste Ebene keine
+    // zweite. Gemessen: UV0 zu kurz, UV1 vollstaendig -> uvs null,
+    // uvs2 gesetzt, und die Datei haette nur TEXCOORD_1.
+    if (!uvs && uvs2) {
+      uvs2 = null;
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
+    }
+    if (uv2Binding && !uvs2) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('zweite-uv-ebene');
+    }
+    if (uv2Binding) used[uv2Binding.index] = true;
+
+    // VEC4 ist nicht eindeutig: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen
+    // in w) haben dieselbe Form.
+    //
+    // Der Befund: Dieser Weg nahm das erste VEC4 als Farbe — war es eine
+    // Tangente, wurde eine Richtung als Farbe geschrieben (das Modell wird
+    // rosa) und die Tangente fehlte. Genau der Fehler aus Kapitel 73, nur
+    // auf dem anderen Pfad. Gemessen: VEC4 (-0.7, 0, 0.7, -1) an Index 6
+    // ergab colors [-0.7, 0, 0.7, -1] und tangents undefined.
+    //
+    // Unterschieden wird wie im Hauptweg an der Werteverteilung
+    // (hasTangentShape): w fast immer ±1 und die Richtung auch negativ.
+    // Ein VEC4 mit negativen Komponenten kann keine Farbe sein — glTF
+    // erlaubt Farben ausserhalb [0,1] zwar, aber nicht als Regelfall.
+    // ERST suchen, DANN zuordnen.
+    //
+    // Der erste Anlauf nahm `findBinding(3, 4, used)` und fragte danach, ob
+    // es eine Tangente ist. Lag ausserdem eine echte Farbe vor, war sie an
+    // dieser Stelle schon uebersprungen — `findBinding` liefert nur EIN
+    // Layout, und `used` markiert es erst danach. Gemessen: Farbe an Index
+    // 3, Tangente an Index 6 -> colors da, tangents FEHLT.
+    //
+    // Jetzt werden alle freien VEC4-Layouts durchgesehen und nach Form
+    // verteilt: was wie eine Tangente aussieht (w fast immer ±1, Richtung
+    // auch negativ), wird Tangente; der Rest ist Farbe.
+    var vec4Kandidaten = [];
+    for (var v4 = 0; v4 < attribBindings.length; v4++) {
+      var cand4 = attribBindings[v4];
+      // `isFloatBinding` prueft nur, ob der Typ bekannt ist — trotz des
+      // Namens. JOINTS_0 ist UBYTE und muss mitgesammelt werden, sonst
+      // bleibt es unerkannt und wird gar nicht erst geprueft.
+      if (!cand4 || cand4.size !== 4 || !typeInfo(cand4.type)) continue;
+      if (!cand4.buffer || used[v4] || cand4.divisor > 0) continue;
+      vec4Kandidaten.push(cand4);
+    }
+    // Ein VEC4 an Index 3 ist konventionsgemaess COLOR_0; eine Tangente
+    // steht bei Engines hinter den UV-Ebenen. Die Form entscheidet, die
+    // Lage ordnet nur.
+    vec4Kandidaten.sort(function (a, b) {
+      var at = hasTangentShape(a, vertexCount) ? 1 : 0;
+      var bt = hasTangentShape(b, vertexCount) ? 1 : 0;
+      if (at !== bt) return at - bt;      // Farbe zuerst
+      return a.index - b.index;
+    });
+    var colorBinding = null;
+    var tangentBinding = null;
+    var jointBinding = null, weightBinding = null;
+    for (var vk = 0; vk < vec4Kandidaten.length; vk++) {
+      var kandidat = vec4Kandidaten[vk];
+      if (nonFiniteBroken(kandidat, 4, vertexCount)) {
+        nonFiniteBindings.push(kandidat);
+      } else if (hasTangentShape(kandidat, vertexCount)) {
+        if (!tangentBinding) tangentBinding = kandidat;
+      } else if (hasJointShape(kandidat, vertexCount)) {
+        // Knochen-Indizes als Farbe geschrieben sind eine schwarze
+        // Vertexfarbe (alle Indizes 0). Erkannt, verworfen, gezaehlt.
+        if (!jointBinding) jointBinding = kandidat;
+      } else if (!colorBinding && !hasWeightShape(kandidat, vertexCount)) {
+        colorBinding = kandidat;
+      } else if (!weightBinding) {
+        // Gewichte summieren sich je Vertex zu 1 — das tut keine Farbe.
+        weightBinding = kandidat;
+      }
+    }
+    // Nichts passt auf „Farbe" (etwa zwei Tangenten): das erste bleibt
+    // Farbe, damit kein Layout ungenutzt liegen bleibt.
+    //
+    // NICHT, wenn das erste als JOINTS_0/WEIGHTS_0 erkannt wurde: Dann war
+    // die Verwerfung Absicht, und der Rueckfall machte sie zunichte.
+    // Gemessen: JOINTS UBYTE@8 -> jointBinding gesetzt, danach setzte
+    // dieser Zweig colorBinding auf dasselbe Layout, und colors enthielt
+    // wieder [0,0,0,0] (droppedAttributes 0).
+    if (!colorBinding && !tangentBinding && !jointBinding && !weightBinding &&
+        !nonFiniteBindings.length && vec4Kandidaten.length > 0) {
+      colorBinding = vec4Kandidaten[0];
+    }
+    // Eine VEC3-Farbe ist auch eine Farbe: glTF erlaubt COLOR_0 mit drei
+    // Komponenten. Sie wird auf RGBA erweitert wie im Hauptweg; ohne
+    // Alpha waere der Puffer zu kurz.
+    // Verworfene Skinning-Attribute zaehlen: Ein GLB ohne Skelett kann mit
+    // JOINTS_0/WEIGHTS_0 nichts anfangen, aber der Verlust darf nicht still
+    // sein (Kapitel 85).
+    // Ohne `!colorBinding`: siehe die Begruendung im Hauptweg. Das
+    // Skinning-Attribut wird unabhaengig davon verworfen, ob eine Farbe
+    // daneben liegt.
+    if (jointBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    if (weightBinding) recorder.skinningDropped = (recorder.skinningDropped || 0) + 1;
+    // Kapitel 93: unbrauchbare Werte verworfen und gemeldet.
+    if (nonFiniteBindings.length) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + nonFiniteBindings.length;
+      for (var nfb = 0; nfb < nonFiniteBindings.length; nfb++) {
+        markDropped(nonFiniteKind(nonFiniteBindings[nfb]));
+      }
+    }
     var colors = colorBinding ? readAttribute(colorBinding, 4, vertexCount) : null;
     if (colors && colors.length !== vertexCount * 4) colors = null;
+    if (colorBinding && !colors) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('farben');
+    }
+    var tangents = tangentBinding ? readAttribute(tangentBinding, 4, vertexCount) : null;
+    if (tangents && tangents.length !== vertexCount * 4) tangents = null;
+    // Dieselbe Luecke wie im v2-Zweig (Kapitel 95): kein Zaehler.
+    if (tangentBinding && !tangents) {
+      recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+      markDropped('tangenten');
+    }
+    if (tangentBinding) used[tangentBinding.index] = true;
+    // RGB-Farbe auf RGBA erweitern (glTF erlaubt beides, der Builder
+    // schreibt COLOR_0 als VEC4).
+    if (!colors && color3Binding) {
+      var rgb3 = readAttribute(color3Binding, 3, vertexCount);
+      if (!rgb3 || rgb3.length !== vertexCount * 3) {
+        // Der Befund: Ein VEC3-Layout, das als Farbe erkannt wurde, aber
+        // nicht (vollstaendig) lesbar ist, verschwand ohne Meldung —
+        // `droppedAttributes` blieb 0. Gemessen: VEC3-Farbe mit Werten fuer
+        // zwei von drei Vertices -> colors fehlt, droppedAttributes 0.
+        // Gemeldet wird hier, nicht am VEC4-Zaehler oben: Dort haette
+        // colorBinding auf ein VEC4 gezeigt, das es nicht gibt.
+        recorder.droppedAttributes = (recorder.droppedAttributes || 0) + 1;
+        markDropped('farben');
+      }
+      if (rgb3 && rgb3.length === vertexCount * 3) {
+        colors = new Float32Array(vertexCount * 4);
+        for (var ci = 0; ci < vertexCount; ci++) {
+          colors[ci * 4] = rgb3[ci * 3];
+          colors[ci * 4 + 1] = rgb3[ci * 3 + 1];
+          colors[ci * 4 + 2] = rgb3[ci * 3 + 2];
+          colors[ci * 4 + 3] = 1;
+        }
+      }
+    }
 
     // --- Indizes ---
     var indices = null;
@@ -2147,11 +3483,61 @@
       positions: Array.prototype.slice.call(positions),
       normals: normals ? Array.prototype.slice.call(normals) : undefined,
       uvs: uvs ? Array.prototype.slice.call(uvs) : undefined,
+      // Zweite UV-Ebene: Der Hauptweg kann sie, dieser Weg jetzt auch
+      // (siehe Kommentar oben). Ohne das Feld fehlte eine Lightmap
+      // vollstaendig, ohne Meldung.
+      uvs2: uvs2 ? Array.prototype.slice.call(uvs2) : undefined,
       colors: colors ? Array.prototype.slice.call(colors) : undefined,
+      // Tangente: VEC4 wie eine Farbe, aber andere Bedeutung — ohne
+      // diese Unterscheidung wurde eine Richtung als Farbe geschrieben.
+      tangents: tangents ? Array.prototype.slice.call(tangents) : undefined,
       indices: indices,
       doubleSided: true,
       source: 'webgl-buffer',
-      drawCount: recorder.drawCount
+      drawCount: recorder.drawCount,
+      // Verlustmeldungen auch auf diesem Weg.
+      //
+      // Der Befund: Dieser Rueckfallweg (Seiten ohne Attribut-Layout, etwa
+      // mit Vertex-Array-Objekten) schrieb nur `drawCount`. Gemessen: 300
+      // Zeichenaufrufe, davon 44 ueber dem Limit -> `skippedDraws` stand im
+      // Recorder, der Payload enthielt das Feld nicht, der Parser setzte 0.
+      // 44 fehlende Meshes, kein Wort. Die Verlustfelder wurden bei den
+      // anderen Meldungen (Kapitel 55, 58, 61, 62) nachgezogen — hier nicht.
+      meshCount: 1,
+      // Der Befund (Kapitel 96): Hier stand eine feste 0. Der Zaehler
+      // darueber (Zeile ~3468) setzt `recorder.droppedTriangles`, aber
+      // dieser Payload schrieb das Literal — gemessen: acht Vertices, vier
+      // Dreiecke davon zwei ungueltig -> `indices` enthielt korrekt zwei
+      // Dreiecke, `droppedTriangles` war 0, und die Meldung "Dreiecke
+      // fehlen" erschien nie. Der Verlust war still, obwohl der Zaehler
+      // direkt daneben stand.
+      droppedTriangles: recorder.droppedTriangles || 0,
+      instanceDraws: recorder.instanceDraws || 0,
+      instanceCount: recorder.instanceCount || 0,
+      skippedDraws: recorder.skippedDraws || 0,
+      skippedPrimitives: recorder.skippedPrimitives || 0,
+      droppedBytes: recorder.droppedBytes || 0,
+      // Puffer jenseits der Anzahlgrenze (MAX_BUFFERS): eigenes Feld, weil
+      // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
+      // Rundungsfehler aus, 6 fehlende Puffer nicht.
+      droppedBuffers: recorder.droppedBuffers || 0,
+      // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
+      // (halb gefuellt waere falsch), aber gezaehlt.
+      //
+      // ACHTUNG (Kapitel 95): Das ist die Zahl der VORKOMMNISSE. Der
+      // Meldungstext nennt ARTEN und passte darum nicht — gemessen: zwei
+      // Einheiten mit je einer kaputten Normale ergaben 2 und damit "zwei
+      // Arten von Zusatzangaben", obwohl es eine Art war.
+      droppedAttributes: recorder.droppedAttributes || 0,
+      // Wie viele verschiedene Attributarten wirklich verworfen wurden.
+      // Diese Zahl gehoert zum Text, `droppedAttributes` bleibt fuer die
+      // genaue Summe (und fuer die Meldung im Log).
+      droppedAttributeKinds: droppedKindCount(),
+      // Skinning-Attribute: eigene Ursache, eigene Meldung (Kapitel 86).
+      skinningDropped: recorder.skinningDropped || 0,
+      filteredQuads: recorder.filteredQuads || 0,
+      textureBlocked: !!recorder.textureBlocked,
+      compressedTextures: recorder.compressedTextures || 0
     };
   }
 

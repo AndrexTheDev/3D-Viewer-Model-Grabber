@@ -560,6 +560,12 @@ object StringsDe : Strings {
         "Keine exportierbare Szene gefunden. Lade die Seite neu oder nutze die Liste " +
             "der erkannten Modelle."
 
+    override val bridgeNoSurfacesFound =
+        "Die Ansicht zeichnet nur Punkte, keine Flaechen. Punkte lassen sich " +
+            "nicht als Dreiecksnetz speichern — das Modell selbst ist da, es " +
+            "hat nur keine Oberflaeche. Ein Punktwolken-Export waere eine " +
+            "eigene Funktion."
+
     override val bridgeLostAnimationAndRigging = "Animationen und Rigging fehlen im Export"
     override val bridgeLostAnimationsOnly =
         "Animationen fehlen im Export (Rigging ist erhalten)"
@@ -580,6 +586,97 @@ object StringsDe : Strings {
     override fun bridgeWebglDroppedTrianglesFmt(count: Int) =
         "${count} Dreiecke fehlen: Sie zeigten auf Vertices, die im Puffer " +
             "nicht existieren. Der Rest ist vollstaendig."
+    override fun bridgeWebglSkippedMeshesFmt(count: Int) =
+        "${count} Bauteile fehlen: Die Szene hat mehr Meshes, als in einem " +
+            "Durchgang aufgezeichnet werden koennen. Lade die Seite neu und " +
+            "exportiere erneut — oder sichere das Modell ueber die Netzwerk-Sicherung."
+    override fun bridgeWebglSkippedPrimitivesFmt(count: Int) =
+        // Der Zaehler zaehlt VERTICES, nicht Linien und nicht Punkte
+        // (Kapitel 97). Vorher nannte der Text zwei Einheiten, die beide
+        // nicht stimmten: Sechs Punkte ergaben "6 Linien oder Punkte",
+        // obwohl es sechs PUNKTE waren — und im Rueckfallweg dieselben
+        // sechs Punkte nur 3, weil dort durch zwei geteilt wurde.
+        "${count} Punkte aus der Ansicht fehlen: Sie bestehen aus je einem " +
+            "Vertex und lassen sich nicht als Flaechen darstellen. Linien " +
+            "werden uebernommen, Punkte nicht. Moeglicherweise ist das " +
+            "Modell als Punktwolke dargestellt."
+    override fun bridgeWebglNonFiniteFmt(count: Int) =
+        if (count == 1) {
+            // "Eckpunkt" waere hier falsch: Der Zaehler zaehlt WERTE, und
+            // ein Eckpunkt hat drei. Bei einem einzelnen Wert ist der
+            // Eckpunkt nur in einer Achse verschoben (Kapitel 92).
+            // Seit Kapitel 94 zaehlen alle Attribute mit, nicht nur die
+            // Positionen. "Positionswert" waere damit wieder zu eng — und
+            // genau dieser Fehler (ein Text, der weniger sagt als der
+            // Zaehler) war das Thema von Kapitel 92.
+            "Ein Wert im Modell war keine gueltige Zahl (unendlich oder " +
+                "nicht darstellbar) und wurde auf 0 gesetzt. Das Modell kann " +
+                "dadurch verbogen, falsch beleuchtet oder falsch texturiert " +
+                "aussehen."
+        } else {
+            "$count Werte im Modell waren keine gueltigen Zahlen (unendlich " +
+                "oder nicht darstellbar) und wurden auf 0 gesetzt. Das Modell " +
+                "kann dadurch verbogen, falsch beleuchtet oder falsch " +
+                "texturiert aussehen."
+        }
+    override fun bridgeWebglSkinningDroppedFmt(count: Int) =
+        if (count == 1) {
+            "Das Modell war fuer eine Knochenanimation vorbereitet: Seine " +
+                "Knochenzuordnung (JOINTS_0) und/oder seine Gewichte " +
+                "(WEIGHTS_0) lagen im Puffer, konnten aber nicht uebernommen " +
+                "werden — ohne Skelett haette eine halbe Zuordnung falsch " +
+                "gewirkt. Gespeichert ist die starre Pose."
+        } else {
+            // Der Zaehler zaehlt ATTRIBUTE, nicht Bauteile (Kapitel 96).
+            // Gemessen: EIN Bauteil mit getrennter Knochenzuordnung und
+            // getrennten Gewichten ergab `skinningDropped` 2 — der Text
+            // behauptete daraufhin "2 Bauteile", und der Nutzer suchte ein
+            // zweites Mesh, das es nicht gab.
+            "$count Knochen-Angaben (Knochenzuordnung und/oder Gewichte) " +
+                "konnten nicht uebernommen werden, weil der Export kein " +
+                "Skelett enthaelt. Ohne Skelett haette eine halbe Zuordnung " +
+                "falsch gewirkt. Gespeichert ist die starre Pose."
+        }
+    override fun bridgeWebglDroppedAttributesFmt(count: Int) =
+        if (count == 1) {
+            // Der Zaehler nennt ARTEN, nicht Vorkommnisse (Kapitel 95) — und
+            // die Aufzaehlung muss vollstaendig sein: Der Recorder verwirft
+            // auch Tangenten und die zweite UV-Ebene, nicht nur die drei
+            // hier. Vorher behauptete der Text, es gaebe nur diese drei.
+            "Eine Zusatzangabe des Modells (Texturkoordinaten, Normalen, " +
+                "Farben, Tangenten oder eine zweite UV-Ebene) fehlt: Sie lag " +
+                "nicht fuer alle Bauteile vor, und eine halb gefuellte Ebene " +
+                "waere falsch. Das Modell ist an dieser Stelle schlichter als " +
+                "das Original."
+        } else {
+            "$count Arten von Zusatzangaben (Texturkoordinaten, Normalen, " +
+                "Farben, Tangenten, zweite UV-Ebene) lagen nicht fuer alle " +
+                "Bauteile vor und fehlen. Eine halb gefuellte Ebene waere " +
+                "falsch gewesen. Das Modell ist an diesen Stellen schlichter " +
+                "als das Original."
+        }
+    override fun bridgeWebglDroppedBuffersFmt(count: Int) =
+        "Das Modell ist unvollstaendig: ${count} Puffer wurden nicht mehr " +
+            "aufgezeichnet (Grenze 64 je Durchgang). Das Uebrige ist gespeichert."
+    override fun bridgeWebglPayloadTruncatedFmt(megabytes: Int) =
+        "Das Modell ist unvollstaendig: Rund ${megabytes} MB Geometrie passten " +
+            "nicht in einen Durchgang (Grenze 24 MB). Das Uebrige ist gespeichert."
+    override fun bridgeWebglInstancesFlattenedFmt(count: Int) =
+        "Die Ansicht zeichnet ${count} Kopien desselben Bauteils. Gespeichert " +
+            "ist es einmal: Wie der Shader die Kopien platziert, steht nicht " +
+            "in den Puffern."
+    override fun bridgeWebglFilteredQuadsFmt(count: Int) =
+        "${count} Vollbild-Flaechen wurden verworfen: Sie sind Bildschirm-" +
+            "Schritte, keine Bauteile. Ein flaches Modell mit vier Vertices " +
+            "haette genauso ausgesehen."
+    override val bridgeWebglTextureBlocked =
+        "Die Textur liess sich nicht auslesen: Sie stammt von einer fremden " +
+            "Adresse und der Browser sperrt die Pixel. Das Modell ist ohne " +
+            "Bild gespeichert."
+    override fun bridgeWebglCompressedTexturesFmt(count: Int) =
+        "${count} Texturen liegen als GPU-Format vor (ASTC, ETC2 oder S3TC). " +
+            "Sie lassen sich ohne Dekodierer nicht als Bild speichern; das " +
+            "Modell ist ohne sie gespeichert."
     override val bridgeLostAnimationsAndMaterials =
         "Animationen und Materialien fehlen im Export"
 }

@@ -125,14 +125,30 @@ function createDom(options) {
       canvas.toDataURL = () =>
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     }
+    // Die zuletzt geschriebenen Pixel bleiben am Canvas haengen.
+    //
+    // Warum: Ein Test, der nur prueft, DASS eine Textur ankommt, merkt
+    // nicht, wenn sie kopfsteht. Der Fehler ist aber genau das — ein
+    // FLIP_Y-Upload ohne Spiegelung. Dafuer muss der Test die Pixel sehen.
+    // `canvas.__pixels` ist { width, height, data } wie ImageData.
     const ctx = {
       createImageData(w, h) {
         return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
       },
       putImageData(img) {
         state.pixels = img;
+        canvas.__pixels = img;
       },
       getImageData(x, y, w, h) {
+        // Gesperrtes Canvas: Der Browser wirft hier einen SecurityError,
+        // wenn das Bild von einer fremden Adresse ohne CORS stammt. Der
+        // Hook faengt das ab und setzt `textureBlocked` — ohne diesen
+        // Schalter waere der Fall nicht testbar.
+        if (opts.taintedCanvas) {
+          const err = new Error('The canvas has been tainted by cross-origin data.');
+          err.name = 'SecurityError';
+          throw err;
+        }
         if (state.pixels && state.pixels.width === w && state.pixels.height === h) {
           return state.pixels;
         }
@@ -187,10 +203,23 @@ function createDom(options) {
   const document = {
     title: opts.title || 'Testseite',
     readyState: opts.readyState || 'complete',
+    __created: [],
     documentElement: makeElement('html'),
     body: makeElement('body'),
-    createElement: (tag) => makeElement(tag),
-    createElementNS: (ns, tag) => makeElement(tag),
+    // Erzeugte Elemente werden gesammelt (`document.__created`), damit ein
+    // Test an die Canvas herankommt, die hooks.js zum Kodieren anlegt.
+    // Ohne das laesst sich die gespiegelte Textur nicht pruefen — und genau
+    // das ist der Fehler, um den es geht.
+    createElement: (tag) => {
+      const el = makeElement(tag);
+      document.__created.push(el);
+      return el;
+    },
+    createElementNS: (ns, tag) => {
+      const el = makeElement(tag);
+      document.__created.push(el);
+      return el;
+    },
     querySelectorAll(selector) {
       if (selector === 'script') return scripts;
       if (selector === 'canvas') return opts.canvases || [];

@@ -2,6 +2,7 @@ package com.threed.app.ui.i18n
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,6 +79,86 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `die Attributmeldung nennt alle Arten, die gezaehlt werden`() {
+        // Kapitel 95: Der Recorder verwirft auch Tangenten und die zweite
+        // UV-Ebene. Der Text nannte nur drei Arten ("Texturkoordinaten,
+        // Normalen, Farben") und behauptete damit, es gaebe nicht mehr.
+        val de1 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsDe)
+        val de2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "2", StringsDe)
+        val en2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "2", StringsEn)
+
+        listOf(de1, de2).forEach { text ->
+            assertTrue("Tangente fehlt: $text", text.contains("Tangenten"))
+            assertTrue("zweite UV-Ebene fehlt: $text", text.contains("UV-Ebene"))
+        }
+        assertTrue("en: tangents fehlt: $en2", en2.contains("tangents"))
+        assertTrue("en: second UV set fehlt: $en2", en2.contains("second UV set"))
+    }
+
+    @Test
+    fun `die Attributmeldung spricht von Arten, nicht von Vorkommnissen`() {
+        // Der zweite Teil desselben Fehlers: Der Zaehler im Payload war die
+        // Vorkommniszahl, der Text sagte "Arten". Seit Kapitel 95 bekommt
+        // der Text die Artenzahl; die Einzahl-Fassung darf darum nicht mehr
+        // "ein Teil des Modells" sagen (das klang nach einem Bauteil).
+        val de1 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsDe)
+        val de2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "2", StringsDe)
+        assertTrue("Einzahl nennt keine Art: $de1", de1.contains("Eine Zusatzangabe"))
+        assertTrue("Mehrzahl nennt keine Arten: $de2", de2.contains("2 Arten"))
+    }
+
+    @Test
+    fun `die Knochenmeldung zaehlt Angaben, nicht Bauteile`() {
+        // Kapitel 96: Der Zaehler `skinningDropped` zaehlt Attribute. Ein
+        // einziges Bauteil mit getrennter Knochenzuordnung und getrennten
+        // Gewichten ergab 2 — der Text behauptete "2 Bauteile", und der
+        // Nutzer suchte ein zweites Mesh, das es nicht gab.
+        val de2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "2", StringsDe)
+        val en2 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "2", StringsEn)
+
+        assertTrue("deutsche Fassung spricht von Bauteilen: $de2", !de2.contains("Bauteile"))
+        assertTrue("deutsche Fassung nennt die Angaben nicht: $de2",
+            de2.contains("Knochen-Angaben"))
+        assertTrue("englische Fassung spricht von parts: $en2", !en2.contains("parts"))
+        assertTrue("englische Fassung nennt die Angaben nicht: $en2",
+            en2.contains("bone attributes"))
+    }
+
+    @Test
+    fun `Punktwolke und leere Szene sind zwei verschiedene Diagnosen`() {
+        // Kapitel 97: Der Recorder meldet fuer ein reines Punktwolken-Modell
+        // `no-geometry`. Die Stufenkette wertete das wie "keine Szene" und
+        // sagte am Ende "Keine exportierbare Szene gefunden" — obwohl die
+        // Szene da war, nur ohne Flaechen. Wer danach die Seite neu laedt,
+        // sucht an der falschen Stelle.
+        val deScene = BridgeMessages.text(BridgeMessages.Kind.NO_SCENE_FOUND, "", StringsDe)
+        val deSurfaces = BridgeMessages.text(BridgeMessages.Kind.NO_SURFACES_FOUND, "", StringsDe)
+        val enSurfaces = BridgeMessages.text(BridgeMessages.Kind.NO_SURFACES_FOUND, "", StringsEn)
+
+        assertTrue("beide Faelle sagen dasselbe", deScene != deSurfaces)
+        assertTrue("deutsche Fassung nennt keine Punkte: $deSurfaces",
+            deSurfaces.contains("Punkte"))
+        assertTrue("deutsche Fassung behauptet eine fehlende Szene: $deSurfaces",
+            !deSurfaces.contains("Szene gefunden"))
+        assertTrue("englische Fassung nennt keine Punkte: $enSurfaces",
+            enSurfaces.contains("points"))
+        assertTrue("englische Fassung behauptet eine fehlende Szene: $enSurfaces",
+            !enSurfaces.contains("No exportable scene"))
+    }
+
+    @Test
+    fun `die Punktmeldung zaehlt Vertices, nicht Linien`() {
+        // Der zweite Teil: Der Text sagte "Linien oder Punkte", gezaehlt
+        // werden VERTICES (sechs Punkte, sechs Werte — nicht drei Paare).
+        val de = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "6", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "6", StringsEn)
+        assertTrue("deutsche Fassung nennt Linien: $de", !de.contains("Linien fehlen"))
+        assertTrue("deutsche Fassung nennt Punkte nicht: $de", de.contains("Punkte"))
+        assertTrue("englische Fassung nennt lines: $en", !en.contains("lines or points"))
+        assertTrue("englische Fassung nennt points nicht: $en", en.contains("points"))
+    }
+
+    @Test
     fun `unknown text passes through untouched`() {
         // Texte von der Seite selbst sind nicht von der App — sie werden
         // nicht uebersetzt und auch nicht verschluckt.
@@ -112,6 +193,254 @@ class BridgeMessagesTest {
                     text != what.name && text.isNotBlank()
                 )
             }
+        }
+    }
+    @Test
+    fun `fehlende Meshes nennen ihre Anzahl`() {
+        // Der Befund: Der Zaehler war im Skript vorhanden, wurde aber nie
+        // uebertragen. Ein Export mit 256 statt 300 Meshes sah wie ein
+        // vollstaendiger aus. Die Meldung muss die Zahl nennen — "es fehlt
+        // etwas" ohne Zahl ist keine Auskunft.
+        val de = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_MESHES, "44", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.WEBGL_SKIPPED_MESHES, "44", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("44"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("44"))
+        assertFalse("deutsche Fassung auf Englisch?", en.contains("Bauteile"))
+    }
+    @Test
+    fun `uebersprungene Linien und Punkte nennen ihre Anzahl`() {
+        // Der Befund: `appendTriangles` zaehlte Linien und Punkte in
+        // `skippedPrimitives`, aber das Feld erreichte weder Payload noch
+        // Oberflaeche. Ein Liniennetz exportierte als leere Datei.
+        //
+        // Ohne Zahl waere die Meldung wertlos: Der Nutzer sieht eine leere
+        // Vorschau und soll wissen, wie viel er verliert.
+        //
+        // Gegenprobe: Setzt man im Parser die Zahl fest auf 0, meldet die
+        // Bruecke nichts mehr — der Test hier bliebe gruen, weil er nur die
+        // Texte prueft. Deshalb prueft der Folgetest die Kette.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "7", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "7", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("7"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("7"))
+        // Kapitel 97: Der Zaehler zaehlt VERTICES in POINTS-Aufrufen. Linien
+        // werden seit Kapitel 73 uebernommen und fuellen den Zaehler nicht
+        // mehr. Der Text nennt darum Punkte — vorher stand hier "Linien",
+        // und das war richtig, solange der Zaehler beides meinte.
+        assertTrue("deutsche Fassung nennt keine Punkte: $de",
+            de.contains("Punkte"))
+        assertTrue("englische Fassung nennt keine points: $en",
+            en.contains("points"))
+        // Die Gegenrichtung: Der Text darf Linien NICHT als fehlend
+        // hinstellen — sie sind in der Datei.
+        assertTrue("deutsche Fassung behauptet fehlende Linien: $de",
+            !de.contains("Linien fehlen"))
+        assertTrue("englische Fassung behauptet fehlende lines: $en",
+            !en.contains("lines are missing"))
+    }
+    @Test
+    fun `die Groessengrenze nennt die verworfene Menge`() {
+        // Der Befund: `oversize` wurde nur gemeldet, wenn gar kein Puffer
+        // durchkam. Bei teilweiser Ueberschreitung schwieg der Export.
+        // Gemessen: erster Puffer gezeichnet, zweiter mit 25 MB verworfen,
+        // Status 'payload-sent', keine Meldung — ein Modell mit fehlenden
+        // Teilen sah vollstaendig aus.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "25", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "25", StringsEn)
+        assertTrue("MB-Zahl fehlt auf Deutsch: $de", de.contains("25"))
+        assertTrue("MB-Zahl fehlt auf Englisch: $en", en.contains("25"))
+        assertTrue("deutsche Fassung sagt nicht, dass etwas fehlt: $de",
+            de.contains("unvoll"))
+        assertTrue("englische Fassung sagt nicht, dass etwas fehlt: $en",
+            en.contains("incomplete"))
+    }
+    @Test
+    fun `instanzierte Kopien nennen ihre Anzahl`() {
+        // Der Befund: `instanceCount` stand im Payload, wurde aber nie
+        // gelesen. Ein instanzierter Zeichenaufruf mit 2 Instanzen ergab
+        // ein Modell mit einer Kopie — ohne Meldung.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED, "12", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED, "12", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("12"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("12"))
+        assertTrue("deutsche Fassung nennt die Kopien nicht: $de",
+            de.contains("Kopien"))
+        assertTrue("englische Fassung nennt die copies nicht: $en",
+            en.contains("copies"))
+    }
+    @Test
+    fun `verworfene Blit-Quads nennen ihre Anzahl`() {
+        // Der Befund: Der Filter lief im Skript, der Zaehler erreichte aber
+        // weder Payload noch Oberflaeche. Nach der Maximalfidelity-Vorgabe
+        // darf ein Filter nicht still arbeiten.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_FILTERED_QUADS, "3", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_FILTERED_QUADS, "3", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("3"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("3"))
+        assertTrue("deutsche Fassung nennt keine Flaechen: $de",
+            de.contains("Flaechen"))
+    }
+    @Test
+    fun `die gesperrte Textur wird erklaert`() {
+        // Der Befund: `textureBlocked` wurde gesetzt, wenn das Canvas durch
+        // eine fremde Quelle gesperrt war — gemeldet wurde es nie. Der
+        // Nutzer bekam ein Modell ohne Textur und keinen Grund.
+        val de = BridgeMessages.text(BridgeMessages.Kind.WEBGL_TEXTURE_BLOCKED, "", StringsDe)
+        val en = BridgeMessages.text(BridgeMessages.Kind.WEBGL_TEXTURE_BLOCKED, "", StringsEn)
+        assertTrue("deutsche Fassung nennt den Browser nicht: $de",
+            de.contains("Browser"))
+        assertTrue("englische Fassung nennt den browser nicht: $en",
+            en.contains("browser"))
+        assertFalse("deutsche Fassung auf Englisch?", en.contains("gesperrt"))
+    }
+    @Test
+    fun `komprimierte Texturen nennen ihre Anzahl und den Grund`() {
+        // Der Befund: `compressedTexImage2D` war nicht angehaengt. Die
+        // Dokumentation behauptete eine Meldung ueber `textureBlocked`, die
+        // es nicht gab. Ohne Grund waere die Meldung wertlos: Der Nutzer
+        // sieht ein Modell ohne Textur und soll wissen, warum.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_COMPRESSED_TEXTURES, "6", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_COMPRESSED_TEXTURES, "6", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("6"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("6"))
+        assertTrue("deutsche Fassung nennt das Format nicht: $de",
+            de.contains("ASTC"))
+        assertTrue("englische Fassung nennt das Format nicht: $en",
+            en.contains("ASTC"))
+    }
+
+    @Test
+    fun `fehlende Puffer nennen ihre Anzahl und nicht Megabytes`() {
+        // Der Befund: Ein Puffer jenseits der Anzahlgrenze (64) fiel still
+        // weg. Nach dem Fix zaehlte das Skript die Bytes - und die Meldung
+        // sagte bei 216 Byte "Rund 1 MB Geometrie passten nicht (Grenze
+        // 24 MB)". Eine Aussage ueber die Bytegrenze, die hier gar nicht
+        // gegriffen hatte. Jetzt nennt sie die Zahl der Puffer und die
+        // richtige Grenze.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS, "6", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS, "6", StringsEn)
+        assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("6"))
+        assertTrue("Zahl fehlt auf Englisch: $en", en.contains("6"))
+        assertTrue("deutsche Fassung nennt die Anzahlgrenze nicht: $de",
+            de.contains("64"))
+        assertTrue("englische Fassung nennt die Anzahlgrenze nicht: $en",
+            en.contains("64"))
+        assertFalse("deutsche Fassung spricht von MB: $de", de.contains("MB"))
+        assertFalse("englische Fassung spricht von MB: $en", en.contains("MB"))
+    }
+
+    @Test
+    fun `fehlende Zusatzangaben nennen den Grund`() {
+        // Der Befund: Die Regel "nur uebernehmen, wenn jede Einheit das
+        // Attribut hat" ist richtig, arbeitete aber still. Ein Modell mit
+        // Textur kam ohne Texturkoordinaten an, alle Verlustfelder standen
+        // auf 0. Die Meldung muss sagen, WAS fehlt und WARUM es nicht
+        // halb gefuellt wurde.
+        val de1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsDe)
+        val en1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "1", StringsEn)
+        val de2 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "3", StringsDe)
+        val en2 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, "3", StringsEn)
+        assertTrue("deutsche Fassung nennt den Grund nicht: $de1",
+            de1.contains("Bauteile"))
+        assertTrue("englische Fassung nennt den Grund nicht: $en1",
+            en1.contains("every part"))
+        assertTrue("Einzahl-Fassung nennt keine Anzahl im Plural: $de2",
+            de2.contains("3"))
+        assertNotEquals("Einzahl und Mehrzahl sind gleich: $de1 / $de2", de1, de2)
+        assertNotEquals("Einzahl und Mehrzahl sind gleich: $en1 / $en2", en1, en2)
+    }
+
+    @Test
+    fun `verworfene Knochen haben eine eigene Meldung`() {
+        // Der Befund (Kapitel 86): Ein verworfenes JOINTS_0/WEIGHTS_0 zaehlte
+        // als `droppedAttributes`, und die Meldung dazu sagt "lag nicht fuer
+        // alle Bauteile vor: Texturkoordinaten, Normalen oder Farben". Ein
+        // Knochenindex ist keins davon — der Satz beschrieb etwas, das nicht
+        // stimmte. Jetzt gibt es eine eigene Ursache mit eigenem Wortlaut.
+        val de1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "1", StringsDe)
+        val en1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, "1", StringsEn)
+        // Die Meldung muss die Ursache nennen: Knochen/Gewichte, nicht Farben.
+        assertTrue("deutsche Fassung nennt die Knochen nicht: $de1",
+            de1.contains("Knochen"))
+        assertTrue("deutsche Fassung nennt die Gewichte nicht: $de1",
+            de1.contains("Gewichte"))
+        assertTrue("englische Fassung nennt die Knochen nicht: $en1",
+            en1.contains("joint"))
+        assertTrue("englische Fassung nennt die Gewichte nicht: $en1",
+            en1.contains("weights"))
+        // Und sie darf nicht behaupten, es fehlten Texturkoordinaten oder
+        // Farben — genau das war der Fehler.
+        assertFalse("deutsche Fassung spricht von Texturkoordinaten: $de1",
+            de1.contains("Texturkoordinaten"))
+        assertFalse("englische Fassung spricht von Farben: $en1",
+            en1.contains("colours"))
+        // Sie muss sagen, was gespeichert ist: die starre Pose.
+        assertTrue("deutsche Fassung nennt das Ergebnis nicht: $de1",
+            de1.contains("starre Pose"))
+        assertTrue("englische Fassung nennt das Ergebnis nicht: $en1",
+            en1.contains("rigid pose"))
+    }
+
+    @Test
+    fun `die Meldung ueber unbrauchbare Werte zaehlt Werte, nicht Eckpunkte`() {
+        // Der Befund (Kapitel 92): Die Einzahl-Fassung sprach von einem
+        // "Eckpunkt", der Zaehler zaehlt aber WERTE. Ein Eckpunkt hat drei,
+        // und ein einzelner falscher Wert verschiebt ihn nur in einer
+        // Achse. Der Satz behauptete damit etwas Staerkeres als der Fehler.
+        val de1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_NON_FINITE, "1", StringsDe)
+        val en1 = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_NON_FINITE, "1", StringsEn)
+        assertTrue("deutsche Fassung spricht von einem Eckpunkt: $de1",
+            !de1.contains("Eckpunkt"))
+        // Seit Kapitel 94 zaehlen alle Attribute mit — der Text nennt
+        // darum "Wert", nicht "Positionswert". Beides ist richtig: Er darf
+        // nicht von einem ECKPUNKT sprechen (zu stark) und nicht von
+        // POSITIONEN allein (zu eng).
+        assertTrue("deutsche Fassung nennt keinen Wert: $de1",
+            de1.contains("Wert"))
+        assertFalse("deutsche Fassung ist wieder zu eng: $de1",
+            de1.contains("Positionswert"))
+        assertTrue("englische Fassung spricht von einer Ecke: $en1",
+            !en1.contains("corner"))
+        assertTrue("englische Fassung nennt keinen Wert: $en1",
+            en1.contains("value"))
+        assertFalse("englische Fassung ist wieder zu eng: $en1",
+            en1.contains("position value"))
+        // Und sie muss sagen, was getan wurde: auf 0 gesetzt.
+        assertTrue("deutsche Fassung nennt das Ergebnis nicht: $de1",
+            de1.contains("0 gesetzt"))
+        assertTrue("englische Fassung nennt das Ergebnis nicht: $en1",
+            en1.contains("set to 0"))
+    }
+
+    @Test
+    fun `die Skinning-Meldung ist von der Attributmeldung verschieden`() {
+        // Sonst waere die Trennung nur im Code, nicht in der Anzeige.
+        for (count in listOf("1", "3")) {
+            val skin = BridgeMessages.text(
+                BridgeMessages.Kind.WEBGL_SKINNING_DROPPED, count, StringsDe)
+            val attr = BridgeMessages.text(
+                BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, count, StringsDe)
+            assertNotEquals("gleicher Text bei $count: $skin", skin, attr)
         }
     }
 }

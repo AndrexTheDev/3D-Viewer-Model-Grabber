@@ -84,6 +84,14 @@ object GlbBuilder {
         val tangents: FloatArray? = null,
         /** Dreiecksindizes, optional; ohne Indizes wird 0..n-1 verwendet */
         val indices: IntArray? = null,
+        /**
+         * Linienindizes (Paare), optional.
+         *
+         * Der Befund: Linien wurden beim Aufzeichnen verworfen und nur
+         * gezaehlt. Ein Drahtgittermodell ergab eine leere Datei, obwohl
+         * glTF 2.0 Linien selbst kennt (`primitive.mode` 1 = LINES).
+         */
+        val lines: IntArray? = null,
         val name: String = "Extracted",
         val baseColorFactor: FloatArray? = null,
         val doubleSided: Boolean = true,
@@ -96,10 +104,20 @@ object GlbBuilder {
         fun isValid(): Boolean =
             positions.isNotEmpty() &&
                 positions.size % 3 == 0 &&
-                vertexCount >= 3 &&
+                // Drei Vertices fuer Dreiecke, zwei fuer Linien (ein
+                // Drahtgitter aus einer einzigen Linie ist duenn, aber
+                // gueltig).
+                vertexCount >= (if (lines != null && indices == null) 2 else 3) &&
                 (normals == null || normals.size == positions.size) &&
                 (uvs == null || uvs.size == vertexCount * 2) &&
-                (uvs2 == null || uvs2.size == vertexCount * 2) &&
+                // Der Befund: `uvs2` ohne `uvs` ist nicht darstellbar. glTF
+                // verlangt, dass Texturkoordinaten-Ebenen lueckenlos bei
+                // TEXCOORD_0 beginnen — eine Datei mit nur TEXCOORD_1 ist
+                // ungueltig, und ein Betrachter zeigt die Textur gar nicht
+                // oder an der falschen Stelle. Gemessen: Ein Payload mit
+                // uvs2 und ohne uvs ergab ein GLB mit TEXCOORD_1 und ohne
+                // TEXCOORD_0, ohne Fehler.
+                (uvs2 == null || (uvs != null && uvs2.size == vertexCount * 2)) &&
                 (colors == null || colors.size == vertexCount * 4) &&
                 (tangents == null || tangents.size == vertexCount * 4)
     }
@@ -114,15 +132,24 @@ object GlbBuilder {
             // nicht von einem Fehler in dieser App zu unterscheiden.
             com.threed.app.ui.i18n.BridgeMessages.text(
                 com.threed.app.ui.i18n.BridgeMessages.Kind.INVALID_GEOMETRY,
+                // Die UV-Groessen gehoeren dazu, seit `uvs2` ohne `uvs`
+                // abgelehnt wird (Kapitel 88): Bei einer Meldung, die nur
+                // positions und normals nennt, waere genau dieser Fall
+                // nicht zu erkennen — die Zahlen saehen richtig aus.
                 value = "${geometry.vertexCount} (positions=${geometry.positions.size}, " +
-                    "normals=${geometry.normals?.size})",
+                    "normals=${geometry.normals?.size}, uvs=${geometry.uvs?.size}, " +
+                    "uvs2=${geometry.uvs2?.size})",
                 t = com.threed.app.ui.i18n.StringsEn
             )
         }
 
         val vertexCount = geometry.vertexCount
+        // Der Rueckfall "ohne Indizes = 0..n-1" gilt fuer Dreiecke. Bei
+        // einem reinen Linienmodell waere er FALSCH: Er erzeugt ein
+        // Dreiecks-Primitiv aus den Linien-Vertices — Flaechen, die nie
+        // gezeichnet wurden. Dann bleibt die Dreiecksliste leer.
         val indices = geometry.indices
-            ?: IntArray(vertexCount) { it }
+            ?: if (geometry.lines != null) IntArray(0) else IntArray(vertexCount) { it }
 
         // --- BIN-Chunk aufbauen (alle Views 4-Byte-ausgerichtet) ---
         val bin = ByteArrayOutputStream()
@@ -157,6 +184,10 @@ object GlbBuilder {
         val colorView = geometry.colors?.let { append(floatsToBytes(it)) }
         val tangentView = geometry.tangents?.let { append(floatsToBytes(it)) }
         val (indexOffset, indexLength) = append(intsToBytes(indices))
+        // Linien als eigener Indexblock. Sie zeigen in dieselbe Vertexliste
+        // wie die Dreiecke; ein zweites Primitiv mit mode 1 teilt die
+        // Attribute.
+        val lineView = geometry.lines?.let { append(intsToBytes(it)) }
         val imageView = geometry.imageBytes?.let { append(it) }
 
         val binBytes = bin.toByteArray()
@@ -244,6 +275,20 @@ object GlbBuilder {
         )
         val indexAccessor = accessors.size - 1
 
+        // Linien-Accessor, falls vorhanden. Gleicher Aufbau wie der
+        // Dreiecks-Accessor: UNSIGNED_INT, SCALAR, ELEMENT_ARRAY_BUFFER.
+        val lineAccessor = lineView?.let { view ->
+            accessors.add(
+                buildJsonObject {
+                    put("bufferView", addView(view.first, view.second, ELEMENT_ARRAY_BUFFER))
+                    put("componentType", ComponentType.UNSIGNED_INT.gltfValue)
+                    put("count", geometry.lines!!.size)
+                    put("type", "SCALAR")
+                }
+            )
+            accessors.size - 1
+        }
+
         // --- Material (+ optionale Textur) ---
         val hasTexture = imageView != null && geometry.imageMimeType != null
         val imageViewIndex = imageView?.let { addView(it.first, it.second, null) }
@@ -305,14 +350,40 @@ object GlbBuilder {
                     buildJsonObject {
                         put("name", geometry.name)
                         putJsonArray("primitives") {
-                            add(
-                                buildJsonObject {
-                                    put("attributes", attributes)
-                                    put("indices", indexAccessor)
-                                    put("material", 0)
-                                    put("mode", 4) // TRIANGLES
-                                }
-                            )
+                            // Dreiecks-Primitiv nur, wenn es welche gibt.
+                            // Ein Accessor mit count 0 waere laut Spec
+                            // ungueltig, und ein Rueckfall auf "alle
+                            // Vertices" wuerde bei Linien Flaechen erfinden.
+                            if (indices.isNotEmpty()) {
+                                add(
+                                    buildJsonObject {
+                                        put("attributes", attributes)
+                                        put("indices", indexAccessor)
+                                        put("material", 0)
+                                        put("mode", 4) // TRIANGLES
+                                    }
+                                )
+                            }
+                            // Drahtgitter: Linien als eigenes Primitiv.
+                            //
+                            // Der Befund: Linien wurden beim Aufzeichnen
+                            // verworfen. glTF 2.0 kennt `mode` 1 (LINES)
+                            // direkt — ein Drahtgittermodell laesst sich
+                            // verlustfrei ablegen.
+                            //
+                            // Steht auch dann, wenn es KEINE Dreiecke gibt:
+                            // Ein Drahtgittermodell besteht nur aus diesem
+                            // Primitiv.
+                            if (lineAccessor != null) {
+                                add(
+                                    buildJsonObject {
+                                        put("attributes", attributes)
+                                        put("indices", lineAccessor)
+                                        put("material", 0)
+                                        put("mode", 1) // LINES
+                                    }
+                                )
+                            }
                         }
                     }
                 )
@@ -420,7 +491,154 @@ object GlbBuilder {
     data class HookResult(
         val glb: ByteArray,
         val meshCount: Int = 1,
-        val droppedTriangles: Int = 0
+        val droppedTriangles: Int = 0,
+        /**
+         * Zeichenaufrufe, die wegen `MAX_DRAW_CALLS` nicht aufgezeichnet
+         * wurden. Jeder entspricht einem Mesh, das in der Datei fehlt.
+         *
+         * Der Befund: Der Wert wurde im Skript gesetzt, aber nie
+         * uebertragen — ein Export mit 256 statt 300 Meshes sah aus wie ein
+         * vollstaendiger. Jetzt steht die Zahl im Payload und wird gemeldet.
+         */
+        val skippedDraws: Int = 0,
+        /**
+         * Gezeichnete Linien und Punkte, die nicht zu Dreiecken wurden.
+         *
+         * Der Befund: `appendTriangles` zaehlte sie in einen Zaehler, der
+         * den Payload nie erreichte. Ein Liniennetz exportierte als leere
+         * Datei, ohne dass jemand erfuhr, warum. Jetzt steht die Zahl im
+         * Payload und wird gemeldet.
+         */
+        val skippedPrimitives: Int = 0,
+        /**
+         * Bytes, die die Groessengrenze der Aufzeichnung nicht mehr
+         * durchgelassen hat (0 = alles aufgezeichnet).
+         *
+         * Der Befund: `oversize` wurde nur gemeldet, wenn gar kein Puffer
+         * durchkam. Bei teilweiser Ueberschreitung entstand ein Modell mit
+         * fehlenden Bauteilen, das wie ein vollstaendiges aussah —
+         * gemessen: erster Puffer gezeichnet, zweiter mit 25 MB
+         * verworfen, Status 'payload-sent', keine Meldung.
+         */
+        val droppedBytes: Long = 0L,
+        /**
+         * Puffer, die die Anzahlgrenze (64) nicht mehr durchgelassen hat.
+         *
+         * Der Befund: Bei `recorded.length >= MAX_BUFFERS` machte das Skript
+         * nur `return` — der Puffer verschwand ohne Spur, `droppedBytes`
+         * blieb 0. Gemessen: 70 Puffer angelegt, der gezeichnete war der
+         * 70.; er fehlte im Export, und keine Zahl nannte ihn. Seit dem Fix
+         * zaehlt das Skript die Bytes — aber 216 Byte in einer MB-Meldung
+         * ("Rund 1 MB, Grenze 24 MB") beschreiben den Fall falsch. Die Zahl
+         * der fehlenden Puffer ist die Aussage.
+         */
+        val droppedBuffers: Int = 0,
+        /**
+         * Attribute (UVs, Normalen, Farben, Tangenten), die im Puffer lagen,
+         * aber nicht in die GLB kamen.
+         *
+         * Der Befund: Die Regel „nur wenn JEDE Einheit das Attribut hat"
+         * ist richtig — eine halb gefuellte UV-Ebene setzt die fehlenden
+         * Einheiten auf (0,0), also auf die falsche Texturstelle. Sie
+         * arbeitete aber still: Gemessen an einer Einheit aus mehreren
+         * Zeichenaufrufen mit je eigenem UV-Puffer (sechs Vertices, zwei
+         * UV-Dreiergruppen) kamen die UVs nicht an, und alle acht
+         * Verlustfelder standen auf 0. Ein Modell mit Textur kommt dann
+         * ohne Texturkoordinaten an, und niemand sagt warum.
+         */
+        val droppedAttributes: Int = 0,
+        /**
+         * Wie viele verschiedene ATTRIBUTARTEN verworfen wurden (Kapitel 95).
+         *
+         * [droppedAttributes] zaehlt Vorkommnisse, dieser Wert die Arten.
+         * Der Meldungstext nennt Arten ("Texturkoordinaten, Normalen oder
+         * Farben") und griff darum auf die falsche Zahl zu: Zwei Einheiten
+         * mit je einer kaputten Normale ergaben 2 und damit "zwei Arten von
+         * Zusatzangaben", obwohl es eine Art war.
+         *
+         * 0, wenn der Recorder das Feld nicht mitgeschickt hat (aeltere
+         * Payloads) — dann greift die Meldung auf [droppedAttributes]
+         * zurueck, statt "0 Arten" zu behaupten.
+         */
+        val droppedAttributeKinds: Int = 0,
+        /**
+         * Skinning-Attribute (JOINTS_0/WEIGHTS_0), die im Puffer lagen und
+         * nicht ins GLB kamen.
+         *
+         * Eigene Zahl, weil die Ursache eine andere ist: Dort fehlte ein
+         * Attribut fuer einen Teil der Bauteile, hier wird es absichtlich
+         * verworfen — ein GLB ohne Skelett kann damit nichts anfangen, und
+         * als Vertexfarbe geschrieben war es falsch (Kapitel 85). Die
+         * gemeinsame Meldung sagte dazu "Texturkoordinaten, Normalen oder
+         * Farben" und beschrieb damit etwas, das nicht stimmte (Kapitel 86).
+         */
+        val skinningDropped: Int = 0,
+        /**
+         * Attributwerte (Positionen, Normalen, UVs, Tangenten, Farben), die
+         * als Zahl nicht lesbar waren (NaN, Infinity oder gar nichts) und
+         * durch 0 ersetzt werden mussten.
+         *
+         * Eigene Zahl, weil die Ursache eine andere ist als bei allen
+         * Verlustfeldern davor: Hier ist nichts weggefallen, es war schon
+         * vorher kaputt — im Puffer stand eine Zahl, die keine ist.
+         * Gemessen (Kapitel 91): Ein Vertex mit NaN landete im Ursprung,
+         * ohne Meldung.
+         *
+         * Der erste Anlauf vergass das `val` — Kotlin meldet das erst beim
+         * Bauen, und der Klammerpruefer sieht es nicht (Kapitel 92).
+         *
+         * Der Name war zuerst `nonFinitePositions`, weil nur die Positionen
+         * gezaehlt wurden. Seit Kapitel 94 zaehlen alle Attribute mit — ein
+         * Feldname, der nur eines von fuenf nennt, ist irrefuehrend.
+         */
+        val nonFiniteValues: Int = 0,
+        /**
+         * Gezeichnete Instanzen, die NICHT als eigene Kopien im GLB stehen.
+         *
+         * Der Befund: Das Skript zaehlte `instanceDraws` und
+         * `instanceCount` in den Payload — gelesen hat sie niemand. Ein
+         * instanzierter Zeichenaufruf mit 2 Instanzen ergab ein GLB mit
+         * einem Dreieck: Die zweite Kopie fehlte, ohne Meldung.
+         *
+         * Warum nicht einfach verdoppeln: Wie der Vertex-Shader ein
+         * Instanz-Attribut verwendet (Verschiebung? Farbe? Matrix?) steht
+         * im Shader, und den liest niemand. Aus einem VEC3-Attribut eine
+         * Translation zu *raten* waere schlimmer als der Verlust: Es
+         * entstehen Kopien an falschen Stellen, die wie echte aussehen.
+         * Deshalb wird der Verlust gemeldet, nicht erfunden.
+         */
+        val instanceCount: Int = 0,
+        /**
+         * Vollbild-Quads, die als Blit-Schritt erkannt und verworfen wurden.
+         *
+         * Der Befund: Der Filter lief im Skript, der Zaehler erreichte aber
+         * weder Payload noch Oberflaeche. Nach der Maximalfidelity-Vorgabe
+         * darf kein Filter still arbeiten — wer ein flaches Modell mit vier
+         * Vertices in [-1,1] exportiert, soll wissen, dass es als
+         * Blit-Quad eingeordnet wurde.
+         */
+        val filteredQuads: Int = 0,
+        /**
+         * Die Textur liess sich nicht lesen, weil das Canvas durch eine
+         * fremde Quelle gesperrt war (CORS). Das ist eine harte Grenze des
+         * Browsers, keine Luecke bei uns — aber der Nutzer soll sie sehen.
+         */
+        val textureBlocked: Boolean = false,
+        /**
+         * Komprimierte Textur-Uploads (ETC2, ASTC, S3TC).
+         *
+         * Der Befund: `compressedTexImage2D` war gar nicht angehaengt, und
+         * die Dokumentation behauptete, solche Uploads wuerden ueber
+         * `textureBlocked` gemeldet. Gemessen: der Hook existierte nicht,
+         * der Zaehler blieb leer, ein Viewer mit ASTC-Texturen lieferte ein
+         * Modell ohne Textur und ohne Grund.
+         *
+         * Dekodiert wird nicht: Die Bytes sind GPU-Kompression, ein Dekoder
+         * waere eine eigene Bibliothek (gegen die Leitplanke "keine
+         * externen Abhaengigkeiten"). glTF kennt diese Formate nicht; Basis
+         * Universal (KHR_texture_basisu) ist ein anderes Format.
+         */
+        val compressedTextures: Int = 0
     )
 
     fun fromHookPayload(payloadJson: String, pageUrl: String): ByteArray? =
@@ -434,20 +652,49 @@ object GlbBuilder {
             val version = (root["v"] as? JsonPrimitive)?.content?.toIntOrNull() ?: PAYLOAD_VERSION
             if (version > PAYLOAD_VERSION) return null
 
-            val positions = parseFloatArray(root["positions"]) ?: return null
-            if (positions.size < 9) return null
+            // Der Zaehler entsteht VOR dem ersten Parsen: Sonst muesste ich
+            // die Positionen ein zweites Mal lesen, nur um sie zu zaehlen
+            // (der Fehler aus Kapitel 91).
+            val unbrauchbar = IntArray(1)
+            val positions = parseFloatArray(root["positions"], unbrauchbar, 0)
+                ?: return null
+            // Eine Linie braucht sechs Zahlen (zwei Vertices), ein Dreieck
+            // neun. Die Untergrenze richtet sich nach dem Inhalt.
+            val hasLines = (parseIntArray(root["lines"])?.size ?: 0) >= 2
+            val minPositions = if (hasLines) 6 else 9
+            if (positions.size < minPositions) return null
 
             val name = (root["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                 ?: "Extracted"
 
+            // Der Befund (Kapitel 91): Ein Vertex mit NaN oder Infinity kam
+            // als `null` an — JSON kennt keine der beiden Zahlen, und
+            // `JSON.stringify` macht daraus still `null`. Der Parser machte
+            // daraus 0.0. Gemessen: [0,0,0, 1,0,0, NaN,1,0] ergab
+            // [0,0,0, 1,0,0, 0,0,0] — der Vertex liegt danach im Ursprung
+            // statt an seiner Stelle, das Dreieck ist verbogen, und es gab
+            // keine Meldung. Bei lauter NaN kollabiert das Modell zu einem
+            // Punkt, und isValid() sagt weiterhin "gueltig".
+            // Nur EINMAL parsen: Das Ergebnis oben gilt fuer Geometrie UND
+            // Zaehler. Ein zweiter Lesevorgang koennte einen anderen Zaehler
+            // ergeben, wenn sich das Feld dazwischen aendert — und
+            // `?: positions` haette den Fehler verdeckt statt ihn zu zeigen
+            // (Kapitel 91).
             val geometry = Geometry(
                 positions = positions,
-                normals = parseFloatArray(root["normals"]),
-                uvs = parseFloatArray(root["uvs"]),
-                uvs2 = parseFloatArray(root["uvs2"]),
-                tangents = parseFloatArray(root["tangents"]),
-                colors = parseFloatArray(root["colors"]),
+                // Kapitel 94: Auch die uebrigen Attribute zaehlen mit. Ein
+                // NaN in einer Normale oder UV war im Parser genauso still
+                // wie in den Positionen — der Recorder verwirft solche
+                // Ebenen inzwischen (Kapitel 93), aber der Parser ist die
+                // zweite Tuer: Ein Payload aus einem aelteren Lauf oder von
+                // Hand kaeme sonst weiterhin als 0.0 durch.
+                normals = parseFloatArray(root["normals"], unbrauchbar, 0),
+                uvs = parseFloatArray(root["uvs"], unbrauchbar, 0),
+                uvs2 = parseFloatArray(root["uvs2"], unbrauchbar, 0),
+                tangents = parseFloatArray(root["tangents"], unbrauchbar, 0),
+                colors = parseFloatArray(root["colors"], unbrauchbar, 0),
                 indices = parseIntArray(root["indices"]),
+                lines = parseIntArray(root["lines"]),
                 name = name,
                 baseColorFactor = parseFloatArray(root["baseColorFactor"]),
                 doubleSided = (root["doubleSided"] as? JsonPrimitive)?.content?.toBoolean() ?: true,
@@ -461,6 +708,29 @@ object GlbBuilder {
                 glb = glb,
                 meshCount = (root["meshCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 1,
                 droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                skippedDraws = (root["skippedDraws"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                skippedPrimitives = (root["skippedPrimitives"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                droppedBytes = (root["droppedBytes"] as? JsonPrimitive)?.content
+                    ?.toLongOrNull() ?: 0L,
+                droppedBuffers = (root["droppedBuffers"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                droppedAttributes = (root["droppedAttributes"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                droppedAttributeKinds = (root["droppedAttributeKinds"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                skinningDropped = (root["skinningDropped"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                nonFiniteValues = unbrauchbar[0],
+                instanceCount = (root["instanceCount"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                filteredQuads = (root["filteredQuads"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                textureBlocked = (root["textureBlocked"] as? JsonPrimitive)?.content
+                    ?.toBoolean() ?: false,
+                compressedTextures = (root["compressedTextures"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0
             )
         } catch (_: Exception) {
@@ -468,12 +738,46 @@ object GlbBuilder {
         }
     }
 
-    private fun parseFloatArray(element: kotlinx.serialization.json.JsonElement?): FloatArray? {
+    /**
+     * Liest ein Zahlenfeld aus dem Payload.
+     *
+     * Der Befund (Kapitel 91): Ein Vertex mit NaN oder Infinity in der
+     * Position kam als `null` an — JSON kennt keine der beiden Zahlen, und
+     * `JSON.stringify` macht daraus still `null`. Hier wurde daraus `0.0`.
+     * Gemessen: `[0,0,0, 1,0,0, NaN,1,0]` ergab `[0,0,0, 1,0,0, 0,0,0]` —
+     * der Vertex liegt danach im Ursprung statt an seiner Stelle, das
+     * Dreieck ist verbogen, und es gibt keine Meldung. Bei `Infinity` ist
+     * es dasselbe, bei lauter NaN kollabiert das ganze Modell zu einem
+     * Punkt, und `isValid()` sagt weiterhin „gueltig".
+     *
+     * Deshalb wird die Zahl der unbrauchbaren Werte zurueckgegeben. `null`
+     * im Feld heisst „nicht lesbar" und ist etwas anderes als eine 0 —
+     * Letzteres ist ein gueltiger Koordinatenwert.
+     */
+    private fun parseFloatArray(
+        element: kotlinx.serialization.json.JsonElement?,
+        nonFinite: IntArray? = null,
+        slot: Int = 0
+    ): FloatArray? {
         val array = element as? JsonArray ?: return null
         val out = FloatArray(array.size)
+        var kaputt = 0
         array.forEachIndexed { i, el ->
-            out[i] = (el as? JsonPrimitive)?.content?.toFloatOrNull() ?: 0f
+            // `null` (aus NaN/Infinity) liefert `null`, nicht 0.
+            val wert = (el as? JsonPrimitive)?.content?.toFloatOrNull()
+            if (wert == null || !wert.isFinite()) {
+                kaputt++
+                out[i] = 0f
+            } else {
+                out[i] = wert
+            }
         }
+        // ADDIEREN, nicht setzen. Alle Aufrufer teilen sich denselben Slot;
+        // mit `=` gewann das zuletzt gelesene Attribut, und ein NaN in einer
+        // Normale verschwand wieder, sobald die Farben sauber waren. Der
+        // Test `unbrauchbare Werte in mehreren Attributen ...` hat genau
+        // das gefunden (3 erwartet, 2 bekommen).
+        if (nonFinite != null) nonFinite[slot] += kaputt
         return out
     }
 

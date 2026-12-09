@@ -113,4 +113,149 @@ class ParserFieldCoverageTest {
         assertTrue(messages.contains("WEBGL_DROPPED_TRIANGLES"))
         assertTrue(messages.contains("bridgeWebglDroppedTrianglesFmt"))
     }
+
+    @Test
+    fun `der Verlust durch das Zeichenaufruf-Limit wird gemeldet`() {
+        // Der Befund: MAX_DRAW_CALLS war 16, `tooManyDraws` wurde gesetzt,
+        // aber nie in den Payload geschrieben — 20 Meshes gezeichnet,
+        // 16 geliefert, kein Wort darueber. Geprueft wird die ganze Kette,
+        // weil jede Station fuer sich richtig aussehen kann: das Skript
+        // zaehlt, der Parser liest, die Bruecke meldet.
+        // Die Skripte liegen nicht unter src/main/java; `source()` sucht
+        // dort. Deshalb hier ein eigener Pfad.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript zaehlt die uebersprungenen Aufrufe",
+            hooks.contains("skippedDraws"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld", builder.contains("skippedDraws"))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es", bridge.contains("WEBGL_SKIPPED_MESHES"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert", messages.contains("WEBGL_SKIPPED_MESHES"))
+    }
+
+    @Test
+    fun `der Verlust von Linien und Punkten wird gemeldet`() {
+        // Der Befund: `appendTriangles` zaehlte Linien und Punkte, weil sie
+        // sich nicht als Dreiecke darstellen lassen. Der Zaehler stand aber
+        // nirgends im Payload — ein Liniennetz ergab eine leere Datei, und
+        // niemand erfuhr, warum.
+        //
+        // Geprueft wird die ganze Kette: Skript schreibt das Feld, Parser
+        // liest es, Bruecke meldet es, Meldung existiert. Jede Station
+        // allein kann richtig aussehen.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript schreibt das Feld in den Payload",
+            hooks.contains("skippedPrimitives:"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld",
+            builder.contains("\"skippedPrimitives\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_SKIPPED_PRIMITIVES"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_SKIPPED_PRIMITIVES"))
+    }
+
+    @Test
+    fun `der Verlust durch die Groessengrenze wird gemeldet`() {
+        // Der Befund: `oversize` wurde nur gemeldet, wenn gar kein Puffer
+        // durchkam. Ueberschritt die Szene die Grenze nur teilweise,
+        // entstand ein Modell mit fehlenden Bauteilen, das wie ein
+        // vollstaendiges aussah.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript zaehlt die verworfenen Bytes",
+            hooks.contains("droppedBytes:"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld",
+            builder.contains("\"droppedBytes\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_PAYLOAD_TRUNCATED"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_PAYLOAD_TRUNCATED"))
+    }
+
+    @Test
+    fun `instanzierte Kopien werden gemeldet statt erfunden`() {
+        // Der Befund: Das Skript schrieb `instanceCount` in den Payload,
+        // gelesen hat es niemand. Ein Aufruf mit 2 Instanzen ergab ein
+        // GLB mit einer Kopie — das Modell sah aus wie ein Einzelstueck.
+        //
+        // Die Kopien werden NICHT geraten: Wie der Shader ein
+        // Instanz-Attribut verwendet, steht nicht in den Puffern. Der
+        // Verlust wird benannt.
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest die Instanzzahl",
+            builder.contains("\"instanceCount\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_INSTANCES_FLATTENED"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_INSTANCES_FLATTENED"))
+    }
+
+    @Test
+    fun `stille Filter und gesperrte Texturen werden gemeldet`() {
+        // Der Befund: `filteredQuads` und `textureBlocked` wurden im Skript
+        // gesetzt und von niemandem gelesen. Beide sind Aussagen ueber den
+        // Export: Der eine sagt, dass etwas bewusst weggelassen wurde, der
+        // andere, dass etwas nicht lesbar war. Nach der
+        // Maximalfidelity-Vorgabe darf keiner davon still bleiben.
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest filteredQuads",
+            builder.contains("\"filteredQuads\""))
+        assertTrue("Parser liest textureBlocked",
+            builder.contains("\"textureBlocked\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet die Quads",
+            bridge.contains("WEBGL_FILTERED_QUADS"))
+        assertTrue("Bruecke meldet die gesperrte Textur",
+            bridge.contains("WEBGL_TEXTURE_BLOCKED"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung fuer Quads existiert",
+            messages.contains("WEBGL_FILTERED_QUADS"))
+        assertTrue("Meldung fuer Textur existiert",
+            messages.contains("WEBGL_TEXTURE_BLOCKED"))
+    }
+
+    @Test
+    fun `komprimierte Texturen werden erkannt und gemeldet`() {
+        // Der Befund: `compressedTexImage2D` war gar nicht angehaengt, und
+        // die Dokumentation behauptete, solche Uploads liefen ueber
+        // `textureBlocked`. Gemessen: der Hook existierte nicht.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript haengt compressedTexImage2D an",
+            hooks.contains("compressedTexImage2D ="))
+        assertTrue("Skript schreibt den Zaehler in den Payload",
+            hooks.contains("compressedTextures:"))
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld",
+            builder.contains("\"compressedTextures\""))
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_COMPRESSED_TEXTURES"))
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_COMPRESSED_TEXTURES"))
+    }
 }

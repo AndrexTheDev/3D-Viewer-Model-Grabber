@@ -143,6 +143,29 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `eine zweite UV-Ebene ohne erste ist ungueltig`() {
+        // Der Befund: glTF verlangt, dass Texturkoordinaten-Ebenen
+        // lueckenlos bei TEXCOORD_0 beginnen. Ein Payload mit `uvs2` und
+        // ohne `uvs` ergab eine Datei mit TEXCOORD_1 und ohne TEXCOORD_0 —
+        // ungueltig, und ein Betrachter zeigt die Textur gar nicht oder an
+        // der falschen Stelle. Gemessen: kein Fehler, keine Meldung.
+        val kaputt = quad().copy(
+            uvs = null,
+            uvs2 = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
+        )
+        assertFalse("TEXCOORD_1 ohne TEXCOORD_0 muss abgelehnt werden", kaputt.isValid())
+        // Gegenprobe: Beide Ebenen bleiben gueltig.
+        assertTrue(
+            quad().copy(
+                uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f),
+                uvs2 = floatArrayOf(0.5f, 0.5f, 0.6f, 0.5f, 0.6f, 0.6f, 0.5f, 0.6f)
+            ).isValid()
+        )
+        // Und eine erste Ebene ohne zweite erst recht.
+        assertTrue(quad().copy(uvs = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)).isValid())
+    }
+
+    @Test
     fun `Tangenten landen als TANGENT`() {
         // Der Befund: COLOR_0 (RGBA) und TANGENT (xyz + Vorzeichen) sind im
         // Puffer beide VEC4. Die Zuordnung nahm das erste VEC4 als Farbe —
@@ -277,6 +300,171 @@ class GlbBuilderTest {
         val stats = GlbParser.parse(glb!!)
         assertEquals(3L, stats.vertexCount)
         assertEquals(1L, stats.triangleCount)
+    }
+
+    /**
+     * Vergleicht einen optionalen Zaehler.
+     *
+     * `assertEquals(Long, Long?)` gibt es in JUnit nicht — die drei
+     * Kandidaten (long, long, long) / (Object, Object) / (long, long) passen
+     * alle nicht auf einen nullbaren Wert. Ohne Helfer bricht schon die
+     * Testkompilierung ab. (`PrimitiveModeTest` hat denselben.)
+     */
+    private fun assertCount(expected: Long?, actual: Long?, what: String) {
+        assertEquals(what, expected, actual)
+    }
+
+    @Test
+    fun `Linien werden als eigenes Primitiv geschrieben`() {
+        // Der Befund: Linien wurden beim Aufzeichnen verworfen und nur
+        // gezaehlt. Ein Drahtgittermodell ergab eine leere Datei, obwohl
+        // glTF 2.0 `primitive.mode` 1 (LINES) kennt.
+        //
+        // Ein Modell mit Dreieck UND Linien: Beide Primitives teilen die
+        // Attribut-Accessors, der Parser zaehlt getrennt.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0, 2,2,2],
+              "indices":[0,1,2], "lines":[0,1, 1,2], "meshCount":1 }
+        """.trimIndent()
+        val glb = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(glb)
+        val stats = GlbParser.parse(glb!!.glb)
+        assertCount(1L, stats.triangleCount, "ein Dreieck")
+        assertCount(2L, stats.lineCount, "zwei Linien")
+        // Beide Primitives teilen den POSITION-Accessor. Wer ihn je
+        // Primitiv zaehlt, kommt auf 8 statt 4 — ein Fehler, der in der
+        // Detailansicht stand und den erst dieser Test aufdeckte.
+        assertCount(4L, stats.vertexCount, "vier Vertices, nicht acht")
+    }
+
+    @Test
+    fun `ein unbrauchbarer Positionswert wird gezaehlt`() {
+        // Der Befund (Kapitel 91): NaN und Infinity sind in JSON nicht
+        // darstellbar, `JSON.stringify` macht daraus still `null`, und der
+        // Parser machte daraus 0.0. Gemessen: ein Vertex mit NaN landete im
+        // Ursprung — das Dreieck ist verbogen, und es gab keine Meldung.
+        // Bei lauter NaN kollabiert das Modell zu einem Punkt, und
+        // isValid() sagt weiterhin "gueltig".
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, null,1,0], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals("ein unbrauchbarer Wert", 1, result!!.nonFiniteValues)
+    }
+
+    @Test
+    fun `auch ein unbrauchbarer Wert in einer Normale wird gezaehlt`() {
+        // Kapitel 94: Der Zaehler hing zuerst nur an den Positionen. Ein NaN
+        // in einer Normale kam im Parser genauso still als 0.0 durch — der
+        // Recorder verwirft solche Ebenen inzwischen, aber der Parser ist
+        // die zweite Tuer.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "normals":[0,0,1, null,0,1, 0,0,1], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals("ein unbrauchbarer Normale-Wert", 1, result!!.nonFiniteValues)
+    }
+
+    @Test
+    fun `unbrauchbare Werte in mehreren Attributen werden zusammen gezaehlt`() {
+        // Ein NaN in der Normale und zwei in den UVs: drei Werte.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "normals":[0,0,1, null,0,1, 0,0,1],
+              "uvs":[null,null, 1,0, 0,1], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(3, result!!.nonFiniteValues)
+    }
+
+    @Test
+    fun `ein sauberes spaeteres Attribut loescht den Zaehler nicht`() {
+        // Der Fehler: `nonFinite[slot] = kaputt` statt `+=`. Alle Attribute
+        // teilen sich Slot 0, also gewann das ZULETZT gelesene — die Farben.
+        // Ein NaN in der Normale war damit wieder unsichtbar, sobald die
+        // Farben in Ordnung waren. Genau diese Reihenfolge.
+        //
+        // Farben brauchen VIER Werte pro Vertex (RGBA). Der erste Anlauf
+        // gab drei — das Payload scheiterte an isValid(), der Parser lieferte
+        // `null`, und der Test schlug mit AssertionError statt mit einer
+        // falschen Zahl fehl. Auch das ist eine Lehre wert: Ein Test, der
+        // "null" nicht von "falscher Wert" unterscheidet, zeigt den Fehler
+        // an der falschen Stelle.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "normals":[0,0,1, null,0,1, 0,0,1],
+              "colors":[1,0,0,1, 0,1,0,1, 0,0,1,1], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals("saubere Farben duerfen den Normale-Fund nicht loeschen",
+            1, result!!.nonFiniteValues)
+    }
+
+    @Test
+    fun `die Artenzahl wird gelesen, nicht die Vorkommniszahl`() {
+        // Kapitel 95: Der Text nennt ARTEN, das Feld droppedAttributes zaehlt
+        // VORKOMMNISSE. Zwei Einheiten mit derselben kaputten Normale sind
+        // eine Art in zwei Vorkommnissen.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "droppedAttributes":2, "droppedAttributeKinds":1, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(2, result!!.droppedAttributes)
+        assertEquals("eine Art in zwei Vorkommnissen", 1, result.droppedAttributeKinds)
+    }
+
+    @Test
+    fun `ein altes Payload ohne Artenzahl meldet null Arten, nicht geraten`() {
+        // Gegenprobe: Fehlt das Feld (aelterer Recorder), darf daraus keine
+        // erfundene Zahl werden. Die Oberflaeche greift dann auf
+        // droppedAttributes zurueck.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "droppedAttributes":3, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(3, result!!.droppedAttributes)
+        assertEquals("unbekannt bleibt 0", 0, result.droppedAttributeKinds)
+    }
+
+    @Test
+    fun `brauchbare Positionen melden nichts`() {
+        // Gegenprobe: Sonst steht die Meldung bei jedem Modell.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(0, result!!.nonFiniteValues)
+    }
+
+    @Test
+    fun `ein reines Liniemodell erzeugt kein Dreiecks-Primitiv`() {
+        // Gegenprobe: Ohne Indizes gilt im Builder der Rueckfall
+        // "0..n-1 als Dreiecke". Bei einem Linienmodell waere das ein
+        // erfundenes Flaechennetz — und ein Accessor mit count 0 ist laut
+        // Spec ungueltig. Also: kein Dreiecks-Primitiv, nur Linien.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 1,1,0],
+              "lines":[0,1, 1,2], "meshCount":1 }
+        """.trimIndent()
+        val glb = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(glb)
+        val stats = GlbParser.parse(glb!!.glb)
+        // null, nicht 0: Der Parser laesst Zaehler bei 0 auf null
+        // (`takeIf { it > 0 }`) — "kein Feld" und "null Dreiecke" sind
+        // dieselbe Aussage. Die Erwartung 0L war falsch und liess die CI
+        // rot werden; die Produktionslogik ist richtig.
+        assertNull(stats.triangleCount)
+        assertCount(2L, stats.lineCount, "zwei Linien")
     }
 
     @Test

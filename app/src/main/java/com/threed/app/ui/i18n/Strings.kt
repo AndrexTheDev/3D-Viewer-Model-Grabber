@@ -398,6 +398,14 @@ interface Strings {
     fun bridgeExportChunkFailedFmt(reason: String): String
     val bridgeNoSceneFound: String
 
+    /**
+     * Eine Szene war da, aber ohne Flaechen (Kapitel 97).
+     *
+     * Getrennt von [bridgeNoSceneFound], weil die beiden eine andere Ursache
+     * und einen anderen Rat haben: Bei einer Punktwolke hilft kein Neuladen.
+     */
+    val bridgeNoSurfacesFound: String
+
     val bridgeLostAnimationAndRigging: String
     val bridgeLostAnimationsOnly: String
     val bridgeLostRiggingOnly: String
@@ -431,6 +439,89 @@ interface Strings {
      * weil sie auf nicht vorhandene Vertices zeigten. Platzhalter: Anzahl.
      */
     fun bridgeWebglDroppedTrianglesFmt(count: Int): String
+
+    /**
+     * Beim Aufzeichnen sind Zeichenaufrufe weggefallen (Limit erreicht).
+     * Platzhalter: Anzahl der fehlenden Meshes.
+     */
+    fun bridgeWebglSkippedMeshesFmt(count: Int): String
+
+    /**
+     * Beim Aufzeichnen wurden Linien oder Punkte gezeichnet, die sich nicht
+     * als Dreiecke darstellen lassen. Platzhalter: Anzahl der Grundformen.
+     */
+    fun bridgeWebglSkippedPrimitivesFmt(count: Int): String
+
+    /**
+     * Die Aufzeichnung hat die Groessengrenze erreicht. Platzhalter:
+     * verworfene Megabytes.
+     */
+    fun bridgeWebglPayloadTruncatedFmt(megabytes: Int): String
+
+    /**
+     * Anzahlgrenze statt Bytegrenze.
+     *
+     * Der Befund: Ein Puffer jenseits von 64 Stueck fiel still weg. Seit dem
+     * Fix zaehlt das Skript ihn, aber die MB-Meldung war die falsche Form:
+     * 216 Byte wurden zu "Rund 1 MB ... (Grenze 24 MB)" — eine Aussage ueber
+     * die Bytegrenze, die hier gar nicht gegriffen hatte.
+     */
+    fun bridgeWebglDroppedBuffersFmt(count: Int): String
+
+    /**
+     * Attribute (UV, Normale, Farbe, Tangente), die im Puffer lagen, aber
+     * nicht in die Datei kamen.
+     *
+     * Der Befund: Die Regel „nur uebernehmen, wenn jede Einheit das
+     * Attribut hat" ist richtig, arbeitete aber still. Ein Modell mit
+     * Textur kam ohne Texturkoordinaten an, alle Verlustfelder standen
+     * auf 0.
+     */
+    /**
+     * Skinning-Attribute (JOINTS_0/WEIGHTS_0), die im Puffer lagen und
+     * nicht ins GLB kamen.
+     *
+     * Eigene Meldung, weil die Ursache eine andere ist als bei
+     * [bridgeWebglDroppedAttributesFmt]: Dort fehlte ein Attribut fuer
+     * einen Teil der Bauteile, hier ist es absichtlich verworfen worden —
+     * ein GLB ohne Skelett kann damit nichts anfangen, und als Farbe
+     * geschrieben war es falsch. Gemessen (Kapitel 86): Ein JOINTS_0 zaehlte
+     * als "Texturkoordinaten, Normalen oder Farben", obwohl er keins von
+     * beidem ist. Der Satz beschrieb damit einen Sachverhalt, der nicht
+     * stimmte.
+     */
+    fun bridgeWebglSkinningDroppedFmt(count: Int): String
+
+    /**
+     * Positionswerte, die keine Zahlen waren (NaN/Infinity) und durch 0
+     * ersetzt wurden. Platzhalter: Anzahl der Werte.
+     *
+     * Eigene Meldung, weil die Ursache eine andere ist als bei allen
+     * Verlustfeldern davor: Hier ist nichts weggefallen — im Puffer stand
+     * eine Zahl, die keine ist. Gemessen (Kapitel 91): Ein Vertex mit NaN
+     * landete im Ursprung, ohne Meldung.
+     */
+    fun bridgeWebglNonFiniteFmt(count: Int): String
+    fun bridgeWebglDroppedAttributesFmt(count: Int): String
+
+    /**
+     * Die Szene zeichnet Kopien per Instanzierung, der Export enthaelt die
+     * Form nur einmal. Platzhalter: Anzahl der Instanzen.
+     */
+    fun bridgeWebglInstancesFlattenedFmt(count: Int): String
+
+    /**
+     * Verworfene Vollbild-Quads (Blit-Schritte). Platzhalter: Anzahl.
+     */
+    fun bridgeWebglFilteredQuadsFmt(count: Int): String
+
+    /** Die Textur liess sich nicht lesen (CORS-Sperre). */
+    val bridgeWebglTextureBlocked: String
+
+    /**
+     * Komprimierte Textur-Uploads. Platzhalter: Anzahl.
+     */
+    fun bridgeWebglCompressedTexturesFmt(count: Int): String
 
     /** Animationen **und** Materialien fehlen. */
     val bridgeLostAnimationsAndMaterials: String
