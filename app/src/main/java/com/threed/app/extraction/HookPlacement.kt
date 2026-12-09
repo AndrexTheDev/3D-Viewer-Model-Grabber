@@ -58,10 +58,10 @@ object HookPlacement {
      * Fehler, der sich erst bei bestimmten Skriptinhalten zeigt.
      */
     fun place(html: String, scriptTag: String): Result {
-        // Auch hier ueber den Tag-Namen statt ueber `<head>`: Geschrieben
-        // wird zwar meist `<head>`, aber `<head >` und `<head
->` sind
-        // gueltiges HTML. Ein Suchwort `<head>` findet die nicht.
+        // Auch hier ueber den Tag-Namen statt ueber ein festes Suchwort:
+        // Geschrieben wird meist die enge Form, aber ein Leerzeichen vor der
+        // schliessenden Klammer ist gueltiges HTML. Ein Suchwort mit der
+        // Klammer darin findet diese Form nicht.
         insertAfterTagName(html, "head", "\n$scriptTag")?.let {
             return Result(it, Where.HEAD)
         }
