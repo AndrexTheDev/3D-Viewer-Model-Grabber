@@ -512,6 +512,9 @@
     // (siehe MAX_INSTANCES). Ohne dieses Feld waere die gekappte Zahl eine
     // stille Falschaussage.
     instanceOverflow: 0,
+    // Bytes, die an der ANZAHL-Grenze (MAX_BUFFERS) verloren gingen —
+    // getrennt von `droppedBytes` (Byte-Grenze), siehe oben.
+    countLimitBytes: 0,
     // Welche ATTRIBUTARTEN verworfen wurden — je Art hoechstens einmal.
     //
     // Der Befund (Kapitel 95): `droppedAttributes` zaehlt VORKOMMNISSE, der
@@ -799,7 +802,17 @@
       // stand. Nach der Maximalfidelity-Vorgabe darf kein Verlust still
       // sein; die Bytes gehoeren in dieselbe Meldung wie der Fall darunter.
       recorder.oversize = true;
-      recorder.droppedBytes = (recorder.droppedBytes || 0) + size;
+      // Die Bytes der ANZAHL-Grenze gehoeren nicht in `droppedBytes`.
+      //
+      // Der Befund (Kapitel 100): Hier stand `droppedBytes += size`, und
+      // `droppedBytes` speist die Meldung "Rund N MB Geometrie passten nicht
+      // in einen Durchgang (Grenze 24 MB)". Gemessen: 200 Puffer mit je
+      // 400 Byte (weit unter 24 MB, aber ueber der 64er-Grenze) ergaben
+      // `droppedBuffers 138` und `droppedBytes 54442` = 54 KB. Der Nutzer
+      // hoerte "Anzahlgrenze 64" UND "Rund 1 MB passten nicht (Grenze
+      // 24 MB)" — zwei Meldungen, von denen die zweite eine Ursache nennt,
+      // die nie gegriffen hat, und aus 54 KB ein MB macht.
+      recorder.countLimitBytes = (recorder.countLimitBytes || 0) + size;
       recorder.droppedBuffers = (recorder.droppedBuffers || 0) + 1;
       return;
     }
@@ -3078,6 +3091,7 @@
       // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
       // Rundungsfehler aus, 6 fehlende Puffer nicht.
       droppedBuffers: recorder.droppedBuffers || 0,
+      countLimitBytes: recorder.countLimitBytes || 0,
       // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
       // (halb gefuellt waere falsch), aber gezaehlt.
       //
@@ -3579,6 +3593,7 @@
       // die Bytes allein die Ursache verschweigen — 216 Byte sehen nach
       // Rundungsfehler aus, 6 fehlende Puffer nicht.
       droppedBuffers: recorder.droppedBuffers || 0,
+      countLimitBytes: recorder.countLimitBytes || 0,
       // Attribute, die nur ein Teil der Einheiten hatte: nicht uebernommen
       // (halb gefuellt waere falsch), aber gezaehlt.
       //

@@ -548,6 +548,17 @@ object GlbBuilder {
          */
         val droppedBuffers: Int = 0,
         /**
+         * Bytes, die an der ANZAHL-Grenze (64 Puffer) verloren gingen
+         * (Kapitel 100).
+         *
+         * Der Befund: Das Skript addierte sie zu [droppedBytes]. Das Feld
+         * speist aber die Meldung "Rund N MB Geometrie passten nicht in einen
+         * Durchgang (Grenze 24 MB)" — eine Ursache, die bei der Anzahlgrenze
+         * nie gegriffen hat. Gemessen: 200 Puffer mit je 400 Byte ergaben
+         * `droppedBuffers 138` und "Rund 1 MB" fuer 54 KB.
+         */
+        val countLimitBytes: Int = 0,
+        /**
          * Attribute (UVs, Normalen, Farben, Tangenten), die im Puffer lagen,
          * aber nicht in die GLB kamen.
          *
@@ -756,6 +767,8 @@ object GlbBuilder {
                 droppedBytes = (root["droppedBytes"] as? JsonPrimitive)?.content
                     ?.toLongOrNull() ?: 0L,
                 droppedBuffers = (root["droppedBuffers"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                countLimitBytes = (root["countLimitBytes"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 droppedAttributes = (root["droppedAttributes"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,

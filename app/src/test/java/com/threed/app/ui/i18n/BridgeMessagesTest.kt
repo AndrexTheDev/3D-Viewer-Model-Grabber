@@ -270,16 +270,62 @@ class BridgeMessagesTest {
         // Gemessen: erster Puffer gezeichnet, zweiter mit 25 MB verworfen,
         // Status 'payload-sent', keine Meldung — ein Modell mit fehlenden
         // Teilen sah vollstaendig aus.
+        // Seit Kapitel 100 wird der Wert in BYTES uebergeben, nicht in MB:
+        // Die Bruecke rundete vorher auf ganze MB und machte aus 54 KB
+        // "1 MB". 25 MB sind 26214400 Byte.
         val de = BridgeMessages.text(
-            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "25", StringsDe)
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "26214400", StringsDe)
         val en = BridgeMessages.text(
-            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "25", StringsEn)
-        assertTrue("MB-Zahl fehlt auf Deutsch: $de", de.contains("25"))
-        assertTrue("MB-Zahl fehlt auf Englisch: $en", en.contains("25"))
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "26214400", StringsEn)
+        assertTrue("MB-Zahl fehlt auf Deutsch: $de", de.contains("25 MB"))
+        assertTrue("MB-Zahl fehlt auf Englisch: $en", en.contains("25 MB"))
         assertTrue("deutsche Fassung sagt nicht, dass etwas fehlt: $de",
             de.contains("unvoll"))
         assertTrue("englische Fassung sagt nicht, dass etwas fehlt: $en",
             en.contains("incomplete"))
+    }
+
+    @Test
+    fun `54 Kilobyte werden nicht zu einem Megabyte`() {
+        // Der Befund (Kapitel 100): `(droppedBytes / 1 MB).coerceAtLeast(1)`
+        // machte aus 54442 Byte "Rund 1 MB". Ein Zwanzigfaches des echten
+        // Werts, und die Meldung nannte die 24-MB-Grenze, die hier gar nicht
+        // gegriffen hatte. Gemessen: 200 Puffer mit je 400 Byte, 138 davon
+        // verworfen.
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "54442", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_PAYLOAD_TRUNCATED, "54442", StringsEn)
+        assertTrue("deutsche Fassung nennt keine KB: $de", de.contains("53 KB"))
+        assertTrue("englische Fassung nennt keine KB: $en", en.contains("53 KB"))
+        assertFalse("deutsche Fassung rundet auf MB: $de", de.contains("1 MB"))
+        assertFalse("englische Fassung rundet auf MB: $en", en.contains("1 MB"))
+    }
+
+    @Test
+    fun `die Anzahlgrenze meldet ihre eigene Menge`() {
+        // Kapitel 100: Die Bytes der Anzahlgrenze gehoeren zur Anzahl-Meldung,
+        // nicht zur Byte-Grenze. Wert: "Puffer|Bytes".
+        val de = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS, "138|54442", StringsDe)
+        val en = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS, "138|54442", StringsEn)
+        assertTrue("Anzahl fehlt auf Deutsch: $de", de.contains("138"))
+        assertTrue("Anzahl fehlt auf Englisch: $en", en.contains("138"))
+        assertTrue("Menge fehlt auf Deutsch: $de", de.contains("53 KB"))
+        assertTrue("Menge fehlt auf Englisch: $en", en.contains("53 KB"))
+        // Und sie nennt weiterhin die richtige Grenze.
+        assertTrue("deutsche Fassung nennt die Anzahlgrenze nicht: $de",
+            de.contains("64"))
+        assertTrue("englische Fassung nennt die Anzahlgrenze nicht: $en",
+            en.contains("64"))
+        // Ohne Bytes (alter Aufruf mit einer Zahl) darf sie nicht abstuerzen
+        // und keine erfundene Menge nennen.
+        val alt = BridgeMessages.text(
+            BridgeMessages.Kind.WEBGL_DROPPED_BUFFERS, "6", StringsDe)
+        assertTrue("alte Form bricht: $alt", alt.contains("6 Puffer"))
+        assertTrue("alte Form nennt eine Menge, die sie nicht kennt: $alt",
+            alt.contains("0 Byte"))
     }
     @Test
     fun `instanzierte Kopien nennen ihre Anzahl`() {
@@ -370,7 +416,7 @@ class BridgeMessagesTest {
     }
 
     @Test
-    fun `fehlende Puffer nennen ihre Anzahl und nicht Megabytes`() {
+    fun `fehlende Puffer nennen ihre Anzahl und nicht fremde Megabytes`() {
         // Der Befund: Ein Puffer jenseits der Anzahlgrenze (64) fiel still
         // weg. Nach dem Fix zaehlte das Skript die Bytes - und die Meldung
         // sagte bei 216 Byte "Rund 1 MB Geometrie passten nicht (Grenze
