@@ -1,5 +1,6 @@
 package com.threed.app.extraction
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -164,6 +165,38 @@ class ParserFieldCoverageTest {
         val messages = source("ui/i18n/BridgeMessages.kt")
         assertTrue("Meldung existiert",
             messages.contains("WEBGL_SKIPPED_PRIMITIVES"))
+    }
+
+    @Test
+    fun `die WebGL-Byte-Grenze steht nur an einer Stelle`() {
+        // Kapitel 105: In Kapitel 103 hatte ich `"24"` als Literal an die
+        // Meldung geschrieben — derselbe Fehler wie das Literal aus
+        // Kapitel 96, nur eine Ebene hoeher. Die Zahl ist im Skript
+        // definiert (`MAX_PAYLOAD_BYTES`); hier stand sie noch einmal
+        // getippt. Zwei Konstanten, die auseinanderlaufen koennen, ohne dass
+        // es jemand merkt — und der Text nennt dann eine Grenze, die nicht
+        // mehr gilt.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+
+        // Die Grenze aus dem Skript lesen, nicht raten.
+        val m = Regex("MAX_PAYLOAD_BYTES = (\\d+) \\* 1024 \\* 1024").find(hooks)
+        assertTrue("MAX_PAYLOAD_BYTES im Skript nicht gefunden", m != null)
+        val grenzeMb = m!!.groupValues[1].toInt()
+        assertEquals(
+            "Die Kotlin-Konstante nennt eine andere Grenze als hooks.js",
+            grenzeMb, WEBGL_PAYLOAD_LIMIT_MB
+        )
+
+        // Und die Meldung tippt die Zahl nicht mehr selbst.
+        val client = source("extraction/ExtractorWebViewClient.kt")
+        assertTrue("die Grenze wird als Literal getippt",
+            !client.contains("EXPORT_TOO_LARGE,\n                    \"2"))
+        assertTrue("die Meldung nutzt die Konstante",
+            client.contains("WEBGL_PAYLOAD_LIMIT_MB"))
     }
 
     @Test
