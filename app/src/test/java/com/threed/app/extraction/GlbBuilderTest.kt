@@ -318,7 +318,9 @@ class GlbBuilderTest {
         assertNotNull(result)
         assertEquals(138, result!!.droppedBuffers)
         assertEquals(54442, result.countLimitBytes)
-        assertEquals(0L, result.droppedBytes, "die Byte-Grenze hat nicht gegriffen")
+        // Ueber den Helfer, nicht ueber assertEquals: (Long, Long?, String)
+        // gibt es in JUnit nicht — genau dafuer steht `assertCount` unten.
+        assertCount(0L, result.droppedBytes, "die Byte-Grenze hat nicht gegriffen")
     }
 
     @Test
@@ -332,7 +334,7 @@ class GlbBuilderTest {
         """.trimIndent()
         val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
         assertNotNull(result)
-        assertEquals(26214400L, result!!.droppedBytes)
+        assertCount(26214400L, result!!.droppedBytes, "die Bytes der Byte-Grenze")
         assertEquals(0, result.countLimitBytes)
     }
 
