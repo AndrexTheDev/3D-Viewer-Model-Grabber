@@ -9755,9 +9755,6 @@ Zwei Details, die leicht falsch werden:
 
 ---
 
-
----
-
 ## 122. „Modell wird geladen …" — für immer
 
 ### 122.1 Der Befund
