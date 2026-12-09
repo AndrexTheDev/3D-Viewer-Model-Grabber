@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 728 |
+| Kotlin gesamt | 698 | 729 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -8096,6 +8096,56 @@ Für `too-large` gibt es die Meldung `EXPORT_TOO_LARGE` bereits („Export zu gr
 | JS-Tests | 197 | 199 |
 | Kotlin `BridgeMessagesTest` | 29 | 30 |
 | Kotlin gesamt | 727 | 728 |
+
+---
+
+## 104. Der Fehler, der als fehlende Szene galt
+
+### 104.1 Der Befund
+
+Nach Kapitel 103 blieben zwei Statuswerte übrig, die die Stufenkette nicht
+kannte:
+
+| Status | Bedeutung | Behandlung |
+|---|---|---|
+| `unavailable` | Die Funktion gibt es auf dieser Seite nicht | keine |
+| `error: …` | Das Skript hat eine Ausnahme geworfen | keine |
+| *(alles andere)* | – | nächste Stufe |
+
+Beide fielen in den `else`-Zweig, die Kette lief durch alle Stufen und meldete
+am Ende **„Keine exportierbare Szene gefunden"**.
+
+Für `error:` heißt das: Ein Fehler in **unserem eigenen Skript** wurde dem
+Nutzer als fehlendes Modell verkauft. Die Meldung schickt ihn auf die Suche
+nach etwas, das er nicht finden kann — und der eigentliche Grund war in der
+Ausnahme stand bereits da, nur nicht sichtbar.
+
+### 104.2 Zwei Fälle, zwei Behandlungen
+
+`error: …` → `WEBGL_FAILED` mit dem Grund aus der Ausnahme. Der Grund ist
+technisch und kommt aus dem Skript; die Einordnung („fehlgeschlagen")
+übersetzt der Fall.
+
+`unavailable` → eigener Fall `STAGE_UNAVAILABLE`, **nicht** `WEBGL_FAILED` mit
+einem Grund-String. Der Grund dafür ist derselbe wie in Kapitel 30:
+
+> „Diese Schicht kennt keine Sprache — sie stand hier aber bisher nur auf
+> Deutsch, und die Oberfläche zeigte den Text unverändert an."
+> — Kommentar an `pushMessage`
+
+Mein erster Anlauf schrieb genau das hin: `"Stufe nicht verfuegbar"` als
+String in `ExtractorWebViewClient`. Ein deutscher Satz an einer Stelle, die
+die Sprache nicht kennt — der Fehler, den der Kommentar zwei Dateien weiter
+beschreibt.
+
+### 104.3 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `throw new Error("boom")` | „Keine exportierbare Szene gefunden" | „WebGL-Export fehlgeschlagen: boom" |
+| `unavailable` | dito | „Diese Seite hat eine ältere Fassung des Export-Skripts …" |
+| Kotlin `BridgeMessagesTest` | 30 | 31 |
+| Kotlin gesamt | 728 | 729 |
 
 ---
 
