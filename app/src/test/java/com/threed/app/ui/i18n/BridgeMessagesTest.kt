@@ -225,10 +225,20 @@ class BridgeMessagesTest {
             BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES, "7", StringsEn)
         assertTrue("Zahl fehlt auf Deutsch: $de", de.contains("7"))
         assertTrue("Zahl fehlt auf Englisch: $en", en.contains("7"))
-        assertTrue("deutsche Fassung nennt keine Linien: $de",
-            de.contains("Linien"))
-        assertTrue("englische Fassung nennt keine lines: $en",
-            en.contains("lines"))
+        // Kapitel 97: Der Zaehler zaehlt VERTICES in POINTS-Aufrufen. Linien
+        // werden seit Kapitel 73 uebernommen und fuellen den Zaehler nicht
+        // mehr. Der Text nennt darum Punkte — vorher stand hier "Linien",
+        // und das war richtig, solange der Zaehler beides meinte.
+        assertTrue("deutsche Fassung nennt keine Punkte: $de",
+            de.contains("Punkte"))
+        assertTrue("englische Fassung nennt keine points: $en",
+            en.contains("points"))
+        // Die Gegenrichtung: Der Text darf Linien NICHT als fehlend
+        // hinstellen — sie sind in der Datei.
+        assertTrue("deutsche Fassung behauptet fehlende Linien: $de",
+            !de.contains("Linien fehlen"))
+        assertTrue("englische Fassung behauptet fehlende lines: $en",
+            !en.contains("lines are missing"))
     }
     @Test
     fun `die Groessengrenze nennt die verworfene Menge`() {
