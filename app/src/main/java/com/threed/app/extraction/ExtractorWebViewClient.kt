@@ -11,6 +11,20 @@ import android.webkit.WebViewClient
 import java.io.ByteArrayInputStream
 
 /**
+ * Die Byte-Grenze des WebGL-Recorders — Gegenstueck zu `MAX_PAYLOAD_BYTES` in
+ * hooks.js (Kapitel 105).
+ *
+ * Sie stand in Kapitel 103 als Literal `"24"` an der Meldung. Das ist derselbe
+ * Fehler wie in Kapitel 96: Eine Zahl, die im Skript definiert ist, wird hier
+ * noch einmal getippt. Zwei Konstanten, die auseinanderlaufen koennen, ohne
+ * dass es jemand merkt — der Text nennt dann eine Grenze, die nicht mehr gilt.
+ *
+ * Der Unit-Test `die WebGL-Byte-Grenze steht nur an einer Stelle` prueft, dass
+ * der Wert zu hooks.js passt.
+ */
+internal const val WEBGL_PAYLOAD_LIMIT_MB = 24
+
+/**
  * Das Herzstück der Extraktion. Kombiniert vier Strategien:
  *
  *  B) Netzwerk-Interception — shouldInterceptRequest erkennt Modell-URLs
@@ -614,9 +628,11 @@ class ExtractorWebViewClient(
                 // in den else-Zweig gefallen. Gemessen: ein Puffer mit 28 MB
                 // ergab "Keine exportierbare Szene gefunden", obwohl die
                 // Szene da war und nur zu gross.
+                // Die Grenze als Konstante, nicht als getippte Zahl
+                // (Kapitel 105) — siehe WEBGL_PAYLOAD_LIMIT_MB.
                 bridge.pushMessage(
                     BridgeMessages.Kind.EXPORT_TOO_LARGE,
-                    "24"
+                    WEBGL_PAYLOAD_LIMIT_MB.toString()
                 )
                 onFinished?.invoke()
             } else if (result == "no-buffers") {

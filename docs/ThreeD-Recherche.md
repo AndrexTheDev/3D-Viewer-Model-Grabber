@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 729 |
+| Kotlin gesamt | 698 | 730 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -8146,6 +8146,65 @@ beschreibt.
 | `unavailable` | dito | „Diese Seite hat eine ältere Fassung des Export-Skripts …" |
 | Kotlin `BridgeMessagesTest` | 30 | 31 |
 | Kotlin gesamt | 728 | 729 |
+
+---
+
+## 105. Das Literal, das ich selbst geschrieben habe
+
+### 105.1 Der Befund
+
+Eine Runde nach Kapitel 96 („das Literal im Payload") habe ich dasselbe getan:
+
+```kotlin
+} else if (result == "too-large") {
+    bridge.pushMessage(
+        BridgeMessages.Kind.EXPORT_TOO_LARGE,
+        "24"                     // ← getippt, nicht abgeleitet
+    )
+```
+
+Die 24 ist die Byte-Grenze des WebGL-Recorders. Sie steht in `hooks.js` als
+`MAX_PAYLOAD_BYTES = 24 * 1024 * 1024`, und sie stand in zwei Meldungstexten
+noch einmal. Jetzt an einer vierten Stelle — und keine davon weiß von den
+anderen.
+
+Wird die Grenze im Skript angehoben, meldet die App weiter „Grenze 24 MB". Der
+Nutzer bekommt eine Grenze genannt, die nicht mehr gilt, und kann sich auf
+einen Export freuen, der längst scheitert.
+
+### 105.2 Der Unterschied zur Doppelung in den Texten
+
+Bei den zwei Meldungstexten ist die Zahl Teil des Satzes („Grenze 24 MB") — sie
+gehört dahin, solange sie stimmt. Der Fehler in `ExtractorWebViewClient` war
+ein anderer: Eine **Konstante der Logik** wurde zur Anzeige getippt. Die
+Wiederholung in einem Satz ist Absicht, die in einem Parameter ist ein Fehler.
+
+### 105.3 Der Fix
+
+```kotlin
+internal const val WEBGL_PAYLOAD_LIMIT_MB = 24
+```
+
+Und ein Test, der die beiden Konstanten gegeneinander hält — er liest den Wert
+**aus `hooks.js`**, statt ihn zu raten:
+
+```kotlin
+val m = Regex("MAX_PAYLOAD_BYTES = (\\d+) \\* 1024 \\* 1024").find(hooks)
+assertEquals(grenzeMb, WEBGL_PAYLOAD_LIMIT_MB)
+```
+
+Der Test prüft außerdem, dass die Meldung die Konstante benutzt und die Zahl
+nicht mehr getippt wird. Damit kann die Grenze nur noch an einer Stelle
+veraltet sein — und dann wird die CI rot.
+
+### 105.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Grenze im Skript | 24 | 24 |
+| Grenze in Kotlin | getippt `"24"` | Konstante, per Test gebunden |
+| Stellen, die auseinanderlaufen können | 2 | 1 |
+| Kotlin gesamt | 729 | 730 |
 
 ---
 
