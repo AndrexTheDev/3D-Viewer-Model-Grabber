@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 734 |
+| Kotlin gesamt | 698 | 739 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -8285,6 +8285,89 @@ nicht ihr letztes Element.
 | Anzeige | `lastOrNull()` | alle Meldungen, erste zuerst |
 | Fehler-Snackbar | `lastOrNull()` | unverändert (Fehler sind einzeln) |
 | Kotlin gesamt | 730 | 734 (`MessageOrderTest`, 4 Tests) |
+
+---
+
+
+---
+
+## 107. Die Meldung, die niemand lesen konnte
+
+### 107.1 Der Befund
+
+Kapitel 106 hat die Runde zu einem Text zusammengefasst. Ein Blick auf die
+Anzeige zeigt, dass sie dadurch unlesbar wurde:
+
+```kotlin
+snackbar.showSnackbar(bridge.localizedAll(t))
+```
+
+`showSnackbar(message)` ohne weitere Angaben benutzt `SnackbarDuration.Short` —
+**vier Sekunden**. Der zusammengefasste Text misst an den vier Meldungen des
+`no-geometry`-Wegs:
+
+| Meldung | Zeichen |
+|---|---|
+| `NO_SURFACES_FOUND` | 209 |
+| `WEBGL_SKIPPED_PRIMITIVES` | 239 |
+| `WEBGL_REPEATED_DRAWS` | 287 |
+| `WEBGL_SKIPPED_MESHES` | 202 |
+| **zusammen** | **937** |
+
+Bei einem vorsichtigen Lesetempo von 15 Zeichen je Sekunde passen in vier
+Sekunden **60 Zeichen**. Der Nutzer sah den halben ersten Satz — „Die Ansicht
+zeichnet nur Punkte, kei…" — und dann war es weg. Allein die erste Meldung
+braucht vierzehn Sekunden.
+
+Kapitel 106 hat die Meldung also gerettet und sie dabei unlesbar gemacht. Der
+Fehler war nicht die Zusammenfassung, sondern die feste Dauer.
+
+### 107.2 Die Dauer folgt der Länge
+
+```kotlin
+object SnackbarTiming {
+    const val CHARS_PER_SECOND = 15
+    fun durationFor(textLength: Int) = when {
+        textLength <= 60  -> SnackbarDuration.Short        //  4 s
+        textLength <= 150 -> SnackbarDuration.Long         // 10 s
+        else              -> SnackbarDuration.Indefinite   // steht, bis getippt
+    }
+}
+```
+
+Die zwei Grenzen sind keine runden Zahlen, sondern die Lesezeit der Stufen:
+60 Zeichen / 15 = 4 s, 150 / 15 = 10 s. Wer sie verschiebt, verschiebt auch
+das Verhältnis — der Test prüft beide Seiten:
+
+```kotlin
+assertEquals(4, SnackbarTiming.secondsNeeded(60))
+assertEquals(10, SnackbarTiming.secondsNeeded(150))
+```
+
+Dazu `withDismissAction = true`: Was stehen bleibt, muss sich wegtippen lassen.
+
+### 107.3 Warum nicht einfach immer `Indefinite`
+
+Weil dann jede Meldung stehen bliebe und der Nutzer sie **jedes Mal** wegtippen
+müsste — auch „Modell gespeichert". Die Abstufung ist der Punkt: kurze
+Bestätigung verschwindet von selbst, lange Erklärung wartet.
+
+### 107.4 Was ich unterwegs verworfen habe
+
+Ich hatte zuerst einen eigenen `SnackbarHost` mit `actionOnNewLine` gebaut,
+um mehr Zeilen zu zeigen. Die Parameter habe ich **nicht** gegen die installierte
+Material3-Fassung geprüft — geraten. Ein unbekannter Parameter ist ein
+Kompilierfehler, und ich hätte es erst in der CI gesehen. Zurückgenommen: Der
+belegte Fehler war die Dauer, nicht die Zeilenzahl.
+
+### 107.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 937 Zeichen | 4 s (60 Zeichen sichtbar) | steht, bis geschlossen |
+| 209 Zeichen | 4 s | 10 s (genug für 150) |
+| „Modell gespeichert" | 4 s | 4 s (unverändert) |
+| Kotlin gesamt | 734 | 739 (`SnackbarTimingTest`, 5 Tests) |
 
 ---
 

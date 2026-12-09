@@ -1,5 +1,7 @@
 package com.threed.app.ui.browser
 
+import com.threed.app.ui.SnackbarTiming
+
 import android.annotation.SuppressLint
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -581,7 +583,15 @@ fun BrowserScreen(container: AppContainer) {
         // `messages` bleibt als Abhaengigkeit: Ohne den Zugriff liefe der
         // Effekt beim ersten Aufbau mit einer leeren Liste.
         if (messages.isNotEmpty()) {
-            snackbar.showSnackbar(bridge.localizedAll(t))
+            val text = bridge.localizedAll(t)
+            // Dauer nach Laenge, nicht fest (Kapitel 107). Eine Meldung, die
+            // laenger steht als sie zu lesen ist, verschwindet ungelesen; eine,
+            // die zu kurz steht, zwingt zum zweiten Export.
+            snackbar.showSnackbar(
+                message = text,
+                withDismissAction = true,
+                duration = SnackbarTiming.durationFor(text.length)
+            )
         }
     }
 
