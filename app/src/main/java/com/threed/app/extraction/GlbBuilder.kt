@@ -493,6 +493,20 @@ object GlbBuilder {
         val meshCount: Int = 1,
         val droppedTriangles: Int = 0,
         /**
+         * Zeichenaufrufe, die dieselben Dreiecke noch einmal beschreiben
+         * (Kapitel 98).
+         *
+         * Ein Schattenpass zeichnet jedes Mesh ein zweites Mal: gleicher
+         * Positionspuffer, gleiche Modellmatrix, gleicher Indexpuffer,
+         * gleiche Laenge — nur der Shader ist ein anderer. Der Recorder
+         * fasst solche Aufrufe als Materialgruppen eines Meshes zusammen und
+         * haengt die Indizes doppelt an. Gemessen: ein Dreieck, dreimal
+         * gezeichnet, ergab `indices [0,1,2,0,1,2,0,1,2]` bei drei
+         * Vertices — drei deckungsgleiche Flaechen, Z-Fighting und dreifache
+         * Groesse.
+         */
+        val repeatedDraws: Int = 0,
+        /**
          * Zeichenaufrufe, die wegen `MAX_DRAW_CALLS` nicht aufgezeichnet
          * wurden. Jeder entspricht einem Mesh, das in der Datei fehlt.
          *
@@ -708,6 +722,8 @@ object GlbBuilder {
                 glb = glb,
                 meshCount = (root["meshCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 1,
                 droppedTriangles = (root["droppedTriangles"] as? JsonPrimitive)?.content
+                    ?.toIntOrNull() ?: 0,
+                repeatedDraws = (root["repeatedDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,
                 skippedDraws = (root["skippedDraws"] as? JsonPrimitive)?.content
                     ?.toIntOrNull() ?: 0,

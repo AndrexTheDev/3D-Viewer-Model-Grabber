@@ -159,6 +159,29 @@ class BridgeMessagesTest {
     }
 
     @Test
+    fun `die Wiederholungsmeldung sagt, dass nichts fehlt`() {
+        // Kapitel 98: Alle anderen WebGL-Meldungen berichten einen Verlust.
+        // Diese nicht — doppelte Geometrie ist zu VIEL, nicht zu wenig. Ohne
+        // den Satz "Es fehlt nichts" sucht der Nutzer ein fehlendes Teil,
+        // das es nie gab.
+        val de1 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_REPEATED_DRAWS, "1", StringsDe)
+        val de3 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_REPEATED_DRAWS, "3", StringsDe)
+        val en3 = BridgeMessages.text(BridgeMessages.Kind.WEBGL_REPEATED_DRAWS, "3", StringsEn)
+
+        assertTrue("deutsche Fassung nennt keinen Schattenpass: $de1",
+            de1.contains("Schatten"))
+        assertTrue("deutsche Fassung sagt nicht, dass nichts fehlt: $de1",
+            de1.contains("fehlt nichts"))
+        assertTrue("deutsche Fassung sagt nicht, dass nichts fehlt: $de3",
+            de3.contains("fehlt nichts"))
+        assertTrue("englische Fassung sagt nicht, dass nichts fehlt: $en3",
+            en3.contains("Nothing is missing"))
+        // Und sie darf nicht wie eine Verlustmeldung klingen.
+        assertTrue("deutsche Fassung klingt nach Verlust: $de3",
+            !de3.contains("fehlen"))
+    }
+
+    @Test
     fun `unknown text passes through untouched`() {
         // Texte von der Seite selbst sind nicht von der App — sie werden
         // nicht uebersetzt und auch nicht verschluckt.

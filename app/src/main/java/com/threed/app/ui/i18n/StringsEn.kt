@@ -528,6 +528,18 @@ object StringsEn : Strings {
     override val bridgeNoSceneFound =
         "No exportable scene found. Reload the page or use the detected models list."
 
+    override fun bridgeWebglRepeatedDrawsFmt(count: Int) =
+        if (count == 1) {
+            "One part was drawn twice (a shadow or mirror pass). Both copies " +
+                "lie exactly on top of each other: the file is larger than " +
+                "needed, and the surface may flicker in the preview. Nothing " +
+                "is missing."
+        } else {
+            "$count parts were drawn twice (shadow or mirror passes). The " +
+                "copies lie exactly on top of each other: the file is larger " +
+                "than needed, and the preview may flicker. Nothing is missing."
+        }
+
     override val bridgeNoSurfacesFound =
         "The view draws points only, no surfaces. Points cannot be saved as a " +
             "triangle mesh — the model is there, it just has no surface. A " +

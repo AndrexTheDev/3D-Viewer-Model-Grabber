@@ -3387,3 +3387,61 @@ test('ein reines Punktwolken-Modell liefert no-geometry', () => {
   assert.strictEqual(status, 'no-geometry', 'Status ist no-geometry');
   assert.strictEqual(calls.geometry.length, 0, 'kein Payload');
 });
+
+test('derselbe Zeichenaufruf zweimal wird gezaehlt', () => {
+  // Der Befund (Kapitel 98): Ein Schattenpass zeichnet jedes Mesh ein
+  // zweites Mal — gleicher Positionspuffer, gleiche Modellmatrix, gleicher
+  // Indexpuffer, gleiche Laenge, nur der Shader ist ein anderer. `splitUnits`
+  // fasst solche Aufrufe als Materialgruppen EINES Meshes zusammen und haengt
+  // die Indizes doppelt an. Gemessen vorher: ein Dreieck, dreimal gezeichnet,
+  // ergab indices [0,1,2,0,1,2,0,1,2] bei DREI Vertices — drei
+  // deckungsgleiche Flaechen, und keine Meldung.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const ib = gl.createBuffer();
+    gl.bindBuffer(34963, ib);
+    gl.bufferData(34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);   // Hauptdurchgang
+    gl.drawElements(4, 3, 5123, 0);   // Schattenkarte
+    gl.drawElements(4, 3, 5123, 0);   // Spiegelung
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.repeatedDraws, 2, `${wo}: zwei Wiederholungen`);
+    // Die Geometrie bleibt wie sie ist — doppelte Indizes sind in glTF
+    // erlaubt. Geaendert wird nur, dass es jemand erfaehrt.
+    assert.strictEqual(p.positions.length / 3, 3, `${wo}: drei Vertices`);
+  }
+});
+
+test('Materialgruppen sind keine Wiederholungen', () => {
+  // Die Gegenprobe, auf die es ankommt: Materialgruppen eines Meshes zeigen
+  // auf VERSCHIEDENE Abschnitte des Indexpuffers (eigener Offset). Wuerden
+  // sie als Wiederholung gezaehlt, meldete jedes Modell mit mehreren
+  // Materialien "doppelt gezeichnet" — und die Meldung waere wertlos.
+  for (const webgl2 of [true, false]) {
+    const { gl, state, calls } = startRecorder({ webgl2 });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([
+      0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 4, 0, 0
+    ]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const ib = gl.createBuffer();
+    gl.bindBuffer(34963, ib);
+    gl.bufferData(34963, new Uint16Array([0, 1, 2, 3, 4, 5]));
+    gl.drawElements(4, 3, 5123, 0);   // Gruppe 1
+    gl.drawElements(4, 3, 5123, 6);   // Gruppe 2, anderer Offset
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    const wo = webgl2 ? 'v2' : 'v1';
+    assert.strictEqual(p.repeatedDraws, 0, `${wo}: keine Wiederholung`);
+    assert.strictEqual(p.indices.length, 6, `${wo}: beide Gruppen drin`);
+  }
+});

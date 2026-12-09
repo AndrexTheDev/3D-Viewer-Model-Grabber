@@ -436,6 +436,31 @@ class GlbBuilderTest {
     }
 
     @Test
+    fun `doppelt gezeichnete Bauteile werden gelesen`() {
+        // Kapitel 98: Ein Schattenpass zeichnet jedes Mesh ein zweites Mal.
+        // Der Recorder zaehlt das; der Parser muss die Zahl durchreichen,
+        // sonst bleibt die Meldung aus.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "repeatedDraws":2, "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(2, result!!.repeatedDraws)
+    }
+
+    @Test
+    fun `ohne Wiederholung bleibt der Zaehler null`() {
+        // Gegenprobe: Sonst stuende die Meldung bei jedem Modell.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "meshCount":1 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertNotNull(result)
+        assertEquals(0, result!!.repeatedDraws)
+    }
+
+    @Test
     fun `brauchbare Positionen melden nichts`() {
         // Gegenprobe: Sonst steht die Meldung bei jedem Modell.
         val payload = """

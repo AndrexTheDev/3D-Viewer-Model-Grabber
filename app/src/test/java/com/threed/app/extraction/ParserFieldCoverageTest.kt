@@ -167,6 +167,34 @@ class ParserFieldCoverageTest {
     }
 
     @Test
+    fun `die Wiederholungszahl erreicht die Oberflaeche`() {
+        // Kapitel 98: Die Kette hat vier Glieder, und jedes kann reissen.
+        // Der Test prueft alle vier — ein Feld, das im Recorder steht und im
+        // Parser fehlt, ist so still wie eines, das niemand anzeigt.
+        val hooksFile = listOf(
+            java.io.File("src/main/assets/js/hooks.js"),
+            java.io.File("app/src/main/assets/js/hooks.js")
+        ).firstOrNull { it.exists() } ?: error("hooks.js nicht gefunden")
+        val hooks = hooksFile.readText()
+        assertTrue("Skript zaehlt die Wiederholung",
+            hooks.contains("recorder.repeatedDraws"))
+        assertTrue("Skript schreibt das Feld in den Payload",
+            hooks.contains("repeatedDraws:"))
+
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest das Feld",
+            builder.contains("\"repeatedDraws\""))
+
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke meldet es",
+            bridge.contains("WEBGL_REPEATED_DRAWS"))
+
+        val messages = source("ui/i18n/BridgeMessages.kt")
+        assertTrue("Meldung existiert",
+            messages.contains("WEBGL_REPEATED_DRAWS"))
+    }
+
+    @Test
     fun `der Verlust durch die Groessengrenze wird gemeldet`() {
         // Der Befund: `oversize` wurde nur gemeldet, wenn gar kein Puffer
         // durchkam. Ueberschritt die Szene die Grenze nur teilweise,
