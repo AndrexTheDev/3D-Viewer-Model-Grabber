@@ -1782,6 +1782,24 @@
    * Modell flach zu beleuchten — der schlimmere Fehler. Nur der Nullvektor
    * hat keine Richtung; dort bleibt nichts zu normieren.
    */
+  /**
+   * Toleranz des Khronos-Validators fuer die Laenge einer VEC3.
+   *
+   * Wörtlich aus `glTF-Validator/lib/src/errors.dart`:
+   *   const unitLengthThresholdVec3 = 0.00674;
+   * Der Wert ist "etwas groesser als der maximale Fehler aus
+   * 8-Bit-Quantisierung" — also die Grenze, ab der der Validator eine
+   * Normale als nicht-einheitslang meldet (ACCESSOR_VECTOR3_NON_UNIT).
+   *
+   * Diese App benutzt denselben Wert, statt einen eigenen zu erfinden: Eine
+   * eigene Zahl ist entweder zu gross (Fehler rutschen durch) oder zu klein
+   * (normiert Normalen, die niemand beanstandet haette).
+   */
+  var UNIT_LENGTH_TOLERANCE_VEC3 = 0.00674;
+
+  /** Dasselbe fuer VEC4 — Tangenten (xyz + Vorzeichen). */
+  var UNIT_LENGTH_TOLERANCE_VEC4 = 0.00769;
+
   function normalizeNormals(values) {
     if (!values) return { values: values, schief: 0, nullen: 0 };
     var schief = 0;
@@ -1791,7 +1809,19 @@
       if (x !== x || y !== y || z !== z) continue;   // NaN: anderswo gezaehlt
       var len = Math.sqrt(x * x + y * y + z * z);
       if (len === 0) { nullen++; continue; }
-      if (Math.abs(len - 1) > 0.01) {
+      // Die Schwelle ist die des Khronos-Validators, nicht eine eigene.
+      //
+      // Der Befund (Kapitel 129): Hier stand 0.01. Der Validator meldet
+      // ACCESSOR_VECTOR3_NON_UNIT ab 0.00674 (unitLengthThresholdVec3 in
+      // glTF-Validator/lib/src/errors.dart). Eine Normale der Laenge 1.008
+      // galt damit als "gerade noch gut" und blieb stehen — die Datei ist
+      // formal ungueltig, obwohl diese App sie gerade geprueft hat.
+      // Gemessen: 0.0068, 0.0080 und 0.0099 lagen alle im Fehlerfenster.
+      //
+      // Eine ENGERE Schwelle ist die sichere Richtung: Sie normiert ein paar
+      // mehr Normalen und kostet nichts — die Richtung bleibt dieselbe. Eine
+      // weitere haette Fehler durchgelassen.
+      if (Math.abs(len - 1) > UNIT_LENGTH_TOLERANCE_VEC3) {
         values[i] = x / len;
         values[i + 1] = y / len;
         values[i + 2] = z / len;
@@ -2951,9 +2981,28 @@
         out[i * 4 + 1] = ty / len;
         out[i * 4 + 2] = tz / len;
       } else {
-        out[i * 4] = x;
-        out[i * 4 + 1] = y;
-        out[i * 4 + 2] = z;
+        // Kapitel 129: Ohne Modellmatrix wurde xyz unveraendert uebernommen
+        // — das Vorzeichen unten aber peinlich genau auf +-1 gebracht.
+        // Dieselbe Anforderung gilt fuer beide Teile: glTF schreibt eine
+        // Tangente als Einheitsvektor in xyz UND w = +-1 vor. Der Validator
+        // meldet beides (ACCESSOR_VECTOR3_NON_UNIT, ACCESSOR_INVALID_SIGN);
+        // gemessen an einer Tangente der Laenge 1.02 kam die Datei mit
+        // ungueltiger Tangente durch, waehrend w korrekt war.
+        //
+        // Normiert wird nur, wenn die Laenge ueberhaupt etwas ist: Eine
+        // Tangente der Laenge 0 hat keine Richtung, und eine Division waere
+        // Infinity. Dieser Fall bleibt stehen und wird vom Validator
+        // gemeldet — besser als eine erfundene Richtung.
+        var tl = Math.sqrt(x * x + y * y + z * z);
+        if (tl > 0 && Math.abs(tl - 1) > UNIT_LENGTH_TOLERANCE_VEC4) {
+          out[i * 4] = x / tl;
+          out[i * 4 + 1] = y / tl;
+          out[i * 4 + 2] = z / tl;
+        } else {
+          out[i * 4] = x;
+          out[i * 4 + 1] = y;
+          out[i * 4 + 2] = z;
+        }
       }
       // Handedness: Das Vorzeichen ist die Information, der Betrag nicht.
       // glTF verlangt fuer w genau 1.0 oder -1.0 ("MUST"); die
