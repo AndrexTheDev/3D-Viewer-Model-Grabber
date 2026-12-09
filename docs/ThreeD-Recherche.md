@@ -9816,4 +9816,73 @@ Moment „gibt es nicht" behaupten, bevor überhaupt gefragt wurde.
 
 ---
 
+
+---
+
+## 123. Eine Drehung, die die Seite stumm macht
+
+### 123.1 Der Befund
+
+`BrowserSession` liegt im `AppContainer`, also in der `Application` — sie
+überlebt die Activity. Das ist Absicht: Ein Tab-Wechsel darf die WebView samt
+Anmeldung und erkannter Modelle nicht verwerfen.
+
+Genau deshalb muss die Sitzung aber **alles** zurücksetzen, was zur WebView
+gehört, sobald die WebView verschwindet. Für einen abgestürzten
+Renderer-Prozess stand das da (`onRendererGone`). Für ein zerstörtes Fenster
+fehlte es:
+
+```kotlin
+fun destroy() {
+    …
+    webView = null
+    client = null
+    bridge = null
+    // bridgeAttached bleibt true
+}
+```
+
+### 123.2 Was daraus folgt
+
+1. Die Activity wird gedreht. `BrowserSession` und ihr `bridgeAttached = true`
+   überleben — sie liegen in der `Application`.
+2. `onDestroy()` der alten Activity ruft `releaseForProcessEnd()`, das ist
+   `destroy()`. WebView weg, Merkmal bleibt stehen.
+3. `obtain()` baut eine frische WebView.
+4. `attachBridgeOnce { … }` sieht `true` und tut **nichts**.
+
+Ergebnis: eine Seite, auf der `window.ThreeDBridge` nicht existiert. Kein
+erkennbares Modell, kein Melden, keine Speichern-Schaltfläche — bis die App
+beendet wird. Kein Absturz, keine Meldung, nichts im Log. Die Seite mit dem
+Haken für die Brücke ist einfach stumm.
+
+### 123.3 Warum es nur eine Drehung braucht
+
+`AndroidManifest` setzt für `MainActivity` **kein** `configChanges`. Damit
+zerlegt Android die Activity bei jeder Drehung und baut sie neu — der Fall
+tritt also nicht irgendwann ein, sondern bei der ersten Drehung im Browser.
+
+### 123.4 Warum das Merken trotzdem richtig ist
+
+`addJavascriptInterface` **zweimal** auf derselben Ansicht ist der umgekehrte
+Fehler: jede Meldung käme doppelt an, jede gespeicherte Datei wäre zweimal
+gemeldet. Das Merken ist also nötig — es muss nur an *jeder* Stelle
+zurückgesetzt werden, an der die WebView verschwindet.
+
+Deshalb liegt die Buchführung jetzt in `BridgeGate` mit genau zwei
+Übergängen: `attach` und `forget`. Zwei Aufrufstellen im Code, eine Regel —
+statt eines `var`, das an einer Stelle vergessen wird.
+
+### 123.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Drehung im Browser | Seite stumm, keine Modelle | Brücke neu angehängt |
+| Renderer-Absturz | Brücke neu angehängt | unverändert |
+| zweiter Aufbau derselben Ansicht | nicht doppelt | nicht doppelt |
+| Fehler beim Anhängen | galt als angehängt | wird erneut versucht |
+| Tests | 812 | 818 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

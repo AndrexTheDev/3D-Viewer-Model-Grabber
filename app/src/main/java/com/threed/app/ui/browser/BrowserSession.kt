@@ -75,19 +75,23 @@ class BrowserSession {
         return view
     }
 
-    /** Wurde die JS-Brücke an die WebView gehängt? */
-    private var bridgeAttached = false
+    /**
+     * Merkt sich, ob die JS-Bruecke an der AKTUELLEN WebView haengt.
+     *
+     * Die Buchfuehrung liegt in [BridgeGate], weil sie an zwei Stellen
+     * zurueckgesetzt werden muss — [onRendererGone] und [destroy]. Vorher
+     * fehlte der zweite Fall: Nach einer Drehung (Activity neu, Sitzung
+     * dieselbe) stand hier noch "haengt dran", `obtain()` baute eine frische
+     * WebView, und die Bruecke wurde nie angehaengt. Die Seite war dann
+     * stumm — kein Modell erkannt, keine Meldung, nichts.
+     */
+    private val bridgeGate = BridgeGate()
 
     /**
      * Hängt die JS-Brücke genau einmal an.
      * @return true, wenn sie in diesem Aufruf neu angehängt wurde
      */
-    fun attachBridgeOnce(action: () -> Unit): Boolean {
-        if (bridgeAttached) return false
-        action()
-        bridgeAttached = true
-        return true
-    }
+    fun attachBridgeOnce(action: () -> Unit): Boolean = bridgeGate.attach(action)
 
     /**
      * Entfernt die WebView aus der Ansicht, ohne sie zu zerstören.
@@ -109,7 +113,7 @@ class BrowserSession {
         webView = null
         client = null
         bridge = null
-        bridgeAttached = false
+        bridgeGate.forget()
         // lastUrl bleibt stehen: Nach einem Renderer-Absturz soll "erneut
         // laden" dieselbe Seite treffen, nicht die Startseite.
     }
@@ -177,5 +181,9 @@ class BrowserSession {
         webView = null
         client = null
         bridge = null
+        // Der WebView ist zerstoert, die Bruecke mit ihm. Ohne dieses
+        // Zuruecksetzen blieb sie fuer die naechste WebView "schon
+        // angehaengt" — nach jeder Drehung eine stumme Seite.
+        bridgeGate.forget()
     }
 }
