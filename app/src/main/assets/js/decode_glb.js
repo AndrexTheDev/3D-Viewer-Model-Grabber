@@ -35,14 +35,6 @@
     return !!(window.__THREED_GLTF__ && typeof window.__THREED_GLTF__.repack === 'function');
   }
 
-  /** Base64 → Blob-URL (für Decoder-Dateien) */
-  function blobUrlFromBase64(base64, mime) {
-    var bin = atob(base64);
-    var bytes = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: mime || 'application/octet-stream' }));
-  }
-
   /**
    * Setzt die Decoder-Pfade. Die Dateien liefert der WebViewClient unter
    * https://threed.local/decoders/... aus den App-Assets aus — kein Netz.
