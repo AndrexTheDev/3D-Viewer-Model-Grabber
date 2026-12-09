@@ -678,9 +678,17 @@ object StringsDe : Strings {
         "Das Modell ist unvollstaendig: Rund ${megabytes} MB Geometrie passten " +
             "nicht in einen Durchgang (Grenze 24 MB). Das Uebrige ist gespeichert."
     override fun bridgeWebglInstancesFlattenedFmt(count: Int) =
-        "Die Ansicht zeichnet ${count} Kopien desselben Bauteils. Gespeichert " +
-            "ist es einmal: Wie der Shader die Kopien platziert, steht nicht " +
-            "in den Puffern."
+        if (count == 1) {
+            // Der Zaehler summiert INSTANZEN, nicht Aufrufe (Kapitel 99).
+            // Bei einem Aufruf mit zwei Instanzen ist eine Kopie zu viel.
+            "Ein Bauteil wurde mehrfach gezeichnet (per Instanzierung), " +
+                "gespeichert ist nur eine Fassung: Wie der Shader die " +
+                "Kopien platziert, steht nicht in den Puffern."
+        } else {
+            "$count Kopien von Bauteilen wurden gezeichnet, gespeichert ist " +
+                "je Bauteil nur eine Fassung: Wie der Shader die Kopien " +
+                "platziert, steht nicht in den Puffern."
+        }
     override fun bridgeWebglFilteredQuadsFmt(count: Int) =
         "${count} Vollbild-Flaechen wurden verworfen: Sie sind Bildschirm-" +
             "Schritte, keine Bauteile. Ein flaches Modell mit vier Vertices " +

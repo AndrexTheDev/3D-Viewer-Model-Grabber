@@ -366,10 +366,25 @@ class JsBridge(
                 // eine ab. Die Zahl nennt, wie viele es eigentlich sind.
                 // Bisher las sie niemand — `instanceCount` stand im
                 // Payload und versickerte.
-                if (result.instanceCount > 1) {
+                //
+                // Gezaehlt werden ZUSATZKOPIEN, nicht Instanzen (Kapitel 99).
+                //
+                // Der Befund: Der Text sagte "N Kopien desselben Bauteils.
+                // Gespeichert ist es einmal" — die Zahl war aber die Summe
+                // der INSTANZEN ueber alle Aufrufe. Gemessen: zwei Aufrufe mit
+                // je 3 Instanzen ergaben "6 Kopien", obwohl nur 5 fehlen und
+                // es zwei Bauteile sind ("desselben Bauteils" war ebenfalls
+                // falsch). Jetzt: gezeichnet minus gespeichert.
+                //
+                // `instanceOverflow` zaehlt die Instanzen, die nicht mehr in
+                // `instanceCount` passten (Grenze 512) — ohne sie waere die
+                // Zahl still gekappt.
+                val gezeichnet = result.instanceCount + result.instanceOverflow
+                val zusatzKopien = gezeichnet - result.instanceDraws
+                if (zusatzKopien > 0) {
                     pushMessage(
                         BridgeMessages.Kind.WEBGL_INSTANCES_FLATTENED,
-                        result.instanceCount.toString()
+                        zusatzKopien.toString()
                     )
                 }
                 // Verworfene Blit-Quads: Nach Maximalfidelity darf ein

@@ -167,6 +167,31 @@ class ParserFieldCoverageTest {
     }
 
     @Test
+    fun `die Instanzmeldung rechnet die Zusatzkopien aus`() {
+        // Kapitel 99: Die Bruecke darf nicht `instanceCount` durchreichen —
+        // das war die Summe der Instanzen und ergab "6 Kopien" fuer zwei
+        // Bauteile mit je drei Instanzen. Sie muss rechnen:
+        //   Zusatzkopien = (gezaehlt + verschluckt) - gespeicherte Aufrufe
+        // Dieser Test prueft die Rechnung im Quelltext, weil es hier keine
+        // laufende JsBridge gibt (kein Android-Framework im Test).
+        val builder = source("extraction/GlbBuilder.kt")
+        assertTrue("Parser liest instanceOverflow",
+            builder.contains("\"instanceOverflow\""))
+        assertTrue("Parser liest instanceDraws",
+            builder.contains("\"instanceDraws\""))
+
+        val bridge = source("extraction/JsBridge.kt")
+        assertTrue("Bruecke beruecksichtigt den Ueberlauf",
+            bridge.contains("result.instanceOverflow"))
+        assertTrue("Bruecke zieht die gespeicherten Aufrufe ab",
+            bridge.contains("result.instanceDraws"))
+        // Und sie meldet NICHT mehr die rohe Instanzzahl — genau das war der
+        // Fehler.
+        assertTrue("Bruecke meldet noch die rohe Summe",
+            !bridge.contains("result.instanceCount.toString()"))
+    }
+
+    @Test
     fun `die Wiederholungszahl erreicht die Oberflaeche`() {
         // Kapitel 98: Die Kette hat vier Glieder, und jedes kann reissen.
         // Der Test prueft alle vier — ein Feld, das im Recorder steht und im
