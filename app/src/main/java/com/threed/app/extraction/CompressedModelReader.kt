@@ -100,13 +100,15 @@ object CompressedModelReader {
     }
 
     /**
-     * Hinweistexte fuer die Oberflaeche.
+     * Einordnung fuer die Oberflaeche: muss ueberhaupt entpackt werden?
      *
-     * Frueher stand hier ein fertiger deutscher Satz. Er wurde nirgends
-     * benutzt — die Oberflaeche formuliert die Hinweise selbst und in der
-     * gewaehlten Sprache (siehe Strings.bridgeDecodedOkFmt und
-     * BridgeMessages). Was bleibt, ist die Einordnung: ob ueberhaupt
-     * entpackt werden muss und ob es geklappt hat.
+     * Frueher standen hier fertige deutsche Saetze, und in BridgeMessages
+     * lagen dazu fuenf Meldungsarten (DECODED_OK, DECODE_FAILED,
+     * NEEDS_DECODER, EMPTY_ANIMATION_CHANNELS, TOO_LARGE). Keine davon wurde
+     * je gesendet: Der Entpack-Lauf meldet sein Ergebnis ueber den Wartenden
+     * in [JsBridge.awaitDecodeResult] und die Oberflaeche uebersetzt ihn
+     * selbst (Kapitel 109). Die Saetze und die Meldungsarten sind entfernt;
+     * was bleibt, ist diese Einordnung.
      */
     fun needsDecodingHint(analysis: Analysis): Boolean = analysis.needsDecoding
 

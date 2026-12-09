@@ -45,10 +45,11 @@ class BridgeMessagesTest {
             BridgeMessages.text(BridgeMessages.Kind.EXPORT_TOO_LARGE, "512", StringsDe)
                 .contains("512")
         )
-        assertTrue(
-            BridgeMessages.text(BridgeMessages.Kind.TOO_LARGE, "50", StringsEn)
-                .contains("50")
-        )
+        // Kapitel 109: Hier stand zusaetzlich eine Pruefung fuer
+        // `Kind.TOO_LARGE`. Sie war der einzige Ort, an dem diese Meldungsart
+        // noch vorkam — der Test hielt sie am Leben, obwohl sie niemand
+        // sendet. Dass ein Text richtig formatiert wird, hilft nicht, wenn
+        // ihn nie jemand anfordert.
     }
 
     @Test
@@ -580,5 +581,68 @@ class BridgeMessagesTest {
                 BridgeMessages.Kind.WEBGL_DROPPED_ATTRIBUTES, count, StringsDe)
             assertNotEquals("gleicher Text bei $count: $skin", skin, attr)
         }
+    }
+
+    @Test
+    fun `jede Meldungsart hat einen Absender`() {
+        // Kapitel 109: Fuenf Meldungsarten waren deklariert, uebersetzt und
+        // in `when`-Zweigen behandelt — aber niemand hat sie je gesendet:
+        // DECODED_OK, DECODE_FAILED, NEEDS_DECODER, EMPTY_ANIMATION_CHANNELS
+        // und TOO_LARGE.
+        //
+        // Gefunden hat sie keine Kompilierfehlermeldung. Der Name kam ausser
+        // im Enum nur im eigenen `when`-Zweig und in der Sprachdatei vor —
+        // das kompiliert, sieht vollstaendig aus und laeuft nie.
+        //
+        // Der Test macht dieselbe Suche, aber strenger: Er ignoriert das
+        // ganze i18n-Verzeichnis. Dort steht der Name immer (Enum, Zweig,
+        // Uebersetzung) — wer es mitzaehlt, findet nie einen Fehlenden.
+        val i18n = java.io.File("app/src/main/java/com/threed/app/ui/i18n")
+        val basis = i18n.parentFile.parentFile.parentFile  // app/src/main
+        assertTrue("Quellbaum nicht gefunden: $basis", basis.isDirectory)
+        val dateien = basis.walkTopDown()
+            .filter { it.isFile && (it.extension == "kt" || it.extension == "js") }
+            .filter { !it.path.contains("/ui/i18n/") }
+            .toList()
+        assertTrue("keine Quelldateien gefunden", dateien.size > 20)
+        val inhalte = dateien.map { it.readText() }
+
+        val ohneAbsender = BridgeMessages.Kind.entries.filter { kind ->
+            val muster = Regex("\\b" + Regex.escape(kind.name) + "\\b")
+            inhalte.none { muster.containsMatchIn(it) }
+        }
+        assertTrue(
+            "Meldungsarten ohne Absender: ${ohneAbsender.map { it.name }}",
+            ohneAbsender.isEmpty()
+        )
+    }
+
+    @Test
+    fun `a single failed save names its reason in the chosen language`() {
+        // Kapitel 109: Beim einzelnen Modell stand hier `"Fehler: " + e.message`.
+        // Der Text kam aus ModelRepository und war ein fertiger deutscher
+        // Satz — in der englischen Oberflaeche genauso deutsch.
+        //
+        // Und die Groesse fehlte: Der Satz lautete "Modell ist groesser als
+        // das Limit von 200 MB", waehrend das Limit in den Einstellungen
+        // steht und sich seit dem Start geaendert haben kann.
+        val de = StringsDe.saveFailedWithReasonFmt(StringsDe.saveFailedTooLarge, "200 MB")
+        val en = StringsEn.saveFailedWithReasonFmt(StringsEn.saveFailedTooLarge, "200 MB")
+
+        assertTrue("Grund fehlt: $de", de.contains(StringsDe.saveFailedTooLarge))
+        assertTrue("Groesse fehlt: $de", de.contains("200 MB"))
+        assertTrue("englischer Text ist deutsch: $en", en.contains(StringsEn.saveFailedTooLarge))
+        assertTrue("Groesse fehlt: $en", en.contains("200 MB"))
+        assertNotEquals("beide Sprachen gleich", de, en)
+    }
+
+    @Test
+    fun `a failed save without detail reads as a sentence`() {
+        // HTTP 500 ohne Zusatz, oder eine Ursache ohne Details: keine leere
+        // Klammer am Ende.
+        val text = StringsDe.saveFailedWithReasonFmt(StringsDe.saveFailedUnknown, "")
+        assertFalse("leere Klammer: $text", text.contains("()"))
+        assertFalse("Leerzeichen vor Satzende", text.endsWith(" "))
+        assertTrue(text.contains(StringsDe.saveFailedUnknown))
     }
 }

@@ -529,7 +529,26 @@ fun BrowserScreen(container: AppContainer) {
                                         onMessage = { msg -> withContext(Dispatchers.Main) { snackbar.showSnackbar(msg) } }
                                     )
                                 } catch (e: Exception) {
-                                    snackbar.showSnackbar("Fehler: ${e.message}")
+                                    // Kapitel 109: Hier stand
+                                    // `"Fehler: ${e.message}"`. Der Text kam
+                                    // aus ModelRepository und war ein fertiger
+                                    // deutscher Satz ("Modell ist groesser als
+                                    // das Limit von 200 MB") — in der
+                                    // englischen Oberflaeche genauso deutsch.
+                                    // Ausserdem fehlte der Grund beim
+                                    // Doppelklick-Sammelspeichern nicht, hier
+                                    // aber schon: dieselbe Ursache, zwei
+                                    // verschiedene Texte.
+                                    //
+                                    // Jetzt derselbe Weg wie dort: Ursache
+                                    // einordnen, Text aus der Sprachdatei.
+                                    val failure = SaveFailure.classify(e)
+                                    snackbar.showSnackbar(
+                                        t.saveFailedWithReasonFmt(
+                                            reasonText(t, failure.cause),
+                                            failure.detail
+                                        )
+                                    )
                                 } finally {
                                     isSaving = false
                                     busy = null

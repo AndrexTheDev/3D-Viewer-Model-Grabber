@@ -24,9 +24,6 @@ object BridgeMessages {
 
     /** Was in der Extraktionsschicht passiert ist. */
     enum class Kind {
-        /** Modell ist groesser als das eingestellte Limit. */
-        TOO_LARGE,
-
         /** Antwort ohne verwertbares Modell (kein 3D-Inhalt). */
         NOT_A_MODEL,
 
@@ -47,18 +44,6 @@ object BridgeMessages {
 
         /** Netzwerkfehler beim Laden der Seite. */
         PAGE_LOAD_FAILED,
-
-        /** Modell entpackt und gespeichert. */
-        DECODED_OK,
-
-        /** Entpacken fehlgeschlagen, Original bleibt erhalten. */
-        DECODE_FAILED,
-
-        /** Modell braucht extern einen Decoder zum Anzeigen. */
-        NEEDS_DECODER,
-
-        /** Eine Animation enthaelt keine Kanaele (Datenfehler der Quelle). */
-        EMPTY_ANIMATION_CHANNELS,
 
         /** Ungueltige Geometrie im Hook-Payload. */
         INVALID_GEOMETRY,
@@ -295,7 +280,6 @@ object BridgeMessages {
      */
     fun text(kind: Kind, value: String = "", t: Strings = StringsEn): String =
         when (kind) {
-            Kind.TOO_LARGE -> t.bridgeTooLargeFmt(value)
             Kind.NOT_A_MODEL -> t.bridgeNotAModel
             Kind.EXPORT_NOT_GLB -> t.bridgeExportNotGlb
             Kind.EXPORT_INCOMPLETE -> t.bridgeExportIncomplete
@@ -304,10 +288,6 @@ object BridgeMessages {
             Kind.NEEDS_REAL_BROWSER -> t.bridgeNeedsRealBrowser
             Kind.PAGE_LOAD_FAILED ->
                 if (value.isBlank()) t.bridgeLoadFailed else t.bridgeLoadFailedFmt(value)
-            Kind.DECODED_OK -> t.bridgeDecodedOkFmt(value)
-            Kind.DECODE_FAILED -> t.bridgeDecodeFailed
-            Kind.NEEDS_DECODER -> t.bridgeNeedsDecoder
-            Kind.EMPTY_ANIMATION_CHANNELS -> t.bridgeEmptyAnimationChannelsFmt(value)
             Kind.INVALID_GEOMETRY -> t.bridgeInvalidGeometryFmt(value)
             Kind.GLTF_MISSING_SIBLINGS -> t.bridgeGltfMissingSiblingsFmt(value)
             Kind.SAVE_FAILED -> t.bridgeSaveFailedFmt(value)

@@ -224,7 +224,7 @@ class ModelRepository(
             if (code !in 200..299) {
                 throw DownloadException(
                     DownloadException.Reason.HTTP_STATUS,
-                    "Download fehlgeschlagen: HTTP $code"
+                    "HTTP $code"
                 )
             }
             val format = ModelDetector.formatFromUrl(url)
@@ -237,7 +237,7 @@ class ModelRepository(
             if (maxBytes > 0 && declared > maxBytes) {
                 throw DownloadException(
                     DownloadException.Reason.TOO_LARGE,
-                    "Modell ist größer als das Limit von ${maxBytes / (1024 * 1024)} MB"
+                    "${maxBytes / (1024 * 1024)} MB"
                 )
             }
 
@@ -248,7 +248,7 @@ class ModelRepository(
             if (mime.startsWith("text/html") || mime.startsWith("application/xhtml")) {
                 throw DownloadException(
                     DownloadException.Reason.NOT_A_MODEL,
-                    "Die Antwort ist eine Webseite, kein Modell"
+                    "text/html"
                 )
             }
 
@@ -265,7 +265,7 @@ class ModelRepository(
                 fileStore.delete(file.absolutePath)
                 throw DownloadException(
                     DownloadException.Reason.NOT_A_MODEL,
-                    "Kein 3D-Modell: ${verdict.reason}"
+                    "${verdict.reason}"
                 )
             }
             return finalizeDownload(
@@ -363,7 +363,7 @@ class ModelRepository(
             fileStore.delete(file.absolutePath)
             throw DownloadException(
                 DownloadException.Reason.NOT_A_MODEL,
-                "Kein lesbares glTF"
+                "glTF"
             )
         }
 

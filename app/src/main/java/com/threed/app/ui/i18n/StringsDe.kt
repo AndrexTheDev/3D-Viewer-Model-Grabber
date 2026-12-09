@@ -45,6 +45,10 @@ object StringsDe : Strings {
     override fun saveFailedSummaryFmt(failed: Int, reason: String) =
         if (failed == 1) "1 fehlgeschlagen: $reason" else "$failed fehlgeschlagen: $reason"
 
+    override fun saveFailedWithReasonFmt(reason: String, detail: String) =
+        if (detail.isBlank()) "Fehler: $reason"
+        else "Fehler: $reason ($detail)"
+
     override val saveFailedTooLarge =
         "die Datei ist größer als das eingestellte Limit"
 
@@ -498,8 +502,6 @@ object StringsDe : Strings {
             "geladen."
 
     // --- Meldungen aus der Extraktionsschicht ---
-    override fun bridgeTooLargeFmt(limitMb: String) =
-        "Modell ist größer als das Limit von $limitMb MB"
     override val bridgeNotAModel = "Übersprungen: kein 3D-Modell"
     override val bridgeExportNotGlb = "Export ist kein gültiges GLB"
     override val bridgeExportIncomplete = "Szene-Export unvollständig"
@@ -514,16 +516,6 @@ object StringsDe : Strings {
     override val bridgeLoadFailed = "Seite konnte nicht geladen werden"
     override fun bridgeLoadFailedFmt(detail: String) =
         "Seite konnte nicht geladen werden: $detail"
-    override fun bridgeDecodedOkFmt(name: String) =
-        "$name entpackt und gespeichert — lädt jetzt in jedem 3D-Programm."
-    override val bridgeDecodeFailed =
-        "Modell gespeichert, Entpacken war aber nicht möglich. Das Original bleibt " +
-            "erhalten."
-    override val bridgeNeedsDecoder =
-        "Zum Anzeigen wird ein Programm mit Decoder-Unterstützung benötigt."
-    override fun bridgeEmptyAnimationChannelsFmt(count: String) =
-        if (count == "1") "Eine Animation enthält keine Kanäle"
-        else "$count Animationen enthalten keine Kanäle"
     override fun bridgeInvalidGeometryFmt(count: String) =
         "Ungültige Geometrie: $count Vertices"
 
