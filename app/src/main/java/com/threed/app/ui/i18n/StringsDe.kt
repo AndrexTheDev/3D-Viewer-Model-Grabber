@@ -560,6 +560,22 @@ object StringsDe : Strings {
         "Keine exportierbare Szene gefunden. Lade die Seite neu oder nutze die Liste " +
             "der erkannten Modelle."
 
+    override fun bridgeWebglRepeatedDrawsFmt(count: Int) =
+        if (count == 1) {
+            // Kein Verlust — das Gegenteil. Der Text muss das sagen, sonst
+            // sucht der Nutzer ein fehlendes Teil, das es nie gab.
+            "Ein Bauteil wurde doppelt gezeichnet (Schatten- oder " +
+                "Spiegel-Durchgang). Beide Kopien liegen deckungsgleich " +
+                "uebereinander: Die Datei ist dadurch groesser als noetig, " +
+                "und in der Vorschau kann die Flaeche flimmern. Es fehlt " +
+                "nichts."
+        } else {
+            "$count Bauteile wurden doppelt gezeichnet (Schatten- oder " +
+                "Spiegel-Durchgaenge). Die Kopien liegen deckungsgleich " +
+                "uebereinander: Die Datei ist dadurch groesser als noetig, " +
+                "und in der Vorschau kann es flimmern. Es fehlt nichts."
+        }
+
     override val bridgeNoSurfacesFound =
         "Die Ansicht zeichnet nur Punkte, keine Flaechen. Punkte lassen sich " +
             "nicht als Dreiecksnetz speichern — das Modell selbst ist da, es " +

@@ -406,6 +406,14 @@ interface Strings {
      */
     val bridgeNoSurfacesFound: String
 
+    /**
+     * Derselbe Zeichenaufruf mehrfach (Kapitel 98).
+     *
+     * Getrennt von den Verlustmeldungen: Hier fehlt nichts, es ist zu viel
+     * da — deckungsgleiche Flaechen aus Schatten- oder Spiegelpaessen.
+     */
+    fun bridgeWebglRepeatedDrawsFmt(count: Int): String
+
     val bridgeLostAnimationAndRigging: String
     val bridgeLostAnimationsOnly: String
     val bridgeLostRiggingOnly: String

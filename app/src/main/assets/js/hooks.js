@@ -483,6 +483,21 @@
     // Also: erkennen und melden.
     compressedTextures: 0,
     drawCount: 0,
+    // Derselbe Zeichenaufruf mehrfach (Schattenpass, Spiegelung, Reflexion).
+    //
+    // Der Befund (Kapitel 98): Ein Viewer mit Schattenpass zeichnet jedes
+    // Mesh zweimal — einmal fuers Bild, einmal fuer die Schattenkarte. Beide
+    // Aufrufe haben denselben Positionspuffer, dieselbe Modellmatrix, denselben
+    // Indexpuffer und dieselbe Laenge; sie unterscheiden sich nur im Shader.
+    // `splitUnits` fasst sie darum als Materialgruppen EINES Meshes zusammen
+    // und haengt die Indizes zweimal an. Gemessen: ein Dreieck, dreimal
+    // gezeichnet -> indices [0,1,2,0,1,2,0,1,2] bei DREI Vertices. Drei
+    // deckungsgleiche Flaechen: Z-Fighting, dreifache Groesse, und niemand
+    // sagt etwas.
+    //
+    // Materialgruppen eines Meshes haben VERSCHIEDENE Offsets (je Gruppe ein
+    // Abschnitt im Indexpuffer) — sie werden nicht gezaehlt.
+    repeatedDraws: 0,
     // Welche ATTRIBUTARTEN verworfen wurden — je Art hoechstens einmal.
     //
     // Der Befund (Kapitel 95): `droppedAttributes` zaehlt VORKOMMNISSE, der
@@ -704,6 +719,7 @@
     recorder.indexType = 0;
     recorder.indexCount = 0;
     recorder.droppedTriangles = 0;
+    recorder.repeatedDraws = 0;
     recorder.tooManyDraws = false;
     recorder.oversize = false;
     recorder.droppedBytes = 0;
@@ -2128,14 +2144,33 @@
       // eigenen Typ mit. Der Befund: Hier stand nur `offset` und `count`,
       // und der Indexpuffer der Einheit war der erste — eine zweite
       // Materialgruppe mit eigenem Indexpuffer fiel damit still weg.
-      unit.chunks.push({
+      // Ist dieser Aufruf eine Wiederholung? Gleicher Puffer, gleiche
+      // Matrix, gleicher Indexpuffer, gleicher Offset, gleiche Laenge,
+      // gleicher Modus — dann beschreibt er dieselben Dreiecke noch einmal.
+      // Der Chunk wird trotzdem angehaengt; er ist nicht schaedlich (glTF
+      // erlaubt doppelte Indizes), aber er ist eine Verschwendung, die der
+      // Nutzer erfahren soll. Siehe `repeatedDraws`.
+      var neuerChunk = {
         offset: call.offset || 0,
         count: call.count,
         indexBuffer: call.indexBuffer || null,
         indexType: call.indexType || 0,
         mode: call.mode || 0,
         kind: call.kind
-      });
+      };
+      for (var cu = 0; cu < unit.chunks.length; cu++) {
+        var alt = unit.chunks[cu];
+        if (alt.offset === neuerChunk.offset &&
+            alt.count === neuerChunk.count &&
+            alt.indexBuffer === neuerChunk.indexBuffer &&
+            alt.indexType === neuerChunk.indexType &&
+            alt.mode === neuerChunk.mode &&
+            alt.kind === neuerChunk.kind) {
+          recorder.repeatedDraws = (recorder.repeatedDraws || 0) + 1;
+          break;
+        }
+      }
+      unit.chunks.push(neuerChunk);
       if (!unit.indexBuffer && call.indexBuffer) unit.indexBuffer = call.indexBuffer;
     }
 
@@ -3002,6 +3037,7 @@
       source: 'webgl-buffer',
       meshCount: read.length,
       droppedTriangles: dropped,
+      repeatedDraws: recorder.repeatedDraws || 0,
       drawCount: recorder.drawCount,
       // Instanz-Aufrufe: Wie oft wurde mehrfach gezeichnet? Die Zahl ist
       // eine Aussage ueber die Szene; die Kopien selbst sind ohne Zugriff
@@ -3512,6 +3548,7 @@
       // fehlen" erschien nie. Der Verlust war still, obwohl der Zaehler
       // direkt daneben stand.
       droppedTriangles: recorder.droppedTriangles || 0,
+      repeatedDraws: recorder.repeatedDraws || 0,
       instanceDraws: recorder.instanceDraws || 0,
       instanceCount: recorder.instanceCount || 0,
       skippedDraws: recorder.skippedDraws || 0,

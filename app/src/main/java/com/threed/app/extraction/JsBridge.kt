@@ -333,6 +333,16 @@ class JsBridge(
                         result.droppedTriangles.toString()
                     )
                 }
+                // Derselbe Aufruf mehrfach (Kapitel 98): kein Verlust,
+                // sondern doppelte Geometrie aus Schatten- oder
+                // Spiegelpaessen. Eigene Meldung, weil der Rat ein anderer
+                // ist: Hier hilft kein Neuladen, und es fehlt nichts.
+                if (result.repeatedDraws > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_REPEATED_DRAWS,
+                        result.repeatedDraws.toString()
+                    )
+                }
                 // Zeichenaufrufe, die das Limit nicht mehr erreicht hat:
                 // Jeder ist ein Mesh, das in der Datei fehlt.
                 if (result.skippedDraws > 0) {

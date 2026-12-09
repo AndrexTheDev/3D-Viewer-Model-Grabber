@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 714 |
+| Kotlin gesamt | 698 | 718 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -7559,6 +7559,110 @@ Der Fehler war die andere Richtung, und nur die ist neu.
 | JS-Tests | 186 | 189 |
 | Kotlin `BridgeMessagesTest` | 23 | 25 |
 | Kotlin `StringsParityTest` | 10 | 12 |
+
+---
+
+## 98. Zu viel statt zu wenig
+
+### 98.1 Der Befund
+
+Bisher ging es immer um Verluste: Was fehlt, und sagt es jemand? Diese Runde
+fand das Gegenteil — **doppelte** Geometrie, die niemand meldet.
+
+Gemessen mit dem Recorder: ein Dreieck, dreimal gezeichnet.
+
+```
+positions  9 Werte  = 3 Vertices
+meshCount  1
+indices    [0,1,2, 0,1,2, 0,1,2]
+```
+
+Drei deckungsgleiche Flächen. In der Vorschau flimmern sie (Z-Fighting), und
+die Datei ist dreimal so groß wie nötig. Keine Meldung, weil alle Zähler auf
+„fehlt etwas" schauen.
+
+### 98.2 Warum der Recorder das tut
+
+`splitUnits` fasst Zeichenaufrufe zu Einheiten zusammen. Der Schlüssel ist
+Positionspuffer + Stride + Modellmatrix:
+
+```js
+if (byPositions[u].buffer === posView.buffer &&
+    byPositions[u].stride === (posView.stride || 12) &&
+    sameMatrix(byPositions[u].modelMatrix, callMatrix)) { … }
+```
+
+Das ist **richtig** für Materialgruppen: Ein Mesh mit zwei Materialien wird
+mit zwei `drawElements` auf denselben Puffer gezeichnet, nur mit
+verschiedenen Offsets im Indexpuffer. Sie gehören in einen Knoten.
+
+Es ist **falsch** für einen Schattenpass: Der zeichnet dasselbe Mesh noch
+einmal, mit demselben Puffer, derselben Matrix, demselben Offset und
+derselben Länge — nur mit einem anderen Shader. Der Recorder sieht den
+Shader nicht; er sieht zwei identische Aufrufe und hält sie für zwei
+Materialgruppen.
+
+### 98.3 Die Unterscheidung
+
+Der Unterschied liegt im Chunk: Materialgruppen haben verschiedene
+**Offsets**, ein Schattenpass nicht.
+
+```js
+if (alt.offset === neuerChunk.offset &&
+    alt.count === neuerChunk.count &&
+    alt.indexBuffer === neuerChunk.indexBuffer &&
+    alt.indexType === neuerChunk.indexType &&
+    alt.mode === neuerChunk.mode &&
+    alt.kind === neuerChunk.kind) {
+  recorder.repeatedDraws++;
+}
+```
+
+Gemessen:
+
+| Fall | `repeatedDraws` | `indices` |
+|---|---|---|
+| ein Dreieck, einmal gezeichnet | 0 | 3 |
+| ein Dreieck, dreimal gezeichnet | **2** | 9 |
+| zwei Materialgruppen (Offset 0 und 6) | **0** | 6 |
+| zwei Meshes, je ein Aufruf | 0 | 6 |
+
+Die dritte Zeile ist die wichtige: Materialgruppen dürfen nicht mitzählen,
+sonst meldet jedes Modell mit mehreren Materialien „doppelt gezeichnet" —
+und die Meldung wäre wertlos.
+
+### 98.4 Die Geometrie bleibt, wie sie ist
+
+Doppelte Indizes sind in glTF erlaubt. Sie zu entfernen hieße raten, welche
+Kopie die richtige ist — und bei einem Spiegelpass ist keine „falsch", sie
+liegt nur zufällig gleich. Der Recorder **meldet** die Zahl, er filtert
+nicht. Das ist die Maximalfidelity-Regel aus Kapitel 55: kein Filter ohne
+Meldung, und kein Filter, der die Absicht der Seite erraten müsste.
+
+### 98.5 Die Meldung ist keine Verlustmeldung
+
+Alle anderen WebGL-Meldungen berichten etwas Fehlendes. Diese nicht:
+
+> „3 Bauteile wurden doppelt gezeichnet (Schatten- oder
+> Spiegel-Durchgänge). Die Kopien liegen deckungsgleich übereinander: Die
+> Datei ist dadurch größer als nötig, und in der Vorschau kann es flimmern.
+> **Es fehlt nichts.**"
+
+Der letzte Satz ist der wichtigste. Ohne ihn liest sich die Meldung wie die
+anderen und schickt den Nutzer auf die Suche nach einem fehlenden Bauteil,
+das es nie gab. Der Test prüft darum beide Richtungen: dass „fehlt nichts"
+dasteht **und** dass das Wort „fehlen" nicht vorkommt.
+
+### 98.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| dreimal gezeichnetes Dreieck | `indices` 9, keine Meldung | `repeatedDraws` 2, Meldung |
+| Materialgruppen | – | zählen nicht mit |
+| JS-Tests | 189 | 191 |
+| Kotlin `GlbBuilderTest` | 32 | 34 |
+| Kotlin `BridgeMessagesTest` | 25 | 26 |
+| Kotlin `ParserFieldCoverageTest` | 11 | 12 |
 
 ---
 

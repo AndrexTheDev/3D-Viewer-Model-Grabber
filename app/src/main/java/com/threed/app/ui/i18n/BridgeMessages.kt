@@ -91,6 +91,16 @@ object BridgeMessages {
         NO_SCENE_FOUND,
 
         /**
+         * Derselbe Zeichenaufruf mehrfach (Kapitel 98).
+         *
+         * Ein Schattenpass zeichnet jedes Mesh ein zweites Mal. Der Recorder
+         * fasst die Aufrufe zusammen und haengt die Indizes doppelt an — die
+         * Datei enthaelt deckungsgleiche Flaechen. Sie ist nicht kaputt, aber
+         * groesser als noetig und in der Vorschau flimmernd.
+         */
+        WEBGL_REPEATED_DRAWS,
+
+        /**
          * Eine Szene war da, aber ohne Flaechen (Kapitel 97).
          *
          * Der Befund: Der Recorder liefert fuer ein reines Punktwolken-Modell
@@ -287,6 +297,7 @@ object BridgeMessages {
             Kind.EXPORT_CHUNK_FAILED -> t.bridgeExportChunkFailedFmt(value)
             Kind.NO_SCENE_FOUND -> t.bridgeNoSceneFound
             Kind.NO_SURFACES_FOUND -> t.bridgeNoSurfacesFound
+            Kind.WEBGL_REPEATED_DRAWS -> t.bridgeWebglRepeatedDrawsFmt(value.toIntOrNull() ?: 0)
             Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)
             Kind.WEBGL_DROPPED_TRIANGLES ->
                 t.bridgeWebglDroppedTrianglesFmt(value.toIntOrNull() ?: 0)
