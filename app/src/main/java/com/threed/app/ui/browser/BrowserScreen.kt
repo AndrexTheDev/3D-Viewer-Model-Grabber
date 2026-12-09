@@ -637,9 +637,16 @@ fun BrowserScreen(container: AppContainer) {
                             // Der Status deckt den ganzen Vorgang ab: Download,
                             // Pruefung und das Entpacken, das bis zu drei
                             // Minuten dauern kann.
+                            // Art und Schwelle gehoeren zusammen: Das
+                            // Entpacken darf 180 s dauern, "dauert laenger
+                            // als ueblich" nach 20 s waere bei einem
+                            // normalen Ablauf falsch.
                             busy = BusyStatus.State(
                                 kind = BusyStatus.Kind.UNPACKING,
-                                label = t.saveDetectedModel
+                                label = t.saveDetectedModel,
+                                slowAfterMs = BusyStatus.slowAfterMs(
+                                    BusyStatus.Kind.UNPACKING
+                                )
                             )
                             scope.launch {
                                 try {

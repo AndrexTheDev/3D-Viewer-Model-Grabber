@@ -50,17 +50,51 @@ class BusyStatus {
         const val DEFAULT_SLOW_AFTER_MS = 20_000L
 
         /**
-         * Soll der Vorgang abgebrochen werden koennen?
+         * Die Dauer, die fuer diese Art von Vorgang zu erwarten ist.
          *
-         * Beim Entpacken ja: Der Nutzer wartet bis zu drei Minuten auf ein
-         * Ergebnis, das er vielleicht gar nicht braucht. Beim Speichern nicht:
-         * Das laeuft hoechstens ein paar Sekunden, ein Abbrechen waere mehr
-         * Aufwand als Nutzen — und hinterliesse eine halbe Datei.
+         * Der Befund: Der Bildschirm zeigte fuer **jeden** Vorgang die Schwelle
+         * von 20 Sekunden — auch fuer das Entpacken, das bis zu drei Minuten
+         * dauern darf. Folge: Nach 20 Sekunden stand dort „dauert laenger als
+         * ueblich", und zwar bei einem voellig normalen Ablauf. Ein Hinweis, der
+         * immer kommt, informiert nicht — er macht den Nutzer unruhig und
+         * entwertet sich selbst, weil er beim naechsten Mal nichts mehr bedeutet.
+         *
+         * Der Wert ist bewusst je Art verschieden: Ein Download mit 120 Sekunden
+         * Zeitlimit ist nach 20 Sekunden wirklich langsam, ein Entpacken mit 180
+         * Sekunden Limit nicht.
          */
-        fun canCancel(kind: Kind): Boolean = when (kind) {
-            Kind.UNPACKING -> true
-            Kind.SCENE_EXPORT -> true
-            Kind.SAVING -> false
+        fun slowAfterMs(kind: Kind): Long = when (kind) {
+            // Download + Pruefung: Sekunden bis wenige Sekunden.
+            Kind.SAVING -> 20_000L
+
+            // Entpacken im WebView: Zeitlimit 180 s (DECODE_TIMEOUT_MS). Erst
+            // danach ist der Vorgang ungewoehnlich; bei 90 s ist die Haelfte
+            // des Budgets erreicht.
+            Kind.UNPACKING -> 90_000L
+
+            // Szene-Export: mehrere Objekte, je nach Szene deutlich laenger als
+            // ein einzelner Download.
+            Kind.SCENE_EXPORT -> 60_000L
         }
+
+        /**
+         * Ist dieser Vorgang abbrechbar?
+         *
+         * Der Befund (Kapitel 124): Hier stand eine ausgearbeitete Antwort —
+         * „beim Entpacken ja, beim Speichern nicht" —, und sie wurde
+         * **nirgends gefragt**. `BusyBanner` hatte keinen Knopf, der
+         * Bildschirm keine Aktion. Die Funktion war getestet, dokumentiert
+         * und tot.
+         *
+         * Eine Zusage ohne Weg ist schlimmer als keine Zusage: Wer im Code
+         * liest „das kann man abbrechen", sucht den Knopf, findet ihn nicht
+         * und haelt die Anzeige fuer kaputt.
+         *
+         * Bis es einen echten Abbruchweg gibt (der Eingriff reicht bis in den
+         * WebView-Auftrag, siehe Kapitelnotiz), gilt fuer alle Arten: nein.
+         * Sobald der Weg existiert, gehoert die Antwort wieder hierher — dann
+         * mit einer Aufrufstelle, nicht nur mit einem Test.
+         */
+        fun canCancel(kind: Kind): Boolean = false
     }
 }
