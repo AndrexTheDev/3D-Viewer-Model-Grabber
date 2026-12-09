@@ -8827,4 +8827,114 @@ Das ist eine Pflicht des Laufzeitsystems, nicht des Exporteurs.
 
 ---
 
+
+---
+
+## 112. Die Stichprobe entschied über mehr als sie konnte
+
+### 112.1 Der Befund
+
+`hasNormalShape` beantwortet eine Frage: Ist dieser Puffer eine Normale oder
+eine Vertexfarbe? Sie liest dafür **64 Werte**:
+
+```javascript
+function hasNormalShape(layout, vertexCount) {
+  var values = readAttribute(layout, 3, Math.min(vertexCount, 64));
+  ...
+  if (unitCount > total * 0.8) return true;
+```
+
+Für die **Entscheidung** ist die Stichprobe richtig: 64 Werte genügen, um
+Einheitsvektoren von einer Farbe in `[0,1]` zu unterscheiden, und mehr zu lesen
+kostete Zeit für eine Frage, die fast immer eindeutig ist.
+
+Falsch war der zweite Schritt: Das Ergebnis der Stichprobe wurde auf das
+**ganze** Array angewendet, ohne es anzusehen. Ein Puffer mit 1000 Vertices,
+dessen erste 64 Werte Einheitsvektoren sind und dessen restliche Werte die
+Länge 3 tragen, gilt damit als Normale — und die schiefen Vektoren gehen
+unverändert in den Export.
+
+Der Khronos-Validator meldet das als **`ACCESSOR_VECTOR3_NON_UNIT`**:
+
+```
+Vector3 at accessor indices 4830…4832 is not of unit length: 0.
+```
+
+Die Folge ist sichtbar: Die Beleuchtung rechnet mit `dot(N, L)`. Bei einem
+Nullvektor ist das 0 — die Fläche wird schwarz oder flackert, je nach Winkel.
+
+### 112.2 Normieren statt verwerfen
+
+Die naheliegende Reaktion wäre, solche Normalen wegzulassen. Das wäre der
+schlimmere Fehler: Ohne Normalen beleuchtet jeder Betrachter das ganze Modell
+flach. Eine schiefe Normale beschreibt aber **dieselbe Richtung**, nur nicht
+genau — sie ist reparierbar:
+
+```javascript
+function normalizeNormals(values) {
+  // ... für jeden Vektor:
+  var len = Math.sqrt(x * x + y * y + z * z);
+  if (len === 0) { nullen++; continue; }     // keine Richtung: nicht reparierbar
+  if (Math.abs(len - 1) > 0.01) {
+    values[i] = x / len; values[i+1] = y / len; values[i+2] = z / len;
+    schief++;
+  }
+}
+```
+
+Zwei Zähler, weil zwei verschiedene Dinge passieren:
+
+| Fall | Behandlung | Meldung |
+|---|---|---|
+| Länge ≠ 1, aber > 0 | normiert | keine — behoben |
+| Länge = 0 | bleibt | `WEBGL_ZERO_NORMALS` |
+
+Der Nullvektor ist der einzige Normalenfehler, der sich nicht reparieren lässt.
+Deshalb — und nur deshalb — gibt es dafür eine Meldung. Ein Hinweis auf
+„973 Normalen waren nicht ganz genau" wäre Lärm.
+
+**Kein zusätzlicher Lesevorgang:** Das Array lag bereits vollständig im
+Speicher (`readAttribute(layout, 3, vertexCount)`), die Stichprobe betraf nur
+die *Entscheidung*. Die Vollprüfung ist eine Schleife über bereits gelesene
+Werte — bei 100 000 Vertices 300 000 Vergleiche, unter 2 ms.
+
+### 112.3 An beiden Lesestellen
+
+Der Recorder liest Normalen an zwei Stellen (Einzelpfad und Sammelpfad über
+mehrere Einheiten). Beide hatten dasselbe Muster; beide sind umgestellt. Ein
+Fix an nur einer Stelle hätte bei Mehr-Mesh-Szenen nichts geändert — genau der
+Fehlertyp aus Kapitel 95, wo eine UV-Ebene an einer Stelle verworfen und an der
+anderen wieder gefunden wurde.
+
+### 112.4 Der Testaufbau ist hier die halbe Arbeit
+
+Mein erster Testaufbau war grün-wertlos: Ich hatte drei Vertices mit Normale
+`(0,0,2)` gebaut und erwartet, dass sie als Normale erkannt und normiert wird.
+`hasNormalShape` sagt dazu **falsch** — drei Werte mit Länge 2 sind für die
+Stichprobe weder Einheitsvektoren noch negativ, also eine Farbe. Das Layout
+landete als `VEC3`-Farbe, `normals` war `undefined`, und der Test scheiterte an
+„Normalen fehlen".
+
+Der Befund liegt **hinter** der Stichprobe. Der Test muss ihn dort aufbauen:
+70 Vertices, die ersten 64 sauber, danach Länge 3.
+
+```
+Stichprobe (64)  → Einheitsvektoren  → "das ist eine Normale"
+Rest (6)         → Länge 3           → müssen normiert werden
+```
+
+Gegenprobe: `normalizeNormals` wirkungslos gemacht ⇒ der Test wird rot.
+
+### 112.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| schiefe Normalen | unverändert übernommen | normiert |
+| Nullvektoren als Normale | unsichtbar | eigene Meldung |
+| Stellen mit dem Muster | 2 | 0 |
+| JS-Tests | 199 | 202 |
+| Kotlin-Tests | 749 | 753 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

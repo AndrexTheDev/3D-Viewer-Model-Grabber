@@ -724,4 +724,36 @@ class GlbBuilderTest {
         assertTrue("Index-Accessor fehlt", json.contains("\"indices\""))
         assertTrue("Dreiecks-Primitiv fehlt", json.contains("\"mode\":4"))
     }
+
+    // ------------------------------------------------------------------
+    // Kapitel 112: Normalen, die keine Einheitsvektoren sind
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `schiefe Normalen und Nullvektoren werden getrennt gelesen`() {
+        // Die beiden Zahlen bedeuten Verschiedenes: Eine schiefe Normale
+        // beschreibt dieselbe Richtung (nur nicht genau), ein Nullvektor hat
+        // gar keine. Wer beide in einen Zaehler wirft, kann dem Nutzer nicht
+        // sagen, ob etwas fehlt.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "normals":[0,0,1, 0,0,1, 0,0,1],
+              "skewedNormals":7, "zeroNormals":3 }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertEquals(7, result!!.skewedNormals)
+        assertEquals(3, result.zeroNormals)
+    }
+
+    @Test
+    fun `ein altes Payload ohne Normalfelder meldet null`() {
+        // Payloads aus aelteren Laeufen haben die Felder nicht. Sie duerfen
+        // nicht als "0 gefunden" gelten — sie sind unbekannt.
+        val payload = """
+            { "v":2, "positions":[0,0,0, 1,0,0, 0,1,0], "indices":[0,1,2] }
+        """.trimIndent()
+        val result = GlbBuilder.fromHookPayloadDetailed(payload, "https://x")
+        assertEquals(0, result!!.skewedNormals)
+        assertEquals(0, result.zeroNormals)
+    }
 }

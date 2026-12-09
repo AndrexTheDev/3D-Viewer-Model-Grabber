@@ -448,6 +448,18 @@ class JsBridge(
                         result.nonFiniteValues.toString()
                     )
                 }
+                // Kapitel 112: Nullvektoren als Normale. Die schiefen sind
+                // beim Export normiert worden und brauchen keine Meldung —
+                // sie beschreiben dieselbe Richtung. Ein Nullvektor hat
+                // keine, und daran laesst sich nichts reparieren: Die
+                // betroffenen Stellen werden flach beleuchtet. Das ist der
+                // einzige Grund, es zu sagen.
+                if (result.zeroNormals > 0) {
+                    pushMessage(
+                        BridgeMessages.Kind.WEBGL_ZERO_NORMALS,
+                        result.zeroNormals.toString()
+                    )
+                }
                 // Anzahlgrenze: eigene Meldung, weil die Bytes allein die
                 // Ursache verschweigen (siehe HookResult.droppedBuffers).
                 if (result.droppedBuffers > 0) {
