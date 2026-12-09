@@ -2909,6 +2909,65 @@
     return [a0, a1, a2, a3, a4, a5, a6, a7, a8];
   }
 
+  /**
+   * Wie [applyModelMatrix], aber fuer Tangenten (VEC4: XYZ + Handedness).
+   *
+   * Der Befund (Kapitel 113): Der Export transformierte Positionen und
+   * Normalen, die Tangenten aber NICHT. Gemessen an einer Drehung um 90 Grad
+   * um z: Tangente (1,0,0) stand danach unveraendert da, waehrend die Normale
+   * mitgedreht hatte — die Tangente zeigte also nicht mehr entlang der
+   * Flaechen-U-Richtung.
+   *
+   * Folge: glTF rechnet die Bitangente als cross(N, T) * w. Mit einer
+   * falschen Tangente zeigt sie in eine beliebige Richtung; Normal-Mapping
+   * beleuchtet dann falsch, ohne dass am Modell etwas "fehlt".
+   *
+   * Die XYZ-Anteile folgen derselben Regel wie Normalen (inverse
+   * Transponierte, normiert) — sie sind Richtungen auf der Flaeche.
+   *
+   * Das W-Anteil ist eine HANDEDNESS, keine Richtung: Sie darf nicht
+   * transformiert werden, sondern nur das Vorzeichen wechseln, wenn die
+   * Matrix spiegelt. Sonst kehrte sich die Bitangente um.
+   *
+   * Rueckgabe null, wenn es keine Tangenten gibt — der Aufrufer soll nicht
+   * zwischen "keine" und "unveraendert" raten muessen.
+   */
+  function applyModelMatrixToTangents(tangents, m, vertexCount, mirrored) {
+    if (!tangents) return null;
+    // Auch OHNE Matrix laeuft die Funktion: Die Handedness muss trotzdem auf
+    // ±1 gebracht werden (siehe unten). Ein frueher Ausstieg hier hiesse,
+    // dass nur Modelle mit Modellmatrix eine gueltige Datei bekaemen.
+    var hasMatrix = !!(m && m.length === 16);
+    var out = new Float32Array(vertexCount * 4);
+    var nm = hasMatrix ? normalMatrix3(m) : null;
+    for (var i = 0; i < vertexCount; i++) {
+      var x = tangents[i * 4], y = tangents[i * 4 + 1], z = tangents[i * 4 + 2];
+      if (hasMatrix) {
+        var tx = nm[0] * x + nm[3] * y + nm[6] * z;
+        var ty = nm[1] * x + nm[4] * y + nm[7] * z;
+        var tz = nm[2] * x + nm[5] * y + nm[8] * z;
+        var len = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
+        out[i * 4] = tx / len;
+        out[i * 4 + 1] = ty / len;
+        out[i * 4 + 2] = tz / len;
+      } else {
+        out[i * 4] = x;
+        out[i * 4 + 1] = y;
+        out[i * 4 + 2] = z;
+      }
+      // Handedness: Das Vorzeichen ist die Information, der Betrag nicht.
+      // glTF verlangt fuer w genau 1.0 oder -1.0 ("MUST"); die
+      // Tangenten-Erkennung laesst aber bis 20% Abweichler durch
+      // (hasTangentShape: signCount > total*0.8), und eine Seite kann
+      // ohnehin interpolierte Werte liefern. Ohne diese Zeile stuende
+      // w = 0.3 in der Datei — formal ungueltig, und Betrachter, die
+      // MikkTSpace nachrechnen, verwerfen die Tangente dann ganz.
+      var sign = tangents[i * 4 + 3] < 0 ? -1 : 1;
+      out[i * 4 + 3] = mirrored ? -sign : sign;
+    }
+    return out;
+  }
+
   function applyModelMatrix(positions, normals, m, vertexCount) {
     if (!m || m.length !== 16) return { positions: positions, normals: normals };
     var outP = new Float32Array(vertexCount * 3);
@@ -3044,6 +3103,20 @@
         // Die Flaechennormale des Dreiecks zeigte vorher +z, danach -z.
         // Die Korrektur ist billig: zwei Indizes je Dreieck tauschen.
         if (det3(unit.modelMatrix) < 0) unit.flipWinding = true;
+      }
+      // Kapitel 113: Die Tangente wurde hier nicht mitgenommen. Sie zeigt
+      // entlang der Flaechen-U-Richtung und muss wie eine Richtung
+      // transformiert werden; ihre Handedness dreht sich bei Spiegelung.
+      //
+      // Bewusst AUSSERHALB des Matrix-Blocks: Auch ohne Modellmatrix muss die
+      // Handedness auf ±1 gebracht werden (glTF: "MUST be 1.0 or -1.0").
+      // Stuende der Aufruf im Block, bekaemen nur Modelle mit Matrix eine
+      // gueltige Datei.
+      if (unit.tangents) {
+        unit.tangents = applyModelMatrixToTangents(
+          unit.tangents, unit.modelMatrix, unit.vertexCount,
+          !!(unit.modelMatrix) && det3(unit.modelMatrix) < 0
+        );
       }
       positions.set(unit.positions, vertexBase * 3);
       if (normals && unit.normals) normals.set(unit.normals, vertexBase * 3);

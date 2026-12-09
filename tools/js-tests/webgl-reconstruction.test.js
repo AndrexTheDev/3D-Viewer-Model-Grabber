@@ -3756,3 +3756,160 @@ test('Normale: saubere Normalen melden nichts', () => {
   assert.strictEqual(p.zeroNormals, 0, 'falscher Befund: ' + p.zeroNormals);
   assert.strictEqual(p.skewedNormals, 0, 'falscher Befund: ' + p.skewedNormals);
 });
+
+// ---------------------------------------------------------------------
+// Kapitel 113: Tangenten und die Modellmatrix
+//
+// Der Befund: applyModelMatrix transformierte Positionen und Normalen, die
+// Tangenten aber nicht. Gemessen an einer Drehung um 90 Grad um z: Tangente
+// (1,0,0) stand danach unveraendert da, waehrend die Normale mitgedreht
+// hatte. glTF rechnet die Bitangente als cross(N, T) * w — mit falscher
+// Tangente zeigt sie irgendwohin, und Normal-Mapping beleuchtet falsch.
+// ---------------------------------------------------------------------
+
+/**
+ * Puffer mit Position, Normale und Tangente (VEC4), 3 Vertices.
+ *
+ * Die Tangente hat bei jedem Vertex wechselnde Vorzeichen: `hasTangentShape`
+ * verlangt genau das (`signCount > total*0.8 && negCount > total*0.2`).
+ * Ein gleichfoermiges (1,0,0,1) waere fuer die Heuristik keine Tangente —
+ * sie gilt dann als Farbe, und der Test scheitert an "Tangente fehlt".
+ */
+function mitTangente(gl, tangentXyzw) {
+  const stride = 40;   // 3 + 3 + 4 Floats
+  const data = new Float32Array([
+    0, 0, 0, 0, 0, 1, -tangentXyzw[0], tangentXyzw[1], tangentXyzw[2], tangentXyzw[3],
+    1, 0, 0, 0, 0, 1, tangentXyzw[0], -tangentXyzw[1], tangentXyzw[2], -tangentXyzw[3],
+    0, 1, 0, 0, 0, 1, -tangentXyzw[0], tangentXyzw[1], tangentXyzw[2], tangentXyzw[3]
+  ]);
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  gl.vertexAttribPointer(2, 4, 5126, false, stride, 24);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+}
+
+test('Tangente: eine Drehung dreht die Tangente mit', () => {
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  mitTangente(gl, [1, 0, 0, 1]);
+  // 90 Grad um z (column-major): x -> y, y -> -x
+  const loc = gl.getUniformLocation({}, 'modelMatrix');
+  gl.uniformMatrix4fv(loc, false, new Float32Array([
+    0, 1, 0, 0,
+    -1, 0, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1
+  ]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente fehlt');
+  // Vertex 1 (Index 4..7) traegt die unveraenderte Tangente (1,0,0).
+  // Die Matrix dreht um +90 Grad um z: (1,0,0) -> (0,1,0).
+  const o = 4;
+  assert.ok(Math.abs(p.tangents[o] - 0) < 0.001, 'x: ' + p.tangents[o]);
+  assert.ok(Math.abs(p.tangents[o + 1] - 1) < 0.001, 'y: ' + p.tangents[o + 1]);
+  // Vertex 1 traegt w = -1 (wechselnde Handedness im Puffer). Eine Drehung
+  // (Determinante +1) laesst das Vorzeichen stehen.
+  assert.ok(Math.abs(p.tangents[o + 3] + 1) < 0.001, 'w muss -1 bleiben: ' + p.tangents[o + 3]);
+  // Vertex 0 traegt (-1,0,0) und dreht auf (0,-1,0) — die Gegenprobe, dass
+  // das Vorzeichen mitgenommen wird.
+  assert.ok(Math.abs(p.tangents[1] + 1) < 0.001, 'Vertex 0 y: ' + p.tangents[1]);
+});
+
+test('Tangente: eine Spiegelung dreht die Handedness um', () => {
+  // bitangent = cross(n, t) * w. Unter einer Spiegelung kehrt cross sein
+  // Vorzeichen um, also muss w mitflippen — sonst zeigt die Bitangente
+  // in die Gegenrichtung.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  mitTangente(gl, [1, 0, 0, 1]);
+  const loc = gl.getUniformLocation({}, 'modelMatrix');
+  gl.uniformMatrix4fv(loc, false, new Float32Array([
+    -1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1
+  ]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente fehlt');
+  assert.ok(Math.abs(p.tangents[3] + 1) < 0.001, 'w muss -1 sein: ' + p.tangents[3]);
+});
+
+test('Tangente: ohne Modellmatrix bleibt sie, wie sie ist', () => {
+  // Gegenprobe: Eine Umformung, die immer eingreift, wuerde Modelle ohne
+  // Matrix veraendern.
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  mitTangente(gl, [0.6, 0.8, 0, 1]);
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente fehlt');
+  // Vertex 1 traegt (0.6, -0.8, 0) — unveraendert, weil keine Matrix.
+  const o = 4;
+  assert.ok(Math.abs(p.tangents[o] - 0.6) < 0.001, 'x: ' + p.tangents[o]);
+  assert.ok(Math.abs(p.tangents[o + 1] + 0.8) < 0.001, 'y: ' + p.tangents[o + 1]);
+  assert.ok(Math.abs(p.tangents[o + 3] + 1) < 0.001, 'w: ' + p.tangents[o + 3]);
+});
+
+test('Tangente: w wird auf genau 1 oder -1 gebracht', () => {
+  // glTF 2.0: "The W component of each TANGENT accessor element MUST be set
+  // to 1.0 or -1.0." Die Tangenten-Erkennung laesst aber bis 20% Abweichler
+  // durch (hasTangentShape: w fast immer ±1), und eine Seite kann
+  // interpolierte Werte liefern. Ohne Korrektur stuende w = 0.3 in der Datei.
+  //
+  // Das Vorzeichen ist die Information, der Betrag nicht: 0.3 heisst
+  // "Handedness positiv, nur unsauber geschrieben".
+  const gl = createUniformGl();
+  const { state, calls } = startRecorder({ gl, webgl2: true });
+  const stride = 40;
+  // Wichtig: Die UEBERWÄLTIGENDE Mehrheit muss w = ±1 tragen, sonst erkennt
+  // hasTangentShape das Layout gar nicht als Tangente (signCount >
+  // total*0.8). Bei 10 Vertices ist ein Abweichler 10% — er passt durch die
+  // Toleranz und ist genau der Fall, der die Datei ungueltig macht.
+  // 12 Vertices = 4 vollstaendige Dreiecke; der Abweichler sitzt auf dem
+  // LETZTEN, damit er sicher gezeichnet wird (bei 10 waere Vertex 9
+  // unbenutzt und kaeme gar nicht im Payload an).
+  const n = 12;
+  const data = new Float32Array(n * 10);
+  const idx = [];
+  for (let i = 0; i < n; i++) {
+    data[i * 10 + 0] = i % 2 === 0 ? -1 : 1;
+    data[i * 10 + 1] = 0;
+    data[i * 10 + 2] = 0;
+    data[i * 10 + 3] = 0;
+    data[i * 10 + 4] = 0;
+    data[i * 10 + 5] = 1;
+    data[i * 10 + 6] = i % 2 === 0 ? -1 : 1;
+    data[i * 10 + 7] = 0;
+    data[i * 10 + 8] = 0;
+    // Der letzte Vertex traegt 0.3 statt ±1.
+    data[i * 10 + 9] = i === n - 1 ? 0.3 : (i % 2 === 0 ? 1 : -1);
+  }
+  for (let i = 0; i + 2 < n; i += 3) idx.push(i, i + 1, i + 2);
+  upload(gl, 34962, data);
+  upload(gl, 34962, data);
+  gl.vertexAttribPointer(0, 3, 5126, false, stride, 0);
+  gl.vertexAttribPointer(1, 3, 5126, false, stride, 12);
+  gl.vertexAttribPointer(2, 4, 5126, false, stride, 24);
+  upload(gl, 34963, new Uint16Array(idx));
+  gl.drawElements(4, idx.length, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.tangents, 'Tangente fehlt');
+  for (let i = 3; i < p.tangents.length; i += 4) {
+    const w = p.tangents[i];
+    assert.ok(w === 1 || w === -1, 'w ist ' + w + ', nicht ±1');
+  }
+  // Und das Vorzeichen wurde nicht verloren: 0.3 war positiv.
+  const letzterW = p.tangents[(n - 1) * 4 + 3];
+  assert.strictEqual(letzterW, 1, 'Vertex 11 trug 0.3 (positiv), wurde ' + letzterW);
+});
