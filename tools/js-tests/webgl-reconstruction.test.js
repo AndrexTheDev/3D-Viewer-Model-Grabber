@@ -1437,7 +1437,11 @@ test('Modus: POINTS ergibt kein Primitiv, sondern eine Meldung', () => {
   quadWithIndices(gl, 0);   // GL_POINTS
 
   const status = state.sandbox.__THREED_exportWebGLBuffers();
-  assert.strictEqual(status, 'no-geometry', 'kein Modell aus Punkten');
+  // Kapitel 101: Das Wort bleibt der Anfang (daran haengt die App), aber die
+  // vier Punkte stehen jetzt dabei. Vorher war der Status fuer "vier Punkte"
+  // und "gar nichts" derselbe.
+  assert.ok(status.startsWith('no-geometry'), `kein Modell aus Punkten: ${status}`);
+  assert.strictEqual(status, 'no-geometry:4:0:0', 'mit der Zahl der Punkte');
 });
 
 test('Modus: TRIANGLES bleibt unveraendert', () => {
@@ -3399,8 +3403,28 @@ test('ein reines Punktwolken-Modell liefert no-geometry', () => {
   gl.drawArrays(0, 0, 6);   // nur Punkte
 
   const status = state.sandbox.__THREED_exportWebGLBuffers();
-  assert.strictEqual(status, 'no-geometry', 'Status ist no-geometry');
+  // Kapitel 101: Der Status traegt den Befund jetzt mit — sonst waere er
+  // derselbe wie bei einem Viewer, der gar nichts zeichnet, und die sechs
+  // Punkte blieben ungenannt. Beidseitig umgestellt: der Anfang muss
+  // weiterhin `no-geometry` sein (daran haengt die App), und der Payload
+  // darf weiterhin fehlen.
+  assert.ok(status.startsWith('no-geometry'), `Status ist no-geometry: ${status}`);
+  assert.strictEqual(status, 'no-geometry:6:0:0', 'mit den sechs Punkten');
   assert.strictEqual(calls.geometry.length, 0, 'kein Payload');
+});
+
+test('ohne Befund bleibt der Status das blosse Wort', () => {
+  // Gegenprobe: Ein Abbruch ohne Zahlen darf nicht "no-geometry:0:0:0"
+  // heissen — das saehe nach einem Befund aus, der keiner ist.
+  const { gl, state } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0]));  // 2 Vertices
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 2);   // zu wenig fuer ein Dreieck
+
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'no-geometry', 'kein Befund, kein Zusatz');
 });
 
 test('derselbe Zeichenaufruf zweimal wird gezaehlt', () => {
@@ -3572,3 +3596,4 @@ test('die Groessengrenze meldet weiter ihre Bytes', () => {
   assert.strictEqual(p.countLimitBytes, 0,
     'die Byte-Grenze gehoert nicht zur Anzahl-Meldung');
 });
+

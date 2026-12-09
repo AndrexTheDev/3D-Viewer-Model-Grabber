@@ -560,8 +560,43 @@ class ExtractorWebViewClient(
             // Vorher lief die Kette weiter und meldete am Ende "Keine
             // exportierbare Szene gefunden". Das schickt den Nutzer auf die
             // falsche Suche: Die Szene ist da, sie hat nur keine Oberflaeche.
-            if (result == "no-geometry") {
+            // Seit Kapitel 101 traegt der Status den Befund mit:
+            // "no-geometry:6:0:0" (Punkte, verworfene Dreiecke,
+            // Wiederholungen). Vorher wurde er exakt verglichen — mit dem
+            // Zusatz waere er in den else-Zweig gefallen, die Kette haette
+            // weitergelaufen und am Ende "Keine exportierbare Szene
+            // gefunden" gemeldet: die falsche Diagnose aus Kapitel 97,
+            // wiederbelebt durch eine Verbesserung.
+            val noGeometry = result == "no-geometry" ||
+                result.startsWith("no-geometry:")
+            if (noGeometry) {
                 bridge.pushMessage(BridgeMessages.Kind.NO_SURFACES_FOUND)
+                // Und die Zahlen dazu: Sie lagen im Recorder und wurden
+                // vorher weggeworfen, weil pushMessages am Payload haengt.
+                val teile = result.split(':')
+                if (teile.size >= 4) {
+                    val punkte = teile[1].toIntOrNull() ?: 0
+                    val dreiecke = teile[2].toIntOrNull() ?: 0
+                    val wiederholungen = teile[3].toIntOrNull() ?: 0
+                    if (punkte > 0) {
+                        bridge.pushMessage(
+                            BridgeMessages.Kind.WEBGL_SKIPPED_PRIMITIVES,
+                            punkte.toString()
+                        )
+                    }
+                    if (dreiecke > 0) {
+                        bridge.pushMessage(
+                            BridgeMessages.Kind.WEBGL_DROPPED_TRIANGLES,
+                            dreiecke.toString()
+                        )
+                    }
+                    if (wiederholungen > 0) {
+                        bridge.pushMessage(
+                            BridgeMessages.Kind.WEBGL_REPEATED_DRAWS,
+                            wiederholungen.toString()
+                        )
+                    }
+                }
                 onFinished?.invoke()
             } else if (started) {
                 onFinished?.invoke()
