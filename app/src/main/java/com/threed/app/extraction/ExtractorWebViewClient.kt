@@ -5,7 +5,6 @@ import com.threed.app.ui.i18n.BridgeMessages
 import android.content.Context
 import android.graphics.Bitmap
 import android.webkit.WebResourceRequest
-import android.os.Build
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -474,11 +473,8 @@ class ExtractorWebViewClient(
         view: WebView,
         detail: RenderProcessGoneDetail
     ): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            // Unter API 26 gibt es den Callback nicht; der Zweig ist toter
-            // Code, macht die Absicht aber beim Lesen klar.
-            return false
-        }
+        // Kein SDK_INT-Zweig: Der Callback selbst gibt es erst ab API 26,
+        // und minSdk ist 26 — die Pruefung waere nachweislich immer wahr.
         // Die Instanz ist nach diesem Aufruf unbrauchbar: aus der Ansicht
         // entfernen und zerstoeren, damit sie nicht weiter benutzt wird.
         (view.parent as? android.view.ViewGroup)?.removeView(view)

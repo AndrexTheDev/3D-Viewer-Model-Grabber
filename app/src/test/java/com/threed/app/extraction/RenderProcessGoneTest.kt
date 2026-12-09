@@ -1,9 +1,9 @@
 package com.threed.app.extraction
 
 import java.io.File
-import kotlin.test.Test
-import kotlin.test.assertTrue
-import kotlin.test.assertNotNull
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 /**
  * Kapitel 115: Der Renderer-Prozess ist gestorben.
@@ -20,8 +20,8 @@ class RenderProcessGoneTest {
             File("src/main/java/com/threed/app/extraction/ExtractorWebViewClient.kt"),
             File("app/src/main/java/com/threed/app/extraction/ExtractorWebViewClient.kt")
         ).firstOrNull { it.isFile }
-        assertNotNull(datei, "ExtractorWebViewClient.kt nicht gefunden")
-        return datei.readText()
+        assertNotNull("ExtractorWebViewClient.kt nicht gefunden", datei)
+        return datei!!.readText()
     }
 
     /** Schneidet den Rumpf einer ueberschriebenen Methode heraus. */
@@ -49,10 +49,13 @@ class RenderProcessGoneTest {
         // Ohne diesen Callback beendet das System die App, sobald der
         // Renderer stirbt. Genau das passiert bei grossen three.js-Seiten.
         val rumpf = rumpf("onRenderProcessGone")
-        assertNotNull(rumpf, "onRenderProcessGone fehlt — die App stirbt am Renderer-Absturz")
+        assertNotNull(
+            "onRenderProcessGone fehlt — die App stirbt am Renderer-Absturz",
+            rumpf
+        )
         assertTrue(
             "onRenderProcessGone muss true zurueckgeben (= behandelt), sonst beendet das System die App",
-            Regex("""return\s+true""").containsMatchIn(rumpf)
+            Regex("""return\s+true""").containsMatchIn(rumpf ?: "")
         )
     }
 
@@ -61,7 +64,7 @@ class RenderProcessGoneTest {
         // Nach dem Absturz ist jede weitere Nutzung eine RuntimeException.
         // Wer sie nur meldet, laesst den Nutzer auf einer Flaeche tippen,
         // die bei jedem Tippen abstuerzt.
-        val rumpf = rumpf("onRenderProcessGone") ?: error("fehlt")
+        val rumpf = rumpf("onRenderProcessGone")!!
         assertTrue("Ansicht wird nicht entfernt", rumpf.contains("removeView"))
         assertTrue("WebView wird nicht zerstoert", rumpf.contains("destroy()"))
     }
@@ -71,7 +74,7 @@ class RenderProcessGoneTest {
         // didCrash() ist der einzige Unterschied, den der Nutzer merken kann:
         // Bei Speichermangel hilft "andere Apps schliessen", bei einem
         // Absturz nicht.
-        val rumpf = rumpf("onRenderProcessGone") ?: error("fehlt")
+        val rumpf = rumpf("onRenderProcessGone")!!
         assertTrue("didCrash() wird nicht ausgewertet", rumpf.contains("didCrash()"))
         assertTrue("keine Meldung an die Oberflaeche", rumpf.contains("RENDERER_GONE"))
     }
@@ -89,8 +92,8 @@ class RenderProcessGoneTest {
             File("src/main/java/com/threed/app/ui/browser/BrowserSession.kt"),
             File("app/src/main/java/com/threed/app/ui/browser/BrowserSession.kt")
         ).firstOrNull { it.isFile }
-        assertNotNull(sitzung, "BrowserSession.kt nicht gefunden")
-        val text = sitzung.readText()
+        assertNotNull("BrowserSession.kt nicht gefunden", sitzung)
+        val text = sitzung!!.readText()
         val kopf = text.indexOf("fun onRendererGone()")
         assertTrue("BrowserSession.onRendererGone fehlt", kopf >= 0)
         val rumpf = text.substring(kopf, minOf(text.length, kopf + 400))
