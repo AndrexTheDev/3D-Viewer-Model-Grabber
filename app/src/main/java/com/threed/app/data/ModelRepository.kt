@@ -536,7 +536,7 @@ class ModelRepository(
             imageCount = stats.imageCount,
             cameraCount = stats.cameraCount,
             hasLights = stats.hasLights,
-            gltfVersion = stats.generatorVersion,
+            gltfVersion = stats.gltfVersion,
             compression = stats.compression,
             generator = stats.generator,
             copyright = stats.copyright,

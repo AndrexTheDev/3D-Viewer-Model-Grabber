@@ -216,6 +216,76 @@ class GlbParserTest {
     }
 
     @Test
+    fun `asset version is the glTF version, not the generator version`() {
+        // Kapitel 126: Das Feld hiess generatorVersion und wurde als
+        // "Generatorversion" gelesen, gefuellt aber mit asset.version. Laut
+        // Schema ist version die glTF-Version; eine Generatorversion gibt es
+        // dort nicht. Wer den Namen liest, erwartet "Blender 4.1".
+        val stats = GlbParser.parse(glb(minimalJson))
+        assertEquals("2.0", stats.gltfVersion)
+        assertEquals("ThreeD Test", stats.generator)
+        // Der Werkzeugname steht NICHT in der Version.
+        assertFalse(
+            "Die Version enthaelt den Generatornamen: ${stats.gltfVersion}",
+            stats.gltfVersion.orEmpty().contains("ThreeD Test")
+        )
+    }
+
+    @Test
+    fun `a point cloud is not empty`() {
+        // Eine reine Punktwolke hat Meshes und Knoten, aber keine Dreiecke.
+        // Fruehere Pruefung: meshCount == null && nodeCount == null — sie
+        // galt damit als "nicht leer", obwohl keine Dreieckszahl existiert.
+        val json = """
+            {
+              "asset": { "version": "2.0" },
+              "nodes": [{ "mesh": 0 }],
+              "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "mode": 0
+              }] }],
+              "accessors": [{ "componentType": 5126, "count": 1000, "type": "VEC3" }]
+            }
+        """.trimIndent()
+        val stats = GlbParser.parse(glb(json))
+        assertEquals(1000L, stats.pointCount)
+        assertNull("Punktwolke darf keine Dreiecke melden", stats.triangleCount)
+        assertFalse("Punktwolke ist nicht leer", stats.isEmpty)
+    }
+
+    @Test
+    fun `a line-only model is not empty`() {
+        val json = """
+            {
+              "asset": { "version": "2.0" },
+              "nodes": [{ "mesh": 0 }],
+              "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0 },
+                "mode": 1
+              }] }],
+              "accessors": [{ "componentType": 5126, "count": 10, "type": "VEC3" }]
+            }
+        """.trimIndent()
+        val stats = GlbParser.parse(glb(json))
+        assertEquals(5L, stats.lineCount)   // 10 Punkte / 2 = 5 Linien
+        assertFalse("Linienmodell ist nicht leer", stats.isEmpty)
+    }
+
+    @Test
+    fun `an empty stats object is still empty`() {
+        // Gegenprobe: Die Erweiterung darf "leer" nicht unerreichbar machen.
+        assertTrue(GlbParser.Stats().isEmpty)
+    }
+
+    @Test
+    fun `a mesh without geometry counts as content`() {
+        // Ein Mesh ohne Zaehlungen bleibt "nicht leer" — die Datei hat
+        // Struktur, auch wenn keine Dreiecke darin sind.
+        val stats = GlbParser.Stats(meshCount = 1)
+        assertFalse(stats.isEmpty)
+    }
+
+    @Test
     fun `lehnt falsche Magic Bytes ab`() {
         val bytes = ByteArray(64) { 0x41 }
         assertTrue(GlbParser.parse(bytes).isEmpty)

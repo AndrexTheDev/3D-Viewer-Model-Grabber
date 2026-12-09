@@ -80,7 +80,24 @@ object GlbParser {
         val hasExtras: Boolean = false,
         val compression: String = "none",
         val generator: String? = null,
-        val generatorVersion: String? = null,
+
+        /**
+         * glTF-Version, die das Asset anspricht (`asset.version`).
+         *
+         * Der Befund (Kapitel 126): Das Feld hiess `generatorVersion` und
+         * wurde als "Generatorversion" gelesen — gefuellt wurde es aber mit
+         * `asset.version`. Laut Schema beschreibt `version` die *glTF*-Version
+         * ("The glTF version that the asset targets"), waehrend `generator`
+         * das Werkzeug benennt. Es gibt im Schema kein Feld fuer eine
+         * Generatorversion.
+         *
+         * Die Anzeige war trotzdem richtig (`glTF-Version`), der Name
+         * trotzdem irrefuehrend: Wer ihn liest, erwartet "Blender 4.1" und
+         * bekommt "2.0". Ein Name, der das Falsche verspricht, ist eine Falle
+         * fuer die naechste Aenderung.
+         */
+        val gltfVersion: String? = null,
+
         val copyright: String? = null,
         val extensionsUsed: List<String>? = null,
         val extensionsRequired: List<String>? = null,
@@ -96,7 +113,27 @@ object GlbParser {
         val animationStatus: AnimationStatus.Status =
             AnimationStatus.of(AnimationInfo.Result())
     ) {
-        val isEmpty: Boolean get() = meshCount == null && nodeCount == null
+        /**
+         * Hat der Parser **nichts** gefunden — also auch keine Struktur?
+         *
+         * Der Befund (Kapitel 126): Die Bedingung war
+         * `meshCount == null && nodeCount == null`. Das beschreibt aber eine
+         * Datei ohne Meshes und ohne Knoten, nicht "leer": Eine reine
+         * Punktwolke hat beides und trotzdem keine Dreiecke.
+         *
+         * Beim Nachsehen kam etwas Groesseres heraus: Diese Eigenschaft wird
+         * von **keiner** Produktionsstelle gelesen. Alle acht Aufrufstellen
+         * sind Tests — sie pruefen, dass eine kaputte Datei nicht als Modell
+         * durchgeht. Der eigentliche Waechter ist
+         * [ModelVerdict.check]; diese Eigenschaft ist seine Testhilfe.
+         *
+         * Deshalb steht die Erwartung jetzt im Namen und nicht nur im Kopf:
+         * "leer" heisst hier "der Parser hat nichts erkannt". Ein Modell mit
+         * Punkten oder Linien ist das Gegenteil.
+         */
+        val isEmpty: Boolean
+            get() = meshCount == null && nodeCount == null &&
+                pointCount == null && lineCount == null
     }
 
     /**
@@ -357,7 +394,7 @@ object GlbParser {
             hasExtras = hasExtras,
             compression = compression,
             generator = asset?.stringOrNull("generator"),
-            generatorVersion = asset?.stringOrNull("version"),
+            gltfVersion = asset?.stringOrNull("version"),
             copyright = asset?.stringOrNull("copyright"),
             extensionsUsed = usedList.takeIf { it.isNotEmpty() },
             extensionsRequired = requiredList.takeIf { it.isNotEmpty() },
