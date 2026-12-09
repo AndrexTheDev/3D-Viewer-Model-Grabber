@@ -30,7 +30,7 @@ package com.threed.app.ui.browser
  * ein Dialog nötig ist, hängt an den Angaben der Seite (mehrere Dateien,
  * Verzeichnis) und nicht an Android-Typen.
  */
-object FileChooser {
+object UploadPicker {
 
     /**
      * Was die Seite angefragt hat.

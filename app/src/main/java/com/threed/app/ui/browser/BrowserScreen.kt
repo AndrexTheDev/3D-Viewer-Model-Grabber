@@ -315,14 +315,14 @@ fun BrowserScreen(container: AppContainer) {
                 pendingFileCallback?.onReceiveValue(null)
                 pendingFileCallback = filePathCallback
 
-                val plan = FileChooser.plan(
-                    FileChooser.Request(
+                val plan = UploadPicker.plan(
+                    UploadPicker.Request(
                         allowMultiple = fileChooserParams.mode ==
                             android.webkit.WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE,
                         allowDirectory = false
                     )
                 )
-                if (plan == FileChooser.Plan.RejectDirectory) {
+                if (plan == UploadPicker.Plan.RejectDirectory) {
                     pendingFileCallback = null
                     filePathCallback.onReceiveValue(null)
                     return true

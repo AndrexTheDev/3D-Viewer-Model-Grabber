@@ -14,12 +14,12 @@ import org.junit.Test
  * Geprüft wird die Entscheidung: Welcher Dialog, und was passiert bei einem
  * Verzeichniswunsch.
  */
-class FileChooserTest {
+class UploadPickerTest {
 
     @Test
     fun `eine einzelne Datei bekommt den einfachen Dialog`() {
-        val plan = FileChooser.plan(FileChooser.Request(allowMultiple = false, allowDirectory = false))
-        assertEquals(FileChooser.Plan.OpenSingle, plan)
+        val plan = UploadPicker.plan(UploadPicker.Request(allowMultiple = false, allowDirectory = false))
+        assertEquals(UploadPicker.Plan.OpenSingle, plan)
     }
 
     @Test
@@ -27,8 +27,8 @@ class FileChooserTest {
         // Der häufige Fall bei 3D: eine `.gltf` **und** ihre Texturen. Mit
         // einem Einzel-Dialog wählt der Nutzer eine Datei, und die Seite
         // meldet einen fehlenden Buffer.
-        val plan = FileChooser.plan(FileChooser.Request(allowMultiple = true, allowDirectory = false))
-        assertEquals(FileChooser.Plan.OpenMultiple, plan)
+        val plan = UploadPicker.plan(UploadPicker.Request(allowMultiple = true, allowDirectory = false))
+        assertEquals(UploadPicker.Plan.OpenMultiple, plan)
     }
 
     @Test
@@ -37,8 +37,8 @@ class FileChooserTest {
         // aber `FileChooserParams.parseResult` erwartet Datei-URIs. Ein
         // Verzeichnis als Datei zurückzugeben wäre ein Fehler, der erst auf
         // der Seite auffällt.
-        val plan = FileChooser.plan(FileChooser.Request(allowMultiple = false, allowDirectory = true))
-        assertEquals(FileChooser.Plan.RejectDirectory, plan)
+        val plan = UploadPicker.plan(UploadPicker.Request(allowMultiple = false, allowDirectory = true))
+        assertEquals(UploadPicker.Plan.RejectDirectory, plan)
     }
 
     @Test
@@ -46,8 +46,8 @@ class FileChooserTest {
         // Beide gesetzt: Der Verzeichniswunsch ist der strengere Fall. Wer
         // hier einen Mehrfach-Dialog zeigt, gibt der Seite Dateien, wo sie ein
         // Verzeichnis erwartet.
-        val plan = FileChooser.plan(FileChooser.Request(allowMultiple = true, allowDirectory = true))
-        assertEquals(FileChooser.Plan.RejectDirectory, plan)
+        val plan = UploadPicker.plan(UploadPicker.Request(allowMultiple = true, allowDirectory = true))
+        assertEquals(UploadPicker.Plan.RejectDirectory, plan)
     }
 
     @Test
@@ -55,8 +55,8 @@ class FileChooserTest {
         // Gegenprobe: Wären beide Pläne gleich, wäre die Unterscheidung
         // wirkungslos — und der Test oben über den Mehrfach-Fall wertlos.
         assertNotEquals(
-            FileChooser.plan(FileChooser.Request(false, false)),
-            FileChooser.plan(FileChooser.Request(true, false))
+            UploadPicker.plan(UploadPicker.Request(false, false)),
+            UploadPicker.plan(UploadPicker.Request(true, false))
         )
     }
 }
