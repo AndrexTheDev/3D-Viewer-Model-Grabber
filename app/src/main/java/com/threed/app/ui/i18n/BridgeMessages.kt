@@ -228,7 +228,15 @@ object BridgeMessages {
          * Wert: "crash" oder "memory" — die Unterscheidung ist fuer den
          * Nutzer relevant ("Absturz" vs. "zu wenig Speicher").
          */
-        RENDERER_GONE
+        RENDERER_GONE,
+
+        /**
+         * Kapitel 116: Die Seite wurde nicht geladen. Wert: der Fall aus
+         * [com.threed.app.extraction.LoadFailure] plus optionaler Fachjargon.
+         * Eigener Kind statt PAGE_LOAD_FAILED, weil der bisherige Weg genau
+         * die rohe, systemsprachliche Beschreibung durchreichte.
+         */
+        LOAD_FAILURE
     }
 
     /** Praefix, mit dem die Extraktionsschicht einen Fall kodiert. */
@@ -272,6 +280,16 @@ object BridgeMessages {
 
     /** Kodiert einen Seitenladefehler samt Detail. */
     fun encodePageLoadFailed(detail: String): String = "$PAGE_LOAD_FAILED_PREFIX$detail"
+
+    /**
+     * Kapitel 116: Kodiert einen Ladefall samt optionalem Fachjargon.
+     *
+     * Das Detail landet nur bei [Kind.LOAD_FAILURE] mit Fall `UNKNOWN` im
+     * Text — bei allen anderen Faellen weiss die Meldung schon, was zu tun
+     * ist, und der Jargon wuerde nur stoeren.
+     */
+    fun encodeLoadFailure(failure: String, detail: String): String =
+        encode(Kind.LOAD_FAILURE, failure + "|" + detail)
 
     /**
      * Was beim Export verloren ging, in Worten.
@@ -362,6 +380,26 @@ object BridgeMessages {
             Kind.RENDERER_GONE ->
                 if (value == "memory") t.rendererGoneMemory()
                 else t.rendererGoneCrash()
+            Kind.LOAD_FAILURE -> {
+                // Der Wert reist als "FALL|detail" — das Detail ist der rohe
+                // WebView-Text und wird nur bei UNKNOWN angehaengt.
+                val fall = value.substringBefore('|')
+                val detail = value.substringAfter('|', "").trim()
+                when (fall) {
+                    "OFFLINE" -> t.loadFailureOffline()
+                    "HOST_NOT_FOUND" -> t.loadFailureHostNotFound()
+                    "CONNECTION" -> t.loadFailureConnection()
+                    "TIMEOUT" -> t.loadFailureTimeout()
+                    "BAD_URL" -> t.loadFailureBadUrl()
+                    "UNSUPPORTED_SCHEME" -> t.loadFailureUnsupportedScheme()
+                    "REDIRECT_LOOP" -> t.loadFailureRedirectLoop()
+                    "AUTHENTICATION" -> t.loadFailureAuthentication()
+                    "TOO_MANY_REQUESTS" -> t.loadFailureTooManyRequests()
+                    else ->
+                        if (detail.isBlank()) t.bridgeLoadFailed
+                        else t.bridgeLoadFailedFmt(detail)
+                }
+            }
             Kind.WEBGL_COMPRESSED_TEXTURES ->
                 t.bridgeWebglCompressedTexturesFmt(value.toIntOrNull() ?: 0)
         }

@@ -426,10 +426,22 @@ class ExtractorWebViewClient(
         super.onReceivedError(view, request, error)
         // Nur Hauptdokument-Fehler sind für den Nutzer relevant
         if (!request.isForMainFrame) return
-        val text = error.description?.toString().orEmpty()
-        // Fall statt Satz: Die Oberflaeche formuliert in der gewaehlten
-        // Sprache (siehe BridgeMessages).
-        bridge.pushError(BridgeMessages.Kind.PAGE_LOAD_FAILED, text)
+        // Kapitel 116: Vorher reichte diese Stelle die rohe Beschreibung durch
+        // ("net::ERR_NAME_NOT_RESOLVED"). Die ist laut Doku systemseitig
+        // lokalisiert und damit in der falschen Sprache, sobald die App ihre
+        // eigene Sprachwahl nutzt — und sie sagt nicht, was zu tun ist.
+        //
+        // Jetzt reist ein Fall. Der rohe Text bleibt als Detail erhalten,
+        // aber nur fuer den Fall UNKNOWN, wo die Meldung ihn nicht ersetzen
+        // kann. Fuer bekannte Faelle waere er nur Rauschen.
+        val fall = LoadFailure.refine(
+            LoadFailure.fromErrorCode(error.errorCode),
+            WebViewSetup.hasNetwork(appContext)
+        )
+        bridge.pushError(
+            BridgeMessages.Kind.LOAD_FAILURE,
+            fall.name + "|" + error.description?.toString().orEmpty()
+        )
     }
 
     override fun onReceivedHttpError(

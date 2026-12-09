@@ -197,6 +197,33 @@ object WebViewSetup {
             android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
 
+    /**
+     * Kapitel 116: Gibt es ueberhaupt ein Netz?
+     *
+     * Nur der Fehlercode reicht nicht: Im Flugmodus meldet die WebView
+     * denselben Fehler wie bei einem Tippfehler in der Adresse. Der
+     * Unterschied ist nur von aussen zu sehen.
+     *
+     * `ACCESS_NETWORK_STATE` ist bereits im Manifest deklariert — die Abfrage
+     * braucht keine Berechtigung zur Laufzeit.
+     *
+     * Fehler werden als "Netz vorhanden" gewertet: Lieber ein Rat zu viel als
+     * faelschlich "kein Internet" behaupten, waehrend der Nutzer online ist.
+     */
+    fun hasNetwork(context: Context): Boolean {
+        return try {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager ?: return true
+            val netz = manager.activeNetwork ?: return false
+            val faehigkeiten = manager.getNetworkCapabilities(netz) ?: return false
+            faehigkeiten.hasCapability(
+                android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET
+            )
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     /** Schreibt die Cookies dauerhaft auf die Platte. */
     fun persistCookies() {
         try {

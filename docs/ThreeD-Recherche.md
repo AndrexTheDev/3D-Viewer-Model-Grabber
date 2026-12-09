@@ -9258,4 +9258,100 @@ Fälle gleich zu melden hieße, den einzigen hilfreichen Rat zu verschweigen.
 
 ---
 
+
+---
+
+## 116. „net::ERR_NAME_NOT_RESOLVED"
+
+### 116.1 Der Befund
+
+`onReceivedError` reichte `WebResourceError.getDescription()` unverändert an
+die Oberfläche weiter. Die Android-Doku beschreibt diese Beschreibung als
+systemseitig lokalisiert:
+
+> Descriptions are localized, and thus can be used for communicating the
+> problem to the user.
+
+Genau darin liegt der Fehler — und er ist schärfer als er klingt. Diese App hat
+eine **eigene Sprachwahl** (`LanguageStore`, `StringsDe`/`StringsEn`), die von
+der Systemsprache unabhängig ist. Wer die App auf Englisch stellt und ein
+Telefon mit deutscher Systemsprache benutzt, bekommt an dieser einen Stelle
+weiterhin Deutsch; wer beides auf Englisch hat, bekommt Englisch im Ton der
+WebView:
+
+| was ankam | was der Nutzer sah |
+|---|---|
+| `net::ERR_NAME_NOT_RESOLVED` | „Seite konnte nicht geladen werden: net::ERR_NAME_NOT_RESOLVED" |
+| `net::ERR_INTERNET_DISCONNECTED` | dito |
+| `net::ERR_CONNECTION_REFUSED` | dito |
+
+Drei Zeilen, und keine sagt, was zu tun ist.
+
+### 116.2 Fälle statt Sätze
+
+```kotlin
+enum class LoadFailure {
+    OFFLINE, HOST_NOT_FOUND, CONNECTION, TIMEOUT, BAD_URL,
+    UNSUPPORTED_SCHEME, REDIRECT_LOOP, AUTHENTICATION,
+    TOO_MANY_REQUESTS, UNKNOWN
+}
+```
+
+Die Zuordnung nutzt die `WebViewClient.ERROR_*`-Konstanten **beim Namen**:
+
+```kotlin
+fun fromErrorCode(errorCode: Int): LoadFailure = when (errorCode) {
+    WebViewClient.ERROR_HOST_LOOKUP -> HOST_NOT_FOUND
+    WebViewClient.ERROR_CONNECT,
+    WebViewClient.ERROR_IO -> CONNECTION
+    …
+}
+```
+
+Das ist die einzige Stelle, an der ein Fehler entstehen kann, und sie ist
+zugleich die am leichtesten prüfbare: Ein vertauschter Name fällt beim
+Kompilieren auf.
+
+### 116.3 Warum der Fehlercode allein nicht reicht
+
+Im Flugmodus meldet die WebView **denselben** Fehler wie bei einem Tippfehler in
+der Adresse. Ob „prüfe deine Verbindung" oder „prüfe die Schreibweise" der
+richtige Rat ist, hängt an einer Information, die nur außerhalb des Callbacks
+liegt:
+
+```kotlin
+fun refine(failure: LoadFailure, hasNetwork: Boolean): LoadFailure =
+    if (!hasNetwork && (failure == HOST_NOT_FOUND || failure == CONNECTION)) OFFLINE
+    else failure
+```
+
+`hasNetwork` kommt aus dem `ConnectivityManager` (die Berechtigung
+`ACCESS_NETWORK_STATE` steht längst im Manifest). Fehler bei der Abfrage werden
+als „Netz vorhanden" gewertet — lieber ein Rat zu viel als fälschlich „kein
+Internet" behaupten, während der Nutzer online ist.
+
+### 116.4 Der Fachjargon verschwindet — aber nicht überall
+
+Bei einem bekannten Fall wäre das rohe Detail nur Rauschen; es wird deshalb
+nicht angehängt. Bei `UNKNOWN` ist es umgekehrt: Dann ist das Detail die
+**einzige** Information, die existiert. Sie zu unterdrücken wäre schlimmer als
+Jargon.
+
+Deshalb die Kennung `UNKNOWN|…` — und der einzige Weg, auf dem noch ein roher
+WebView-Text beim Nutzer ankommt, ist ein Fehler, für den die App keinen Fall
+kennt.
+
+### 116.5 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Sprache des Ladefehlers | Systemsprache (oft falsch) | App-Sprache |
+| Rat beim Fehler | keiner | je Fall einer |
+| Flugmodus vs. Tippfehler | gleich | unterschieden |
+| roher WebView-Text | immer | nur bei `UNKNOWN` |
+| `BridgeMessages.Kind` | 36 | 37 |
+| Tests | 766 | 774 |
+
+---
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
