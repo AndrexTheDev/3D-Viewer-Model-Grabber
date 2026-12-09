@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 730 |
+| Kotlin gesamt | 698 | 734 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -8205,6 +8205,86 @@ veraltet sein — und dann wird die CI rot.
 | Grenze in Kotlin | getippt `"24"` | Konstante, per Test gebunden |
 | Stellen, die auseinanderlaufen können | 2 | 1 |
 | Kotlin gesamt | 729 | 730 |
+
+
+---
+
+## 106. Die erste Meldung sah niemand
+
+### 106.1 Der Befund
+
+Kapitel 101–104 haben den `no-geometry`-Weg mit Zahlen ausgestattet. Ein Blick
+auf die Anzeige zeigt, dass sie dort nicht ankommen:
+
+```kotlin
+LaunchedEffect(messageCount) {
+    // Hinweis-Snackbar
+    messages.lastOrNull()?.let { snackbar.showSnackbar(bridge.localized(it, t)) }
+}
+```
+
+**`lastOrNull()`.** Bei einem Punktwolken-Modell mit 300 Aufrufen schickt der
+Client jetzt vier Meldungen:
+
+| # | Meldung | Inhalt |
+|---|---|---|
+| 1 | `NO_SURFACES_FOUND` | „Die Ansicht zeichnet nur Punkte, keine Flächen …" |
+| 2 | `WEBGL_SKIPPED_PRIMITIVES` | „768 Punkte fehlen" |
+| 3 | `WEBGL_REPEATED_DRAWS` | „255 Bauteile wurden doppelt gezeichnet" |
+| 4 | `WEBGL_SKIPPED_MESHES` | „44 Bauteile fehlen" |
+
+Der Nutzer sah **Nummer 4**. Und in diesem Fall ist das nicht bloß unvollständig,
+sondern irreführend: „44 Bauteile fehlen" klingt nach einem Modell, dem Teile
+abhanden kamen — nicht nach einem Modell, das nur aus Punkten besteht und
+deshalb gar nicht gespeichert werden konnte. Nummer 3 („255 Bauteile wurden
+doppelt gezeichnet") ist ein Nebenbefund über eine Geometrie, die es in der
+Datei nie gab.
+
+Die wichtigste Meldung stand zuerst und wurde von der Anzeige systematisch
+verdrängt.
+
+### 106.2 Warum nicht jede einzeln zeigen
+
+Der naheliegende Fix — eine Schleife, die alle Meldungen nacheinander zeigt —
+hat dasselbe Problem in Zeitlupe: Eine Snackbar ersetzt die vorige, und der
+Nutzer sieht wieder nur die letzte. Zudem kommt die Meldung als ein Effekt; sie
+in vier zu zerlegen hieße vier Schnappschüsse übereinander.
+
+Stattdessen wird die Runde zu **einem** Text zusammengefasst, die erste
+Meldung zuerst:
+
+```kotlin
+fun localizedAll(t: Strings): String =
+    _messages.value.joinToString(" - ") { BridgeMessages.localize(it, t) }
+```
+
+> „Die Ansicht zeichnet nur Punkte, keine Flächen. … - 768 Punkte fehlen … -
+> 255 Bauteile wurden doppelt gezeichnet … - 44 Bauteile fehlen …"
+
+Der Satz beginnt mit dem, was der Nutzer wissen muss, und die Zahlen folgen als
+Begründung. Die Reihenfolge der Liste ist die Reihenfolge der Aussage — deshalb
+prüft der Test sie (die Regex steht im Test, nicht hier):
+
+- die Anzeige darf `messages.lastOrNull()` nicht mehr enthalten
+- sie muss `localizedAll` benutzen
+- im Client muss `NO_SURFACES_FOUND` **vor** den Zahlen stehen
+
+### 106.3 Was der Test nicht kann
+
+`JsBridge` braucht `Context` und `CoroutineScope`; ohne Android-Framework lässt
+sich hier keine Instanz bauen. Der Test prüft darum den Quelltext — wie
+`StateUpdateAtomicityTest` es für die atomaren Updates schon tut. Das prüft
+nicht das Verhalten, sondern die Absicht: dass die Anzeige die Liste nimmt und
+nicht ihr letztes Element.
+
+### 106.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Punktwolke, 300 Aufrufe | zeigt „44 Bauteile fehlen" | beginnt mit „zeichnet nur Punkte" |
+| Anzeige | `lastOrNull()` | alle Meldungen, erste zuerst |
+| Fehler-Snackbar | `lastOrNull()` | unverändert (Fehler sind einzeln) |
+| Kotlin gesamt | 730 | 734 (`MessageOrderTest`, 4 Tests) |
 
 ---
 

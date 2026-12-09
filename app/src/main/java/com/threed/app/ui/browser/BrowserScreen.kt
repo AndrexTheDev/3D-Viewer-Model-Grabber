@@ -572,7 +572,17 @@ fun BrowserScreen(container: AppContainer) {
     // standen dort deutsche Literale, die auch bei englischer Oberflaeche
     // deutsch blieben.
     LaunchedEffect(messageCount) {
-        messages.lastOrNull()?.let { snackbar.showSnackbar(bridge.localized(it, t)) }
+        // Alle Meldungen der Runde, nicht nur die letzte (Kapitel 106).
+        //
+        // Der Befund: Hier stand `messages.lastOrNull()`. Seit Kapitel 101
+        // schickt der no-geometry-Weg bis zu fuenf Meldungen; die wichtigste
+        // steht zuerst und wurde vom Nutzer nie gesehen.
+        //
+        // `messages` bleibt als Abhaengigkeit: Ohne den Zugriff liefe der
+        // Effekt beim ersten Aufbau mit einer leeren Liste.
+        if (messages.isNotEmpty()) {
+            snackbar.showSnackbar(bridge.localizedAll(t))
+        }
     }
 
     // Fehler-Snackbar
