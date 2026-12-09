@@ -138,6 +138,28 @@ class StringsParityTest {
     }
 
     @Test
+    fun `a missing model is not described as loading`() {
+        // Der Befund aus Kapitel 122: Der Detailbildschirm zeigte bei einem
+        // geloeschten Eintrag dauerhaft "Modell wird geladen ...". Die beiden
+        // Texte muessen also unterscheidbar sein — und der neue muss sagen,
+        // dass es den Eintrag nicht mehr gibt.
+        assertTrue(
+            "Fehlender Eintrag und Ladezustand sagen dasselbe",
+            StringsDe.modelMissing != StringsDe.loadingModel
+        )
+        assertTrue(
+            "Fehlender Eintrag und Ladezustand sagen dasselbe (en)",
+            StringsEn.modelMissing != StringsEn.loadingModel
+        )
+        assertTrue(StringsDe.modelMissingBody.isNotBlank())
+        assertTrue(StringsEn.modelMissingBody.isNotBlank())
+        assertTrue(
+            "Der Text nennt keine Bibliothek als Weg zurueck: ${StringsDe.modelMissingBody}",
+            StringsDe.modelMissingBody.contains("Bibliothek")
+        )
+    }
+
+    @Test
     fun `format lambdas produce text`() {
         // Stichprobe über alle Format-Funktionen mit Dummy-Werten.
         val probes: List<Pair<String, Any?>> = listOf(
