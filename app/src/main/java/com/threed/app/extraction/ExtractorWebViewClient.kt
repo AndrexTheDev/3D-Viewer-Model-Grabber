@@ -608,6 +608,22 @@ class ExtractorWebViewClient(
                     }
                 }
                 onFinished?.invoke()
+            } else if (result == "too-large") {
+                // Kapitel 103: Dieser Status war im Skript unerreichbar (die
+                // Pruefung auf "keine Puffer" kam zuerst), und hier waere er
+                // in den else-Zweig gefallen. Gemessen: ein Puffer mit 28 MB
+                // ergab "Keine exportierbare Szene gefunden", obwohl die
+                // Szene da war und nur zu gross.
+                bridge.pushMessage(
+                    BridgeMessages.Kind.EXPORT_TOO_LARGE,
+                    "24"
+                )
+                onFinished?.invoke()
+            } else if (result == "no-buffers") {
+                // Ebenfalls Kapitel 103: Die Seite zeichnet, aber nichts kam
+                // an. Eigener Rat — "keine Szene" waere die falsche Suche.
+                bridge.pushMessage(BridgeMessages.Kind.NO_BUFFERS)
+                onFinished?.invoke()
             } else if (started) {
                 onFinished?.invoke()
             } else {

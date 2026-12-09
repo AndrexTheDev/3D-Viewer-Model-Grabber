@@ -91,6 +91,16 @@ object BridgeMessages {
         NO_SCENE_FOUND,
 
         /**
+         * Der WebGL-Recorder hat keinen einzigen Puffer gesehen (Kapitel 103).
+         *
+         * Eigene Meldung, weil der Rat ein anderer ist als bei NO_SCENE_FOUND:
+         * Die Seite zeichnet, aber die Aufzeichnung hat nichts mitbekommen —
+         * das passiert, bevor das Modell geladen ist, oder wenn der Viewer
+         * seine Puffer in einem iframe anlegt.
+         */
+        NO_BUFFERS,
+
+        /**
          * Derselbe Zeichenaufruf mehrfach (Kapitel 98).
          *
          * Ein Schattenpass zeichnet jedes Mesh ein zweites Mal. Der Recorder
@@ -296,6 +306,7 @@ object BridgeMessages {
             Kind.EXPORT_NOT_STARTED -> t.bridgeExportNotStarted
             Kind.EXPORT_CHUNK_FAILED -> t.bridgeExportChunkFailedFmt(value)
             Kind.NO_SCENE_FOUND -> t.bridgeNoSceneFound
+            Kind.NO_BUFFERS -> t.bridgeNoBuffers
             Kind.NO_SURFACES_FOUND -> t.bridgeNoSurfacesFound
             Kind.WEBGL_REPEATED_DRAWS -> t.bridgeWebglRepeatedDrawsFmt(value.toIntOrNull() ?: 0)
             Kind.GLTF_PACKED -> t.gltfPackedFmt(value.toIntOrNull() ?: 0)

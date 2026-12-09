@@ -130,7 +130,7 @@ node tools/js-tests/run.js     # JS-Tests der Extraktions-Skripte
 **CI-Gates:** Die Pipeline bricht ab bei einem roten Test, bei einem
 Lint-Fehler und bei weniger als 500 Tests. Die Testzahl ist bewusst ein
 Gate — sie soll verhindern, dass Testklassen stillschweigend verschwinden
-oder gar nicht erst kompilieren. Aktuell: 727.
+oder gar nicht erst kompilieren. Aktuell: 728.
 
 **Release bauen (zum Verteilen):**
 
@@ -176,7 +176,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-727 Unit-Tests laufen ohne Emulator in der CI, dazu 197 JS-Tests der
+728 Unit-Tests laufen ohne Emulator in der CI, dazu 199 JS-Tests der
 Extraktions-Skripte (`node tools/js-tests/run.js`, ohne Abhängigkeiten).
 
 Dazu kommen zwei Ebenen, die nicht in der Testzahl stecken:

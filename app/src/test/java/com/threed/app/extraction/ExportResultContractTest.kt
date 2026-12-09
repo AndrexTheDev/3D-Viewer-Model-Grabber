@@ -238,6 +238,9 @@ class ExportResultContractTest {
         // waechst — ein Status mit vier Teilen bleibt lesbar.
         assertFalse(isStarted("no-geometry:768:0:255:44"))
         assertFalse(isStarted("no-bridge"))
+        // Kapitel 103: Diese beiden Staende bekommen jetzt eine eigene
+        // Meldung statt "Keine exportierbare Szene gefunden". Keiner davon
+        // ist ein Erfolg — die Zeile fuer "no-buffers" steht schon oben.
         assertFalse(isStarted("too-large"))
         assertFalse(isStarted("unavailable"))
         assertFalse(isStarted("error: boom"))

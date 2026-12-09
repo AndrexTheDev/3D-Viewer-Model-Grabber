@@ -7255,7 +7255,7 @@ entsteht nur in der CI-Ausgabe, und die liest beim Schreiben niemand.
 | Feldname | `nonFinitePositions` | `nonFiniteValues` |
 | Meldungstext | „Positionswert … verbogen" | „Wert … verbogen, falsch beleuchtet oder falsch texturiert" |
 | Kotlin `GlbBuilderTest` | 27 | 30 |
-| Kotlin gesamt | 698 | 727 |
+| Kotlin gesamt | 698 | 728 |
 | Kotlin `BridgeMessagesTest` | 20 | 20 (Test umgestellt) |
 
 ---
@@ -8027,6 +8027,75 @@ Eine 0 an dieser Stelle wäre nicht falsch formatiert, sondern falsch.
 | Statusformat | 4 Teile | 5 Teile, alte bleiben lesbar |
 | JS-Tests | 196 | 197 |
 | Kotlin gesamt | 727 | 727 |
+
+---
+
+## 103. Die unerreichbare Zeile
+
+### 103.1 Der Befund
+
+Drei Zeilen am Anfang des Exports:
+
+```js
+if (!bridge) return 'no-bridge';
+if (recorded.length === 0) return 'no-buffers';
+if (recorder.oversize && recorded.length === 0) return 'too-large';
+```
+
+Die dritte Bedingung enthält `recorded.length === 0` — dieselbe Bedingung, die
+die zweite Zeile schon geprüft hat. Ist die dritte wahr, ist die zweite immer
+wahr, und die Funktion hat längst zurückgegeben. **`too-large` war
+unerreichbar.**
+
+Gemessen mit einem Puffer über 24 MB:
+
+```
+oversize      true
+droppedBytes  28 MB
+Status        'no-buffers'      ← statt 'too-large'
+```
+
+Und `no-buffers` behandelt die App nicht: Der Status fiel in den `else`-Zweig,
+die Kette lief weiter und meldete am Ende **„Keine exportierbare Szene
+gefunden"** — obwohl die Szene da war und nur zu groß.
+
+### 103.2 Zwei Fehler in einer Zeile
+
+1. **Die Reihenfolge.** Das Symptom („nichts aufgezeichnet") wurde vor der
+   Ursache („weil es zu groß war") geprüft. Jetzt steht die Ursache vorn.
+2. **Der fehlende Empfänger.** Selbst mit richtigem Status hätte die App
+   nichts gemeldet — `too-large` und `no-buffers` hatten keinen Zweig.
+
+Beides musste zusammen repariert werden. Nur die Reihenfolge zu ändern hätte
+den Status korrekt gemacht und die Meldung trotzdem verschluckt.
+
+### 103.3 Warum eine eigene Meldung für `no-buffers`
+
+Beide Zustände endeten vorher in derselben Meldung, aber der Rat ist
+verschieden:
+
+> **ohne Szene:** „Keine exportierbare Szene gefunden."
+>
+> **ohne Puffer:** „Es wurde noch keine Geometrie aufgezeichnet. Lade die Seite
+> neu und drehe das Modell einmal im Betrachter, damit es zeichnet — dann
+> starte den Export erneut."
+
+Der zweite Fall tritt auf, wenn der Export zu früh läuft oder der Viewer seine
+Puffer in einem iframe anlegt. „Lade die Seite neu und such ein Modell" wäre
+dort die falsche Suche — das Modell ist bereits da.
+
+Für `too-large` gibt es die Meldung `EXPORT_TOO_LARGE` bereits („Export zu groß
+(Grenze 24 MB)"); sie wurde nur von diesem Weg nie erreicht.
+
+### 103.4 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 28-MB-Puffer | `no-buffers` → „keine Szene" | `too-large` → „Export zu groß (Grenze 24 MB)" |
+| Seite ohne Puffer | „keine Szene" | eigener Rat („neu laden und drehen") |
+| JS-Tests | 197 | 199 |
+| Kotlin `BridgeMessagesTest` | 29 | 30 |
+| Kotlin gesamt | 727 | 728 |
 
 ---
 

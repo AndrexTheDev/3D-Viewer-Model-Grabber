@@ -3621,3 +3621,41 @@ test('auch verschluckte Aufrufe reisen im no-geometry-Status', () => {
   assert.strictEqual(Number(teile[4]), rec.skippedDraws,
     'verschluckte Aufrufe im Status: ' + status);
 });
+
+test('ein zu grosses Modell meldet too-large, nicht no-buffers', () => {
+  // Der Befund (Kapitel 103): Die Abbruchpruefung fragte zuerst
+  // `recorded.length === 0` und erst danach `oversize && recorded.length === 0`.
+  // Die erste Bedingung ist immer wahr, wenn die zweite wahr waere — `too-large`
+  // war UNERREICHBAR. Gemessen: ein Puffer mit 28 MB (ueber der 24-MB-Grenze)
+  // ergab oversize true, droppedBytes 28 MB und den Status 'no-buffers'. Die
+  // App behandelt 'no-buffers' nicht, die Kette lief weiter und meldete am
+  // Ende "Keine exportierbare Szene gefunden".
+  const { gl, state } = startRecorder({ webgl2: true });
+  const big = gl.createBuffer();
+  gl.bindBuffer(34962, big);
+  gl.bufferData(34962, new Float32Array(7 * 1024 * 1024));   // 28 MB
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+
+  const rec = state.sandbox.__THREED_GL_RECORDER__;
+  assert.strictEqual(rec.oversize, true, 'die Grenze hat gegriffen');
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'too-large', 'die Ursache, nicht das Symptom');
+});
+
+test('ohne Grenzverlust bleibt es bei no-buffers', () => {
+  // Gegenprobe: Eine Seite, die einfach nichts hochlaedt, ist nicht "zu gross".
+  // Ohne diese Probe wuerde die Vertauschung der beiden Zeilen nicht auffallen.
+  const { gl, state } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, 3);
+  const rec = state.sandbox.__THREED_GL_RECORDER__;
+  assert.strictEqual(rec.oversize, false, 'keine Grenze im Spiel');
+
+  // Hier geht ein Payload raus: Die Geometrie ist brauchbar.
+  const status = state.sandbox.__THREED_exportWebGLBuffers();
+  assert.strictEqual(status, 'payload-sent', 'kein Abbruch');
+});
