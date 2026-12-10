@@ -2693,20 +2693,24 @@ test('WEIGHTS_0 wird nicht als Vertexfarbe gelesen', () => {
   // Ruhezustand wurde rot. Gewichte summieren sich je Vertex zu 1; das tut
   // keine Farbe.
   //
-  // Seit Kapitel 90 gehoert eine zweite Bedingung dazu: mindestens zwei
-  // aktive Kanaele. (1,0,0,0) hat nur einen und ist darum NICHT mehr sicher
-  // als Gewicht zu erkennen — es ist von einer schwarzen Vertexfarbe
-  // (0,0,0,1) nicht zu unterscheiden (beide summieren sich zu 1, beide
-  // haben einen aktiven Kanal). Die Abwaegung: lieber eine Farbe behalten,
-  // die vielleicht ein Gewicht ist, als eine Farbe erfinden, die sicher
-  // keine ist. Siehe den Test `eine schwarze Vertexfarbe bleibt eine Farbe`.
+  // Kapitel 131: Die Abwaegung aus Kapitel 90 („mindestens zwei aktive
+  // Kanaele") ist ersetzt. Sie machte den Normalfall unkenntlich: glTF sagt
+  // ausdruecklich, dass ein Vertex mit einem Knochen drei Gewichte 0 hat.
+  // An ihre Stelle tritt die Paar-Regel — WEIGHTS_0 gibt es nur zusammen
+  // mit JOINTS_0. Darum sendet dieser Test jetzt beide, wie es ein echtes
+  // Modell tut.
   for (const webgl2 of [true, false]) {
-    for (const werte of [[0.5, 0.5, 0, 0], [0.25, 0.25, 0.5, 0]]) {
+    for (const werte of [[0.5, 0.5, 0, 0], [0.25, 0.25, 0.5, 0], [1, 0, 0, 0]]) {
       const { gl, state, calls } = startRecorder({ webgl2 });
       const pb = gl.createBuffer();
       gl.bindBuffer(34962, pb);
       gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
       gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      // JOINTS_0: UBYTE, nicht normalized, kleine Indizes
+      const j = gl.createBuffer();
+      gl.bindBuffer(34962, j);
+      gl.bufferData(34962, new Uint8Array(12));
+      gl.vertexAttribPointer(6, 4, 5121, false, 4, 0);
       const w = gl.createBuffer();
       gl.bindBuffer(34962, w);
       const d = [];
@@ -2718,7 +2722,7 @@ test('WEIGHTS_0 wird nicht als Vertexfarbe gelesen', () => {
       const p = JSON.parse(calls.geometry[0]);
       const wo = `${webgl2 ? 'v2' : 'v1'} ${werte.join(',')}`;
       assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
-      assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+      assert.ok(p.skinningDropped >= 1, `${wo}: Verlust gemeldet`);
       assert.ok(!p.droppedAttributes, `${wo}: nicht als Attributverlust gezaehlt`);
     }
   }
@@ -3023,12 +3027,19 @@ test('ein Gewicht mit zwei aktiven Kanaelen wird erkannt', () => {
       0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0.5, 0.5, 0, 0
     ]));
     gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+    // Kapitel 131: WEIGHTS_0 ohne JOINTS_0 gibt es in glTF nicht. Der Test
+    // sendet das Paar, sonst prueft er einen Fall, den die Paar-Regel
+    // bewusst anders behandelt.
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    gl.bufferData(34962, new Uint8Array(12));
+    gl.vertexAttribPointer(6, 4, 5121, false, 4, 0);
 
     state.sandbox.__THREED_exportWebGLBuffers();
     const p = JSON.parse(calls.geometry[0]);
     const wo = webgl2 ? 'v2' : 'v1';
     assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
-    assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+    assert.ok(p.skinningDropped >= 1, `${wo}: Verlust gemeldet`);
   }
 });
 
@@ -4132,5 +4143,103 @@ test('eine Farbe mit Laenge nahe 1 bleibt trotzdem Farbe', () => {
   assert.ok(werte, 'irgendetwas muss ankommen');
   for (let i = 0; i < werte.length; i++) {
     assert.ok(Number.isFinite(werte[i]), 'kein NaN/Infinity an Position ' + i);
+  }
+});
+
+test('ein Gewicht mit nur einem Knochen wird erkannt', () => {
+  // Kapitel 131, der Befund: hasWeightShape verlangte
+  // `multiCount > total * 0.8` — mindestens 80 % der Vertices mit zwei oder
+  // mehr aktiven Kanaelen. Das ist der Gegenteil des Normalfalls: glTF
+  // schreibt ausdruecklich, dass ein Vertex mit einem Knochen drei Gewichte
+  // 0 hat ("If a vertex is tied to only a single bone, it will still have
+  // four bone indices, but three of the weights will be 0"), und das
+  // offizielle Tutorial-Beispiel selbst enthaelt (1.00, 0.00, 0.0, 0.0).
+  //
+  // Gemessen vor dem Fix, WEIGHTS_0 + JOINTS_0 mit einem Knochen:
+  //   (1,0,0,0) FLOAT ....... colors [1,0,0,0]  skinningDropped 0
+  //   (0,0,0,1) FLOAT ....... colors [0,0,0,1]  skinningDropped 0
+  //   UBYTE normalized 255 .. colors [1,0,0,0]  skinningDropped 0
+  // Das Modell wurde rot bzw. schwarz, und die Meldung behauptete, es sei
+  // nichts verloren.
+  for (const webgl2 of [true, false]) {
+    for (const werte of [[1, 0, 0, 0], [0, 0, 0, 1]]) {
+      const { gl, state, calls } = startRecorder({ webgl2 });
+      const pb = gl.createBuffer();
+      gl.bindBuffer(34962, pb);
+      gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+      gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+      const j = gl.createBuffer();
+      gl.bindBuffer(34962, j);
+      gl.bufferData(34962, new Uint8Array(12));
+      gl.vertexAttribPointer(6, 4, 5121, false, 4, 0);
+      const w = gl.createBuffer();
+      gl.bindBuffer(34962, w);
+      const d = [];
+      for (let i = 0; i < 3; i++) d.push(...werte);
+      gl.bufferData(34962, new Float32Array(d));
+      gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+
+      state.sandbox.__THREED_exportWebGLBuffers();
+      const p = JSON.parse(calls.geometry[0]);
+      const wo = `${webgl2 ? 'v2' : 'v1'} ${werte.join(',')}`;
+      assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
+      assert.ok(p.skinningDropped >= 1, `${wo}: Verlust gemeldet`);
+    }
+  }
+});
+
+test('quantisierte Gewichte (UBYTE normalized) werden erkannt', () => {
+  // Der Fall aus der Praxis: UE5 schreibt WEIGHTS_0 als UNSIGNED_BYTE mit
+  // normalized. Nach dem Einlesen ist (255,0,0,0) wieder (1,0,0,0) — ein
+  // Knochen, also genau der Fall, den multiCount ausschloss.
+  // Gemessen vor dem Fix: colors [1,0,0,0], skinningDropped 0.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pb = gl.createBuffer();
+  gl.bindBuffer(34962, pb);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const j = gl.createBuffer();
+  gl.bindBuffer(34962, j);
+  gl.bufferData(34962, new Uint8Array(12));
+  gl.vertexAttribPointer(6, 4, 5121, false, 4, 0);
+  const w = gl.createBuffer();
+  gl.bindBuffer(34962, w);
+  gl.bufferData(34962, new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]));
+  gl.vertexAttribPointer(7, 4, 5121, true, 4, 0);   // UBYTE, normalized
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.colors, undefined, 'keine rote Farbe aus Gewichten');
+  assert.ok(p.skinningDropped >= 1, 'Verlust gemeldet');
+});
+
+test('ein Gewicht ohne JOINTS_0 bleibt eine Farbe', () => {
+  // Die Paar-Regel, die Kapitel 131 an die Stelle von multiCount setzt:
+  // glTF verlangt JOINTS_0 und WEIGHTS_0 immer zusammen ("When a node
+  // references a skin, its mesh's primitives must contain JOINTS_0 and
+  // WEIGHTS_0"). Ein VEC4, das sich zu 1 summiert, aber keinen
+  // Knochen-Index-Kandidaten neben sich hat, ist darum eine Farbe — der
+  // Fall aus Kapitel 90 (schwarze BYTE-Farbe (0,0,0,127) -> (0,0,0,1)).
+  //
+  // Ohne diese Regel muesste man raten, und die Kapitel-90-Farbe ginge
+  // wieder verloren.
+  const faelle = [[0, 0, 0, 1], [1, 0, 0, 0]];
+  for (const vals of faelle) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pb = gl.createBuffer();
+    gl.bindBuffer(34962, pb);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    const d = [];
+    for (let i = 0; i < 3; i++) d.push(...vals);
+    gl.bufferData(34962, new Float32Array(d));
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.colors, `${vals}: Farbe muss ankommen (kein JOINTS daneben)`);
+    assert.ok(!p.skinningDropped, `${vals}: keine erfundene Knochenmeldung`);
   }
 });

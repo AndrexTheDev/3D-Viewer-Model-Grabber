@@ -10577,6 +10577,129 @@ Vorzeichen keine Rolle mehr — sie bestehen jetzt aus dem richtigen Grund.
 | Farbtests | 9 (trugen die Regel) | 9 (tragen weiter) |
 | JS-Tests | 210 | 213 |
 
+## 131. Ein Gewicht mit nur einem Knochen
+
+Kapitel 130 hat eine Regel ersetzt, die keine Eigenschaft beschrieb. Der
+nächste Kandidat stand zwei Funktionen weiter: `hasWeightShape`, mit
+`multiCount > total * 0.8`.
+
+### 131.1 Die Regel und ihr Widerspruch
+
+```js
+return sumCount > total * 0.8 && negCount === 0 && multiCount > total * 0.8;
+```
+
+Der KDoc-Absatz direkt darüber sagt:
+
+> Zusatzbedingung: Gewichte haben typischerweise **mehrere** aktive Kanäle
+> … Die Grenze bleibt, ist aber deutlich schmaler: Nur eine Farbe mit genau
+> einem aktiven Kanal, dessen Wert exakt 1 ist, wird noch als Gewicht
+> gelesen.
+
+Der Kommentar beschreibt also, was der Code **nicht** tut: `multiCount >
+0.8` verlangt, dass mindestens 80 % der Vertices **zwei oder mehr** aktive
+Kanäle haben. Ein Gewicht mit einem aktiven Kanal fällt in den
+Farbe-Zweig — genau der Fall, den der Kommentar ausnehmen wollte.
+
+### 131.2 Was die Spezifikation sagt
+
+Die glTF-Spezifikation und das offizielle Tutorial beschreiben den
+Ein-Knochen-Fall nicht als Ausnahme, sondern als Normalfall:
+
+> If a vertex is tied to only a single bone, it will still have four bone
+> indices, but three of the weights will be 0.
+
+Und das Beispiel im Tutorial selbst beginnt mit:
+
+```
+Vertex 0: 1.00, 0.00, 0.0, 0.0,
+Vertex 1: 1.00, 0.00, 0.0, 0.0,
+```
+
+Ein starrer Knochen, drei Nullen. `multiCount` schließt genau das aus.
+
+### 131.3 Gemessen
+
+| WEIGHTS_0 + JOINTS_0 | colors | skinningDropped |
+|---|---|---|
+| `(1,0,0,0)` FLOAT | **`[1,0,0,0]`** | **0** |
+| `(0,0,0,1)` FLOAT | **`[0,0,0,1]`** | **0** |
+| UBYTE `normalized`, 255 | **`[1,0,0,0]`** | **0** |
+
+Das Modell wird rot (`(1,0,0,0)`) oder schwarz (`(0,0,0,1)`), und die
+Meldung behauptet, es sei nichts verloren. Der zweite Fall ist besonders
+unangenehm: Die Vertexfarbe `(0,0,0,1)` ist ebenfalls schwarz — das Auge
+sieht keinen Unterschied, aber es ist eine erfundene Farbe, die die
+Beleuchtung überstimmt.
+
+Die dritte Zeile ist der realistische Fall: UE5 exportiert WEIGHTS_0 als
+UNSIGNED_BYTE mit `normalized`. Kein Konstrukt für ein Prüfskript.
+
+### 131.4 Warum die Bedingung nicht einfach wegfällt
+
+`multiCount` streichen macht den Kapitel-90-Fall wieder auf: Eine schwarze
+Vertexfarbe als BYTE mit `normalized` ist nach dem Einlesen `(0,0,0,1)`,
+summiert sich zu 1 — sieht wie ein Gewicht aus. Kapitel 90 hatte dafür die
+`multiCount`-Regel eingeführt.
+
+Die Regel war also eine Antwort auf eine echte Frage, nur die falsche
+Antwort. Farben und Gewichte sind über ihre **Werte** nicht zu trennen:
+`(0,0,0,1)` ist beides.
+
+### 131.5 Was tatsächlich trennt: die Paar-Regel
+
+glTF verlangt JOINTS_0 und WEIGHTS_0 immer zusammen:
+
+> When a node references a skin, its mesh's primitives must contain
+> JOINTS_0 and WEIGHTS_0 vertex attributes.
+
+Ein Gewicht ohne Knochen-Indizes ist keins. Diese Information liegt bereits
+im Puffer — `hasJointShape` erkennt einen Knochen-Index-Kandidaten seit
+Kapitel 85 zuverlässig (ganzzahliger Typ, nicht `normalized`, kleine
+nicht-negative Werte). Sie wurde nur nicht befragt.
+
+Der Fix gibt `hasWeightShape` einen dritten Parameter, der diese Frage
+beantwortet, und beide Aufrufstellen ermitteln ihn vorab:
+
+```js
+return sumCount > total * 0.8 && negCount === 0 && hasJointSibling === true;
+```
+
+Das ist kein zusätzliches Kriterium, sondern die Rückkehr zur Struktur:
+Ein Gewichts-Layout ist Teil eines Paars, kein Einzelstück.
+
+### 131.6 Zwei bestehende Tests mussten mit
+
+Zwei Tests sendeten WEIGHTS_0 **ohne** JOINTS_0 — eine Kombination, die
+glTF nicht erzeugt. Sie prüften damit genau den Fall, den die Paar-Regel
+jetzt anders (und richtiger) behandelt. Beide senden nun das Paar, wie ein
+echtes Modell es tut. Der Test `ein Gewicht mit zwei aktiven Kanaelen wird
+erkannt` heißt weiter so, prüft aber jetzt die Paar-Regel statt der
+Kanalzahl.
+
+### 131.7 Gegenprobe
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| Gewicht `(1,0,0,0)` mit JOINTS erkannt | **rot** | grün |
+| Gewicht `(0,0,0,1)` mit JOINTS erkannt | **rot** | grün |
+| quantisiertes UBYTE-normalized-Gewicht | **rot** | grün |
+| Kapitel-90-Farbe ohne JOINTS bleibt Farbe | grün | grün |
+| Farbe `(0.2,0.4,0.6,1)` ohne JOINTS | grün | grün |
+
+Die vierte Zeile ist die Gegenprobe in die andere Richtung: Der Fix darf
+die schwarze Vertexfarbe nicht wieder zu einem Gewicht machen.
+
+### 131.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Ein-Knochen-Gewicht | wurde Farbe | wird erkannt |
+| quantisiertes Gewicht (UE5) | wurde Farbe | wird erkannt |
+| Kriterium | `multiCount > 80 %` | Paar-Regel (JOINTS vorhanden) |
+| Kapitel-90-Farbe | geschützt durch `multiCount` | geschützt durch Paar-Regel |
+| JS-Tests | 213 | 216 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
