@@ -1691,20 +1691,42 @@
       var total = values.length / 3;
       var unitCount = 0;
       var negCount = 0;
+      var ausserhalb01 = 0;
       for (var i = 0; i < total; i++) {
         var x = values[i * 3], y = values[i * 3 + 1], z = values[i * 3 + 2];
         var len = Math.sqrt(x * x + y * y + z * z);
-        if (Math.abs(len - 1) < 0.05) unitCount++;
+        if (Math.abs(len - 1) <= UNIT_LENGTH_TOLERANCE_VEC3) unitCount++;
         if (x < 0 || y < 0 || z < 0) negCount++;
+        if (x > 1 || y > 1 || z > 1) ausserhalb01++;
       }
       // Ein Einheitsvektor fast immer — das ist das starke Merkmal.
       // Negative Anteile sind ein Zusatz: Eine flache Szene hat oft nur
       // Normalen nach oben (0,0,1), und die ist trotzdem eine Normale.
+      // Kapitel 132: Die Toleranz war 0.05 — 7.4-mal weiter als die Grenze
+      // des Validators (0.00674, ACCESSOR_VECTOR3_NON_UNIT). Dadurch fielen
+      // Vertexfarben hinein, deren Laenge zufaellig nahe 1 liegt: gemessen
+      // wurden (0.56,0.56,0.56) mit Laenge 0.9699, (0.57,...) 0.9873 und
+      // (0.58,...) 1.0046 als NORMALE gelesen — vier von sechs Grautoenen.
+      // Die Farbe war damit weg, und das Modell rechnete mit einer
+      // Graustufe als Richtung.
+      //
+      // Mit der Validator-Grenze bleibt eine echte Diagonale
+      // (0.7071,0,0.7071: Abstand 0.00001) eine Normale, waehrend ein
+      // Grauton (0.6,0.6,0.6: Abstand 0.03923) eine Farbe bleibt.
       if (unitCount > total * 0.8) return true;
-      // Kein Einheitsvektor UND keine negativen Anteile: Das ist eine
-      // Farbe in [0,1]. Im Zweifel (beides teils/teils) gewinnt die
-      // Normale — fehlende Normalen sehen schlimmer aus als fehlende
-      // Farben.
+      // Kein Einheitsvektor — dann entscheiden die Wertebereiche.
+      //
+      // Kapitel 132: Ein Wert ausserhalb [0,1] kann keine Vertexfarbe sein.
+      // glTF schreibt COLOR_0 in [0,1], und ganzzahlige Farben werden auf
+      // 0..1 normiert gelesen. Eine Normale der Laenge 1.008 — etwa
+      // (1.008, 0, 0) — liegt mit einer Komponente > 1 ausserhalb. Ohne
+      // diese Zeile fiel sie mit der engen Toleranz aus der
+      // Einheitsvektor-Pruefung und wurde zur Farbe: `normals` fehlte
+      // ganz, statt normiert zu werden (Kapitel 129).
+      if (ausserhalb01 > total * 0.2) return true;
+      // Alles in [0,1] und kein Einheitsvektor: Farbe. Das trifft
+      // (0.5,0.5,0.5), (0.6,0.6,0.6) und (0.65,0.65,0.65) — Grautoene, die
+      // vorher als Normale gelesen wurden.
       return negCount > total * 0.2;
     } catch (e) {
       return false;
