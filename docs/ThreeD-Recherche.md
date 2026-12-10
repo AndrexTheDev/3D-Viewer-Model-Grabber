@@ -10700,6 +10700,138 @@ die schwarze Vertexfarbe nicht wieder zu einem Gewicht machen.
 | Kapitel-90-Farbe | geschützt durch `multiCount` | geschützt durch Paar-Regel |
 | JS-Tests | 213 | 216 |
 
+## 132. Vier Grautöne, die zu Normalen wurden
+
+Kapitel 131 hat eine Regel durch die Struktur ersetzt (JOINTS/WEIGHTS sind
+ein Paar). Der nächste Kandidat stand am Anfang derselben Datei:
+`hasNormalShape`, mit derselben `0.05`, die Kapitel 130 für Tangenten
+ersetzt hat.
+
+### 132.1 Die Zahl, die schon einmal falsch war
+
+Kapitel 130 hat gezeigt, dass `hasTangentShape` eine Regel benutzte, die
+keine Eigenschaft der Sache beschrieb. Das Kriterium war dort die
+Einheitslänge — und Kapitel 130 hat dafür eine Toleranz von `0.05`
+eingeführt, sauber hergeleitet aus dem Abstand zwischen Tangenten und
+Farben.
+
+`hasNormalShape` benutzt seit jeher **dieselbe** `0.05`:
+
+```js
+if (Math.abs(len - 1) < 0.05) unitCount++;
+```
+
+Sie ist dort nie begründet worden. Die Doku nennt sie nur:
+
+> `hasNormalShape` prüft: Einheitslänge (Toleranz 0.05) bei über 80 % der
+> Vertices
+
+Für Tangenten ist 0,05 richtig — Farben liegen dort weit weg (0,13 und
+mehr). Für Normalen gilt das nicht, weil das Verhältnis ein anderes ist.
+
+### 132.2 Gemessen
+
+| VEC3 (je drei Vertices) | Länge | Abstand zu 1 | gelesen als |
+|---|---|---|---|
+| `(0.5, 0.5, 0.5)` | 0.8660 | 0.1340 | Farbe ✓ |
+| **`(0.56, 0.56, 0.56)`** | 0.9699 | 0.0300 | **Normale** ✗ |
+| **`(0.57, 0.57, 0.57)`** | 0.9873 | 0.0127 | **Normale** ✗ |
+| **`(0.58, 0.58, 0.58)`** | 1.0046 | 0.0046 | **Normale** ✗ |
+| **`(0.60, 0.60, 0.60)`** | 1.0392 | 0.0392 | **Normale** ✗ |
+| `(0.65, 0.65, 0.65)` | 1.1258 | 0.1258 | Farbe ✓ |
+
+Vier von sechs Grautönen. `(0.6, 0.6, 0.6)` ist einer der häufigsten
+Grautöne überhaupt. Die Vertexfarbe war weg, und das Modell rechnete mit
+einer Graustufe als Richtung — sichtbar als falsche Beleuchtung.
+
+### 132.3 Warum 0,05 zu weit ist
+
+Der Validator zieht die Grenze bei **0.00674** (`unitLengthThresholdVec3`,
+`ACCESSOR_VECTOR3_NON_UNIT` — dieselbe Zahl, die Kapitel 129 für das
+Schreiben eingeführt hat). 0,05 ist **7,4-mal** weiter.
+
+Der Grund, aus dem 0,05 bei Tangenten funktioniert und bei Normalen nicht,
+ist die Menge: Es gibt unendlich viele Grautöne `(g,g,g)`, und ihre Länge
+`g·√3` wandert mit `g` durch alle Werte um 1. Bei `g ≈ 0.577` liegt sie
+genau auf 1. Bei Tangenten gibt es diesen Fall nicht in derselben Dichte.
+
+### 132.4 Der erste Anlauf war falsch
+
+Die erste Idee: „Ein Farbwert liegt in `[0,1]` und hat kein negatives
+Vorzeichen — also ist alles in `[0,1]` ohne negatives Vorzeichen eine
+Farbe." Gegenprobe:
+
+```
+(0.7071, 0, 0.7071)  -> normals NEIN, colors JA
+```
+
+Eine völlig normale 45°-Normale wurde zur Farbe. Sie hat keine negativen
+Anteile und liegt in `[0,1]` — in den **Werten** ist sie von einem Grauton
+nicht zu unterscheiden. Der Unterscheid ist die Länge: 0,00001 gegen
+0,03923.
+
+Ein zweiter Anlauf verlangte Achsenparallelität („nur `(0,0,1)`-artige
+Vektoren sind Normalen") — und machte damit jede Diagonale zur Farbe.
+Ebenfalls falsch.
+
+### 132.5 Der Fix
+
+Die Toleranz wird die des Validators:
+
+```js
+if (Math.abs(len - 1) <= UNIT_LENGTH_TOLERANCE_VEC3) unitCount++;
+```
+
+Damit ist `(0.7071, 0, 0.7071)` wieder eine Normale und `(0.6,0.6,0.6)`
+eine Farbe. Es bleibt ein Fall übrig, den keine Toleranz lösen kann:
+`(0.58, 0.58, 0.58)` hat den Abstand 0,00459 — **innerhalb** der
+Validator-Grenze. Diesen Grauton als Normale zu lesen ist unvermeidbar; er
+ist mathematisch ein Einheitsvektor im erlaubten Rundungsbereich. Der Test
+prüft ihn deshalb nicht.
+
+### 132.6 Die Kollision mit Kapitel 129
+
+Mit der engen Toleranz brach ein Test aus Kapitel 129: `(1.008, 0, 0)`
+sollte eine Normale sein und normiert werden — fiel aber aus der
+Einheitsvektor-Prüfung und wurde zur Farbe, sodass `normals` ganz fehlte.
+
+Die Lösung ist keine Kompromisszahl, sondern ein sicheres Merkmal: **Eine
+Vertexfarbe kann keine Komponente über 1 haben.** glTF schreibt COLOR_0 in
+`[0,1]`, und ganzzahlige Farben werden auf 0..1 normiert gelesen.
+
+```js
+if (ausserhalb01 > total * 0.2) return true;
+```
+
+`(1.008, 0, 0)` hat eine Komponente über 1 → Normale. `(0.6, 0.6, 0.6)`
+hat keine → Farbe. Die beiden Kapitel widersprechen sich nicht mehr.
+
+Nebenbei hat das den Int16-Test aus der Quantisierungsreihe entschieden:
+Rohwert `32767` ohne `normalized` ist keine gültige Farbe (weit über 1),
+also eine Normale — mit richtiger Richtung `(0,0,1)` und falschem Betrag,
+den Kapitel 129 normiert.
+
+### 132.7 Gegenprobe
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| sechs Grautöne bleiben Farben | **rot** | grün |
+| Diagonalen bleiben Normalen | grün | grün |
+| `(1.008,0,0)` Normale und normiert | grün | grün |
+| Int16-Rohwert 32767 als Normale | **rot** | grün |
+| `(0.5,0.5,0.5)` und `(0.65,...)` bleiben Farben | grün | grün |
+
+### 132.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Toleranz Normale | 0.05 (nie begründet) | 0.00674 (Validator) |
+| Grauton `(0.6,0.6,0.6)` | wurde Normale | bleibt Farbe |
+| 45°-Normale | war Normale | bleibt Normale |
+| `(1.008,0,0)` | (nach 132-Anlauf) Farbe | Normale, normiert |
+| unvermeidbare Grenze | – | `(0.58,…)`: Abstand 0,0046 |
+| JS-Tests | 216 | 219 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

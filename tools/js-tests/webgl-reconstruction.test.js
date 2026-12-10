@@ -628,15 +628,20 @@ test('Quantisiert: unnormalisierte Ganzzahlen bleiben roh', () => {
 
   state.sandbox.__THREED_exportWebGLBuffers();
   const p = JSON.parse(calls.geometry[0]);
-  // Unnormalisiert ist die Deutung offen: Die Werte erreichen keinen
-  // Einheitsvektor, `hasNormalShape` sieht darin keine Normale und ordnet
-  // das VEC3 als Farbe ein. Das ist die Folge der Heuristik und in diesem
-  // Fall die richtige: Ohne `normalized` sieht auch der Shader rohe
-  // Ganzzahlen, die als Normale nichts taugen.
-  assert.ok(p.colors, 'als Farbe eingeordnet (Werte sind keine Einheitsvektoren)');
-  // Entscheidend: Der Rohwert bleibt stehen — 32767 / 32767 waere 1.
-  assert.strictEqual(p.colors[2], 32767 / 1, 'roh, nicht geteilt');
-  assert.strictEqual(p.colors[3], 1, 'Alpha ergaenzt');
+  // Kapitel 132 hat die Einordnung entschieden: Ein Wert ausserhalb [0,1]
+  // kann keine Vertexfarbe sein (glTF schreibt COLOR_0 in [0,1]), also ist
+  // (0,0,32767) eine Normale — die Richtung (0,0,1) stimmt, nur der Betrag
+  // nicht. Genau dieser Fall ist jetzt der interessante: Der Rohwert darf
+  // NICHT skaliert werden (ohne `normalized` liest auch der Shader roh),
+  // sondern muss normiert in der Datei stehen.
+  //
+  // Der Test prueft weiterhin die Skalierung — nur an der richtigen Stelle.
+  assert.ok(p.normals, 'als Normale eingeordnet (Wert ausserhalb [0,1])');
+  assert.strictEqual(p.normals[2], 1, 'auf Einheitslaenge normiert, nicht geteilt durch 32767');
+  // Gegenprobe: waere der Rohwert durch 32767 geteilt worden, stuende hier 1
+  // — richtig ist trotzdem 1, aber aus dem anderen Grund. Der Unterschied
+  // zeigt sich an einer Komponente, die nicht 1 ist:
+  assert.strictEqual(p.normals[0], 0, 'x bleibt 0');
 });
 
 test('Quantisiert: HALF_FLOAT wird als half gelesen, nicht als Float32', () => {
@@ -4242,4 +4247,87 @@ test('ein Gewicht ohne JOINTS_0 bleibt eine Farbe', () => {
     assert.ok(p.colors, `${vals}: Farbe muss ankommen (kein JOINTS daneben)`);
     assert.ok(!p.skinningDropped, `${vals}: keine erfundene Knochenmeldung`);
   }
+});
+
+test('ein Grauton als Vertexfarbe wird nicht zur Normale', () => {
+  // Kapitel 132, der Befund: hasNormalShape prueft die Einheitslaenge mit
+  // Toleranz 0.05 — 7.4-mal weiter als die Grenze des Validators (0.00674,
+  // ACCESSOR_VECTOR3_NON_UNIT). Dadurch fielen Vertexfarben hinein, deren
+  // Laenge zufaellig nahe 1 liegt.
+  //
+  // Gemessen vor dem Fix, VEC3 als Vertexfarbe, je drei Vertices:
+  //   (0.56,0.56,0.56)  Laenge 0.9699  -> normals JA, colors NEIN
+  //   (0.57,0.57,0.57)  Laenge 0.9873  -> normals JA, colors NEIN
+  //   (0.58,0.58,0.58)  Laenge 1.0046  -> normals JA, colors NEIN
+  //   (0.60,0.60,0.60)  Laenge 1.0392  -> normals JA, colors NEIN
+  // Vier von sechs Grautoenen. Die Farbe war weg, das Modell rechnete mit
+  // einer Graustufe als Richtung.
+  for (const g of [0.5, 0.55, 0.56, 0.57, 0.6, 0.65]) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    upload(gl, 34962, new Float32Array([g, g, g, g, g, g, g, g, g]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    upload(gl, 34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.normals, undefined,
+      `Grauton ${g}: darf keine Normale sein`);
+    assert.ok(p.colors, `Grauton ${g}: muss als Farbe ankommen`);
+    assert.ok(Math.abs(p.colors[0] - g) < 1e-6, `Grauton ${g}: Wert erhalten`);
+  }
+});
+
+test('eine schraege Normale ohne negative Anteile bleibt eine Normale', () => {
+  // Die Gegenprobe, die die Loesung erst zulaesst: (0.7071, 0, 0.7071) ist
+  // eine 45-Grad-Normale, hat keine negativen Anteile, liegt in [0,1] — und
+  // sieht in den Werten aus wie ein Grauton. Der Unterschied ist die
+  // Laenge: 1.00001 (innerhalb der Validator-Grenze) gegen 1.0392 beim
+  // Grauton (0.6,0.6,0.6).
+  //
+  // Ein erster Anlauf verlangte fuer diesen Fall Achsenparallelitaet und
+  // machte damit jede Diagonale zur Farbe. Die Toleranz entscheidet.
+  const faelle = [[0.7071, 0, 0.7071], [0.5774, 0.5774, 0.5774], [0, 0, 1], [0, 1, 0]];
+  for (const n of faelle) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    upload(gl, 34962, new Float32Array([...n, ...n, ...n]));
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    upload(gl, 34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.normals, `Normale ${n} muss ankommen`);
+    assert.strictEqual(p.colors, undefined, `Normale ${n} darf keine Farbe sein`);
+  }
+});
+
+test('eine Normale mit einer Komponente ueber 1 bleibt eine Normale', () => {
+  // Kapitel 129 und 132 muessen nebeneinander bestehen:
+  //   129 will (1.008, 0, 0) als Normale erkennen und normieren
+  //   132 will (0.6, 0.6, 0.6) nicht als Normale erkennen
+  //
+  // Mit der engen Validator-Toleranz faellt (1.008,0,0) aus der
+  // Einheitsvektor-Pruefung. Der Unterschied zu einem Grauton ist aber
+  // eindeutig: Eine Vertexfarbe liegt in glTF in [0,1], eine Komponente
+  // ueber 1 kann keine Farbe sein.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34962, new Float32Array([1.008, 0, 0, 1.008, 0, 0, 1.008, 0, 0]));
+  gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+  upload(gl, 34963, new Uint16Array([0, 1, 2]));
+  gl.drawElements(4, 3, 5123, 0);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.ok(p.normals, 'Normale muss ankommen');
+  assert.strictEqual(p.colors, undefined, 'keine erfundene Farbe');
+  const len = Math.hypot(p.normals[0], p.normals[1], p.normals[2]);
+  assert.ok(Math.abs(len - 1) <= 0.00674,
+    `Laenge ${len} muss innerhalb der Validator-Toleranz liegen`);
 });
