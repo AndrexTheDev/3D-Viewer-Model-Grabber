@@ -1926,32 +1926,47 @@
    * Knochenanimation vorbereitet gewesen. Das ist die unangenehmste Sorte
    * Fehler: eine Meldung, die etwas erfindet.
    *
-   * Zusatzbedingung: Gewichte haben typischerweise **mehrere** aktive
-   * Kanäle (zwei bis vier Knochen), eine Farbe kann auch nur einen haben.
-   * Gemessen an je drei Vertices: (1,0,0,0) und (0,0,0,1) haben einen
-   * aktiven Kanal, (0.5,0.5,0,0), (0.25,0.25,0.5,0) und (0.5,0.5,0,0)
-   * als Farbe zwei oder mehr. Die Grenze bleibt, ist aber deutlich
-   * schmaler: Nur eine Farbe mit genau einem aktiven Kanal, dessen Wert
-   * exakt 1 ist, wird noch als Gewicht gelesen.
+   * Der Befund (Kapitel 131): Hier stand zusätzlich
+   * `multiCount > total * 0.8` — „mindestens 80 % der Vertices haben zwei
+   * oder mehr aktive Kanäle". Der Absatz darüber behauptete das Gegenteil
+   * („nur eine Farbe mit genau einem aktiven Kanal … wird noch als Gewicht
+   * gelesen") — der Code tat es nicht.
+   *
+   * Die Bedingung ist keine Eigenschaft von Gewichten, sondern ihr
+   * Gegenteil: glTF-Tutorial und -Spezifikation beschreiben den Normalfall
+   * ausdrücklich als „If a vertex is tied to only a single bone, it will
+   * still have four bone indices, but three of the weights will be 0." Das
+   * offizielle Beispiel selbst enthält (1.00, 0.00, 0.0, 0.0).
+   *
+   * Gemessen, WEIGHTS_0 mit einem Knochen:
+   *   (1,0,0,0) FLOAT ....... colors [1,0,0,0]  skinningDropped 0
+   *   (0,0,0,1) FLOAT ....... colors [0,0,0,1]  skinningDropped 0
+   *   UBYTE normalized 255 .. colors [1,0,0,0]  skinningDropped 0
+   * Das Modell wird rot oder schwarz, und die Meldung behauptet, es sei
+   * nichts verloren.
+   *
+   * Warum die Bedingung trotzdem nicht einfach wegfällt: Ohne sie wird die
+   * schwarze Vertexfarbe aus Kapitel 90 (BYTE normalized (0,0,0,127) —
+   * nach dem Einlesen (0,0,0,1), Summe 1) wieder zum Gewicht. Die
+   * Unterscheidung leistet stattdessen die **Paar-Regel**: glTF verlangt
+   * JOINTS_0 und WEIGHTS_0 immer zusammen — „When a node references a
+   * skin, its mesh's primitives must contain JOINTS_0 and WEIGHTS_0".
+   * Ein Gewicht ohne Knochen-Indizes ist keins.
    */
-  function hasWeightShape(layout, vertexCount) {
+  function hasWeightShape(layout, vertexCount, hasJointSibling) {
     try {
       var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
       if (!values || values.length < 8) return false;
       var total = values.length / 4;
       var sumCount = 0;
       var negCount = 0;
-      var multiCount = 0;
       for (var i = 0; i < total; i++) {
         var a = values[i * 4], b = values[i * 4 + 1];
         var c = values[i * 4 + 2], d = values[i * 4 + 3];
         if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
         if (a < 0 || b < 0 || c < 0 || d < 0) negCount++;
-        var aktiv = (a > 1e-3 ? 1 : 0) + (b > 1e-3 ? 1 : 0) +
-                    (c > 1e-3 ? 1 : 0) + (d > 1e-3 ? 1 : 0);
-        if (aktiv >= 2) multiCount++;
       }
-      return sumCount > total * 0.8 && negCount === 0 && multiCount > total * 0.8;
+      return sumCount > total * 0.8 && negCount === 0 && hasJointSibling === true;
     } catch (e) {
       return false;
     }
@@ -2670,6 +2685,20 @@
     // Form von Fehler wie in Kapitel 93, eine Ebene tiefer.
     var nonFiniteLayouts = [];
     var color3Layout = null, tangentLayout = null;
+    // Kapitel 131: Die Paar-Regel braucht Vorwissen. glTF verlangt
+    // JOINTS_0 und WEIGHTS_0 immer zusammen, also wird hier vorab gesucht,
+    // ob die Einheit ueberhaupt einen Knochen-Index-Kandidaten hat. Ohne
+    // dieses Vorwissen waere ein Gewicht mit nur einem Knochen (der
+    // Normalfall!) nicht von einer Vertexfarbe zu unterscheiden.
+    var unitHatJointKandidat = false;
+    for (var jc = 0; jc < unit.layouts.length; jc++) {
+      var jcand = unit.layouts[jc];
+      if (jcand.size === 4 && !used[jcand.index] && jcand.divisor === 0 &&
+          hasJointShape(jcand, vertexCount)) {
+        unitHatJointKandidat = true;
+        break;
+      }
+    }
     for (var nl = 0; nl < unit.layouts.length; nl++) {
       var cand = unit.layouts[nl];
       // Kein Typ-Filter mehr: Quantisierte Attribute sind Geometrie wie
@@ -2756,7 +2785,7 @@
         } else if (hasJointShape(cand, vertexCount)) {
           // JOINTS_0 ohne Farbe: verworfen, aber nicht still (siehe unten).
           if (!jointLayout) jointLayout = cand;
-        } else if (hasWeightShape(cand, vertexCount)) {
+        } else if (hasWeightShape(cand, vertexCount, unitHatJointKandidat)) {
           // Sieht wie Gewichte aus: keine Farbe — auch dann, wenn schon
           // eine Farbe gefunden ist. Der Befund (Kapitel 87): Die Pruefung
           // stand in der Bedingung des Farbe-Zweigs (`!colorLayout &&
@@ -3669,6 +3698,12 @@
       if (at !== bt) return at - bt;      // Farbe zuerst
       return a.index - b.index;
     });
+    // Kapitel 131: dieselbe Paar-Regel wie im Hauptweg — vorab klaeren, ob
+    // es einen Knochen-Index-Kandidaten gibt.
+    var hatJointKandidat = false;
+    for (var hj = 0; hj < vec4Kandidaten.length; hj++) {
+      if (hasJointShape(vec4Kandidaten[hj], vertexCount)) { hatJointKandidat = true; break; }
+    }
     var colorBinding = null;
     var tangentBinding = null;
     var jointBinding = null, weightBinding = null;
@@ -3682,7 +3717,7 @@
         // Knochen-Indizes als Farbe geschrieben sind eine schwarze
         // Vertexfarbe (alle Indizes 0). Erkannt, verworfen, gezaehlt.
         if (!jointBinding) jointBinding = kandidat;
-      } else if (!colorBinding && !hasWeightShape(kandidat, vertexCount)) {
+      } else if (!colorBinding && !hasWeightShape(kandidat, vertexCount, hatJointKandidat)) {
         colorBinding = kandidat;
       } else if (!weightBinding) {
         // Gewichte summieren sich je Vertex zu 1 — das tut keine Farbe.
