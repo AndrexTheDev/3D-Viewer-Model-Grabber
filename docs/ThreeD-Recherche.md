@@ -10432,6 +10432,151 @@ nicht — schiefe Normalen beschreiben dieselbe Richtung, und eine Meldung
 | Tangenten-Test | hielt Fehler fest | prüft Einheitslänge |
 | JS-Tests | 206 | 210 |
 
+## 130. Eine Tangente, die nach oben zeigt
+
+Kapitel 129 hat eine Zahl gefunden, die nie geprüft wurde. Dieses Kapitel
+sollte die nächste nehmen — `hasTangentShape` mit seinen `0.8` und `0.2`.
+Der Verdacht war eine geratene Konstante. Gefunden wurde etwas anderes:
+eine Regel, die keine Eigenschaft der Sache beschreibt.
+
+### 130.1 Die Regel
+
+```js
+return signCount > total * 0.8 && negCount > total * 0.2;
+```
+
+Übersetzt: „Mindestens 80 % der `w`-Werte sind ±1, **und** mindestens ein
+Fünftel der Komponenten ist negativ." Der Kommentar darüber sagt, was das
+soll:
+
+> Tangenten: w fast immer ±1, und die Richtung zeigt auch ins Negative.
+
+Der erste Teil stimmt und steht im glTF-Schema: `w` **muss** ±1 sein. Der
+zweite Teil steht nirgends. glTF verlangt einen Einheitsvektor — in welche
+Richtung er zeigt, ist der Spezifikation gleichgültig. Ein Modell darf eine
+Tangente haben, die nur nach oben zeigt.
+
+### 130.2 Gemessen
+
+Eine Tangente `(0.6, 0.8, 0, 1)` — Länge exakt 1, `w` exakt 1, formal
+tadellos:
+
+```
+Tangente (0.6, 0.8, 0, 1), rein positiv:
+  tangents: FEHLT
+  colors  : [0.6000000238418579, 0.800000011920929, 0, 1]
+```
+
+Eine Richtung wurde als Vertexfarbe geschrieben. Das Modell wird grünlich,
+und die Tangente fehlt — dieselbe Wirkung wie der Fehler aus Kapitel 73,
+nur über ein anderes Kriterium. Dasselbe gilt für `(1, 0, 0, 1)` und
+`(0, 1, 0, 1)`.
+
+### 130.3 Die Spur führt zurück
+
+Die Regel war nicht zufällig da. In der Doku steht zweimal, dass Tests an
+ihr gescheitert sind:
+
+> `(1,0,0,1)` für alle drei Vertices ⇒ „Tangente fehlt". `hasTangentShape`
+> verlangt `negCount > total * 0.2` — eine Tangente ohne negative Anteile
+> gilt als Farbe. **Jetzt wechseln die Vorzeichen.** (Kapitel 113)
+
+> Eine Tangente mit `(0.7, 0, 0, 7, 1)` — `hasTangentShape` verlangt auch
+> eine negative Richtung, sonst ist es eine Farbe. (Kapitel 73)
+
+Beide Male wurde der **Test** angepasst, nicht die Regel. Das ist genau das
+Muster aus Kapitel 129: Ein Test, der grün ist, weil er dasselbe falsche
+Verständnis hat wie der Code. Zwei unabhängige Kapitel sind darüber
+gestolpert und haben jedes Mal an der falschen Stelle nachgegeben.
+
+### 130.4 Warum die Regel trotzdem nicht einfach wegfällt
+
+Die naheliegende Antwort — `negCount` streichen — macht neun Tests rot:
+
+```
+not ok 137 - eine echte Vertexfarbe bleibt eine Vertexfarbe
+not ok 156 - der Rueckfallweg behaelt eine echte Farbe
+not ok 157 - Tangente und Farbe nebeneinander kommen beide an
+... 9 Tests
+```
+
+Ohne die Regel wird jede Farbe zur Tangente. Sie war also tragend, nur aus
+dem falschen Grund: Sie hat nicht Tangenten erkannt, sondern Farben
+ausgeschlossen — und dabei die Hälfte der gültigen Tangenten mit
+ausgeschlossen.
+
+### 130.5 Der richtige Trenner lag schon bereit
+
+Kapitel 129 hat für die Tangente die Anforderung aus dem Validator
+eingeführt: `xyz` muss ein Einheitsvektor sein. Genau das unterscheidet
+Tangente und Farbe — und zwar nicht als Vermutung, sondern als Eigenschaft:
+Ein Farbpuffer enthält Beleuchtungswerte, kein Richtungsvektor.
+
+Gemessen, Abstand der Länge von 1:
+
+| Werte | Länge | Abweichung |
+|---|---|---|
+| Tangente, float32-genau | 1.00000 | 0.00001 |
+| Tangente mit Rundungsrest | 0.98995 | 0.01005 |
+| **Farbe (0.5, 0.5, 0.5, 1)** | 0.86603 | **0.13397** |
+| Farbe (0.2, 0.4, 0.6, 1) | 0.74833 | 0.25167 |
+| Farbe (1, 1, 1, 1) | 1.73205 | 0.73205 |
+
+Zwischen 0.01005 und 0.13397 liegt eine Lücke — Faktor 13. Die Toleranz
+0.05 sitzt darin: Faktor 5 über dem einen, Faktor 2.7 unter dem anderen.
+
+### 130.6 Zwei Toleranzen, zwei Aufgaben
+
+Hier ist die Stelle, an der man es falsch machen kann: Die Toleranz beim
+**Schreiben** (0.00769, Kapitel 129) und die beim **Erkennen** (0.05) sind
+nicht dieselbe Zahl, und das ist Absicht.
+
+- Beim Schreiben zählt die Anforderung des Validators. Wer zu großzügig
+  ist, schreibt eine ungültige Datei.
+- Beim Erkennen zählt nur die Frage „Tangente oder Farbe?", und da ist die
+  sichere Richtung, im Zweifel eine Tangente anzunehmen: Eine Tangente als
+  Farbe geschrieben macht das Modell bunt und die Normal Map falsch. Eine
+  Farbe als Tangente wird normiert — falsch, aber als Beleuchtungsfehler
+  sichtbar statt als stiller Farbverlust.
+
+Die beiden Zahlen stehen deshalb getrennt im Code, mit getrennten
+Begründungen. Eine gemeinsame Konstante wäre bequem und falsch.
+
+### 130.7 Was der Fix nicht kann
+
+`(0.5774, 0.5774, 0.5774, 1)` hat die Länge 1.00003. Das ist ein perfekter
+grauer Farbwert und ein perfekter Einheitsvektor. Kein Kriterium kann die
+beiden unterscheiden — die Information steht nicht im Puffer.
+
+Der Test dafür prüft deshalb nicht „ist es eine Farbe", sondern nur, dass
+nichts kaputtgeht: keine `NaN`, kein `Infinity`. Ein Grenzfall, der sich
+nicht auflösen lässt, gehört benannt und nicht versteckt.
+
+### 130.8 Gegenprobe
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| Tangente `(0.6, 0.8, 0, 1)` kommt an | **rot** | grün |
+| Tangenten +X, +Y, +Z mit w = −1 | **rot** | grün |
+| neun Farbtests bleiben Farbe | grün | grün |
+| vier Tangenten-Tests mit unnormalisierten Daten | **rot** | grün |
+| Farbe nahe Einheitslänge: kein `NaN` | grün | grün |
+
+Bemerkenswert: Der Fix hat vier **bestehende** Tangenten-Tests repariert,
+die vorher nur grün waren, weil ihre Testdaten zufällig eine negative
+Komponente hatten (`-0.7`). Mit der Einheitslänge als Kriterium spielt das
+Vorzeichen keine Rolle mehr — sie bestehen jetzt aus dem richtigen Grund.
+
+### 130.9 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Kriterium | `negCount > 20 %` (keine glTF-Eigenschaft) | Einheitslänge |
+| Tangente rein positiv | wurde Farbe | bleibt Tangente |
+| Toleranzen | eine Regel für alles | 0.00769 schreiben / 0.05 erkennen |
+| Farbtests | 9 (trugen die Regel) | 9 (tragen weiter) |
+| JS-Tests | 210 | 213 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

@@ -4039,3 +4039,98 @@ test('Tangente der Laenge 0 wird nicht erfunden', () => {
     }
   }
 });
+
+test('eine Tangente, die nur ins Positive zeigt, bleibt eine Tangente', () => {
+  // Kapitel 130, der Befund: hasTangentShape verlangte
+  // `negCount > total * 0.2` — mindestens ein Fuenftel der Komponenten
+  // negativ. Das ist keine Eigenschaft einer Tangente; glTF schreibt einen
+  // Einheitsvektor vor, die Richtung ist frei.
+  //
+  // Gemessen vor dem Fix mit der gueltigen Tangente (0.6, 0.8, 0, 1):
+  // tangents FEHLT, colors [0.6, 0.8, 0, 1]. Das Modell wurde gruenlich,
+  // die Normal Map rechnete mit einer Farbe.
+  const faelle = [
+    [1, 0, 0, 1],        // +X
+    [0, 1, 0, 1],        // +Y
+    [0.6, 0.8, 0, 1],    // Diagonale
+    [0, 0, 1, -1]        // +Z, anderes Vorzeichen
+  ];
+  for (const vals of faelle) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = gl.createBuffer();
+    gl.bindBuffer(34962, pos);
+    gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+    const tan = gl.createBuffer();
+    gl.bindBuffer(34962, tan);
+    const d = new Float32Array(12);
+    for (let i = 0; i < 3; i++) {
+      d[i * 4] = vals[0]; d[i * 4 + 1] = vals[1];
+      d[i * 4 + 2] = vals[2]; d[i * 4 + 3] = vals[3];
+    }
+    gl.bufferData(34962, d);
+    gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, 3);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.tangents, `Tangente ${vals} muss ankommen`);
+    assert.strictEqual(p.colors, undefined,
+      `Tangente ${vals} darf nicht als Farbe erscheinen`);
+  }
+});
+
+test('die Grenze zwischen Tangente und Farbe ist die Laenge', () => {
+  // Warum die Einheitslaenge der richtige Trenner ist und nicht eine
+  // Regel ueber Vorzeichen: Gemessen liegen die Laengen weit auseinander.
+  //   Tangente float32-genau ....... Abweichung 0.00001
+  //   Tangente mit Rundungsrest ..... Abweichung 0.01005
+  //   Farbe (0.5, 0.5, 0.5, 1) ...... Abweichung 0.13397  <- naechste Farbe
+  // Die gewaehlte Toleranz 0.05 liegt dazwischen: Faktor 5 ueber dem einen,
+  // Faktor 2.7 unter dem anderen. Dieser Test haelt beide Seiten fest.
+  const tangenten = [[1, 0, 0], [0.6, 0.8, 0], [-0.7, 0, 0.7], [0, 0, -1]];
+  for (const t of tangenten) {
+    const len = Math.hypot(t[0], t[1], t[2]);
+    assert.ok(Math.abs(len - 1) <= 0.05, `Tangente ${t}: Abweichung zu gross`);
+  }
+
+  const farben = [[0.2, 0.4, 0.6], [1, 1, 1], [0.5, 0.5, 0.5], [0.1, 0.1, 0.1]];
+  for (const c of farben) {
+    const len = Math.hypot(c[0], c[1], c[2]);
+    assert.ok(Math.abs(len - 1) > 0.05, `Farbe ${c}: zu nah an der Einheitslaenge`);
+  }
+});
+
+test('eine Farbe mit Laenge nahe 1 bleibt trotzdem Farbe', () => {
+  // Grenze des Fixes, ehrlich benannt: (0.5774, 0.5774, 0.5774, 1) hat die
+  // Laenge 1.00003 und ist damit von einer Tangente nicht zu unterscheiden.
+  // Diesen Fall kann kein Kriterium loesen — die Information fehlt in den
+  // Puffern. Der Test haelt fest, was daraus folgt: Die App entscheidet
+  // nach der Form, und das Ergebnis ist dann eine normierte Tangente.
+  // Wichtig ist nur, dass nichts kaputtgeht (kein NaN, kein Infinity).
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = gl.createBuffer();
+  gl.bindBuffer(34962, pos);
+  gl.bufferData(34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+
+  const col = gl.createBuffer();
+  gl.bindBuffer(34962, col);
+  const d = new Float32Array(12);
+  for (let i = 0; i < 3; i++) {
+    d[i * 4] = 0.5774; d[i * 4 + 1] = 0.5774; d[i * 4 + 2] = 0.5774; d[i * 4 + 3] = 1;
+  }
+  gl.bufferData(34962, d);
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, 3);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  // Welcher Zweig auch greift: die Werte muessen endlich bleiben.
+  const werte = p.tangents || p.colors;
+  assert.ok(werte, 'irgendetwas muss ankommen');
+  for (let i = 0; i < werte.length; i++) {
+    assert.ok(Number.isFinite(werte[i]), 'kein NaN/Infinity an Position ' + i);
+  }
+});

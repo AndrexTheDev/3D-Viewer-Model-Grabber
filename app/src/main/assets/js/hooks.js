@@ -1800,6 +1800,31 @@
   /** Dasselbe fuer VEC4 — Tangenten (xyz + Vorzeichen). */
   var UNIT_LENGTH_TOLERANCE_VEC4 = 0.00769;
 
+  /**
+   * Wie weit die Laenge danebenliegen darf, damit ein VEC4 noch als
+   * TANGENTE erkannt wird — bewusst grosszuegiger als der Schreibwert.
+   *
+   * Die beiden Zahlen haben verschiedene Aufgaben: Beim Schreiben muss die
+   * Tangente der Anforderung des Validators genuegen (0.00769, sonst
+   * ACCESSOR_VECTOR3_NON_UNIT). Beim Erkennen geht es nur um die Frage
+   * "Tangente oder Farbe?" — und da ist die sichere Richtung, im Zweifel
+   * eine Tangente anzunehmen: Wird eine Tangente als Farbe geschrieben,
+   * wird das Modell bunt und die Normal Map falsch. Wird eine Farbe als
+   * Tangente gelesen, wird sie normiert und landet als Tangente in der
+   * Datei — falsch, aber sichtbar als Beleuchtungsfehler statt als
+   * Farbverlust.
+   *
+   * Gemessen (Kapitel 130), Abstand der Laenge von 1:
+   *   Tangente, float32-genau ......... 0.00001
+   *   Tangente mit Rundungsrest ....... 0.01005
+   *   Farbe (0.5, 0.5, 0.5, 1) ........ 0.13397   <- naechste Farbe
+   *   Farbe (0.2, 0.4, 0.6, 1) ........ 0.25167
+   *   Farbe (1, 1, 1, 1) .............. 0.73205
+   * 0.05 liegt zwischen 0.01005 und 0.13397: Faktor 5 ueber dem einen,
+   * Faktor 2.7 unter dem anderen.
+   */
+  var TANGENT_DETECT_TOLERANCE = 0.05;
+
   function normalizeNormals(values) {
     if (!values) return { values: values, schief: 0, nullen: 0 };
     var schief = 0;
@@ -1848,15 +1873,31 @@
       // sehen; darunter gibt es keine Verteilung.
       if (!values || values.length < 8) return false;
       var signCount = 0;
-      var negCount = 0;
+      var unitCount = 0;
       var total = values.length / 4;
       for (var i = 0; i < total; i++) {
         var w = values[i * 4 + 3];
         if (Math.abs(Math.abs(w) - 1) < 1e-3) signCount++;
-        if (values[i * 4] < 0 || values[i * 4 + 1] < 0 || values[i * 4 + 2] < 0) negCount++;
+        var x = values[i * 4], y = values[i * 4 + 1], z = values[i * 4 + 2];
+        var len = Math.sqrt(x * x + y * y + z * z);
+        if (Math.abs(len - 1) <= TANGENT_DETECT_TOLERANCE) unitCount++;
       }
-      // Tangenten: w fast immer ±1, und die Richtung zeigt auch ins Negative.
-      return signCount > total * 0.8 && negCount > total * 0.2;
+      // Tangenten: w fast immer ±1, und xyz ist ein Einheitsvektor.
+      //
+      // Der Befund (Kapitel 130): Hier stand statt der Einheitslaenge
+      // `negCount > total * 0.2` — "mindestens ein Fuenftel der Komponenten
+      // ist negativ". Das ist keine Eigenschaft einer Tangente: glTF
+      // schreibt einen Einheitsvektor vor, in welche Richtung er zeigt, ist
+      // frei. Gemessen mit der gueltigen Tangente (0.6, 0.8, 0, 1):
+      // tangents FEHLT, colors [0.6, 0.8, 0, 1] — das Modell wird gruenlich,
+      // die Normal Map rechnet mit einer Farbe. Ebenso (1, 0, 0, 1) und
+      // (0, 1, 0, 1).
+      //
+      // Die Regel war eine Verlegenheitsloesung: Ohne sie wurden Farben zu
+      // Tangenten (9 Tests kippten). Der richtige Trenner war die Zahl, die
+      // Kapitel 129 ohnehin eingefuehrt hat — die Laenge. Farben sind
+      // praktisch nie Einheitsvektoren, Tangenten immer.
+      return signCount > total * 0.8 && unitCount > total * 0.8;
     } catch (e) {
       return false;
     }
