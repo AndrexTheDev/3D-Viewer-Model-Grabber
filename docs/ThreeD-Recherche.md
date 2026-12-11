@@ -11252,6 +11252,108 @@ getragen.
 | `negCount` in `hasWeightShape` | ja | entfernt |
 | JS-Tests | 228 | 231 |
 
+## 137. Die dritte Funktion mit demselben Fehler
+
+Kapitel 134 hat bei den Normalen entdeckt, dass der Nullvektor aus einer
+Abstimmung herausgehört. Kapitel 135 hat dieselbe Regel auf die Gewichte
+übertragen. Dieses Kapitel prüft die dritte Funktion der Familie —
+`hasTangentShape` — und findet dort **denselben Fehler zum dritten Mal**.
+
+### 137.1 Der Befund
+
+```js
+var total = values.length / 4;
+for (var i = 0; i < total; i++) {
+  ...
+}
+return signCount > total * 0.8 && unitCount > total * 0.8;
+```
+
+`total` zählt **alle** Werte, auch `(0,0,0,0)`. Gemessen, TANGENT
+`(0.8,0.6,0,1)`, der Rest `(0,0,0,0)`:
+
+| Tangenten | tangents | colors |
+|---|---|---|
+| 60/60 | JA | nein |
+| 54/60 (90 %) | JA | nein |
+| **48/60 (80 %)** | **nein** | **JA** |
+| 42/60 (70 %) | nein | JA |
+| 36/60 (60 %) | nein | JA |
+
+Die Grenze liegt exakt bei **49/60**: Zwölf Nullvektoren unter sechzig
+genügen, um aus dem Attribut eine Vertexfarbe zu machen. Die Normal Map
+hat dann keine Tangente mehr, und das Modell bekommt eine Fläche in der
+Farbe des Tangens.
+
+### 137.2 Warum ein Vertex ohne Tangente kein Gegenbeispiel ist
+
+Dieselbe Überlegung wie in 134 und 135, nur zum dritten Mal:
+
+> Ein Vertex ohne Tangente ist ein Vertex, für den die Engine keine
+> Richtung berechnet hat. Er sagt nichts darüber, ob das Attribut
+> **Tangenten sind** — er sagt nur, dass diese Zeile fehlt.
+
+Der Nullvektor ist der einzige Wert, bei dem das Vorhandensein des
+Attributs und die Aussage des Werts auseinanderfallen. Er darf darum
+weder für noch gegen „Tangente“ stimmen.
+
+### 137.3 Was der Fix nicht ändert
+
+Die Bedingungen selbst bleiben:
+
+```js
+signCount > stimmen * 0.8 && unitCount > stimmen * 0.8
+```
+
+`signCount` (w nahe ±1) und `unitCount` (xyz ist Einheitsvektor) sind die
+Merkmale, die Kapitel 130 als richtig erwiesen hat. Geändert wird nur die
+Bezugsgröße: die Zahl der Werte, die überhaupt etwas aussagen.
+
+| | vorher | jetzt |
+|---|---|---|
+| Bezugsgröße | `total` (alle Werte) | `stimmen` (ohne Nullvektoren) |
+| 48/60 Tangenten | Farbe | Tangente |
+| 36/60 Tangenten | Farbe | Tangente |
+| nur Nullvektoren | — | keine Tangente (ausgesprochen) |
+
+### 137.4 Gegenprobe
+
+| Werte (VEC4) | tangents | colors |
+|---|---|---|
+| Farbe `(0.2,0.4,0.6,1)` × 60 | nein | **JA** |
+| Farbe 48×, 12× Nullen | nein | **JA** |
+| Farbe 30×, 30× Nullen | nein | **JA** |
+| `(0.3,0.3,0.3,0.1)` × 60 | nein | **JA** |
+| nur `(0,0,0,0)` | nein | — |
+
+Der Nullfilter macht keine Farbe zur Tangente: Eine Farbe ist kein
+Einheitsvektor und hat kein `w` von ±1. Sie fällt durch beide
+Bedingungen, unabhängig davon, wie viele Nullen daneben liegen.
+
+### 137.5 Der gemeinsame Nenner
+
+Drei Kapitel, drei Funktionen, ein Fehler:
+
+| Kapitel | Funktion | Bezugsgröße war | ist |
+|---|---|---|---|
+| 134 | `hasNormalShape` | `total` | `stimmen` |
+| 135 | `hasWeightShape` | `total` | `stimmen` |
+| **137** | **`hasTangentShape`** | **`total`** | **`stimmen`** |
+
+Dass es dreimal derselbe Fehler war, ist der eigentliche Befund. Die
+Funktionen sind Kopien voneinander, und die Kopie hat den Fehler
+mitgetragen. `hasJointShape` (Kapitel 133) hatte ihn nicht, weil sie ihn
+über den **Typ** entscheidet und nicht über Werte.
+
+### 137.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| 48/60 Tangenten | Farbe | Tangente |
+| Grenze | 49/60 | keine (bis 1/60) |
+| Farben mit Nullen daneben | Farbe | Farbe |
+| JS-Tests | 231 | 234 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
