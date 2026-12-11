@@ -11847,6 +11847,135 @@ später als neuer Befund gemeldet wird.
 | Fallback nach injizierter Seite | fehlt | greift |
 | Kotlin-Tests | 846 | 852 |
 
+## 142. Eine Fehlerseite ist kein Buffer
+
+Kapitel 141 hat `ExtractorWebViewClient.kt` abgeschlossen. Dieses Kapitel nimmt
+`GltfReferences.kt` — und landet beim Nachbarn, `GltfSiblingLoader.kt`.
+
+### 142.1 Der Aufbau
+
+Eine `.gltf` verweist auf Geschwisterdateien (`scene.bin`, Texturen).
+`GltfRepacker` bettet sie in ein GLB ein. Damit der Repacker ohne Android und
+ohne Netz testbar bleibt, bekommt er nur eine Funktion:
+
+```kotlin
+fun repack(root: JsonObject, readFile: (String) -> ByteArray?): Result
+```
+
+Gebaut wird sie von `GltfSiblingLoader.reader`, geladen von `fetch`:
+
+```kotlin
+if (connection.responseCode !in 200..299) {
+    null
+} else {
+    val bytes = connection.inputStream.use { stream -> stream.readBytes() }
+    bytes.takeIf { it.size.toLong() <= MAX_FILE_BYTES }
+}
+```
+
+Geprüft wird der **Statuscode**. Nicht der Inhalt.
+
+### 142.2 Was mit Status 200 ankommt
+
+| Fall | Status | Inhalt |
+|---|---|---|
+| CDN verweigert („Access denied") | **200** | HTML |
+| Login-Wall | **200** | HTML |
+| weiche 404 („Seite nicht gefunden") | **200** | HTML |
+| S3 ohne Objekt | **200** | XML (`<Error><Code>NoSuchKey</Code>`) |
+
+Alle vier sind bei Modell-CDNs üblich. Alle vier kamen als Buffer durch.
+
+### 142.3 Die Folge
+
+`GltfRepacker` bettet die Bytes als `bufferView` ins GLB ein — bei Bildern
+ebenso wie bei Buffern. Das Ergebnis:
+
+- die Datei **lässt sich öffnen** (gültiges GLB)
+- die Geometrie ist Müll: Die Accessors laufen über den HTML-Text
+- gemeldet wird ein **Erfolg** (`Result.Repacked`, `packedSiblings` zählt)
+
+Der Nutzer bekommt ein Modell, das aussieht wie ein Modell und keines ist.
+Das ist derselbe Schaden wie in Kapitel 139: Die Prüfung war da, sie hing
+nur nicht dort, wo die Bytes das Haus verlassen.
+
+### 142.4 Die tote Funktion
+
+```kotlin
+/** Erkennt eine HTML-Fehlerseite, die als Buffer angekommen ist. */
+fun looksLikeHtml(bytes: ByteArray): Boolean =
+    ModelVerdict.looksLikeHtml(bytes.copyOf(minOf(bytes.size, 256)))
+```
+
+Der Kommentar beschreibt **genau diesen Fall**. Aufgerufen wurde die Funktion
+nirgends:
+
+```
+grep -rn "looksLikeHtml" app/src/main/java/ | grep -v ModelVerdict
+  -> nur die Definition in GltfSiblingLoader.kt
+```
+
+Eine Wache, die gebaut und nie aufgestellt wurde.
+
+### 142.5 Der Fix
+
+```kotlin
+val bytes = stream.readBytes()
+bytes.takeIf {
+    it.size.toLong() <= MAX_FILE_BYTES &&
+        !isHtmlInsteadOfData(it, contentType)
+}
+```
+
+Zwei Merkmale, weil keines allein reicht:
+
+| Merkmal | Quelle | warum nötig |
+|---|---|---|
+| `Content-Type: text/html` | der Server sagt es | schnell, aber fälschbar |
+| Inhalt beginnt mit `<` | die Bytes sagen es | Server behaupten oft `octet-stream` |
+
+Der zweite Punkt ist der wichtige: Genau die Server, die Fehlerseiten liefern,
+setzen den Content-Type oft falsch. `looksLikeHtml` prüft zusätzlich auf
+`<!doctype`, `<html`, `<head`, `<body`, `<?xml` — ein echter Buffer beginnt
+nie damit.
+
+### 142.6 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „die Lesefunktion kennt looksLikeHtml und benutzt es" | **rot** | grün |
+| `isHtmlInsteadOfData` (3 Tests) | Kompilierfehler | grün |
+
+Der erste Test kommt **ohne** den neuen Namen aus und liest den Quelltext von
+`fetch`. Er ist der eigentliche Beleg: Die alte Fassung prüfte in der Annahme
+nur die Größe.
+
+Randfälle, von `looksLikeHtml` geprüft (10 von 10):
+
+| Eingabe | Ergebnis |
+|---|---|
+| `<!DOCTYPE html>`, Leerraum + `<html`, BOM + `<html`, `<?xml`, `<body>` | HTML |
+| glTF-Header `glTF`, PNG-Signatur, JPEG-Signatur | kein HTML |
+| `<a href=x>link</a>` | kein HTML (kein Dokument) |
+| leer, nur Leerraum | kein HTML |
+
+### 142.7 Was offen bleibt
+
+`GltfSiblings.resolve` lässt **jedes** Schema mit `://` durch — auch
+`file://`, `content://` und `ftp://`. Diese Verweise gehen ungeprüft an
+`fetch`. Das ist ein eigener Befund und gehört in ein eigenes Kapitel: Er
+verlangt eine Entscheidung darüber, welche Schemata überhaupt erlaubt sind,
+und die ist größer als eine Zeile.
+
+### 142.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Statuscode 200 mit HTML | als Buffer angenommen | verworfen |
+| `looksLikeHtml` | definiert, nie gerufen | entscheidet mit |
+| Content-Type geprüft | nein | ja |
+| Kotlin-Tests | 852 | 856 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
