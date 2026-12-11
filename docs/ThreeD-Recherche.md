@@ -11354,6 +11354,128 @@ mitgetragen. `hasJointShape` (Kapitel 133) hatte ihn nicht, weil sie ihn
 | Farben mit Nullen daneben | Farbe | Farbe |
 | JS-Tests | 231 | 234 |
 
+## 138. Eine Grenze über alle, geprüft unter einem Lock für einen
+
+Kapitel 137 hat die JS-Seite abgeschlossen. Dieses Kapitel wechselt auf die
+Kotlin-Seite, in den Chunk-Kanal von `SceneExportStore` — den Pfad, über den
+jeder Szene-Export läuft.
+
+### 138.1 Der Aufbau
+
+`append` prüfte die Grenzen **zweimal**:
+
+```kotlin
+run {                                   // ungesperrt
+    val zuGross = jobLimitBytes > 0 && geschrieben + bytes.size > jobLimitBytes
+    val gesamtZuGross = totalLimitBytes > 0 && andere + geschrieben + bytes.size > totalLimitBytes
+    if (zuGross || gesamtZuGross) {
+        job.failureReason = if (zuGross) TOO_LARGE else TOTAL_TOO_LARGE   // richtig
+        return true
+    }
+}
+synchronized(job) {                     // gesperrt
+    val jobLimitHit = ... next > jobLimitBytes
+    val totalLimitHit = ... (others + next) > totalLimitBytes
+    if (jobLimitHit || totalLimitHit) {
+        job.failureReason = TOO_LARGE   // <-- immer
+        return true
+    }
+}
+```
+
+Die beiden Blöcke prüfen **dieselben Bedingungen**. Über 74240 Kombinationen
+aus `written`/`size`/`andere`/`jobLimit`/`totalLimit` verglichen, liefern sie
+in **14919 Fällen verschiedene Gründe** — immer dann, wenn die Gesamtgrenze
+greift und die Grenze je Export nicht.
+
+### 138.2 Warum das im Betrieb auffiel und nicht im Test
+
+Die erste Prüfung kehrt bei einem Treffer sofort zurück. Im Einzelthread ist
+die zweite damit **unerreichbar** — sie kann nur greifen, wenn sich zwischen
+den beiden Blöcken ein Wert geändert hat. Genau deshalb waren alle Tests
+grün: Sie liefen einthreadig, und einthreadig kommen die beiden Blöcke nie
+zu verschiedenen Ergebnissen.
+
+Der Fehler ist also nicht „der Grund ist falsch", sondern **„der zweite Block
+existiert für einen Fall, den es ohne Nebenläufigkeit nicht gibt"**. Das ist
+der Hinweis, dem dieses Kapitel gefolgt ist.
+
+### 138.3 Der eigentliche Befund
+
+Wenn der zweite Block nur unter Nebenläufigkeit greift, dann muss man
+fragen, **was** er schützt. Er läuft unter `synchronized(job)` — einem Lock
+**je Auftrag**. Die Gesamtgrenze summiert aber über `totalWrittenBytes()`,
+also über **alle** Aufträge, und diese Summe liest niemand unter einem
+gemeinsamen Lock.
+
+Gemessen mit zwei Threads, die sich vor dem Anmelden treffen (Rendezvous),
+je 60 Bytes, Gesamtgrenze 100, 300 Durchläufe:
+
+| Fassung | Grenze überschritten | falscher Grund |
+|---|---|---|
+| Lock je Auftrag (vorher) | **299 / 300** | 0 |
+| ein Lock über alle (nachher) | **0 / 300** | 0 |
+
+Zwei Exports, die gleichzeitig anmelden, sahen beide `andere = 0` und
+schrieben beide. Die Gesamtgrenze galt damit nur je Auftrag — also gar
+nicht. Bei 512 MB je Export und 1 GB gesamt konnten zwei Exporte 1 GB
+schreiben, ohne dass eine der beiden Grenzen anschlug; genau der Fall, für
+den die Gesamtgrenze eingeführt wurde.
+
+### 138.4 Der Umbau
+
+Eine Prüfung, an einer Stelle, mit einem Grund — und unter **zwei** Locks in
+fester Reihenfolge:
+
+```kotlin
+synchronized(job) {          // aussen: dieser Auftrag
+    if (job.failed) return true
+    synchronized(totalLock) { // innen: die Summe über alle
+        ...
+        job.failureReason = if (jobLimitHit) TOO_LARGE else TOTAL_TOO_LARGE
+    }
+}
+```
+
+Die Sperrreihenfolge ist überall dieselbe (erst Auftrag, dann Summe), und
+`totalLock` wird von keiner anderen Stelle genommen — ein Verklemmen ist
+damit ausgeschlossen. Prüfung und Buchführung (`job.written = next`) liegen
+im selben kritischen Abschnitt, sonst wäre die Summe zwischen Rechnung und
+Eintrag wieder veraltet.
+
+### 138.5 Was der Grund jetzt bedeutet
+
+| Fall | vorher | jetzt |
+|---|---|---|
+| nur Gesamtgrenze greift | `TOO_LARGE` (Meldung: 512 MB) | `TOTAL_TOO_LARGE` (1 GB) |
+| beide greifen | `TOO_LARGE` | `TOO_LARGE` |
+| nur Grenze je Export | `TOO_LARGE` | `TOO_LARGE` |
+| zwei Exports gleichzeitig | beide schreiben | einer wird abgewiesen |
+
+Wenn beide greifen, gewinnt die Grenze je Export — das ist die genauere
+Auskunft: Der Nutzer muss diesen einen Export verkleinern, nicht Speicher
+freiräumen.
+
+### 138.6 Gegenprobe
+
+Der neue Nebenläufigkeitstest ist mit dem alten Code rot: 299 von 300
+Durchläufen überschritten die Grenze. Mit dem Umbau 0 von 300.
+
+Die drei sequenziellen Tests (Gesamtgrenze, Grenze je Export, kein
+Weiterwachsen nach Abbruch) sind mit **beiden** Fassungen grün. Sie stehen
+als Regressionsschutz im Code und sind ausdrücklich **kein** Beleg für die
+Änderung — ein Test, der vorher und nachher grün ist, beweist nichts.
+
+### 138.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Grenzprüfungen in `append` | 2 (gleiche Bedingungen) | 1 |
+| Lock für die Gesamtgrenze | je Auftrag | über alle |
+| Überschreitung bei 2 Threads | 299/300 | 0/300 |
+| Grund bei nur-Gesamt | `TOO_LARGE` | `TOTAL_TOO_LARGE` |
+| Kotlin-Tests | 837 | 841 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
