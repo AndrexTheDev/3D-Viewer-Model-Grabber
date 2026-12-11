@@ -1990,7 +1990,6 @@
       if (!values || values.length < 8) return false;
       var total = values.length / 4;
       var sumCount = 0;
-      var negCount = 0;
       var stimmen = 0;
       for (var i = 0; i < total; i++) {
         var a = values[i * 4], b = values[i * 4 + 1];
@@ -2005,10 +2004,30 @@
           stimmen++;
           if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
         }
-        if (a < 0 || b < 0 || c < 0 || d < 0) negCount++;
       }
       if (stimmen === 0) return false;   // nur Nullen: keine Gewichte
-      return sumCount > stimmen * 0.8 && negCount === 0 && hasJointSibling === true;
+      // Kapitel 136: Hier stand zusaetzlich `negCount === 0` — ein einziges
+      // negatives Gewicht machte das ganze Attribut zur Farbe.
+      //
+      // Gemessen, WEIGHTS_0 (1,0,0,0) + JOINTS_0, 60 Vertices:
+      //   0 negativ            -> Knochen, skinningDropped 2
+      //   1 Vertex negativ     -> colors JA, skinningDropped 0
+      //   25% negativ (45/15)  -> colors JA, skinningDropped 0
+      // Ein einzelner Ausreisser unter 60 kippte also 59 gueltige Gewichte
+      // in eine Vertexfarbe — und die Meldung behauptete, nichts sei
+      // verloren.
+      //
+      // Der Validator kennt den Fall (ACCESSOR_WEIGHTS_NEGATIVE, ein
+      // Fehler), negative Gewichte kommen in echten Dateien also vor. Aber
+      // eine ungueltige Datei aendert nicht, WAS ein Attribut ist: Es sind
+      // Gewichte, nur falsche.
+      //
+      // Die Zeile war zudem neben den anderen Bedingungen ein Fremdkoerper:
+      // `sumCount` und `stimmen` sind Mehrheiten, `negCount === 0` war ein
+      // Veto ueber alle Werte. Sie trug keinen einzigen Test — die
+      // Gegenprobe zeigt, dass negativ+Summe-1-Farben schon durch
+      // `sumCount` ausgeschlossen werden (Summe 2.0 statt 1).
+      return sumCount > stimmen * 0.8 && hasJointSibling === true;
     } catch (e) {
       return false;
     }
