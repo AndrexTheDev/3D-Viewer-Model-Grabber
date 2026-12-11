@@ -130,7 +130,7 @@ node tools/js-tests/run.js     # JS-Tests der Extraktions-Skripte
 **CI-Gates:** Die Pipeline bricht ab bei einem roten Test, bei einem
 Lint-Fehler und bei weniger als 500 Tests. Die Testzahl ist bewusst ein
 Gate — sie soll verhindern, dass Testklassen stillschweigend verschwinden
-oder gar nicht erst kompilieren. Aktuell: 837.
+oder gar nicht erst kompilieren. Aktuell: 841.
 
 **Release bauen (zum Verteilen):**
 
