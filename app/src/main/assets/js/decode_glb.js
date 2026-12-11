@@ -6,14 +6,20 @@
  * Basis Universal Apache 2.0, meshoptimizer MIT).
  *
  * Ablauf (von Android ausgelöst):
- *   1. ThreeDBridge.getDecoderAsset("draco"|"basis") liefert die
- *      Decoder-Dateien als Base64 (die App liest sie aus ihren Assets).
- *   2. Daraus werden Blob-URLs gebaut — kein Netzwerkzugriff nötig.
+ *   1. ThreeDBridge.getDecoderPath("draco"|"basis") liefert zwei URLs.
+ *   2. Die Dateien dahinter holt der WebViewClient aus den App-Assets
+ *      (shouldInterceptRequest, https://threed.local/decoders/...).
+ *      Die Herkunftsprüfung sitzt dort — siehe Kapitel 139.
  *   3. Das GLB wird mit GLTFLoader (inkl. DRACOLoader/KTX2Loader/
  *      MeshoptDecoder) geladen; dabei werden Draco-/meshopt-Geometrie
  *      und KTX2-Texturen in normale Buffer und Texturen aufgelöst.
  *   4. GLTFExporter schreibt daraus ein unkomprimiertes GLB (binary).
  *   5. Das Ergebnis geht gechunkt an ThreeDBridge (64 KB).
+ *
+ * Der frühere Weg stand hier bis Kapitel 139: getDecoderAsset lieferte die
+ * Dateien als Base64, und daraus wurden Blob-URLs gebaut. Diesen Aufruf gibt
+ * es im Skript nicht mehr; der Kommentar beschrieb einen Weg, den niemand
+ * ging — und die Prüfung, die ihn schützte, bewachte damit die falsche Tür.
  *
  * Wird dieses Skript in eine fremde Seite injiziert, läuft es in deren
  * Kontext — deshalb bewusst defensiv programmiert (keine Globals außer

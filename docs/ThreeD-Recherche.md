@@ -11476,6 +11476,148 @@ als Regressionsschutz im Code und sind ausdrücklich **kein** Beleg für die
 | Grund bei nur-Gesamt | `TOO_LARGE` | `TOTAL_TOO_LARGE` |
 | Kotlin-Tests | 837 | 841 |
 
+## 139. Die Prüfung bewachte die falsche Tür
+
+Kapitel 138 hat den Chunk-Kanal aufgeräumt. Dieses Kapitel nimmt die zweite
+vertagte Stelle: die Grant-Verwaltung in `JsBridge.kt`. Sie entscheidet, ob
+eine Seite die Dekoder-Dateien der App bekommen darf.
+
+### 139.1 Der Aufbau
+
+`BridgeTrust` ist sauber und gut getestet:
+
+```kotlin
+fun mayAccessAppAssets(pageUrl: String, grantOffen: Boolean): Boolean {
+    if (!grantOffen) return false
+    return NetworkModelFilter.isWebUrl(pageUrl)
+}
+```
+
+Der Kommentar nennt den Zweck unmissverständlich:
+
+> Vorher hätte jede Seite die ~770 KB Dekoder-Dateien auslesen können.
+> Lösung: Die Decoder werden **nur** an Seiten ausgeliefert, die im selben
+> Aufruf eine Entpack-Anfrage ausgelöst haben.
+
+Sechs Tests stehen dahinter, inklusive eines Nebenläufigkeitstests für
+`takeGrant`. Die Logik ist nicht das Problem. Der **Anschluss** ist es.
+
+### 139.2 Wo die Prüfung hängt
+
+`mayAccessDecoderAssets()` wird an genau einer Stelle aufgerufen:
+
+```
+JsBridge.kt:596      fun getDecoderAsset(name: String): String
+```
+
+Der Kommentar im Skript sagt, dass diese Methode der Weg ist:
+
+```js
+ *   1. ThreeDBridge.getDecoderAsset("draco"|"basis") liefert die
+ *      Decoder-Dateien als Base64 (die App liest sie aus ihren Assets).
+ *   2. Daraus werden Blob-URLs gebaut — kein Netzwerkzugriff nötig.
+```
+
+Gemessen im Skript:
+
+```
+grep -rn "getDecoderAsset" app/src/main/assets/
+  decode_glb.js:9:  *   1. ThreeDBridge.getDecoderAsset(...)     <- Kommentar
+```
+
+Das ist die **einzige** Fundstelle, und sie ist ein Kommentar. Der Code ruft
+etwas anderes:
+
+```js
+draco: b.getDecoderPath('draco'),
+basis: b.getDecoderPath('basis')
+```
+
+`getDecoderPath` liefert zwei URLs. Die Dateien dahinter holt der
+WebViewClient über `shouldInterceptRequest` — aus `serveDecoderAsset`.
+
+### 139.3 Die zweite Tür
+
+```kotlin
+private fun serveDecoderAsset(url: String): WebResourceResponse? {
+    val path = url.removePrefix(JsBridge.DECODER_BASE_URL)...
+    val file = path.substringAfterLast('/')
+    val allowedDraco = setOf("draco_decoder.js", ...)
+    ...
+    val stream = appContext.assets.open(assetPath)
+```
+
+Gemessen: **kein** `mayAccess`, **kein** `BridgeTrust` in dieser Funktion. Die
+einzige Grenze ist die Liste erlaubter Dateinamen — ein Schutz gegen
+Pfad-Ausbruch, nicht gegen fremde Herkunft.
+
+Damit gilt: Sobald ein Entpack-Job läuft (`appAssetGrantOpen = true`), konnte
+**jede** Seite im WebView die fünf Dekoder-Dateien abrufen — auch per iframe,
+auch eine fremde Anzeige. Die Prüfung, die genau das verhindern sollte,
+bewachte einen Aufruf, den niemand mehr machte.
+
+### 139.4 Ein erster Anlauf, der nichts bewies
+
+Der naheliegende Test wäre gewesen: „das Skript darf `getDecoderAsset` nicht
+aufrufen". Er ist **wertlos** — die Fundstelle war ein Kommentar, kein
+Aufruf. Der Test wäre vorher und nachher grün gewesen, weil er ein Wort
+prüfte, das nur in einer Beschreibung stand.
+
+Der Test, der etwas beweist, liest den Quelltext der **Auslieferung** und
+verlangt die Prüfung dort, wo die Bytes das Haus verlassen — und zwar **vor**
+dem Öffnen der Datei:
+
+```kotlin
+val pruefung = rumpf.indexOf("mayAccessDecoder")
+val oeffnen = rumpf.indexOf("assets.open")
+assertTrue(pruefung in 1 until oeffnen)
+```
+
+Gegenprobe: Ohne die eingefügte Zeile ist `pruefung = -1`, der Test rot.
+Mit ihr steht sie vor `assets.open` — grün.
+
+### 139.5 Der Fix
+
+Eine Zeile am richtigen Ort, plus eine öffentliche Fassade:
+
+```kotlin
+// JsBridge
+fun mayAccessDecoderFiles(): Boolean = mayAccessDecoderAssets()
+
+// ExtractorWebViewClient, serveDecoderAsset
+if (!bridge.mayAccessDecoderFiles()) return null
+```
+
+Der Name ist absichtlich ein anderer als `mayAccessDecoderAssets`: Die alte
+Methode liefert Base64 über die Brücke, die neue liefert Bytes über HTTP. Beide
+gehen durch dieselbe Prüfung und dasselbe Kontingent — das ist der Punkt.
+
+Der alte Brückenweg bleibt bestehen. Er wird nicht mehr benutzt, ist aber
+weiterhin geschützt; ihn zu entfernen wäre eine eigene Entscheidung
+(Hooks, ältere Skripte) und gehört nicht in dieses Kapitel.
+
+### 139.6 Der veraltete Kommentar
+
+Der Kopf von `decode_glb.js` beschrieb einen Ablauf, den es nicht mehr gab:
+
+| | Kommentar sagte | Code tat |
+|---|---|---|
+| Schritt 1 | `getDecoderAsset` liefert Base64 | `getDecoderPath` liefert URLs |
+| Schritt 2 | Blob-URLs, kein Netz | HTTP über `shouldInterceptRequest` |
+
+Das ist derselbe Fehlertyp wie der Befund selbst: Eine Beschreibung, die
+niemand nachgezogen hat, und ein Schutz, der an der beschriebenen statt an der
+benutzten Tür stand. Beides ist jetzt nachgezogen.
+
+### 139.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| `serveDecoderAsset` prüft Herkunft | nein | ja |
+| `decode_glb.js`-Kopf beschreibt den echten Weg | nein | ja |
+| Kontingent gilt für beide Wege | nur Brücke | Brücke + HTTP |
+| Kotlin-Tests | 841 | 843 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

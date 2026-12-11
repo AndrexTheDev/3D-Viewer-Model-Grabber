@@ -74,4 +74,72 @@ class BridgeTrustTest {
             granted.get()
         )
     }
+
+    // ------------------------------------------------------------------
+    // Kapitel 139: Die Pruefung bewachte die falsche Tuer
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `die HTTP-Auslieferung prueft die Herkunft`() {
+        // Der Befund: Die Herkunftspruefung stand an `getDecoderAsset` — der
+        // Bruecken-Methode, die das Bundle als Base64 liefert. Das Skript
+        // benutzt sie nicht: es holt ueber `getDecoderPath` zwei URLs und
+        // laedt die Dateien von https://threed.local/decoders/..., also ueber
+        // shouldInterceptRequest.
+        //
+        // Gemessen: `serveDecoderAsset` enthielt weder `mayAccess` noch
+        // `BridgeTrust`. Jede Seite im WebView konnte die ~770 KB
+        // Dekoder-Dateien abrufen, sobald ein Entpack-Job lief.
+        //
+        // Ein erster Anlauf pruefte das SKRIPT und war damit wertlos: Die
+        // Fundstelle war ein Kommentar, kein Aufruf — der Test war vorher
+        // und nachher gruen. Dieser Test liest den Quelltext der Auslieferung
+        // und verlangt die Pruefung dort, wo die Bytes das Haus verlassen.
+        val quelle = java.io.File(
+            "src/main/java/com/threed/app/extraction/ExtractorWebViewClient.kt"
+        )
+        assertTrue("Quelle nicht gefunden: ${quelle.absolutePath}", quelle.isFile)
+        val text = quelle.readText()
+
+        val anfang = text.indexOf("private fun serveDecoderAsset")
+        assertTrue("serveDecoderAsset nicht gefunden", anfang >= 0)
+        // Funktionsende: die naechste schliessende Klammer auf Einrueckung 4.
+        val ende = text.indexOf("\n    }", anfang)
+        assertTrue("Ende von serveDecoderAsset nicht gefunden", ende > anfang)
+        val rumpf = text.substring(anfang, ende)
+
+        assertTrue(
+            "serveDecoderAsset muss die Herkunft pruefen, bevor es Bytes liefert",
+            rumpf.contains("mayAccessDecoderFiles()") || rumpf.contains("mayAccessDecoderAssets()")
+        )
+        // Und die Pruefung muss VOR dem Oeffnen der Assets stehen — sonst
+        // waere sie nur eine nachtraegliche Behauptung.
+        val pruefung = rumpf.indexOf("mayAccessDecoder")
+        val oeffnen = rumpf.indexOf("assets.open")
+        assertTrue("assets.open nicht gefunden", oeffnen > 0)
+        assertTrue(
+            "Die Pruefung muss vor dem Oeffnen der Datei stehen",
+            pruefung in 1 until oeffnen
+        )
+    }
+
+    @Test
+    fun `die HTTP-Auslieferung verbraucht Kontingent`() {
+        // Dieselbe Grenze wie an der Bruecke: Ohne Kontingent waere der Weg
+        // fuer beliebig viele Anfragen offen, solange ein Entpack-Job laeuft.
+        // Geprueft wird die Zaehl-Semantik, die beide Wege teilen.
+        val counter = java.util.concurrent.atomic.AtomicInteger(0)
+        // Sechs Anfragen (fuenf Dateien plus eine Wiederholung) innerhalb
+        // eines Kontingents von acht muessen durchgehen.
+        repeat(6) {
+            assertTrue(
+                "Anfrage ${it + 1} von 6 muss erlaubt sein",
+                BridgeTrust.takeGrant(counter, 8)
+            )
+        }
+        // Danach ist noch Luft fuer zwei weitere — aber nicht fuer mehr.
+        assertTrue(BridgeTrust.takeGrant(counter, 8))
+        assertTrue(BridgeTrust.takeGrant(counter, 8))
+        assertFalse(BridgeTrust.takeGrant(counter, 8))
+    }
 }

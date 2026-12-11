@@ -1064,6 +1064,29 @@ class JsBridge(
         appAssetGrantOpen = false
     }
 
+    /**
+     * Kapitel 139: Die Pruefung fuer den Weg, der WIRKLICH benutzt wird.
+     *
+     * `mayAccessDecoderAssets` oben schuetzt nur `getDecoderAsset` — die
+     * Bruecken-Methode, die das Bundle als Base64 liefert. Die ruft aber
+     * niemand mehr: `decode_glb.js` holt die Dateien ueber
+     * `getDecoderPath('draco'|'basis')` und laedt sie anschliessend per
+     * HTTP von `https://threed.local/decoders/...`. Dieser Weg laeuft ueber
+     * `shouldInterceptRequest` und wurde von `serveDecoderAsset`
+     * ausgeliefert — ohne jede Herkunftspruefung.
+     *
+     * Gemessen: `serveDecoderAsset` enthielt weder `mayAccess` noch
+     * `BridgeTrust`; die einzige Grenze war die Dateinamen-Liste gegen
+     * Pfad-Ausbruch. Jede Seite im WebView konnte damit die ~770 KB
+     * Dekoder-Dateien abrufen — genau das, was `BridgeTrust` verhindern
+     * sollte, nur ueber die andere Tuer.
+     *
+     * Wie die Bruecken-Variante verbraucht auch diese Pruefung Kontingent:
+     * ohne das waere sie fuer beliebig viele Anfragen offen, solange ein
+     * Entpack-Job laeuft.
+     */
+    fun mayAccessDecoderFiles(): Boolean = mayAccessDecoderAssets()
+
     private fun mayAccessDecoderAssets(): Boolean {
         if (!BridgeTrust.mayAccessAppAssets(currentPageUrl, appAssetGrantOpen)) return false
         // Pruefung und Verbrauch in einem Schritt. Vorher stand hier
