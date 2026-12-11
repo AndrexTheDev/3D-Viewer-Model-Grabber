@@ -1,7 +1,9 @@
 package com.threed.app.extraction
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -144,5 +146,103 @@ class GltfSiblingsTest {
     fun `unresolvable entries are dropped, not faked`() {
         val pairs = GltfSiblings.urlsFor(base, listOf("../../../x.bin", "ok.bin"))
         assertEquals(listOf("ok.bin" to "https://cdn.example.com/assets/models/ok.bin"), pairs)
+    }
+
+    // ------------------------------------------------------------------
+    // Kapitel 142: Eine Fehlerseite ist kein Buffer
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `die Lesefunktion kennt looksLikeHtml und benutzt es`() {
+        // Der Beleg, der ohne den neuen Namen auskommt: `looksLikeHtml` gab es
+        // in dieser Datei schon vor dem Kapitel — gerufen hat es niemand.
+        // Dieser Test liest den Quelltext und verlangt, dass der Inhalt einer
+        // heruntergeladenen Datei VOR der Annahme geprueft wird.
+        //
+        // Er ist damit auch mit der alten Fassung rot: dort stand in der
+        // Annahme nur `it.size.toLong() <= MAX_FILE_BYTES`.
+        val quelle = java.io.File(
+            "src/main/java/com/threed/app/extraction/GltfSiblingLoader.kt"
+        )
+        assertTrue("Quelle nicht gefunden: ${quelle.absolutePath}", quelle.isFile)
+        val text = quelle.readText()
+
+        val anfang = text.indexOf("fun fetch(")
+        assertTrue("fetch nicht gefunden", anfang >= 0)
+        val ende = text.indexOf("\n    /**", anfang).let { if (it < 0) text.length else it }
+        val rumpf = text.substring(anfang, ende)
+
+        assertTrue(
+            "fetch muss den Inhalt pruefen, nicht nur den Statuscode",
+            rumpf.contains("looksLikeHtml") || rumpf.contains("isHtmlInsteadOfData")
+        )
+        // Und die Pruefung muss IN DER ANNAHME stehen (innerhalb von takeIf),
+        // nicht davor und nicht danach: Sonst waeren die Bytes schon als
+        // Buffer eingeordnet, wenn die Pruefung greift.
+        //
+        // Der erste Anlauf pruefte `indexOf("looksLikeHtml") > indexOf("takeIf") - 200`
+        // — eine willkuerliche Zahl, und der Name stand gar nicht im Rumpf
+        // (er wird in der Hilfsfunktion `isHtmlInsteadOfData` gerufen). CI hat
+        // das gefunden. Jetzt wird der takeIf-Block gelesen und darin gesucht.
+        val annahme = rumpf.substringAfter("takeIf", "")
+        assertTrue("takeIf nicht gefunden", annahme.isNotEmpty())
+        val block = annahme.substringBefore("}")
+        assertTrue(
+            "Die Inhaltspruefung muss in der takeIf-Annahme stehen, nicht daneben",
+            block.contains("isHtmlInsteadOfData") || block.contains("looksLikeHtml")
+        )
+    }
+
+    @Test
+    fun `eine HTML-Fehlerseite mit Status 200 wird nicht als Buffer genommen`() {
+        // Der Befund: `fetch` pruefte nur `responseCode !in 200..299`. Eine
+        // Fehlerseite mit Status 200 kam damit als Buffer durch — und das ist
+        // der Normalfall bei CDN-Fehlerantworten, Login-Walls und weichen
+        // 404s. Der Repacker bettete die Bytes als Buffer ins GLB ein; das
+        // Ergebnis liess sich oeffnen und die Geometrie war Muell.
+        //
+        // `looksLikeHtml` gab es bereits in dieser Datei — gerufen hat es
+        // niemand. Hier wird geprueft, dass es jetzt mitentscheidet.
+        val html = "<!DOCTYPE html><html><body>Access denied</body></html>"
+            .toByteArray(Charsets.ISO_8859_1)
+        assertTrue(
+            "text/html ist eine Fehlerseite, kein Buffer",
+            GltfSiblingLoader.isHtmlInsteadOfData(html, "text/html")
+        )
+        assertTrue(
+            "Auch ohne passenden Content-Type: der Inhalt beginnt mit <",
+            GltfSiblingLoader.isHtmlInsteadOfData(html, "")
+        )
+        assertTrue(
+            "Ein Server, der octet-stream behauptet, aendert den Inhalt nicht",
+            GltfSiblingLoader.isHtmlInsteadOfData(html, "application/octet-stream")
+        )
+    }
+
+    @Test
+    fun `ein echter Buffer bleibt ein Buffer`() {
+        // Die Gegenprobe: Der Schutz darf keinen echten Buffer verwerfen.
+        // glTF-BIN-Chunks beginnen mit Nutzdaten, Bilder mit ihrer Signatur.
+        val glbBin = byteArrayOf(0x00, 0x01, 0x02, 0x03, 0xFF.toByte(), 0x7F)
+        assertFalse(
+            GltfSiblingLoader.isHtmlInsteadOfData(glbBin, "application/octet-stream")
+        )
+        val png = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A
+        )
+        assertFalse(GltfSiblingLoader.isHtmlInsteadOfData(png, "image/png"))
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        assertFalse(GltfSiblingLoader.isHtmlInsteadOfData(jpeg, "image/jpeg"))
+        // Und ein leerer Puffer ist kein HTML (er ist nur leer).
+        assertFalse(GltfSiblingLoader.isHtmlInsteadOfData(ByteArray(0), ""))
+    }
+
+    @Test
+    fun `ein XML-Dokument als Textur ist eine Fehlerseite`() {
+        // Bekannter Fall: S3 liefert bei fehlendem Objekt ein XML-Dokument
+        // mit Status 200. Es ist kein Buffer, sondern eine Nachricht.
+        val xml = "<?xml version=\"1.0\"?><Error><Code>NoSuchKey</Code></Error>"
+            .toByteArray(Charsets.ISO_8859_1)
+        assertTrue(GltfSiblingLoader.isHtmlInsteadOfData(xml, ""))
     }
 }

@@ -71,11 +71,15 @@ object GltfSiblingLoader {
                 if (declared > MAX_FILE_BYTES) {
                     null
                 } else {
+                    val contentType = connection.contentType.orEmpty().lowercase()
                     connection.inputStream.use { stream ->
                         val bytes = stream.readBytes()
                         // Auch ohne Content-Length begrenzen: erst lesen, dann
                         // pruefen waere schon zu spaet fuer den Speicher.
-                        bytes.takeIf { it.size.toLong() <= MAX_FILE_BYTES }
+                        bytes.takeIf {
+                            it.size.toLong() <= MAX_FILE_BYTES &&
+                                !isHtmlInsteadOfData(it, contentType)
+                        }
                     }
                 }
             }
@@ -84,6 +88,35 @@ object GltfSiblingLoader {
         }
     } catch (_: Exception) {
         null
+    }
+
+    /**
+     * Kapitel 142: Kommt hier eine Fehlerseite statt Daten?
+     *
+     * Der Befund: `fetch` pruefte nur `responseCode !in 200..299`. Eine
+     * Fehlerseite mit Status **200** kam damit als Buffer durch — und das ist
+     * der Normalfall bei CDN-Fehlerantworten ("Access denied", "Zugriff
+     * verweigert"), bei Login-Walls und bei weichen 404 ("Seite nicht
+     * gefunden" mit Statuscode 200).
+     *
+     * Der Repacker bettet die Bytes als Buffer ins GLB ein. Das Ergebnis ist
+     * eine Datei, die sich oeffnen laesst und deren Geometrie Muell ist: Die
+     * Accessors laufen ueber den HTML-Text. Gemeldet wurde ein Erfolg.
+     *
+     * `looksLikeHtml` gab es bereits in dieser Datei — gerufen hat es
+     * niemand. Jetzt entscheidet es mit, statt nur dazustehen.
+     *
+     * Zwei Merkmale, weil keines allein reicht:
+     *  - `Content-Type: text/html` — der Server sagt es selbst
+     *  - der Inhalt beginnt mit `<` — der Server sagt es falsch
+     *
+     * Ein echter Buffer beginnt nie mit `<` in den ersten Bytes nach
+     * Leerraum; Buffer sind binaer (glTF: BIN-Chunk mit 4-Byte-Ausrichtung,
+     * Bilder mit eigener Signatur).
+     */
+    fun isHtmlInsteadOfData(bytes: ByteArray, contentType: String): Boolean {
+        if (contentType.startsWith("text/html")) return true
+        return looksLikeHtml(bytes)
     }
 
     /** Erkennt eine HTML-Fehlerseite, die als Buffer angekommen ist. */
