@@ -1906,13 +1906,22 @@
       var signCount = 0;
       var unitCount = 0;
       var total = values.length / 4;
+      var stimmen = 0;
       for (var i = 0; i < total; i++) {
         var w = values[i * 4 + 3];
-        if (Math.abs(Math.abs(w) - 1) < 1e-3) signCount++;
         var x = values[i * 4], y = values[i * 4 + 1], z = values[i * 4 + 2];
         var len = Math.sqrt(x * x + y * y + z * z);
-        if (Math.abs(len - 1) <= TANGENT_DETECT_TOLERANCE) unitCount++;
+        // Kapitel 137: Der Nullvektor (0,0,0,0) enthaelt keine Information und
+        // darf weder fuer noch gegen "Tangente" stimmen — dieselbe
+        // Ueberlegung wie Kapitel 134 (Normalen) und 135 (Gewichte). Er ist
+        // ein Vertex ohne Tangente, kein Gegenbeispiel.
+        if (len > 1e-6 || w !== 0) {
+          stimmen++;
+          if (Math.abs(Math.abs(w) - 1) < 1e-3) signCount++;
+          if (Math.abs(len - 1) <= TANGENT_DETECT_TOLERANCE) unitCount++;
+        }
       }
+      if (stimmen === 0) return false;   // nur Nullvektoren: keine Tangente
       // Tangenten: w fast immer ±1, und xyz ist ein Einheitsvektor.
       //
       // Der Befund (Kapitel 130): Hier stand statt der Einheitslaenge
@@ -1928,7 +1937,7 @@
       // Tangenten (9 Tests kippten). Der richtige Trenner war die Zahl, die
       // Kapitel 129 ohnehin eingefuehrt hat — die Laenge. Farben sind
       // praktisch nie Einheitsvektoren, Tangenten immer.
-      return signCount > total * 0.8 && unitCount > total * 0.8;
+      return signCount > stimmen * 0.8 && unitCount > stimmen * 0.8;
     } catch (e) {
       return false;
     }

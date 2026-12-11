@@ -4728,3 +4728,84 @@ test('ein negatives Gewicht allein macht noch kein Gewicht', () => {
     assert.ok(Number.isFinite(werte[i]), 'kein NaN/Infinity');
   }
 });
+
+test('Nullvektoren machen aus Tangenten keine Farbe', () => {
+  // Kapitel 137: hasTangentShape benutzte als einzige der Familie noch
+  // `total` als Bezugsgroesse — der Nullvektor (0,0,0,0) stimmte mit.
+  // Dieselbe Ueberlegung wie Kapitel 134 (Normalen) und 135 (Gewichte):
+  // Ein Vertex ohne Tangente ist kein Gegenbeispiel gegen Tangenten.
+  //
+  // Gemessen vor dem Fix, TANGENT (0.8,0.6,0,1), Rest (0,0,0,0):
+  //   60/60 -> tangents JA      48/60 (80 %) -> tangents NEIN, colors JA
+  //   54/60 -> tangents JA      42/60 (70 %) -> tangents NEIN, colors JA
+  // Die Grenze lag exakt bei 49/60: schon 12 von 60 Nullvektoren machten
+  // aus dem Attribut eine Vertexfarbe und die Normal Map hatte keine
+  // Tangente mehr.
+  for (const nGut of [54, 48, 42, 36]) {
+    const n = 60;
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pos[i * 3] = i;
+    upload(gl, 34962, pos);
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const t = new Float32Array(n * 4);
+    for (let i = 0; i < nGut; i++) {
+      t[i * 4] = 0.8; t[i * 4 + 1] = 0.6; t[i * 4 + 2] = 0; t[i * 4 + 3] = 1;
+    }
+    upload(gl, 34962, t);
+    gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, n);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.tangents, `${nGut}/60 Tangenten: Nullvektoren duerfen sie nicht kippen`);
+    assert.strictEqual(p.colors, undefined,
+      `${nGut}/60: eine Tangente ist keine Farbe`);
+  }
+});
+
+test('eine Farbe mit Nullen daneben bleibt eine Farbe', () => {
+  // Die Gegenprobe: Der Nullfilter darf echte Farben nicht zu Tangenten
+  // machen. Eine Farbe ist kein Einheitsvektor und hat kein w von ±1 —
+  // sie faellt durch beide Bedingungen, unabhaengig vom Zaehler.
+  for (const nGut of [60, 48, 30]) {
+    const n = 60;
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pos[i * 3] = i;
+    upload(gl, 34962, pos);
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = new Float32Array(n * 4);
+    for (let i = 0; i < nGut; i++) {
+      c[i * 4] = 0.2; c[i * 4 + 1] = 0.4; c[i * 4 + 2] = 0.6; c[i * 4 + 3] = 1;
+    }
+    upload(gl, 34962, c);
+    gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, n);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.tangents, undefined,
+      `${nGut}/60: eine Farbe ist keine Tangente`);
+    assert.ok(p.colors, `${nGut}/60: die Farbe muss ankommen`);
+  }
+});
+
+test('nur Nullvektoren sind keine Tangente', () => {
+  // Die Schranke des Fixes: Ohne diese Zeile waere `stimmen === 0` eine
+  // Division durch null in den Schwellen und 0 > 0 waere falsch — zufaellig
+  // richtig, aber nicht ausgesprochen. Der Test haelt die Absicht fest.
+  const n = 60;
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) pos[i * 3] = i;
+  upload(gl, 34962, pos);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34962, new Float32Array(n * 4));   // alles (0,0,0,0)
+  gl.vertexAttribPointer(1, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, n);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.tangents, undefined, 'Nullvektoren sind keine Tangente');
+});
