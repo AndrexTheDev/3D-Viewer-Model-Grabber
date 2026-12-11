@@ -176,11 +176,20 @@ class GltfSiblingsTest {
             "fetch muss den Inhalt pruefen, nicht nur den Statuscode",
             rumpf.contains("looksLikeHtml") || rumpf.contains("isHtmlInsteadOfData")
         )
-        // Und die Pruefung muss in der Annahme stehen (takeIf), nicht danach:
-        // sonst waeren die Bytes schon als Buffer eingeordnet.
+        // Und die Pruefung muss IN DER ANNAHME stehen (innerhalb von takeIf),
+        // nicht davor und nicht danach: Sonst waeren die Bytes schon als
+        // Buffer eingeordnet, wenn die Pruefung greift.
+        //
+        // Der erste Anlauf pruefte `indexOf("looksLikeHtml") > indexOf("takeIf") - 200`
+        // — eine willkuerliche Zahl, und der Name stand gar nicht im Rumpf
+        // (er wird in der Hilfsfunktion `isHtmlInsteadOfData` gerufen). CI hat
+        // das gefunden. Jetzt wird der takeIf-Block gelesen und darin gesucht.
+        val annahme = rumpf.substringAfter("takeIf", "")
+        assertTrue("takeIf nicht gefunden", annahme.isNotEmpty())
+        val block = annahme.substringBefore("}")
         assertTrue(
-            "Die Pruefung muss in der Annahme stehen",
-            rumpf.contains("takeIf") && rumpf.indexOf("looksLikeHtml") > rumpf.indexOf("takeIf") - 200
+            "Die Inhaltspruefung muss in der takeIf-Annahme stehen, nicht daneben",
+            block.contains("isHtmlInsteadOfData") || block.contains("looksLikeHtml")
         )
     }
 
