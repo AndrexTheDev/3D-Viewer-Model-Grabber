@@ -4436,3 +4436,85 @@ test('eine UBYTE-Farbe bleibt Farbe, auch mit Werten ueber 64', () => {
     assert.ok(!p.skinningDropped, `Farbe ${f}: keine erfundene Knochenmeldung`);
   }
 });
+
+test('degenerierte Normalen machen aus einer flachen Szene keine Farbe', () => {
+  // Kapitel 134, der Befund: hasNormalShape verlangte fuer "das ist eine
+  // Normale", dass 80 % der Vertices einen Einheitsvektor tragen. Ein
+  // Nullvektor (0,0,0) — die degenerierte Normale, die Blender bei
+  // degenerierten Dreiecken schreibt — zaehlte als Gegenstimme.
+  //
+  // Gemessen vor dem Fix, flache Szene mit Normalen (0,0,1):
+  //   0% / 10% / 15% degeneriert -> normals JA
+  //   25% degeneriert (45/15)    -> normals NEIN, colors JA
+  //   50% degeneriert (30/30)    -> normals NEIN, colors JA
+  // Bei einem Viertel degenerierter Normalen gingen 45 gueltige verloren,
+  // und das Modell bekam eine erfundene Vertexfarbe.
+  for (const paare of [[54, 6], [51, 9], [45, 15], [30, 30]]) {
+    const nGut = paare[0], nSchlecht = paare[1];
+    const n = nGut + nSchlecht;
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pos[i * 3] = i;
+    upload(gl, 34962, pos);
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const nrm = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) if (i < nGut) nrm[i * 3 + 2] = 1;
+    upload(gl, 34962, nrm);
+    gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+    gl.drawArrays(4, 0, n);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.normals, `${nGut}/${nSchlecht}: Normale muss ankommen`);
+    assert.strictEqual(p.colors, undefined,
+      `${nGut}/${nSchlecht}: keine erfundene Vertexfarbe`);
+    assert.strictEqual(p.zeroNormals, nSchlecht,
+      `${nGut}/${nSchlecht}: Nullvektoren werden gezaehlt`);
+  }
+});
+
+test('ein Nullvektor macht aus Farben keine Normalen', () => {
+  // Die Gegenprobe in die andere Richtung: Der Nullvektor enthaelt keine
+  // Information. Er darf weder fuer noch gegen "Normale" stimmen — sonst
+  // kippt die Entscheidung, sobald ein Modell Nullen mit Farben mischt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const n = 60;
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) pos[i * 3] = i;
+  upload(gl, 34962, pos);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const nrm = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    if (i < 30) { nrm[i * 3] = 0.2; nrm[i * 3 + 1] = 0.4; nrm[i * 3 + 2] = 0.6; }
+    // Rest bleibt (0,0,0)
+  }
+  upload(gl, 34962, nrm);
+  gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, n);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.normals, undefined,
+    'die Haelfte echte Farben macht daraus keine Normale');
+  assert.ok(p.colors, 'Farben muessen ankommen');
+});
+
+test('nur Nullvektoren sind keine Normale', () => {
+  // Grenze: Ein Attribut, das ausschliesslich Nullvektoren enthaelt, hat
+  // keine einzige Stimme. Es ist weder eine Normale noch eine Farbe, die
+  // aus etwas entstanden waere — die Entscheidung faellt auf "keine
+  // Normale", und der Rest des Modells bleibt unberuehrt.
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const n = 60;
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) pos[i * 3] = i;
+  upload(gl, 34962, pos);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  upload(gl, 34962, new Float32Array(n * 3));
+  gl.vertexAttribPointer(1, 3, 5126, false, 12, 0);
+  gl.drawArrays(4, 0, n);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  assert.strictEqual(p.normals, undefined, 'lauter Nullen sind keine Normale');
+});

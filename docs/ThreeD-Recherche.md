@@ -10942,6 +10942,111 @@ die Festlegung aus Kapitel 131.
 | Regelrichtung | nur WEIGHTS→JOINTS | beide Richtungen |
 | JS-Tests | 219 | 222 |
 
+## 134. Ein Viertel der Normalen war kaputt
+
+Kapitel 132 und 133 haben zwei Zahlen auf ihren echten Bezug gebracht. In
+`hasNormalShape` standen danach noch drei Schwellen, die nie begründet
+wurden:
+
+```js
+if (unitCount > total * 0.8) return true;
+if (ausserhalb01 > total * 0.2) return true;
+return negCount > total * 0.2;
+```
+
+Die 0,8 heißt „80 % der Werte müssen Einheitsvektoren sein". Die Frage
+dieses Kapitels war, was mit den anderen 20 % passiert.
+
+### 134.1 Gemessen
+
+Eine flache Szene — nur Normalen nach oben `(0,0,1)` — mit degenerierten
+Normalen `(0,0,0)` dazwischen. Solche Werte schreibt Blender bei
+degenerierten Dreiecken; sie sind ein belegter Fall, kein Konstrukt.
+
+| degeneriert | normals | colors |
+|---|---|---|
+| 0 % (60/0) | ja | nein |
+| 10 % (54/6) | ja | nein |
+| 15 % (51/9) | ja | nein |
+| **25 % (45/15)** | **nein** | **ja** |
+| **50 % (30/30)** | **nein** | **ja** |
+
+Bei einem Viertel degenerierter Normalen gehen **45 gültige Normalen**
+verloren, und das Modell bekommt eine erfundene Vertexfarbe — die
+`(0,0,0)`-Werte und die `(0,0,1)`-Werte zusammen als RGB gelesen.
+
+Der Auslöser ist ein Sonderfall: `(0,0,0)` hat die Länge 0 und ist damit
+kein Einheitsvektor. Es stimmt also **gegen** „Normale" — obwohl es
+überhaupt keine Information enthält.
+
+### 134.2 Warum der Nullvektor nicht mitstimmen darf
+
+Ein Nullvektor kann alles sein:
+
+- als Farbe gelesen: reines Schwarz — ein plausibler Farbwert,
+- als Normale gelesen: eine degenerierte Normale, wie sie echte Exporter
+  schreiben,
+- als Tangente gelesen: keine Richtung.
+
+Er sagt nichts darüber, **was das Attribut ist**. Ihn als Gegenstimme zu
+zählen heißt, die Entscheidung von einem Wert abhängig zu machen, der keine
+Auskunft gibt.
+
+### 134.3 Der Fix
+
+Nullvektoren werden aus der Abstimmung genommen:
+
+```js
+if (len > 1e-6) {
+  stimmen++;
+  if (Math.abs(len - 1) <= UNIT_LENGTH_TOLERANCE_VEC3) unitCount++;
+  if (x > 1 || y > 1 || z > 1) ausserhalb01++;
+}
+```
+
+Die Schwellen beziehen sich jetzt auf `stimmen` statt auf `total`. Enthält
+ein Attribut ausschließlich Nullvektoren, gibt es keine einzige Stimme —
+dann ist es keine Normale.
+
+Die Nullvektoren verschwinden damit nicht still: Kapitel 112 zählt sie
+bereits als `zeroNormals`, und der Zähler bleibt richtig (gemessen:
+15 degenerierte Werte ergeben `zeroNormals: 15`).
+
+### 134.4 Was sich nicht ändert
+
+Die Gegenprobe, damit der Fix nicht blind macht: Farben dürfen nicht zu
+Normalen werden, nur weil Nullen aus der Abstimmung fallen.
+
+| Werte | normals | colors |
+|---|---|---|
+| 30 × `(0,0,1)` + 30 × `(0.2,0.4,0.6)` | nein | ja |
+| 30 × `(0,0,1)` + 30 × `(0.5,0.5,0.5)` | nein | ja |
+| 30 × `(0.2,0.4,0.6)` + 30 × `(0,0,0)` | nein | ja |
+| nur `(0.5,0.5,0.5)` | nein | ja |
+
+Die dritte Zeile ist die wichtige: Die Nullen verschwinden aus der
+Abstimmung, aber die 30 echten Farben entscheiden weiterhin für „Farbe".
+
+### 134.5 Gegenprobe
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| flache Szene mit 25 % degenerierten | **rot** | grün |
+| flache Szene mit 50 % degenerierten | **rot** | grün |
+| `zeroNormals` zählt die Nullen | grün | grün |
+| Farben + Nullen bleiben Farben | grün | grün |
+| nur Nullvektoren: keine Normale | grün | grün |
+
+### 134.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Bezugsgröße der Schwellen | alle Werte | nur die mit Information |
+| 25 % degenerierte Normalen | ganze Szene wurde Farbe | Normale bleibt |
+| Nullvektoren | stimmten mit | zählen nicht, werden gezählt |
+| `zeroNormals` | 15 | 15 (unverändert) |
+| JS-Tests | 222 | 225 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
