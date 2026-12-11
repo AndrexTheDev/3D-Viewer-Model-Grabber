@@ -10832,6 +10832,116 @@ den Kapitel 129 normiert.
 | unvermeidbare Grenze | – | `(0.58,…)`: Abstand 0,0046 |
 | JS-Tests | 216 | 219 |
 
+## 133. Ein Skelett mit 100 Knochen
+
+Kapitel 132 hat eine Toleranz auf den Validator-Wert gebracht. Der nächste
+Kandidat stand eine Funktion weiter: `hasJointShape`, mit der Zeile
+
+```js
+if (v < 0 || v > 64 || ...) return false;
+```
+
+### 133.1 Eine Zahl, die nichts über den Typ sagt
+
+Die KDoc begründet sie:
+
+> kleine, nicht-negative Ganzzahlen: Knochen-Indizes zählen von 0 aufwärts,
+> selten über ein paar Dutzend.
+
+„Selten über ein paar Dutzend" ist keine Grenze, sondern ein Gefühl. Der
+Typ sagt, wie weit der Wertebereich reicht: `UNSIGNED_BYTE` trägt jeden
+Index bis 255. Wie groß ein Modell ist, weiß der Puffer nicht.
+
+### 133.2 Gemessen
+
+JOINTS_0 als UBYTE, WEIGHTS_0 daneben — wie ein echtes Rig:
+
+| Indizes | gelesen als | skinningDropped |
+|---|---|---|
+| `0,1,2,3` | Knochen ✓ | 1 |
+| `60,61,62,63` | Knochen ✓ | 1 |
+| **`100,101,102,103`** | **Farbe `[100,101,102,103]`** ✗ | **0** |
+| **`250,251,252,253`** | **Farbe `[250,251,252,253]`** ✗ | **0** |
+
+Ein Rig mit 100 Knochen ist bei einer Figur nichts Besonderes. Die
+Knochen-Indizes wurden als Vertexfarbe geschrieben — das Modell leuchtet in
+Grautönen —, und die Meldung behauptete, es sei nichts verloren.
+
+### 133.3 Die naheliegende Antwort ist falsch
+
+Die Grenze einfach auf 255 zu setzen (der Wertebereich von UNSIGNED_BYTE)
+macht das Tor in die andere Richtung auf. Eine Vertexfarbe als UBYTE ist
+ebenfalls ein VEC4 mit Werten in 0..255:
+
+```
+Farbe (255,128,64,255) — ein normales Orange als UBYTE
+```
+
+Mit einer Grenze von 255 ist das ein gültiges JOINTS_0. Das Modell verlöre
+seine Farbe und bekäme eine erfundene Knochenmeldung — derselbe Fehler wie
+in Kapitel 131, nur mit den Rollen vertauscht.
+
+### 133.4 Was tatsächlich trennt
+
+Dieselbe Regel, die Kapitel 131 für WEIGHTS_0 eingeführt hat, in der
+Gegenrichtung: glTF verlangt JOINTS_0 und WEIGHTS_0 **immer zusammen**.
+
+> When a node references a skin, its mesh's primitives must contain
+> JOINTS_0 and WEIGHTS_0 vertex attributes.
+
+Ein Knochen-Index ohne Gewicht ist keiner. Diese Information liegt im
+Puffer, sie wurde nur nicht befragt (`hasJointShape` bekam sie nie zu
+sehen).
+
+### 133.5 Der Fix
+
+Zwei Änderungen, die zusammengehören:
+
+```js
+var maxIdx = info.bytes === 1 ? 255 : (info.bytes === 2 ? 65535 : 4294967295);
+...
+return hatWeightKandidat === true;
+```
+
+Die Grenze kommt jetzt aus dem Typ statt aus einer Zahl. Und die
+Paar-Regel entscheidet, ob es überhaupt ein Knochen-Index sein kann.
+
+`hasJointShape` bekommt dafür einen dritten Parameter; alle vier
+Aufrufstellen ermitteln ihn vorab über `hasWeightShape`. Das ist derselbe
+Bau wie in Kapitel 131, nur spiegelverkehrt — und die beiden Regeln greifen
+jetzt in beide Richtungen:
+
+| Layout | ohne Partner | mit Partner |
+|---|---|---|
+| VEC4 Ganzzahlen | Farbe | JOINTS_0 |
+| VEC4 Summe 1 | Farbe | WEIGHTS_0 |
+
+### 133.6 Ein Test musste mit
+
+`JOINTS_0 wird nicht als Vertexfarbe gelesen` sendete JOINTS ohne WEIGHTS —
+eine Kombination, die glTF nicht erzeugt. Er sendet nun das Paar, und weil
+nun beide Attribute verworfen werden, zählt der Zähler 2 statt 1. Das ist
+die Festlegung aus Kapitel 131.
+
+### 133.7 Gegenprobe
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| Rig mit 100 Knochen erkannt | **rot** | grün |
+| 65 (knapp über der alten Grenze) erkannt | **rot** | grün |
+| UBYTE-Farbe ohne WEIGHTS bleibt Farbe | grün | grün |
+| UBYTE-Farbe `(123,45,67,89)` bleibt Farbe | grün | grün |
+
+### 133.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Obergrenze für Indizes | 64 (geraten) | Typ: 255 / 65535 |
+| Rig mit 100 Knochen | wurde Farbe | wird erkannt |
+| UBYTE-Farbe | blieb Farbe | bleibt Farbe (Paar-Regel) |
+| Regelrichtung | nur WEIGHTS→JOINTS | beide Richtungen |
+| JS-Tests | 219 | 222 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

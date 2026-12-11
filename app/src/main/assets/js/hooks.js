@@ -2007,7 +2007,7 @@
    *    aufwärts, selten über ein paar Dutzend.
    * Gemessen: UBYTE VEC4 (0,0,0,0) an 8 wurde colors [0,0,0,0] x3.
    */
-  function hasJointShape(layout, vertexCount) {
+  function hasJointShape(layout, vertexCount, hatWeightKandidat) {
     try {
       // `isFloatBinding` prueft nur, ob der Typ BEKANNT ist — sie heisst
       // irrefuehrend. Gebraucht wird `int`.
@@ -2016,11 +2016,35 @@
       if (layout.normalized) return false;           // und nie normalized
       var values = readAttribute(layout, 4, Math.min(vertexCount, 64));
       if (!values || values.length < 8) return false;
+      // Die Obergrenze haengt am Typ, nicht an einer geratenen Zahl.
+      //
+      // Der Befund (Kapitel 133): Hier stand `v > 64`. Ein Rig mit mehr als
+      // 64 Knoechen — bei Figuren voellig normal — fiel damit durch die
+      // Erkennung: Gemessen mit JOINTS_0 = (100,101,102,103) und WEIGHTS_0
+      // daneben ergab sich colors [100,101,102,103] und skinningDropped 0.
+      // Die Knochen-Indizes wurden als Vertexfarbe geschrieben, und die
+      // Meldung behauptete, es sei nichts verloren.
+      //
+      // UNSIGNED_BYTE kann jeden Index bis 255 tragen — der Typ sagt, wie
+      // weit der Wertebereich reicht, nicht wie gross das Modell ist.
+      var maxIdx = info.bytes === 1 ? 255 : (info.bytes === 2 ? 65535 : 4294967295);
       for (var i = 0; i < values.length; i++) {
         var v = values[i];
-        if (v < 0 || v > 64 || Math.abs(v - Math.round(v)) > 1e-3) return false;
+        if (v < 0 || v > maxIdx || Math.abs(v - Math.round(v)) > 1e-3) return false;
       }
-      return true;
+      // Kapitel 133: Ohne WEIGHTS_0 ist es kein JOINTS_0.
+      //
+      // Ein weiter Wertebereich allein macht ein VEC4 nicht zum
+      // Knochen-Index: Eine UBYTE-Farbe (255,128,64,255) — ein normales
+      // Orange — liegt ebenfalls in 0..255. Was sie unterscheidet, ist die
+      // Paar-Regel aus Kapitel 131: glTF verlangt JOINTS_0 und WEIGHTS_0
+      // immer zusammen. Gemessen: dieselbe Farbe bleibt ohne WEIGHTS eine
+      // Farbe, waehrend (100,101,102,103) mit WEIGHTS als Knochen erkannt
+      // wird.
+      //
+      // Ohne diese Bedingung wuerde die Grenze 255 jede UBYTE-Farbe zum
+      // Knochen-Index machen — dieselbe Falle, nur in die andere Richtung.
+      return hatWeightKandidat === true;
     } catch (e) {
       return false;
     }
@@ -2712,11 +2736,23 @@
     // ob die Einheit ueberhaupt einen Knochen-Index-Kandidaten hat. Ohne
     // dieses Vorwissen waere ein Gewicht mit nur einem Knochen (der
     // Normalfall!) nicht von einer Vertexfarbe zu unterscheiden.
+    // Kapitel 133: Die Gegenrichtung derselben Regel. Ein JOINTS_0 gibt es
+    // nur mit WEIGHTS_0 daneben — sonst ist ein VEC4 aus Ganzzahlen eine
+    // Vertexfarbe (etwa das Orange (255,128,64,255)).
+    var unitHatWeightKandidat = false;
+    for (var wc = 0; wc < unit.layouts.length; wc++) {
+      var wcand = unit.layouts[wc];
+      if (wcand.size === 4 && !used[wcand.index] && wcand.divisor === 0 &&
+          hasWeightShape(wcand, vertexCount, true)) {
+        unitHatWeightKandidat = true;
+        break;
+      }
+    }
     var unitHatJointKandidat = false;
     for (var jc = 0; jc < unit.layouts.length; jc++) {
       var jcand = unit.layouts[jc];
       if (jcand.size === 4 && !used[jcand.index] && jcand.divisor === 0 &&
-          hasJointShape(jcand, vertexCount)) {
+          hasJointShape(jcand, vertexCount, unitHatWeightKandidat)) {
         unitHatJointKandidat = true;
         break;
       }
@@ -2804,7 +2840,7 @@
         } else if (!tangentLayout && hasTangentShape(cand, vertexCount) &&
             (!uvLayout || cand.index > uvLayout.index)) {
           tangentLayout = cand;
-        } else if (hasJointShape(cand, vertexCount)) {
+        } else if (hasJointShape(cand, vertexCount, unitHatWeightKandidat)) {
           // JOINTS_0 ohne Farbe: verworfen, aber nicht still (siehe unten).
           if (!jointLayout) jointLayout = cand;
         } else if (hasWeightShape(cand, vertexCount, unitHatJointKandidat)) {
@@ -3722,9 +3758,15 @@
     });
     // Kapitel 131: dieselbe Paar-Regel wie im Hauptweg — vorab klaeren, ob
     // es einen Knochen-Index-Kandidaten gibt.
+    // Kapitel 133: und die Gegenrichtung — ein Index braucht ein Gewicht.
+    var hatWeightKandidat = false;
+    for (var hw = 0; hw < vec4Kandidaten.length; hw++) {
+      var wkand = vec4Kandidaten[hw];
+      if (hasWeightShape(wkand, vertexCount, true)) { hatWeightKandidat = true; break; }
+    }
     var hatJointKandidat = false;
     for (var hj = 0; hj < vec4Kandidaten.length; hj++) {
-      if (hasJointShape(vec4Kandidaten[hj], vertexCount)) { hatJointKandidat = true; break; }
+      if (hasJointShape(vec4Kandidaten[hj], vertexCount, hatWeightKandidat)) { hatJointKandidat = true; break; }
     }
     var colorBinding = null;
     var tangentBinding = null;
@@ -3735,7 +3777,7 @@
         nonFiniteBindings.push(kandidat);
       } else if (hasTangentShape(kandidat, vertexCount)) {
         if (!tangentBinding) tangentBinding = kandidat;
-      } else if (hasJointShape(kandidat, vertexCount)) {
+      } else if (hasJointShape(kandidat, vertexCount, hatWeightKandidat)) {
         // Knochen-Indizes als Farbe geschrieben sind eine schwarze
         // Vertexfarbe (alle Indizes 0). Erkannt, verworfen, gezaehlt.
         if (!jointBinding) jointBinding = kandidat;
