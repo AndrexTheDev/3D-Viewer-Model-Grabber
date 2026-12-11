@@ -1991,13 +1991,24 @@
       var total = values.length / 4;
       var sumCount = 0;
       var negCount = 0;
+      var stimmen = 0;
       for (var i = 0; i < total; i++) {
         var a = values[i * 4], b = values[i * 4 + 1];
         var c = values[i * 4 + 2], d = values[i * 4 + 3];
-        if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
+        // Kapitel 135: Ein Vertex mit vier Gewichten 0 ist keine
+        // Gegenstimme. glTF erlaubt ihn ausdruecklich — "a vertex whose
+        // four weights are all zero is allowed" —, er ist nur an keinen
+        // Knochen gebunden. Der Nullvektor sagt nichts darueber, ob das
+        // Attribut Gewichte sind (dieselbe Ueberlegung wie Kapitel 134
+        // fuer Normalen).
+        if (a !== 0 || b !== 0 || c !== 0 || d !== 0) {
+          stimmen++;
+          if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
+        }
         if (a < 0 || b < 0 || c < 0 || d < 0) negCount++;
       }
-      return sumCount > total * 0.8 && negCount === 0 && hasJointSibling === true;
+      if (stimmen === 0) return false;   // nur Nullen: keine Gewichte
+      return sumCount > stimmen * 0.8 && negCount === 0 && hasJointSibling === true;
     } catch (e) {
       return false;
     }

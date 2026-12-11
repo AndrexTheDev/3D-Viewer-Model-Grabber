@@ -4518,3 +4518,103 @@ test('nur Nullvektoren sind keine Normale', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.normals, undefined, 'lauter Nullen sind keine Normale');
 });
+
+test('ungebundene Vertices machen aus Gewichten keine Farbe', () => {
+  // Kapitel 135, der Befund: hasWeightShape verlangte, dass 80 % der
+  // Vertices sich zu 1 summieren. Ein Vertex mit vier Gewichten 0 ist
+  // keine Gegenstimme — glTF erlaubt ihn ausdruecklich ("a vertex whose
+  // four weights are all zero is allowed"), er ist nur an keinen Knochen
+  // gebunden. Modelle mit teilweise ungebundenen Vertices sind normal:
+  // Requisiten, die an einem Knochen haengen, oder Kleidungsstuecke, die
+  // nur teilweise geskinnt sind.
+  //
+  // Gemessen vor dem Fix, WEIGHTS_0 (1,0,0,0) + JOINTS_0:
+  //   0% / 10% / 15% Nullen -> colors NEIN, skinningDropped 2
+  //   25% Nullen (45/15)    -> colors JA,  skinningDropped 0
+  //   50% Nullen (30/30)    -> colors JA,  skinningDropped 0
+  // Ab einem Viertel ungebundener Vertices wurde aus den Gewichten eine
+  // Vertexfarbe, und die Meldung behauptete, es sei nichts verloren.
+  for (const paare of [[54, 6], [51, 9], [45, 15], [30, 30]]) {
+    const nGut = paare[0], nNull = paare[1];
+    const n = nGut + nNull;
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pos[i * 3] = i;
+    upload(gl, 34962, pos);
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    gl.bufferData(34962, new Uint8Array(n * 4));
+    gl.vertexAttribPointer(1, 4, 5121, false, 4, 0);
+    const w = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) if (i < nGut) w[i * 4] = 1;
+    upload(gl, 34962, w);
+    gl.vertexAttribPointer(2, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, n);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.colors, undefined,
+      `${nGut}/${nNull}: Gewichte duerfen keine Farbe werden`);
+    assert.ok(p.skinningDropped >= 1,
+      `${nGut}/${nNull}: Verlust muss gemeldet werden`);
+  }
+});
+
+test('nur ungebundene Gewichte sind keine Gewichte', () => {
+  // Grenze: Ein WEIGHTS_0 aus lauter Nullvektoren hat keine einzige
+  // Stimme. Es ist dann kein Gewichts-Attribut — dieselbe Regel wie fuer
+  // Normalen in Kapitel 134.
+  const n = 60;
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) pos[i * 3] = i;
+  upload(gl, 34962, pos);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const j = gl.createBuffer();
+  gl.bindBuffer(34962, j);
+  gl.bufferData(34962, new Uint8Array(n * 4));
+  gl.vertexAttribPointer(1, 4, 5121, false, 4, 0);
+  upload(gl, 34962, new Float32Array(n * 4));
+  gl.vertexAttribPointer(2, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, n);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  // Ohne Gewichts-Erkennung bleibt das VEC4 eine Farbe (alle Werte 0) —
+  // wichtig ist nur, dass kein Gewichts-Verlust erfunden wird.
+  assert.ok(!p.skinningDropped || p.skinningDropped <= 1,
+    'kein doppelter Verlust aus lauter Nullen');
+});
+
+test('eine echte Farbe mit Nullen daneben bleibt eine Farbe', () => {
+  // Die Gegenprobe: Der Fix darf die Farbe nicht zum Gewicht machen. Eine
+  // RGBA-Farbe (0.2,0.4,0.6,1) summiert sich zu 2.2, nicht zu 1.
+  //
+  // Ohne JOINTS_0 im Aufbau — mit einem Knochen-Index daneben waere es
+  // nach der Paar-Regel (Kapitel 131/133) ein Gewichts-Layout, und die
+  // Frage dieses Tests waere eine andere.
+  for (const nFarben of [60, 45, 30]) {
+    const n = 60;
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pos[i * 3] = i;
+    upload(gl, 34962, pos);
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      if (i < nFarben) {
+        c[i * 4] = 0.2; c[i * 4 + 1] = 0.4; c[i * 4 + 2] = 0.6; c[i * 4 + 3] = 1;
+      }
+    }
+    upload(gl, 34962, c);
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, n);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.colors, `${nFarben} Farben: muessen ankommen`);
+    assert.ok(Math.abs(p.colors[0] - 0.2) < 1e-6, `${nFarben}: Farbwert erhalten`);
+    assert.ok(!p.skinningDropped, `${nFarben}: keine erfundene Knochenmeldung`);
+  }
+});

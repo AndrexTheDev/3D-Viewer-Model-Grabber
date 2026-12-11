@@ -11047,6 +11047,107 @@ Abstimmung, aber die 30 echten Farben entscheiden weiterhin für „Farbe".
 | `zeroNormals` | 15 | 15 (unverändert) |
 | JS-Tests | 222 | 225 |
 
+## 135. Kleidungsstücke, die halb geskinnt sind
+
+Kapitel 134 hat einen Nullvektor aus einer Abstimmung genommen. Die
+Begründung war allgemein: Ein Wert ohne Information darf nicht mitstimmen.
+Dieses Kapitel hat die nächste Funktion mit derselben Bauform geprüft —
+`hasWeightShape`:
+
+```js
+return sumCount > total * 0.8 && negCount === 0 && hasJointSibling === true;
+```
+
+### 135.1 Was die Spezifikation über Nullgewichte sagt
+
+Der Khronos-Validator formuliert es in seiner Prüfung ausdrücklich:
+
+> … or sum more than 1e-5 from 1 (a vertex whose four weights are all zero
+> **is allowed**)
+
+Ein Vertex ohne Knochenbindung ist also gültig. In der Praxis kommt er
+vor: Requisiten, die an einem Knochen hängen, Kleidungsstücke, die nur
+teilweise geskinnt sind, Ränder von Modellen.
+
+Für die Abstimmung heißt das dasselbe wie in Kapitel 134: `(0,0,0,0)`
+summiert sich zu 0, nicht zu 1 — es stimmt **gegen** „Gewichte", obwohl es
+nichts darüber aussagt.
+
+### 135.2 Gemessen
+
+WEIGHTS_0 `(1,0,0,0)` mit JOINTS_0 daneben, ein Teil der Vertices `(0,0,0,0)`:
+
+| ungebunden | colors | skinningDropped |
+|---|---|---|
+| 0 % (60/0) | nein | 2 |
+| 10 % (54/6) | nein | 2 |
+| 15 % (51/9) | nein | 2 |
+| **25 % (45/15)** | **ja** | **0** |
+| **50 % (30/30)** | **ja** | **0** |
+
+Ab einem Viertel ungebundener Vertices wurden aus den Gewichten
+Vertexfarben (`[1,0,0,0]` — das Modell wird rot), und die Meldung
+behauptete, es sei nichts verloren.
+
+### 135.3 Der Fix
+
+Dieselbe Form wie in Kapitel 134:
+
+```js
+if (a !== 0 || b !== 0 || c !== 0 || d !== 0) {
+  stimmen++;
+  if (Math.abs(a + b + c + d - 1) < 0.01) sumCount++;
+}
+...
+if (stimmen === 0) return false;
+return sumCount > stimmen * 0.8 && ...;
+```
+
+Ein WEIGHTS_0 aus lauter Nullen hat keine Stimme und ist kein
+Gewichts-Attribut.
+
+### 135.4 Ein Fehler im Testaufbau, der etwas lehrte
+
+Der erste Anlauf der Gegenprobe schlug fehl — aber nicht wegen des Fixes.
+Der Test legte eine Farbe `(0.2,0.4,0.6,1)` **und** ein JOINTS_0 in
+denselben Puffer. Damit war es nach der Paar-Regel aus Kapitel 131/133 ein
+Gewichts-Layout: Ein Knochen-Index lag daneben, also wurde das VEC4 als
+WEIGHTS_0 geprüft. Die 30 Nullvektoren stimmten nicht mehr mit, die 30
+Farben auch nicht (Summe 2.2) — das Attribut fiel durch und wurde als
+Farbe gelesen, aber mit den **Nullen** als Werten.
+
+Der Test prüfte also nicht, was er zu prüfen glaubte. Ohne JOINTS_0 bleibt
+die Farbe Farbe (gemessen für 60, 45 und 30 Farbwerte). Die Lehre ist
+dieselbe wie in Kapitel 130: Ein Testaufbau kann eine andere Regel treffen
+als die, die man untersuchen will.
+
+### 135.5 Gegenprobe
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| 25 % / 50 % ungebundene Vertices | **rot** | grün |
+| 10 % / 15 % ungebundene Vertices | grün | grün |
+| Farbe ohne JOINTS bleibt Farbe | grün | grün |
+| Farbe mit Nullen daneben | grün | grün |
+
+### 135.6 Was offen bleibt
+
+`hasWeightShape` benutzt weiterhin `negCount === 0` — ein einziges
+negatives Gewicht macht das ganze Attribut zur Farbe. Ob das richtig ist,
+wäre die nächste Frage; glTF verbietet negative Gewichte, aber die
+Behandlung eines einzelnen Ausreißers ist eine andere Entscheidung als die
+Erkennung des Attributs.
+
+### 135.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Bezugsgröße | alle Werte | nur die mit Information |
+| 25 % ungebundene Vertices | ganze Einheit wurde Farbe | Gewichte bleiben |
+| Nullgewichte | stimmten mit | zählen nicht |
+| `negCount === 0` | ungeprüft | offen, benannt |
+| JS-Tests | 225 | 228 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
