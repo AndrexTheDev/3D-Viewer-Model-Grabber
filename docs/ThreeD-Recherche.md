@@ -11737,6 +11737,116 @@ hat gehalten. Die erste war trotzdem falsch.
 | Kotlin-Tests | 843 | 846 |
 | JS-Tests | 234 | 235 |
 
+## 141. Ein Flag, das nie zurückfällt
+
+Kapitel 140 hat den Pfadfilter verengt. Dieses Kapitel nimmt den Rest von
+`ExtractorWebViewClient.kt` — `exportCurrentScene`, `runStage`,
+`decodeCompressedGlb`. Der Befund liegt daneben, in `onPageStarted`.
+
+### 141.1 Der Befund
+
+```kotlin
+/**
+ * true, sobald hooks.js per HTML-Injektion geliefert wurde. Wenn nicht
+ * (POST-Formular, Weiterleitung, komprimierte Antwort), werden die
+ * Helfer nach dem Laden per evaluateJavascript nachgereicht.
+ */
+@Volatile
+private var hooksInjectedForCurrentPage: Boolean = false
+```
+
+Der Name sagt „for current page". Gesetzt wird das Feld an einer Stelle
+(`shouldInterceptRequest`, nach erfolgreicher Injektion), gelesen an einer
+(`onPageFinished`). **Zurückgesetzt wird es nirgends**:
+
+```
+grep -n "hooksInjectedForCurrentPage = false"   ->  keine Treffer
+```
+
+Nach der ersten injizierten Seite steht es dauerhaft auf `true`.
+
+### 141.2 Was daran hängt
+
+`onPageFinished` reicht die Hooks per `evaluateJavascript` nach — genau für
+die Seiten, bei denen `shouldInterceptRequest` **nicht** injiziert hat:
+
+| Grund für fehlende Injektion | im Code |
+|---|---|
+| POST-Formular (jede Anmeldung) | `request.method == "GET"` |
+| Weiterleitung | `fetched.code !in 200..299` |
+| komprimierte Antwort | `!fetched.isHtml` |
+| Fehlercode | siehe oben |
+
+Nach dem ersten Treffer greift der Fallback auf **keiner** dieser Seiten mehr.
+Die Hooks fehlen dort komplett, und „Extrahieren" findet nichts.
+
+### 141.3 Gemessen
+
+Modell der Zustandsmaschine, Seite 1 injiziert, danach drei Seiten ohne
+Injektion:
+
+```
+https://a.example/seite1:            keine Injektion — Flag steht auf True
+https://a.example/formular (POST):   keine Injektion — Flag steht auf True
+https://b.example/weiterleitung:     keine Injektion — Flag steht auf True
+https://c.example/modell:            keine Injektion — Flag steht auf True
+```
+
+Der Fall ist nicht exotisch: **jede** Seite, die man nach einem Login
+erreicht, ist eine POST-Antwort oder eine Weiterleitung.
+
+### 141.4 Der Fix
+
+Die Lebensdauer ist eine eigene Entscheidung, keine Eigenschaft eines
+WebView-Callbacks. Sie steht jetzt in `HookLifetime` — ohne Android, also
+prüfbar, wie `HookPlacement` für den Nachbarfall (Kapitel 118):
+
+```kotlin
+private val hookLifetime = HookLifetime()
+```
+
+| Aufruf | wo | Wirkung |
+|---|---|---|
+| `markInjected(placed)` | `shouldInterceptRequest` | setzt die Lage (auch `false`) |
+| `newPage()` | `onPageStarted` | **verwirft** die Lage der vorigen Seite |
+| `needsLateInjection(jsHook)` | `onPageFinished` | Fallback nur, wenn nötig |
+
+`markInjected(false)` ist kein Fehler, sondern der Fall aus Kapitel 118:
+`HookPlacement` kann eine Seite unverändert zurückgeben, dann stecken die
+Hooks **nicht** in der Seite.
+
+### 141.5 Gegenprobe
+
+Die alte Fassung (`newPage()` ohne Wirkung) gegen die sechs neuen Tests:
+
+| Test | alte Fassung | neu |
+|---|---|---|
+| eine neue Seite verwirft die Injektion | **rot** | grün |
+| der Ablauf aus dem Befund | **rot** | grün |
+| nicht platzierte Injektion gilt nicht | grün | grün |
+| JS-Hooks abgeschaltet | grün | grün |
+
+Die beiden letzten sind mit beiden Fassungen grün und stehen ausdrücklich als
+Regressionsschutz im Code — sie beweisen die Änderung nicht.
+
+### 141.6 Was NICHT geändert wurde
+
+`onPageFinished` und `doUpdateVisitedHistory` setzen `currentPageUrl` ohne die
+`about:`-Sperre, die `onPageStarted` hat. Das sieht nach derselben Bauform aus,
+ist aber ein anderer Fall: In der ganzen App wird keine `about:`-Seite als
+Hauptdokument geladen (`grep` nach `loadUrl("about` — keine Treffer). Der
+Unterschied bleibt bestehen und ist hier benannt, damit die Inkonsistenz nicht
+später als neuer Befund gemeldet wird.
+
+### 141.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Flag zurückgesetzt bei Seitenwechsel | nie | `onPageStarted` |
+| Lebensdauer prüfbar ohne Gerät | nein | `HookLifetime` |
+| Fallback nach injizierter Seite | fehlt | greift |
+| Kotlin-Tests | 846 | 852 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

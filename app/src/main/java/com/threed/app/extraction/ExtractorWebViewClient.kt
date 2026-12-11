@@ -48,12 +48,14 @@ class ExtractorWebViewClient(
     private val appContext: Context = context.applicationContext
 
     /**
-     * true, sobald hooks.js per HTML-Injektion geliefert wurde. Wenn nicht
-     * (POST-Formular, Weiterleitung, komprimierte Antwort), werden die
-     * Helfer nach dem Laden per evaluateJavascript nachgereicht.
+     * Traegt, ob die Hooks fuer die AKTUELLE Seite schon in der Seite stecken.
+     *
+     * Kapitel 141: Vorher war das ein blosses Boolean-Feld, das nur gesetzt und
+     * nie zurueckgesetzt wurde — nach der ersten injizierten Seite bekam keine
+     * folgende Seite ohne Injektion mehr den Nachreich-Fallback. Die
+     * Lebensdauer ist jetzt eine eigene, pruefbare Klasse ([HookLifetime]).
      */
-    @Volatile
-    private var hooksInjectedForCurrentPage: Boolean = false
+    private val hookLifetime = HookLifetime()
 
     /**
      * Wird bei jedem Seitenwechsel aufgerufen (geladene URL + ob ein
@@ -163,7 +165,7 @@ class ExtractorWebViewClient(
             // zurueck. Der Wert steht hier trotzdem, damit ein kuenftiger
             // Zweig, der die Hooks spaeter einsetzt, nicht wieder still
             // `true` meldet.
-            hooksInjectedForCurrentPage = injected.placedEarly
+            hookLifetime.markInjected(injected.placedEarly)
             return WebResourceResponse(
                 "text/html",
                 "UTF-8",
@@ -400,6 +402,9 @@ class ExtractorWebViewClient(
         if (!url.startsWith("about:")) {
             bridge.currentPageUrl = url
             bridge.resetDetected()
+            // Kapitel 141: Neue Seite = neue Injektionslage. Ohne diese
+            // Zeile blieb die Lage der vorigen Seite stehen (siehe HookLifetime).
+            hookLifetime.newPage()
             // Dekoder-Kontingent für die neue Seite erneuern
             bridge.resetDecoderGrant()
             // Kapitel 119: Ein Export auf der alten Seite kann nie mehr
@@ -438,7 +443,7 @@ class ExtractorWebViewClient(
         // ließ sich dann nicht extrahieren. Deshalb hier nachreichen.
         // Nachteil gegenüber der Injektion: das Skript läuft erst, wenn die
         // Seitenskripte schon gelaufen sind. Es ist ein Fallback, kein Ersatz.
-        if (!hooksInjectedForCurrentPage && settings.current.jsHook) {
+        if (hookLifetime.needsLateInjection(settings.current.jsHook)) {
             if (hooksJs.isNotBlank()) view.evaluateJavascript(hooksJs, null)
         }
     }
