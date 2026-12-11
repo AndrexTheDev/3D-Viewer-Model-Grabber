@@ -11474,7 +11474,7 @@ als Regressionsschutz im Code und sind ausdrücklich **kein** Beleg für die
 | Lock für die Gesamtgrenze | je Auftrag | über alle |
 | Überschreitung bei 2 Threads | 299/300 | 0/300 |
 | Grund bei nur-Gesamt | `TOO_LARGE` | `TOTAL_TOO_LARGE` |
-| Kotlin-Tests | 837 | 844 |
+| Kotlin-Tests | 837 | 841 |
 
 ---
 

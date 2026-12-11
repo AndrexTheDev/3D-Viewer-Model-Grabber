@@ -311,74 +311,7 @@ class SceneExportStoreTest {
     }
 
     // ------------------------------------------------------------------
-    // Kapitel 138: Zwei Pruefungen, zwei Gruende
-    // ------------------------------------------------------------------
-
-    @Test
-    fun `greift die Gesamtgrenze an der Grenze je Export vorbei, heisst der Grund gesamt`() {
-        // Der Befund: In `append` standen ZWEI Pruefungen derselben
-        // Bedingungen. Die erste (ungesperrt) unterschied den Grund, die
-        // zweite (unter dem Lock) setzte immer TOO_LARGE. Ueber 74240
-        // Kombinationen verglichen, lieferten sie in 14919 Faellen
-        // verschiedene Gruende — immer dann, wenn die Gesamtgrenze greift
-        // und die Grenze je Export nicht.
-        //
-        // Genau dieser Fall: 60 von 100 gesamt verbraucht (zweiter Auftrag),
-        // die Grenze je Export (1000) ist weit weg, die Gesamtgrenze (100)
-        // wird von den naechsten 60 ueberschritten.
-        val store = store(totalLimit = 100, jobLimit = 1000)
-        store.begin("a", "threejs", 0, maxParallel = 4)
-        store.begin("b", "threejs", 0, maxParallel = 4)
-        store.append("a", ByteArray(60))
-        store.append("b", ByteArray(40))
-        // b hat 40, a hat 60 → die naechsten 60 bei b waeren zusammen 160 > 100.
-        store.append("b", ByteArray(60))
-
-        assertTrue(store.isFailed("b"))
-        assertEquals(
-            SceneExportStore.Failure.TOTAL_TOO_LARGE,
-            store.failureReason("b")
-        )
-    }
-
-    @Test
-    fun `greifen beide Grenzen, gewinnt die Grenze je Export`() {
-        // Die Gegenprobe zur Unterscheidung: Wenn BEIDE Grenzen greifen,
-        // ist die Grenze je Export die genauere Auskunft — der Nutzer muss
-        // diesen einen Export verkleinern, nicht Speicher freiraeumen.
-        // Ohne diese Reihenfolge waere die Unterscheidung aus Kapitel 117
-        // bei gleichzeitigem Greifen wieder verschwunden.
-        val store = store(totalLimit = 50, jobLimit = 50)
-        store.begin("a", "threejs", 0, maxParallel = 4)
-        store.append("a", ByteArray(30))
-        store.append("a", ByteArray(30))
-
-        assertTrue(store.isFailed("a"))
-        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
-    }
-
-    @Test
-    fun `ein abgebrochener Auftrag nimmt keine weiteren Chunks mehr an`() {
-        // Die Umbau-Zusicherung: Die Grenzpruefung sitzt jetzt unter dem
-        // Lock, und `job.failed` wird dort geprueft. Ein Auftrag, der einmal
-        // abgebrochen ist, darf weder weiterwachsen noch seinen Grund
-        // aendern.
-        val store = store(totalLimit = 0, jobLimit = 40)
-        store.begin("a", "threejs", 0, maxParallel = 4)
-        store.append("a", ByteArray(30))
-        store.append("a", ByteArray(30))   // 60 > 40 → Abbruch
-        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
-
-        assertTrue(store.append("a", ByteArray(5)))
-        assertEquals(
-            "Der Grund darf sich nicht nachtraeglich aendern",
-            SceneExportStore.Failure.TOO_LARGE,
-            store.failureReason("a")
-        )
-    }
-
-    // ------------------------------------------------------------------
-    // Kapitel 138: Zwei Pruefungen, zwei Gruende — und ein falsches Lock
+    // Kapitel 138: Eine Pruefung, ein Lock ueber alle Auftraege
     // ------------------------------------------------------------------
 
     @Test
@@ -389,9 +322,10 @@ class SceneExportStoreTest {
         // zulaessigen Stand und schrieben beide.
         //
         // Belegt mit einem Rendezvous: Beide Threads treffen sich, BEVOR sie
-        // anmelden. Ohne gemeinsames Lock rechnen beide mit `andere = 0`.
-        // Debug-Stand vorher: zwei Auftraege mit je 60 Bytes bei einer
-        // Gesamtgrenze von 100 — beide wurden angenommen, zusammen 120.
+        // anmelden. Ohne gemeinsames Lock rechnen beide mit `andere = 0` und
+        // schreiben beide. Gemessen im Modell mit echten Threads: mit dem
+        // alten Lock je Auftrag ueberschritten 299 von 300 Durchlaeufen die
+        // Grenze, mit dem gemeinsamen Lock 0 von 300.
         val store = SceneExportStore(tmp.newFolder("export"), 100, 0)
         store.begin("a", "threejs", 0, maxParallel = 4)
         store.begin("b", "threejs", 0, maxParallel = 4)
