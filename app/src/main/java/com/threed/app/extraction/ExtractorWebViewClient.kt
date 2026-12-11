@@ -301,6 +301,19 @@ class ExtractorWebViewClient(
      * Pfade: /decoders/draco/... und /decoders/basis/...
      */
     private fun serveDecoderAsset(url: String): WebResourceResponse? {
+        // Kapitel 139: Der Weg, den die Seite wirklich nimmt, war ungeschuetzt.
+        //
+        // Die Herkunftspruefung stand nur an `getDecoderAsset` — der
+        // Bruecken-Methode, die das Bundle als Base64 liefert. `decode_glb.js`
+        // ruft sie nicht mehr auf; es holt ueber `getDecoderPath` zwei URLs
+        // und laedt die Dateien von hier. Gemessen: In dieser Funktion
+        // stand weder `mayAccess` noch `BridgeTrust` — die einzige Grenze war
+        // die Liste erlaubter Dateinamen gegen Pfad-Ausbruch.
+        //
+        // Damit konnte jede Seite im WebView (auch per iframe) die ~770 KB
+        // Dekoder-Dateien abrufen, sobald ein Entpack-Job lief — und der
+        // einzige Zweck von BridgeTrust war, genau das zu verhindern.
+        if (!bridge.mayAccessDecoderFiles()) return null
         val path = url.removePrefix(JsBridge.DECODER_BASE_URL).trimStart('/').substringBefore('?')
         // Nur erlaubte Dateinamen ausliefern (kein Pfad-Ausbruch)
         val file = path.substringAfterLast('/')
