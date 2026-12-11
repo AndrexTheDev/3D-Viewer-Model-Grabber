@@ -38,7 +38,32 @@ object ModelDetector {
         "application/x-stl", "application/x-ply", "application/zip"
     )
 
-    private val MODEL_PATH_HINTS = listOf("model", "mesh", "asset", "3d", "geometry", "scene")
+    /**
+     * Kapitel 140: Pfad-Begriffe, die ein eigenes PFADSEGMENT sein muessen.
+     *
+     * Der Befund: `looksLikeModelPath` prueffte `clean.contains(hint)` auf der
+     * GANZEN URL — Schema und Domain eingeschlossen. Mit `"3d"` in der Liste
+     * traf das jede Domain, die die Zeichen "3d" enthaelt:
+     *
+     *   https://cdn.3dsecure.io/auth/session/abc   -> Kandidat
+     *   https://www.3dhubs.com/quote/step2         -> Kandidat
+     *   https://x.com/v3d/api                      -> Kandidat
+     *   https://a.com/3dscanner/ping               -> Kandidat
+     *
+     * Die Domain sagt nichts darueber, was der Pfad ausliefert. Gemessen:
+     * von 726 erzeugten URL-Kombinationen meldeten `contains` und die
+     * Segmentpruefung nur in eine Richtung verschieden — es gibt keinen Fall,
+     * in dem die Segmentpruefung MEHR meldet (0 von 726). Sie ist damit eine
+     * reine Verengung, und die beiden Faelle, fuer die die Heuristik gedacht
+     * ist, bleiben erhalten:
+     *
+     *   https://api.example.com/api/asset/7f3a    -> Segment "asset"
+     *   https://a.com/models/abc123               -> Segment "models"
+     */
+    private val MODEL_PATH_SEGMENTS = setOf(
+        "model", "models", "mesh", "meshes", "asset", "assets",
+        "3d", "geometry", "scene", "scenes"
+    )
 
     /** True, wenn die URL (ohne Query) auf ein Modellformat endet. */
     fun hasModelExtension(url: String): Boolean {
@@ -58,10 +83,19 @@ object ModelDetector {
         return MODEL_MIME_TYPES.contains(clean)
     }
 
-    /** Heuristik: Pfad enthält Modell-Begriffe (z. B. /models/shoe). */
+    /**
+     * Heuristik: Der PFAD enthaelt ein Modell-Segment (z. B. /models/shoe).
+     *
+     * Der Domainname zaehlt nicht mit — siehe [MODEL_PATH_SEGMENTS].
+     */
     fun looksLikeModelPath(url: String): Boolean {
         val clean = url.substringBefore('?').substringBefore('#').lowercase()
-        return MODEL_PATH_HINTS.any { clean.contains(it) }
+        // Nur der Pfad nach "schema://host". Ohne Schema ist die ganze
+        // Angabe der Pfad.
+        val ohneSchema = clean.substringAfter("://", clean)
+        val pfad = if (ohneSchema != clean) ohneSchema.substringAfter('/', "") else ohneSchema
+        if (pfad.isEmpty()) return false
+        return pfad.split('/').any { it.isNotEmpty() && MODEL_PATH_SEGMENTS.contains(it) }
     }
 
     /** Gesamtentscheidung für shouldInterceptRequest. */

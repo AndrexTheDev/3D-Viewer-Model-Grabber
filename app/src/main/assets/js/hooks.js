@@ -117,11 +117,33 @@
     return MODEL_MIME_TYPES.indexOf(mime) !== -1;
   }
 
-  // Heuristik: URL-Pfad enthält Modell-Begriffe (z. B. /models/, /mesh/)
+  // Heuristik: Der PFAD enthält ein Modell-Segment (z. B. /models/, /mesh/).
+  //
+  // Kapitel 140: Hier stand ein Regex auf der GANZEN URL, Schema und Domain
+  // eingeschlossen. Mit "3d" darin traf das jede Domain mit den Zeichen "3d":
+  // cdn.3dsecure.io, www.3dhubs.com, x.com/v3d/api. Die Domain sagt nichts
+  // darüber, was der Pfad ausliefert.
+  //
+  // Dieselbe Verengung steht in ModelDetector.kt; gemessen ist sie eine reine
+  // Verengung (0 von 726 Kombinationen meldet mehr als vorher), und die
+  // beiden Fälle, für die die Heuristik gedacht ist, bleiben erhalten:
+  // /api/asset/7f3a und /models/abc123.
+  var MODEL_PATH_SEGMENTS = {
+    model: 1, models: 1, mesh: 1, meshes: 1, asset: 1, assets: 1,
+    '3d': 1, geometry: 1, scene: 1, scenes: 1
+  };
+
   function looksLikeModelPath(url) {
     if (!url) return false;
     var clean = stripQuery(url);
-    return /(model|mesh|asset|3d|geometry|scene)/i.test(clean);
+    var ohneSchema = clean.indexOf('://') >= 0 ? clean.split('://')[1] : clean;
+    var pfad = ohneSchema.indexOf('/') >= 0 ? ohneSchema.slice(ohneSchema.indexOf('/')) : '';
+    if (!pfad) return false;
+    var teile = pfad.split('/');
+    for (var i = 0; i < teile.length; i++) {
+      if (teile[i] && MODEL_PATH_SEGMENTS[teile[i]] === 1) return true;
+    }
+    return false;
   }
 
   window.__THREED_isModelUrl = function (url) {

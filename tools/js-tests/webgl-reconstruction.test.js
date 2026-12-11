@@ -4809,3 +4809,41 @@ test('nur Nullvektoren sind keine Tangente', () => {
   const p = JSON.parse(calls.geometry[0]);
   assert.strictEqual(p.tangents, undefined, 'Nullvektoren sind keine Tangente');
 });
+
+test('ein Modellwort im Domainnamen macht keinen Kandidaten', () => {
+  // Kapitel 140: looksLikeModelPath pruefte einen Regex auf der GANZEN URL,
+  // Schema und Domain eingeschlossen. Mit "3d" darin traf das jede Domain mit
+  // den Zeichen "3d" — cdn.3dsecure.io, www.3dhubs.com, x.com/v3d/api.
+  //
+  // Dieselbe Verengung steht in ModelDetector.kt; beide Fassungen muessen
+  // gleich antworten, sonst meldet das Skript Kandidaten, die die App
+  // anschliessend als Nicht-Modell verwirft.
+  const { bridge } = H.createBridge();
+  const { sandbox } = H.runScript({
+    script: H.readScript('hooks.js'),
+    bridge,
+    domOptions: { title: 'Fremder Viewer', canvases: [], readyState: 'complete' },
+    filename: 'hooks.js',
+    installFetch: false
+  });
+
+  const faelle = [
+    // [URL, erwartet als Modellkandidat]
+    ['https://cdn.3dsecure.io/auth/session/abc', false],
+    ['https://www.3dhubs.com/quote/step2', false],
+    ['https://x.com/v3d/api', false],
+    ['https://a.com/3dscanner/ping', false],
+    ['https://a.com/assets-old/logo', false],
+    ['https://a.com/models-alt/x', false],
+    // Die Faelle, fuer die die Heuristik gedacht ist:
+    ['https://api.example.com/api/asset/7f3a', true],
+    ['https://a.com/models/abc123', true],
+    ['https://a.com/3d/x', true],
+    ['https://a.com/scene/abc', true]
+  ];
+
+  for (const [url, soll] of faelle) {
+    const got = sandbox.__THREED_isModelUrl(url);
+    assert.strictEqual(got, soll, `${url} -> ${got}, erwartet ${soll}`);
+  }
+});

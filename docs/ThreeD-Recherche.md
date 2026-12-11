@@ -11618,6 +11618,125 @@ benutzten Tür stand. Beides ist jetzt nachgezogen.
 | Kontingent gilt für beide Wege | nur Brücke | Brücke + HTTP |
 | Kotlin-Tests | 841 | 843 |
 
+## 140. Der Domainname ist kein Pfad
+
+Kapitel 139 hat die Dekoder-Auslieferung geschlossen. Dieses Kapitel nimmt
+sich `ExtractorWebViewClient.kt` vollständig vor — und landet nicht dort,
+sondern in der Funktion, die entscheidet, was überhaupt gemeldet wird.
+
+### 140.1 Der Befund
+
+```kotlin
+private val MODEL_PATH_HINTS = listOf("model", "mesh", "asset", "3d", "geometry", "scene")
+
+fun looksLikeModelPath(url: String): Boolean {
+    val clean = url.substringBefore('?').substringBefore('#').lowercase()
+    return MODEL_PATH_HINTS.any { clean.contains(it) }
+}
+```
+
+`contains` läuft über die **ganze URL** — Schema und Domain eingeschlossen.
+Der Kommentar sagt „Pfad enthält Modell-Begriffe (z. B. /models/shoe)", der
+Code prüft aber viel mehr als den Pfad. Mit `"3d"` in der Liste:
+
+| URL | gemeldet | warum |
+|---|---|---|
+| `https://cdn.3dsecure.io/auth/session/abc` | **ja** | „3d" im Domainnamen |
+| `https://www.3dhubs.com/quote/step2` | **ja** | „3d" im Domainnamen |
+| `https://x.com/v3d/api` | **ja** | „3d" in `v3d` |
+| `https://a.com/3dscanner/ping` | **ja** | „3d" als Wortanfang |
+
+Die Domain sagt nichts darüber, was der Pfad ausliefert. Bei „Alle
+speichern" wurden diese Adressen als Modellkandidaten gemeldet, base64-kodiert
+an die App geschickt und dort verworfen — der Nutzer bekam die Meldung „kein
+Modell" für eine Sitzungs-Anfrage.
+
+### 140.2 Dieselbe Prüfung, zweimal
+
+Die Heuristik steht in **zwei** Fassungen, die gleich antworten sollen:
+
+```
+ModelDetector.kt   MODEL_PATH_HINTS.any { clean.contains(it) }
+hooks.js           /(model|mesh|asset|3d|geometry|scene)/i.test(clean)
+```
+
+Der Befund betrifft beide. Eine Korrektur nur auf einer Seite hätte die
+beiden auseinanderlaufen lassen — das Skript hätte Kandidaten gemeldet, die
+die App danach ablehnt.
+
+### 140.3 Der Fix
+
+Der Begriff muss ein **eigenes Pfadsegment** sein, und die Domain zählt nicht:
+
+```kotlin
+private val MODEL_PATH_SEGMENTS = setOf(
+    "model", "models", "mesh", "meshes", "asset", "assets",
+    "3d", "geometry", "scene", "scenes"
+)
+
+fun looksLikeModelPath(url: String): Boolean {
+    val ohneSchema = clean.substringAfter("://", clean)
+    val pfad = if (ohneSchema != clean) ohneSchema.substringAfter('/', "") else ohneSchema
+    return pfad.split('/').any { it.isNotEmpty() && MODEL_PATH_SEGMENTS.contains(it) }
+}
+```
+
+Die beiden Fälle, für die die Heuristik gebaut wurde, bleiben erhalten —
+ihre Begriffe **sind** Segmente:
+
+| URL | Segment | gemeldet |
+|---|---|---|
+| `https://api.example.com/api/asset/7f3a` | `asset` | ja |
+| `https://a.com/models/abc123` | `models` | ja |
+| `https://a.com/assets-old/logo` | – (`assets-old` ≠ `assets`) | nein |
+
+### 140.4 Der Beleg, dass es eine Verengung ist
+
+Eine Verengung darf an den Rändern nichts verlieren, was sie vorher nicht
+schon verworfen hat. Geprüft über 726 erzeugte Kombinationen aus sechs Domains
+und je zwei Pfadsegmenten:
+
+```
+Faelle, in denen die Segmentprüfung MEHR meldet als `contains`: 0
+```
+
+Für jede geprüfte URL gilt also `segment(url) ⇒ contains(url)`. Die neue
+Prüfung meldet immer eine **Teilmenge** — kein Fall kann verloren gehen, den
+die alte Prüfung gefunden hätte.
+
+### 140.5 Der Inhaltsschutz hielt das Gröbste ab
+
+Wichtig für die Einordnung: Ein Fehltreffer landete **nicht** in der
+Bibliothek. `ModelVerdict.check` prüft die Bytes, bevor gespeichert wird, und
+`sniffFormat` läuft vor der MIME-Angabe. Der Schaden war die Meldung und die
+übertragenen Bytes — nicht ein falscher Eintrag.
+
+Das ist der Unterschied zu einem echten Datenfehler, und es ist der Grund,
+warum dieses Kapitel kleiner ist als Kapitel 139: Die zweite Verteidigungslinie
+hat gehalten. Die erste war trotzdem falsch.
+
+### 140.6 Gegenprobe
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| Domain mit „3d" (`3dsecure`, `3dhubs`) | gemeldet | nicht gemeldet |
+| „3d" in `v3d` | gemeldet | nicht gemeldet |
+| `/assets-old/logo` | gemeldet | nicht gemeldet |
+| `/api/asset/7f3a` | gemeldet | gemeldet |
+| `/models/abc123` | gemeldet | gemeldet |
+| JS-Test 235 | **rot** | grün |
+| Kotlin-Tests (neu) | **6 rot** | grün |
+
+### 140.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Prüfbereich | ganze URL | nur der Pfad |
+| Treffer | Teilstring | ganzes Segment |
+| Fassungen | Kotlin und JS getrennt | gleichlautend |
+| Kotlin-Tests | 843 | 846 |
+| JS-Tests | 234 | 235 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
