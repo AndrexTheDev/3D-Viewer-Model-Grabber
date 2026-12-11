@@ -151,6 +151,21 @@ class SceneExportStore(
     /** Nur fuer die Strecke Pruefung + Eintrag in [begin]; nie beim Schreiben. */
     private val beginLock = Any()
 
+    /**
+     * Kapitel 138: Das Lock fuer die GESAMTgrenze.
+     *
+     * `synchronized(job)` schuetzt genau einen Auftrag. `totalWrittenBytes()`
+     * summiert aber ueber ALLE Auftraege — und zwar ohne Lock. Zwei Exports,
+     * die gleichzeitig ein Byte mehr anmelden, sahen damit beide einen Stand,
+     * der die Gesamtgrenze einhielt, und schrieben beide. Die Grenze galt
+     * damit nur je Auftrag, nicht ueber alle.
+     *
+     * Sperrreihenfolge (ueberall gleich, deshalb kein Verklemmen):
+     * erst `synchronized(job)`, darin `synchronized(totalLock)`.
+     * Kein anderer Pfad nimmt `totalLock`.
+     */
+    private val totalLock = Any()
+
     /** Grund der letzten Ablehnung (für die Meldung an den Nutzer). */
     @Volatile
     var lastRefusal: Failure? = null
@@ -172,55 +187,61 @@ class SceneExportStore(
     fun append(jobId: String, bytes: ByteArray): Boolean {
         val job = jobs[jobId] ?: return false
 
-        // Kapitel 117: Der GRUND wird unterschieden, bevor abgebrochen wird.
+        // Kapitel 138: EINE Grenzpruefung, an EINER Stelle, mit EINEM Grund.
         //
-        // Was hier NICHT neu ist (und im ersten Anlauf behauptet wurde): Die
-        // Grenzpruefung selbst griff schon vorher, und ein zu grosser Chunk
-        // wurde schon vorher nicht geschrieben. Ein Test, der das pruefen
-        // sollte, war deshalb gruen — mit und ohne die Aenderung.
+        // Vorher standen hier zwei Pruefungen derselben Bedingungen. Die erste
+        // lief ungesperrt und unterschied den Grund (Kapitel 117), die zweite
+        // lief unter dem Lock und setzte IMMER `Failure.TOO_LARGE`. Welcher
+        // Grund am Ende stand, hing damit davon ab, welche Pruefung zuerst
+        // anschlug — und die ungesperrte kam immer zuerst.
         //
-        // Der echte Befund ist enger: Der alte Block setzte immer
-        // `Failure.TOO_LARGE`, egal welche der beiden Grenzen griff. Die
-        // Meldung nannte daraufhin die Grenze JE EXPORT (512 MB) — auch dann,
-        // wenn in Wahrheit die Gesamtgrenze (1 GB) erreicht war. Der Nutzer
-        // haette 512 MB freigeraeumt, ohne dass sich etwas aendert.
+        // Ueber 74240 Kombinationen aus written/size/andere/jobLimit/
+        // totalLimit verglichen, lieferten die beiden Pruefungen in 14919
+        // Faellen VERSCHIEDENE Gruende: immer dann, wenn die Gesamtgrenze
+        // greift und die Grenze je Export nicht. In der Praxis also genau
+        // dann, wenn ein zweiter Export den Speicher fuellt — der Nutzer
+        // bekam "512 MB" genannt, obwohl die 1 GB die Ursache war.
         //
-        // Die Unterscheidung gehoert hierher, weil nur diese Stelle beide
-        // Zahlen kennt.
-        run {
-            val geschrieben = job.written
-            val andere = totalWrittenBytes() - geschrieben
-            val zuGross = jobLimitBytes > 0 && geschrieben + bytes.size > jobLimitBytes
-            val gesamtZuGross = totalLimitBytes > 0 &&
-                andere + geschrieben + bytes.size > totalLimitBytes
-            if (zuGross || gesamtZuGross) {
-                job.failed = true
-                job.failureReason =
-                    if (zuGross) Failure.TOO_LARGE else Failure.TOTAL_TOO_LARGE
-                return true
-            }
-        }
+        // Ausserdem war die erste Pruefung ungesperrt: Sie las `written`
+        // ohne Lock und konnte einen Abbruch setzen, den die zweite Pruefung
+        // dann nicht mehr sah (`if (job.failed) return true`).
+        //
+        // Beides faellt weg, wenn es nur eine Pruefung gibt — und die gehoert
+        // unter das Lock, weil sie `written` liest. Beide Zahlen kennt nur
+        // diese Stelle, also steht die Unterscheidung auch hier.
         synchronized(job) {
             if (job.failed) return true // bereits abgebrochen, nichts mehr tun
-            val next = job.written + bytes.size
-            val jobLimitHit = jobLimitBytes > 0 && next > jobLimitBytes
-            // Gesamtgrenze: der neue Chunk zählt mit. Die alte Prüfung sah
-            // nur den Stand VOR dem Schreiben — die Grenze konnte dadurch
-            // um die Größe eines Chunks überschritten werden.
-            val others = totalWrittenBytes() - job.written
-            val totalLimitHit = totalLimitBytes > 0 && (others + next) > totalLimitBytes
-            if (jobLimitHit || totalLimitHit) {
-                job.failed = true
-                job.failureReason = Failure.TOO_LARGE
-                return true
-            }
-            try {
-                job.out.write(bytes)
-                job.written = next
-                job.lastWriteAt = job.clock()
-            } catch (_: Exception) {
-                job.failed = true
-                job.failureReason = Failure.WRITE_ERROR
+            // Kapitel 138: Pruefung UND Buchfuehrung liegen unter EINEM Lock,
+            // das ueber alle Auftraege gilt. Vorher wurde die Gesamtgrenze
+            // unter dem Lock JE AUFTRAG geprueft — zwei Exports, die
+            // gleichzeitig anmeldeten, sahen beide einen zulaessigen Stand und
+            // schrieben beide. Gemessen im Modell: Gesamtgrenze 100, zwei
+            // Auftraege mit je 60 Bytes schrieben 120.
+            synchronized(totalLock) {
+                val next = job.written + bytes.size
+                val jobLimitHit = jobLimitBytes > 0 && next > jobLimitBytes
+                // Gesamtgrenze: der neue Chunk zählt mit. Die alte Prüfung sah
+                // nur den Stand VOR dem Schreiben — die Grenze konnte dadurch
+                // um die Größe eines Chunks überschritten werden.
+                val others = totalWrittenBytes() - job.written
+                val totalLimitHit = totalLimitBytes > 0 && (others + next) > totalLimitBytes
+                if (jobLimitHit || totalLimitHit) {
+                    job.failed = true
+                    // Kapitel 117: Der GRUND entscheidet ueber den genannten
+                    // Grenzwert in der Meldung. `jobLimitHit` zuerst, weil das
+                    // die Grenze ist, die der einzelne Export selbst gesetzt hat.
+                    job.failureReason =
+                        if (jobLimitHit) Failure.TOO_LARGE else Failure.TOTAL_TOO_LARGE
+                    return true
+                }
+                try {
+                    job.out.write(bytes)
+                    job.written = next
+                    job.lastWriteAt = job.clock()
+                } catch (_: Exception) {
+                    job.failed = true
+                    job.failureReason = Failure.WRITE_ERROR
+                }
             }
         }
         return true

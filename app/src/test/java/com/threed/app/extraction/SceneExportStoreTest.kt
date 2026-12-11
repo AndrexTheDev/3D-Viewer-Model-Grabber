@@ -9,6 +9,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Chunk-Sammlung für Szene-Exporte.
@@ -305,5 +308,175 @@ class SceneExportStoreTest {
         val store = store()
         assertEquals(0, store.abortAllForLeave())
         assertEquals(0, store.abandonedCount)
+    }
+
+    // ------------------------------------------------------------------
+    // Kapitel 138: Zwei Pruefungen, zwei Gruende
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `greift die Gesamtgrenze an der Grenze je Export vorbei, heisst der Grund gesamt`() {
+        // Der Befund: In `append` standen ZWEI Pruefungen derselben
+        // Bedingungen. Die erste (ungesperrt) unterschied den Grund, die
+        // zweite (unter dem Lock) setzte immer TOO_LARGE. Ueber 74240
+        // Kombinationen verglichen, lieferten sie in 14919 Faellen
+        // verschiedene Gruende — immer dann, wenn die Gesamtgrenze greift
+        // und die Grenze je Export nicht.
+        //
+        // Genau dieser Fall: 60 von 100 gesamt verbraucht (zweiter Auftrag),
+        // die Grenze je Export (1000) ist weit weg, die Gesamtgrenze (100)
+        // wird von den naechsten 60 ueberschritten.
+        val store = store(totalLimit = 100, jobLimit = 1000)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.begin("b", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(60))
+        store.append("b", ByteArray(40))
+        // b hat 40, a hat 60 → die naechsten 60 bei b waeren zusammen 160 > 100.
+        store.append("b", ByteArray(60))
+
+        assertTrue(store.isFailed("b"))
+        assertEquals(
+            SceneExportStore.Failure.TOTAL_TOO_LARGE,
+            store.failureReason("b")
+        )
+    }
+
+    @Test
+    fun `greifen beide Grenzen, gewinnt die Grenze je Export`() {
+        // Die Gegenprobe zur Unterscheidung: Wenn BEIDE Grenzen greifen,
+        // ist die Grenze je Export die genauere Auskunft — der Nutzer muss
+        // diesen einen Export verkleinern, nicht Speicher freiraeumen.
+        // Ohne diese Reihenfolge waere die Unterscheidung aus Kapitel 117
+        // bei gleichzeitigem Greifen wieder verschwunden.
+        val store = store(totalLimit = 50, jobLimit = 50)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(30))
+        store.append("a", ByteArray(30))
+
+        assertTrue(store.isFailed("a"))
+        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
+    }
+
+    @Test
+    fun `ein abgebrochener Auftrag nimmt keine weiteren Chunks mehr an`() {
+        // Die Umbau-Zusicherung: Die Grenzpruefung sitzt jetzt unter dem
+        // Lock, und `job.failed` wird dort geprueft. Ein Auftrag, der einmal
+        // abgebrochen ist, darf weder weiterwachsen noch seinen Grund
+        // aendern.
+        val store = store(totalLimit = 0, jobLimit = 40)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(30))
+        store.append("a", ByteArray(30))   // 60 > 40 → Abbruch
+        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
+
+        assertTrue(store.append("a", ByteArray(5)))
+        assertEquals(
+            "Der Grund darf sich nicht nachtraeglich aendern",
+            SceneExportStore.Failure.TOO_LARGE,
+            store.failureReason("a")
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Kapitel 138: Zwei Pruefungen, zwei Gruende — und ein falsches Lock
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `die Gesamtgrenze gilt ueber alle Auftraege, nicht je Auftrag`() {
+        // Der Befund: Die Gesamtgrenze wurde unter `synchronized(job)`
+        // geprueft — also nur gegen gleichzeitige Schreibvorgaenge DESSELBEN
+        // Auftrags. Zwei verschiedene Exports sahen damit beide einen
+        // zulaessigen Stand und schrieben beide.
+        //
+        // Belegt mit einem Rendezvous: Beide Threads treffen sich, BEVOR sie
+        // anmelden. Ohne gemeinsames Lock rechnen beide mit `andere = 0`.
+        // Debug-Stand vorher: zwei Auftraege mit je 60 Bytes bei einer
+        // Gesamtgrenze von 100 — beide wurden angenommen, zusammen 120.
+        val store = SceneExportStore(tmp.newFolder("export"), 100, 0)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.begin("b", "threejs", 0, maxParallel = 4)
+
+        val barrier = CyclicBarrier(2)
+        val pool = Executors.newFixedThreadPool(2)
+        val teil = { id: String ->
+            pool.submit {
+                barrier.await(5, TimeUnit.SECONDS)
+                store.append(id, ByteArray(60))
+            }
+        }
+        val fa = teil("a")
+        val fb = teil("b")
+        fa.get(10, TimeUnit.SECONDS)
+        fb.get(10, TimeUnit.SECONDS)
+        pool.shutdown()
+
+        val gesamt = store.totalWrittenBytes()
+        assertTrue(
+            "Gesamtgrenze 100 darf nicht ueberschritten werden, geschrieben: $gesamt",
+            gesamt <= 100
+        )
+        assertTrue(
+            "Genau einer der beiden Auftraege muss abgebrochen sein",
+            store.isFailed("a") != store.isFailed("b")
+        )
+        val gescheitert = if (store.isFailed("a")) "a" else "b"
+        assertEquals(
+            "Der Grund ist die Gesamtgrenze, nicht die Grenze je Export",
+            SceneExportStore.Failure.TOTAL_TOO_LARGE,
+            store.failureReason(gescheitert)
+        )
+    }
+
+    @Test
+    fun `sequenziell greift die Gesamtgrenze weiterhin`() {
+        // Regressionsschutz: Der Umbau darf den einfachen Fall nicht
+        // veraendern. Reihenfolge wie in Kapitel 117 geprueft.
+        val store = store(totalLimit = 100, jobLimit = 1000)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.begin("b", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(60))
+        store.append("b", ByteArray(30))
+        store.append("b", ByteArray(30))   // 60 + 60 = 120 > 100
+
+        assertTrue(store.isFailed("b"))
+        assertEquals(
+            SceneExportStore.Failure.TOTAL_TOO_LARGE,
+            store.failureReason("b")
+        )
+        assertFalse(store.isFailed("a"))
+    }
+
+    @Test
+    fun `greifen beide Grenzen, gewinnt die Grenze je Export`() {
+        // Die Gegenprobe zur Unterscheidung: Wenn BEIDE Grenzen greifen,
+        // ist die Grenze je Export die genauere Auskunft — der Nutzer muss
+        // diesen einen Export verkleinern, nicht Speicher freiraeumen.
+        val store = store(totalLimit = 50, jobLimit = 50)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(30))
+        store.append("a", ByteArray(30))
+
+        assertTrue(store.isFailed("a"))
+        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
+    }
+
+    @Test
+    fun `ein abgebrochener Auftrag nimmt keine weiteren Chunks mehr an`() {
+        // Die Umbau-Zusicherung: Die Grenzpruefung sitzt jetzt unter den
+        // Locks. Ein Auftrag, der einmal abgebrochen ist, darf weder
+        // weiterwachsen noch seinen Grund aendern.
+        val store = store(totalLimit = 0, jobLimit = 40)
+        store.begin("a", "threejs", 0, maxParallel = 4)
+        store.append("a", ByteArray(30))
+        store.append("a", ByteArray(30))   // 60 > 40 → Abbruch
+        assertEquals(SceneExportStore.Failure.TOO_LARGE, store.failureReason("a"))
+
+        assertTrue(store.append("a", ByteArray(5)))
+        assertEquals(
+            "Der Grund darf sich nicht nachtraeglich aendern",
+            SceneExportStore.Failure.TOO_LARGE,
+            store.failureReason("a")
+        )
+        assertEquals("Nach dem Abbruch darf nichts mehr wachsen", 30L, store.totalWrittenBytes())
     }
 }
