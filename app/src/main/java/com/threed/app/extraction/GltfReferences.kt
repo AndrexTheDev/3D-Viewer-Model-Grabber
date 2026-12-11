@@ -54,9 +54,32 @@ object GltfReferences {
         /** Nutzbare Verweise (eingebettet). */
         val embeddedCount: Int = 0
     ) {
-        /** Externe Verweise, die ohne Geschwisterdatei fehlen. */
+        /**
+         * Externe Verweise, die ohne weitere Datei fehlen.
+         *
+         * Alle drei Arten zaehlen: RELATIVE (Geschwisterdatei), REMOTE
+         * (anderer Host) und UNSAFE (absoluter Pfad). Sie alle muessen
+         * geladen werden, damit die Datei nutzbar ist.
+         */
         val external: List<Reference>
             get() = references.filter { it.kind != Kind.EMBEDDED }
+
+        /**
+         * Kapitel 143: Wie viele Dateien wirklich nachgeladen werden.
+         *
+         * Der Befund: `ModelRepository` meldete dem Nutzer
+         * `references.external.size` — und das zaehlt auch **absolute URLs**.
+         * Fuer eine .gltf mit `"uri": "https://cdn2.example/x.bin"` stand
+         * damit "1 Begleitdatei wird geladen" auf dem Schirm, waehrend keine
+         * einzige nachgeladen wurde: Die URL ist schon absolut, `resolve`
+         * gibt sie unveraendert zurueck und `fetch` holt sie.
+         *
+         * Zaehlbar ist nur, was gegen die Basis aufgeloest werden muss —
+         * also RELATIVE und UNSAFE. Genau das sagt [neededFiles] seit jeher;
+         * gelesen hat es niemand.
+         */
+        val loadCount: Int
+            get() = external.count { it.kind == Kind.RELATIVE || it.kind == Kind.UNSAFE }
 
         /** Die Datei ist ohne weitere Dateien vollstaendig nutzbar. */
         val isSelfContained: Boolean get() = external.isEmpty()

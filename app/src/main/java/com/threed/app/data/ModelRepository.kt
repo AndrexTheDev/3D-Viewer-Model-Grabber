@@ -402,8 +402,12 @@ class ModelRepository(
 
         // Fern liegende Verweise sind ladbar; unsichere Pfade nicht. Fehlt
         // etwas, wird gar nichts gespeichert.
+        // Kapitel 143: Die Zahl, die dem Nutzer gemeldet wird, ist die Zahl
+        // der Dateien, die WIRKLICH nachgeladen werden. Vorher stand hier
+        // `references.external.size` — das zaehlt auch absolute URLs mit, die
+        // gar nicht aufgeloest werden muessen.
         val needed = references.external.map { it.uri }
-        onSiblingsFound?.invoke(needed.size)
+        onSiblingsFound?.invoke(references.loadCount)
         val reader = GltfSiblingLoader.reader(
             gltfUrl = url,
             cookie = { target -> CookieManager.getInstance().getCookie(target) ?: "" },
