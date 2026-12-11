@@ -2649,6 +2649,17 @@ test('JOINTS_0 wird nicht als Vertexfarbe gelesen', () => {
       0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0
     ]));
     gl.vertexAttribPointer(8, 4, 5121, false, 4, 0);
+    // Kapitel 133: JOINTS_0 gibt es nur zusammen mit WEIGHTS_0 ("must
+    // contain JOINTS_0 and WEIGHTS_0"). Ohne das Gewicht ist ein VEC4 aus
+    // Ganzzahlen nicht von einer Vertexfarbe zu unterscheiden — etwa dem
+    // Orange (255,128,64,255). Der Test sendet darum das Paar, wie es ein
+    // echtes Modell tut.
+    const w = gl.createBuffer();
+    gl.bindBuffer(34962, w);
+    gl.bufferData(34962, new Float32Array([
+      1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0
+    ]));
+    gl.vertexAttribPointer(9, 4, 5126, false, 16, 0);
 
     state.sandbox.__THREED_exportWebGLBuffers();
     const p = JSON.parse(calls.geometry[0]);
@@ -2656,7 +2667,10 @@ test('JOINTS_0 wird nicht als Vertexfarbe gelesen', () => {
     assert.strictEqual(p.colors, undefined, `${wo}: keine erfundene Farbe`);
     // Eigener Zaehler: Ein verworfenes JOINTS_0 ist keine fehlende
     // Texturkoordinate (Kapitel 86).
-    assert.strictEqual(p.skinningDropped, 1, `${wo}: Verlust gemeldet`);
+    // Seit Kapitel 133 wird das Paar gesendet, also zaehlen beide: JOINTS_0
+    // und WEIGHTS_0 (so legt es Kapitel 131 fest — jedes verworfene
+    // Skinning-Attribut einmal).
+    assert.strictEqual(p.skinningDropped, 2, `${wo}: beide gemeldet`);
     assert.ok(!p.droppedAttributes, `${wo}: nicht als Attributverlust gezaehlt`);
   }
 });
@@ -4330,4 +4344,95 @@ test('eine Normale mit einer Komponente ueber 1 bleibt eine Normale', () => {
   const len = Math.hypot(p.normals[0], p.normals[1], p.normals[2]);
   assert.ok(Math.abs(len - 1) <= 0.00674,
     `Laenge ${len} muss innerhalb der Validator-Toleranz liegen`);
+});
+
+test('ein Rig mit mehr als 64 Knoechen wird erkannt', () => {
+  // Kapitel 133, der Befund: hasJointShape verlangte `v <= 64` — eine
+  // geratene Zahl, die nichts ueber den Wertebereich des Typs sagt. Ein Rig
+  // mit mehr als 64 Knoechen (bei Figuren voellig normal) fiel damit durch
+  // die Erkennung.
+  //
+  // Gemessen vor dem Fix, JOINTS_0 als UBYTE mit WEIGHTS_0 daneben:
+  //   (100,101,102,103) -> colors [100,101,102,103]  skinningDropped 0
+  //   (250,251,252,253) -> colors [250,251,252,253]  skinningDropped 0
+  // Die Knochen-Indizes wurden als Vertexfarbe geschrieben, das Modell
+  // leuchtete, und die Meldung behauptete, es sei nichts verloren.
+  for (const idx of [[100, 101, 102, 103], [250, 251, 252, 253]]) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    const arr = new Uint8Array(12);
+    for (let v = 0; v < 3; v++) for (let c = 0; c < 4; c++) arr[v * 4 + c] = idx[c];
+    gl.bufferData(34962, arr);
+    gl.vertexAttribPointer(6, 4, 5121, false, 4, 0);
+    const w = gl.createBuffer();
+    gl.bindBuffer(34962, w);
+    gl.bufferData(34962, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]));
+    gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+    upload(gl, 34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.colors, undefined,
+      `Indizes ${idx}: duerfen keine Vertexfarbe werden`);
+    assert.ok(p.skinningDropped >= 1, `Indizes ${idx}: Verlust gemeldet`);
+  }
+});
+
+test('knapp ueber der alten Grenze: 65 wird erkannt', () => {
+  // Die Grenze selbst: 63 und 64 waren erlaubt, 65 nicht. Der Test haelt
+  // beide Seiten fest, damit ein spaeterer Fix die Grenze nicht wieder
+  // verschiebt.
+  for (const idx of [[60, 61, 62, 63], [64, 65, 66, 67]]) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    const arr = new Uint8Array(12);
+    for (let v = 0; v < 3; v++) for (let c = 0; c < 4; c++) arr[v * 4 + c] = idx[c];
+    gl.bufferData(34962, arr);
+    gl.vertexAttribPointer(6, 4, 5121, false, 4, 0);
+    const w = gl.createBuffer();
+    gl.bindBuffer(34962, w);
+    gl.bufferData(34962, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]));
+    gl.vertexAttribPointer(7, 4, 5126, false, 16, 0);
+    upload(gl, 34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.colors, undefined, `Indizes ${idx}: keine Farbe`);
+  }
+});
+
+test('eine UBYTE-Farbe bleibt Farbe, auch mit Werten ueber 64', () => {
+  // Die Gegenprobe, die die Loesung erst zulaesst: Mit einer Grenze von 255
+  // (dem Wertebereich von UNSIGNED_BYTE) sieht ein JOINTS_0 wie jede
+  // UBYTE-Farbe aus. (255,128,64,255) ist ein normales Orange.
+  //
+  // Unterschieden wird an der Paar-Regel aus Kapitel 131: JOINTS_0 gibt es
+  // nur mit WEIGHTS_0 daneben.
+  const farben = [[255, 128, 64, 255], [123, 45, 67, 89], [200, 100, 50, 255]];
+  for (const f of farben) {
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    upload(gl, 34962, new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]));
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const c = gl.createBuffer();
+    gl.bindBuffer(34962, c);
+    const arr = new Uint8Array(12);
+    for (let v = 0; v < 3; v++) for (let k = 0; k < 4; k++) arr[v * 4 + k] = f[k];
+    gl.bufferData(34962, arr);
+    gl.vertexAttribPointer(3, 4, 5121, false, 4, 0);   // UBYTE, nicht normalized
+    upload(gl, 34963, new Uint16Array([0, 1, 2]));
+    gl.drawElements(4, 3, 5123, 0);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.colors, `Farbe ${f}: muss als Farbe ankommen (kein WEIGHTS daneben)`);
+    assert.ok(!p.skinningDropped, `Farbe ${f}: keine erfundene Knochenmeldung`);
+  }
 });
