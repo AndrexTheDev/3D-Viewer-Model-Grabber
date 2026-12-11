@@ -11976,6 +11976,147 @@ und die ist größer als eine Zeile.
 | Content-Type geprüft | nein | ja |
 | Kotlin-Tests | 852 | 856 |
 
+## 143. Die gemeldete Zahl war zu groß
+
+Kapitel 142 hat den Inhaltsschutz der Geschwisterdateien repariert und einen
+Befund benannt: `GltfSiblings.resolve` lässt jedes Schema mit `://` durch.
+Dieses Kapitel prüft ihn — und findet beim Nachmessen etwas anderes.
+
+### 143.1 Der benannte Verdacht — und was daraus wurde
+
+`resolve` gibt jede bereits absolute URL unverändert zurück:
+
+```kotlin
+if (SCHEME.matches(trimmed)) return trimmed   // Regex: ^[a-zA-Z][a-zA-Z0-9+.-]*://.*
+```
+
+Gemessen an fünf Angriffen gegen eine fremde `.gltf`:
+
+| Verweis in der Datei | `resolve` gibt zurück |
+|---|---|
+| `file:///data/data/com.threed.app/databases/models.db` | unverändert |
+| `file:///proc/self/maps` | unverändert |
+| `content://com.android.providers.media.documents/x` | unverändert |
+| `ftp://intern.example/x.bin` | unverändert |
+
+**Die Lücke ist trotzdem nicht ausnutzbar** — aber aus einem zufälligen Grund:
+
+```
+GltfSiblingLoader.fetch:  (URL(url).openConnection() as HttpURLConnection)
+  file://    -> FileURLConnection      -> ClassCastException
+  ftp://     -> URLConnection          -> ClassCastException
+  content:// -> MalformedURLException
+  ... alle in catch (_: Exception) -> null
+```
+
+Der Schutz hängt an einem **Cast**, nicht an einer Absicht. Wer je
+ftp-Unterstützung ergänzt oder auf `URLConnection` verallgemeinert, öffnet
+die Lücke — und kein Test würde es merken.
+
+### 143.2 Der Befund, der beim Nachmessen auftauchte
+
+Für die Frage „welche Schemata sind erlaubt" muss man wissen, welche Verweise
+überhaupt nachgeladen werden. Dabei fiel eine zweite Stelle auf:
+
+```kotlin
+// ModelRepository
+val needed = references.external.map { it.uri }
+onSiblingsFound?.invoke(needed.size)
+```
+
+`external` enthält **alle** nicht eingebetteten Verweise:
+
+```kotlin
+val external: List<Reference>
+    get() = references.filter { it.kind != Kind.EMBEDDED }   // RELATIVE + REMOTE + UNSAFE
+```
+
+Eine **absolute** URL muss aber nicht aufgelöst werden — `resolve` gibt sie
+unverändert zurück, `fetch` holt sie direkt. Sie zählt trotzdem mit.
+
+### 143.3 Was der Nutzer sieht
+
+Der Text existiert in beiden Sprachen:
+
+```
+"glTF erkannt — $count Begleitdateien werden geladen …"
+"glTF found — loading $count companion files…"
+```
+
+Gemessen, sechs Verweisarten einzeln:
+
+| Verweis | gemeldet | wirklich nachzuladen |
+|---|---|---|
+| `scene.bin` | 1 | 1 |
+| `tex/base.png` | 1 | 1 |
+| `/abs/x.bin` | 1 | 1 |
+| `https://cdn2.example/x.bin` | 1 | **0** |
+| `//cdn2.example/x.bin` | 1 | **0** |
+| `file:///etc/passwd` | 1 | **0** |
+
+**Drei von sechs Fällen** melden eine Datei, die nie geholt wird. Bei einem
+Modell, das ausschließlich auf absolute URLs verweist, steht „3
+Begleitdateien werden geladen" auf dem Schirm, und es passiert nichts —
+danach ist die Datei trotzdem vollständig, was den Widerspruch erklärt.
+
+### 143.4 Der Fix
+
+Die Zählung war längst richtig implementiert — an einer Stelle, die niemand
+liest:
+
+```kotlin
+/** Geschwisterdateien, die gebraucht wuerden (nur eindeutige, sortiert). */
+val neededFiles: List<String>
+    get() = external
+        .filter { it.kind == Kind.RELATIVE || it.kind == Kind.UNSAFE }
+        ...
+```
+
+`neededFiles` wird **nur in Tests** benutzt. Der Produktionscode nimmt
+`external`. Jetzt gibt es eine Zahl mit demselben Filter und einem Namen, der
+sagt, was sie bedeutet:
+
+```kotlin
+val loadCount: Int
+    get() = external.count { it.kind == Kind.RELATIVE || it.kind == Kind.UNSAFE }
+```
+
+`ModelRepository` meldet `references.loadCount` statt `external.size`.
+
+### 143.5 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „die Meldung zaehlt nur aufzuloesende Verweise" | **rot** | grün |
+| `loadCount` (5 Tests) | Kompilierfehler | grün |
+| 6 Verweisarten einzeln | 3 falsch | alle richtig |
+
+Der erste Test kommt **ohne** den neuen Namen aus: Er liest den Quelltext von
+`ModelRepository` und verlangt, dass die gemeldete Zahl nicht aus `external`
+stammt. Gegen `git show origin/main:` nachgerechnet — rot.
+
+### 143.6 Die Sicherheitsfrage bleibt offen
+
+Der Schema-Befund aus 143.1 ist **nicht** behoben. Der Grund ist nicht
+Faulheit: Die Entscheidung „nur http/https" wäre richtig, aber sie ändert
+Verhalten in einem Fall, den ich nicht gemessen habe — eine `.gltf`, die
+legitim auf einen zweiten Host verweist, funktioniert heute und müsste es
+weiterhin. Dafür braucht es einen eigenen Beleg, nicht eine Zeile am Rand
+eines anderen Kapitels.
+
+Was jetzt feststeht und im Code benannt ist: Der heutige Schutz ist ein
+`ClassCastException`, kein Entwurf.
+
+### 143.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| „N Begleitdateien" bei nur absoluten URLs | zu groß | 0 |
+| Zählung für die Meldung | `external.size` | `loadCount` |
+| `neededFiles` im Produktionscode | ungenutzt | Vorbild für `loadCount` |
+| Schema-Prüfung in `resolve` | keine | **offen, benannt** |
+| Kotlin-Tests | 856 | 862 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

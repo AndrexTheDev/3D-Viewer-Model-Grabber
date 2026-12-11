@@ -171,4 +171,115 @@ class GltfReferencesTest {
         val r = scan("""{"asset":{"version":"2.0"},"buffers":[{"uri":"","byteLength":0}]}""")
         assertTrue(r.isSelfContained)
     }
+
+    // ------------------------------------------------------------------
+    // Kapitel 143: Die gemeldete Zahl war zu gross
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `die Meldung an den Nutzer zaehlt nur aufzuloesende Verweise`() {
+        // Der Beleg ohne den neuen Namen: Der Test liest die Quelle von
+        // ModelRepository und verlangt, dass die gemeldete Zahl NICHT aus
+        // `external` kommt. Mit der alten Fassung stand dort
+        // `onSiblingsFound?.invoke(needed.size)` mit
+        // `val needed = references.external.map { it.uri }` — und `external`
+        // enthaelt auch absolute URLs.
+        //
+        // Ein Server, der `"uri": "https://cdn2.example/x.bin"` schreibt,
+        // erzeugte damit "1 Begleitdatei wird geladen", waehrend keine
+        // einzige nachgeladen wurde: Die URL ist schon absolut.
+        val quelle = java.io.File(
+            "src/main/java/com/threed/app/data/ModelRepository.kt"
+        )
+        assertTrue("Quelle nicht gefunden: ${quelle.absolutePath}", quelle.isFile)
+        val text = quelle.readText()
+
+        val aufruf = text.indexOf("onSiblingsFound?.invoke(")
+        assertTrue("onSiblingsFound-Aufruf nicht gefunden", aufruf >= 0)
+        val zeile = text.substring(aufruf, minOf(text.length, aufruf + 80))
+        assertTrue(
+            "Die gemeldete Zahl darf nicht aus external stammen: $zeile",
+            !zeile.contains("needed.size")
+        )
+        assertTrue(
+            "Die gemeldete Zahl muss die aufzuloesenden Verweise zaehlen",
+            zeile.contains("loadCount")
+        )
+    }
+
+    @Test
+    fun `absolute URLs zaehlen nicht als nachzuladende Datei`() {
+        // Der Befund: ModelRepository meldete `references.external.size` —
+        // und das zaehlt auch absolute URLs. Fuer eine .gltf mit
+        // "uri": "https://cdn2.example/x.bin" stand "1 Begleitdatei wird
+        // geladen" auf dem Schirm, waehrend keine einzige nachgeladen wurde:
+        // Die URL ist schon absolut, resolve gibt sie unveraendert zurueck.
+        val r = scan(
+            """{"asset":{"version":"2.0"},
+                "buffers":[{"uri":"https://cdn2.example.com/x.bin","byteLength":64}]}"""
+        )
+
+        assertEquals(1, r.external.size)       // extern ist sie
+        assertEquals(0, r.loadCount)           // aber nichts aufzuloesen
+        assertTrue(
+            "Eine absolute URL braucht keine Geschwisterdatei",
+            r.neededFiles.isEmpty()
+        )
+    }
+
+    @Test
+    fun `relative Dateien zaehlen auch als nachzuladend`() {
+        // Die Gegenprobe: Der Fix darf den Normalfall nicht kleiner machen.
+        val r = scan(
+            """{"asset":{"version":"2.0"},
+                "buffers":[{"uri":"chair.bin","byteLength":64}],
+                "images":[{"uri":"tex/base.png"}]}"""
+        )
+        assertEquals(2, r.external.size)
+        assertEquals(2, r.loadCount)
+        assertEquals(listOf("chair.bin", "tex/base.png"), r.neededFiles)
+    }
+
+    @Test
+    fun `die Meldung nennt nur, was wirklich geladen wird`() {
+        // Gemischter Fall: eine Geschwisterdatei und eine absolute URL.
+        // Gemeldet werden darf nur die eine, die geholt werden muss.
+        val r = scan(
+            """{"asset":{"version":"2.0"},
+                "buffers":[{"uri":"scene.bin","byteLength":64},
+                           {"uri":"https://cdn2.example.com/large.bin","byteLength":64}]}"""
+        )
+        assertEquals(2, r.external.size)
+        assertEquals(1, r.loadCount)
+        assertEquals(listOf("scene.bin"), r.neededFiles)
+    }
+
+    @Test
+    fun `eingebettete Daten zaehlen nie`() {
+        val r = scan(
+            """{"asset":{"version":"2.0"},
+                "buffers":[{"uri":"data:application/octet-stream;base64,AAAA","byteLength":4}]}"""
+        )
+        assertTrue(r.isSelfContained)
+        assertEquals(0, r.loadCount)
+    }
+
+    @Test
+    fun `loadCount passt fuer jede Art einzeln`() {
+        // Pinning der Zuordnung: RELATIVE und UNSAFE ja, REMOTE nein.
+        val faelle = listOf(
+            Triple("scene.bin", 1, "relativ"),
+            Triple("textures/a.png", 1, "relativ verschachtelt"),
+            Triple("/abs/x.bin", 1, "unsicherer absoluter Pfad"),
+            Triple("https://cdn2.example/x.bin", 0, "absolute URL"),
+            Triple("//cdn2.example/x.bin", 0, "protokollrelativ"),
+            Triple("file:///etc/passwd", 0, "file-Schema (REMOTE eingeordnet)")
+        )
+        for ((uri, soll, note) in faelle) {
+            val r = scan(
+                """{"asset":{"version":"2.0"},"buffers":[{"uri":"$uri","byteLength":64}]}"""
+            )
+            assertEquals("loadCount fuer $note ($uri)", soll, r.loadCount)
+        }
+    }
 }
