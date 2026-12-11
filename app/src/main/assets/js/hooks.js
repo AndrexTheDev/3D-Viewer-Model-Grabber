@@ -1692,13 +1692,22 @@
       var unitCount = 0;
       var negCount = 0;
       var ausserhalb01 = 0;
+      var stimmen = 0;
       for (var i = 0; i < total; i++) {
         var x = values[i * 3], y = values[i * 3 + 1], z = values[i * 3 + 2];
         var len = Math.sqrt(x * x + y * y + z * z);
-        if (Math.abs(len - 1) <= UNIT_LENGTH_TOLERANCE_VEC3) unitCount++;
+        // Kapitel 134: Der Nullvektor enthaelt keine Information. Eine
+        // degenerierte Normale ist (0,0,0) — als Farbe gelesen waere das
+        // reines Schwarz, ein plausibler Farbwert. Er darf darum weder fuer
+        // noch gegen "Normale" stimmen.
+        if (len > 1e-6) {
+          stimmen++;
+          if (Math.abs(len - 1) <= UNIT_LENGTH_TOLERANCE_VEC3) unitCount++;
+          if (x > 1 || y > 1 || z > 1) ausserhalb01++;
+        }
         if (x < 0 || y < 0 || z < 0) negCount++;
-        if (x > 1 || y > 1 || z > 1) ausserhalb01++;
       }
+      if (stimmen === 0) return false;   // nur Nullvektoren: keine Normale
       // Ein Einheitsvektor fast immer — das ist das starke Merkmal.
       // Negative Anteile sind ein Zusatz: Eine flache Szene hat oft nur
       // Normalen nach oben (0,0,1), und die ist trotzdem eine Normale.
@@ -1713,7 +1722,7 @@
       // Mit der Validator-Grenze bleibt eine echte Diagonale
       // (0.7071,0,0.7071: Abstand 0.00001) eine Normale, waehrend ein
       // Grauton (0.6,0.6,0.6: Abstand 0.03923) eine Farbe bleibt.
-      if (unitCount > total * 0.8) return true;
+      if (unitCount > stimmen * 0.8) return true;
       // Kein Einheitsvektor — dann entscheiden die Wertebereiche.
       //
       // Kapitel 132: Ein Wert ausserhalb [0,1] kann keine Vertexfarbe sein.
@@ -1723,11 +1732,11 @@
       // diese Zeile fiel sie mit der engen Toleranz aus der
       // Einheitsvektor-Pruefung und wurde zur Farbe: `normals` fehlte
       // ganz, statt normiert zu werden (Kapitel 129).
-      if (ausserhalb01 > total * 0.2) return true;
+      if (ausserhalb01 > stimmen * 0.2) return true;
       // Alles in [0,1] und kein Einheitsvektor: Farbe. Das trifft
       // (0.5,0.5,0.5), (0.6,0.6,0.6) und (0.65,0.65,0.65) — Grautoene, die
       // vorher als Normale gelesen wurden.
-      return negCount > total * 0.2;
+      return negCount > stimmen * 0.2;
     } catch (e) {
       return false;
     }
