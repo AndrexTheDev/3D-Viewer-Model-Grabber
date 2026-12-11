@@ -11148,6 +11148,110 @@ Erkennung des Attributs.
 | `negCount === 0` | ungeprüft | offen, benannt |
 | JS-Tests | 225 | 228 |
 
+## 136. Ein Ausreißer unter sechzig
+
+Kapitel 135 hat am Ende die nächste Frage benannt, statt sie zu beantworten:
+`negCount === 0` in `hasWeightShape`. Dieses Kapitel beantwortet sie.
+
+### 136.1 Ein Veto unter Mehrheiten
+
+Die Bedingungen der Funktion, nebeneinandergestellt:
+
+```js
+sumCount > stimmen * 0.8     // Mehrheit: 80 % der Stimmen
+negCount === 0               // Veto: nicht EIN negativer Wert
+hasJointSibling === true     // Paar-Regel
+```
+
+Zwei davon sind Mehrheitsentscheidungen über die vorliegenden Werte. Die
+dritte ist ein Veto mit einer anderen Bezugsgröße (alle Werte, nicht nur
+die, die überhaupt etwas aussagen).
+
+### 136.2 Gemessen
+
+WEIGHTS_0 `(1,0,0,0)` mit JOINTS_0, 60 Vertices, ein Teil davon mit einem
+negativen Wert (`(-0.25, 1.25, 0, 0)` — Summe 1, aber ungültig):
+
+| negativ | colors | skinningDropped |
+|---|---|---|
+| 0 | nein | 2 |
+| **1 Vertex (59/1)** | **ja** | **0** |
+| 3 Vertices (57/3) | ja | 0 |
+| 15 Vertices (45/15) | ja | 0 |
+
+Ein einzelner Ausreißer unter sechzig kippt das gesamte Attribut. **59
+gültige Gewichte** werden zu einer Vertexfarbe, und die Meldung behauptet,
+es sei nichts verloren.
+
+### 136.3 Was der Validator sagt — und was daraus folgt
+
+Negative Gewichte kommen vor; der Validator hat eine eigene Prüfung dafür:
+
+> Weights must be non-negative (`ACCESSOR_WEIGHTS_NEGATIVE` error)
+
+Der Satz taugt aber nicht als Erkennungsregel: Eine **ungültige** Datei
+ändert nicht, **was** ein Attribut ist. Ein Gewichts-Attribut mit einem
+negativen Wert bleibt ein Gewichts-Attribut — es ist nur ein kaputtes.
+
+Das ist derselbe Unterschied, den Kapitel 132 bei den Normalen benutzt hat:
+`(1.008, 0, 0)` ist eine ungültige Normale und trotzdem eine Normale. Die
+Erkennung fragt nach der Art, die Gültigkeitsprüfung nach dem Wert.
+
+### 136.4 Die Zeile trug nichts
+
+Vor dem Umbau die Gegenprobe: Was passiert, wenn `negCount === 0` einfach
+entfällt?
+
+```
+# pass 228
+# fail 0
+```
+
+**Kein einziger Test** hing an der Bedingung. Sie war nicht nur falsch,
+sondern auch unwirksam für alles, was geprüft wurde — ein Veto, das nie
+zum Tragen kam, außer bei dem Fall, den es kaputt machte.
+
+Der Grund: Farben mit negativen Anteilen haben eine Summe ungleich 1 und
+werden schon durch `sumCount` ausgeschlossen. Das Veto war ein Zufalls-
+treffer, der nur bei Werten mit Summe 1 wirkte — und dort genau das
+Richtige verhinderte.
+
+### 136.5 Gegenprobe
+
+| Werte (mit JOINTS_0 daneben) | Summe | Ergebnis |
+|---|---|---|
+| `(-0.2, 1.0, 0.4, 0.5)` | 1.7 | Farbe ✓ |
+| `(-0.5, 1.5, 0.5, 0.5)` | 2.0 | Farbe ✓ |
+| `(-0.25, 1.25, 0, 0)` | 1.0 | **nicht trennbar** |
+
+Die dritte Zeile ist die ehrliche Grenze: Summe 1, negatives Vorzeichen,
+JOINTS daneben — von einem Gewicht nicht zu unterscheiden. Diese Grenze gab
+es vorher auch; das Veto traf sie zufällig, aber es traf auch 59 gültige
+Gewichte daneben.
+
+### 136.6 Was sich ändert und was nicht
+
+`negCount` wird in `hasWeightShape` nicht mehr gebraucht und ist dort
+entfernt. In `hasNormalShape` bleibt es: Dort ist es die letzte
+Unterscheidung für Werte ohne negatives Vorzeichen, und es wird von Tests
+getragen.
+
+| Prüfung | ohne Fix | mit Fix |
+|---|---|---|
+| 1 / 3 / 15 negative Werte unter 60 | **rot** | grün |
+| negative Werte mit Summe ≠ 1 bleiben Farben | grün | grün |
+| Grenze `(-0.25,1.25,0,0)`: kein NaN | grün | grün |
+
+### 136.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Bedingung | Veto über alle Werte | Mehrheit über die Stimmen |
+| 1 Ausreißer unter 60 | kippte das Attribut | wird ignoriert |
+| Traglast der Zeile | 0 Tests | – |
+| `negCount` in `hasWeightShape` | ja | entfernt |
+| JS-Tests | 228 | 231 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

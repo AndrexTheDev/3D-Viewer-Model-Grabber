@@ -4618,3 +4618,113 @@ test('eine echte Farbe mit Nullen daneben bleibt eine Farbe', () => {
     assert.ok(!p.skinningDropped, `${nFarben}: keine erfundene Knochenmeldung`);
   }
 });
+
+test('ein einzelnes negatives Gewicht kippt nicht das ganze Attribut', () => {
+  // Kapitel 136, der Befund: hasWeightShape verlangte `negCount === 0` —
+  // ein Einstimmigkeits-Veto ueber alle Werte, waehrend die anderen
+  // Bedingungen Mehrheiten sind. Ein einziger negativer Wert machte damit
+  // das ganze Attribut zur Vertexfarbe.
+  //
+  // Gemessen vor dem Fix, WEIGHTS_0 (1,0,0,0) + JOINTS_0, 60 Vertices:
+  //   0 negativ           -> Knochen, skinningDropped 2
+  //   1 Vertex negativ    -> colors JA, skinningDropped 0
+  //   25% negativ (45/15) -> colors JA, skinningDropped 0
+  // Ein Ausreisser unter 60 kippte 59 gueltige Gewichte.
+  //
+  // Der Validator kennt den Fall (ACCESSOR_WEIGHTS_NEGATIVE), negative
+  // Gewichte kommen also vor — aber eine ungueltige Datei aendert nicht,
+  // WAS ein Attribut ist.
+  for (const paare of [[59, 1], [57, 3], [45, 15]]) {
+    const nGut = paare[0], nNeg = paare[1];
+    const n = nGut + nNeg;
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pos[i * 3] = i;
+    upload(gl, 34962, pos);
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    gl.bufferData(34962, new Uint8Array(n * 4));
+    gl.vertexAttribPointer(1, 4, 5121, false, 4, 0);
+    const w = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      if (i < nGut) w[i * 4] = 1;
+      else { w[i * 4] = -0.25; w[i * 4 + 1] = 1.25; }   // Summe 1, aber negativ
+    }
+    upload(gl, 34962, w);
+    gl.vertexAttribPointer(2, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, n);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.strictEqual(p.colors, undefined,
+      `${nGut}/${nNeg}: ein negativer Wert darf keine Farbe erzeugen`);
+    assert.ok(p.skinningDropped >= 1,
+      `${nGut}/${nNeg}: Verlust muss gemeldet werden`);
+  }
+});
+
+test('negative Werte mit Summe ungleich 1 bleiben Farben', () => {
+  // Die Gegenprobe: Das Veto zu entfernen darf Farben mit negativen
+  // Anteilen (HDR, Werte ausserhalb [0,1]) nicht zu Gewichten machen.
+  // Sie werden schon durch die Summe ausgeschlossen, nicht durch das
+  // Vorzeichen.
+  const faelle = [
+    [-0.2, 1.0, 0.4, 0.5],     // Summe 1.7
+    [-0.5, 1.5, 0.5, 0.5],     // Summe 2.0
+    [-0.25, 1.25, 0, 0]        // Summe 1.0 — dieser Fall ist NICHT trennbar
+  ];
+  for (const f of faelle.slice(0, 2)) {
+    const n = 60;
+    const { gl, state, calls } = startRecorder({ webgl2: true });
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pos[i * 3] = i;
+    upload(gl, 34962, pos);
+    gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+    const j = gl.createBuffer();
+    gl.bindBuffer(34962, j);
+    gl.bufferData(34962, new Uint8Array(n * 4));
+    gl.vertexAttribPointer(1, 4, 5121, false, 4, 0);
+    const c = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) {
+      c[i * 4] = f[0]; c[i * 4 + 1] = f[1]; c[i * 4 + 2] = f[2]; c[i * 4 + 3] = f[3];
+    }
+    upload(gl, 34962, c);
+    gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+    gl.drawArrays(4, 0, n);
+
+    state.sandbox.__THREED_exportWebGLBuffers();
+    const p = JSON.parse(calls.geometry[0]);
+    assert.ok(p.colors, `${f}: muss als Farbe ankommen (Summe ${f.reduce((x, y) => x + y)})`);
+  }
+});
+
+test('ein negatives Gewicht allein macht noch kein Gewicht', () => {
+  // Grenze des Fixes, ehrlich benannt: (-0.25, 1.25, 0, 0) summiert sich zu
+  // 1 und liegt neben JOINTS_0 — es ist von einem Gewicht nicht zu
+  // unterscheiden. Diese Grenze gab es vorher auch (das Veto war nur ein
+  // Zufallstreffer fuer genau diese Werte). Der Test haelt fest, dass
+  // daraus kein Absturz und kein NaN wird.
+  const n = 60;
+  const { gl, state, calls } = startRecorder({ webgl2: true });
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) pos[i * 3] = i;
+  upload(gl, 34962, pos);
+  gl.vertexAttribPointer(0, 3, 5126, false, 12, 0);
+  const j = gl.createBuffer();
+  gl.bindBuffer(34962, j);
+  gl.bufferData(34962, new Uint8Array(n * 4));
+  gl.vertexAttribPointer(1, 4, 5121, false, 4, 0);
+  const c = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { c[i * 4] = -0.25; c[i * 4 + 1] = 1.25; }
+  upload(gl, 34962, c);
+  gl.vertexAttribPointer(3, 4, 5126, false, 16, 0);
+  gl.drawArrays(4, 0, n);
+
+  state.sandbox.__THREED_exportWebGLBuffers();
+  const p = JSON.parse(calls.geometry[0]);
+  const werte = p.colors || [];
+  for (let i = 0; i < werte.length; i++) {
+    assert.ok(Number.isFinite(werte[i]), 'kein NaN/Infinity');
+  }
+});
