@@ -71,8 +71,8 @@ object ExportFidelity {
          * in welcher Sprache die Oberflaeche steht. Der Text entsteht in
          * `BridgeMessages` (Kind.SAVED_WITHOUT_ANIMATION).
          */
-        data class Lost(val what: Lost.What) : Outcome() {
-
+        data class Lost(
+            val what: Lost.What,
             /**
              * Kapitel 146: Alle Verluste, nicht nur der erste.
              *
@@ -90,6 +90,7 @@ object ExportFidelity {
              * derselben Rangfolge.
              */
             val all: List<Lost.What> = listOf(what)
+        ) : Outcome() {
 
             /** Was genau fehlt. */
             enum class What {
