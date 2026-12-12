@@ -464,7 +464,10 @@ class AnimationInfoTest {
         // nicht nur definiert sein.
         assertTrue(
             "Der Zaehler wird nirgends zu einer Warnung",
-            text.contains("$missingTargetNode$SEP$WARN_MISSING_TARGET_NODE")
+            // Ohne `$`: In einem Kotlin-String waere "$missingTargetNode"
+            // eine Interpolation auf einen Namen, den es hier nicht gibt.
+            // Genau daran ist der erste Anlauf gescheitert.
+            text.contains("\$missingTargetNode\$SEP\$WARN_MISSING_TARGET_NODE")
         )
     }
 }
