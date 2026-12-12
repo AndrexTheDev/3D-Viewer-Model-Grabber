@@ -83,6 +83,13 @@ class AnimationInfoTest {
         )
         assertEquals(0, r.channelCount)
         assertFalse(r.hasUsableAnimation)
+        // Kapitel 145: Der Kanal zaehlt nicht — aber er verschwindet nicht
+        // mehr stumm. Bis hierher pruefte dieser Test nur den Zaehler, und
+        // genau deshalb blieb der fehlende Hinweis unbemerkt.
+        assertTrue(
+            "Ein Kanal ins Leere muss gemeldet werden: ${r.warnings}",
+            r.warnings.any { it.contains(AnimationInfoKeys.MISSING_TARGET_NODE) }
+        )
     }
 
     @Test
@@ -296,5 +303,168 @@ class AnimationInfoTest {
         val r = analyze("""{"asset":{"version":"2.0"},"animations":"kaputt","nodes":{}}""")
         assertEquals(0, r.animationCount)
         assertTrue(r.isEmpty)
+    }
+
+    // ------------------------------------------------------------------
+    // Kapitel 145: ein Kanal ins Leere wurde still verworfen
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `die Anzahl der Kanaele ins Leere reist mit`() {
+        // Der Aufbau ist derselbe wie bei EMPTY_CHANNELS: "<n>|<kennung>",
+        // damit die Oberflaeche die Grammatik ihrer Sprache selbst bildet.
+        val r = analyze(
+            """
+            {
+              "asset": {"version": "2.0"},
+              "nodes": [{}],
+              "animations": [{
+                "channels": [
+                  {"target": {"node": 5, "path": "translation"}, "sampler": 0},
+                  {"target": {"node": 6, "path": "rotation"},    "sampler": 0},
+                  {"target": {"node": 7, "path": "scale"},       "sampler": 0}
+                ],
+                "samplers": [{}]
+              }]
+            }
+            """
+        )
+        val eintrag = r.warnings.firstOrNull {
+            it.endsWith(AnimationInfoKeys.MISSING_TARGET_NODE)
+        }
+        assertTrue("Warnung fehlt: ${r.warnings}", eintrag != null)
+        assertEquals("3", eintrag!!.substringBefore('|'))
+    }
+
+    @Test
+    fun `ein Kanal mit gueltigem Ziel erzeugt keine Warnung`() {
+        // Die Gegenprobe: Der Fix darf den Normalfall nicht anschwaerzen.
+        val r = analyze(
+            """
+            {
+              "asset": {"version": "2.0"},
+              "nodes": [{}],
+              "animations": [{
+                "channels": [{"target": {"node": 0, "path": "translation"}, "sampler": 0}],
+                "samplers": [{}]
+              }]
+            }
+            """
+        )
+        assertEquals(1, r.channelCount)
+        assertFalse(
+            "Ein gueltiger Kanal darf nicht gemeldet werden: ${r.warnings}",
+            r.warnings.any { it.contains(AnimationInfoKeys.MISSING_TARGET_NODE) }
+        )
+    }
+
+    @Test
+    fun `jeder der fuenf Faelle aus der Klassen-Doku hat eine Warnung`() {
+        // Die Klassen-Doku listet fuenf Faelle als "formal vorhanden und
+        // praktisch unbrauchbar". Vier hatten eine Kennung, der fuenfte
+        // nicht. Dieser Test haelt die Liste gegen die Kennungen.
+        val faelle = mapOf(
+            "leere Animation" to listOf(AnimationInfoKeys.EMPTY_CHANNELS),
+            "Kanal ins Leere" to listOf(AnimationInfoKeys.MISSING_TARGET_NODE),
+            "Knoten mit matrix" to listOf(AnimationInfoKeys.FIXED_MATRIX),
+            "Skin ohne Gelenke" to listOf(AnimationInfoKeys.SKIN_NO_JOINTS),
+            "Skin mit fehlendem Gelenk" to listOf(AnimationInfoKeys.SKIN_MISSING_JOINT),
+            "Skin ohne Bind-Pose" to listOf(AnimationInfoKeys.SKIN_NO_BIND_POSE)
+        )
+        assertEquals("sechs Kennungen erwartet", 6, AnimationInfoKeys.let {
+            listOf(
+                it.EMPTY_CHANNELS, it.MISSING_TARGET_NODE, it.FIXED_MATRIX,
+                it.SKIN_NO_JOINTS, it.SKIN_MISSING_JOINT, it.SKIN_NO_BIND_POSE
+            ).distinct().size
+        })
+        for ((fall, kennungen) in faelle) {
+            for (k in kennungen) {
+                assertTrue("Kennung fuer '$fall' fehlt: $k", k.startsWith("warn:"))
+            }
+        }
+    }
+
+    @Test
+    fun `Kanal ins Leere und leere Animation werden getrennt gemeldet`() {
+        // Beide koennen in derselben Datei stehen — und beide muessen
+        // erscheinen, nicht nur die erste.
+        val r = analyze(
+            """
+            {
+              "asset": {"version": "2.0"},
+              "nodes": [{}],
+              "animations": [
+                {"channels": [], "samplers": []},
+                {"channels": [{"target": {"node": 9, "path": "rotation"}, "sampler": 0}],
+                 "samplers": [{}]}
+              ]
+            }
+            """
+        )
+        assertEquals(2, r.animationCount)
+        assertTrue(
+            "leere Animation fehlt: ${r.warnings}",
+            r.warnings.any { it.contains(AnimationInfoKeys.EMPTY_CHANNELS) }
+        )
+        assertTrue(
+            "Kanal ins Leere fehlt: ${r.warnings}",
+            r.warnings.any { it.contains(AnimationInfoKeys.MISSING_TARGET_NODE) }
+        )
+    }
+
+    @Test
+    fun `kein stiller Ausstieg mehr im Kanal-Rumpf`() {
+        // Der Beleg ohne den neuen Namen: In der Kanal-Schleife darf ein
+        // unbrauchbarer Kanal nicht mehr ohne Meldung aussteigen. Geprueft
+        // wird der Quelltext, weil der Unterschied zwischen "zaehlt nicht"
+        // und "zaehlt nicht und meldet nichts" nur dort sichtbar ist.
+        val quelle = java.io.File(
+            "src/main/java/com/threed/app/extraction/AnimationInfo.kt"
+        )
+        assertTrue("Quelle nicht gefunden: ${quelle.absolutePath}", quelle.isFile)
+        val text = quelle.readText()
+
+        // Der Zweig, der einen nicht existierenden Zielknoten behandelt.
+        //
+        // Der Ausschnitt endet am `return@forEach` — nicht nach einer
+        // festen Zeichenzahl. Ein fester Abstand war in Kapitel 142 schon
+        // einmal falsch: Der Kommentar hier ist laenger als das Fenster,
+        // und der Test las nur den Kommentar.
+        val start = text.indexOf("nodeIndex >= nodeCount")
+        assertTrue("Zielknoten-Pruefung nicht gefunden", start >= 0)
+        // Der Block wird ueber die Klammerbilanz geschnitten, nicht ueber
+        // eine Textsuche: Der Kommentar im Zweig nennt `return@forEach`
+        // selbst, und eine Suche nach diesem Wort endet mitten im Kommentar.
+        val klammerAuf = text.indexOf('{', start)
+        assertTrue("Blockanfang nicht gefunden", klammerAuf > start)
+        var tiefe = 0
+        var ende = klammerAuf
+        while (ende < text.length) {
+            when (text[ende]) {
+                '{' -> tiefe++
+                '}' -> {
+                    tiefe--
+                    if (tiefe == 0) break
+                }
+            }
+            ende++
+        }
+        assertTrue("Block nicht geschlossen", tiefe == 0)
+        val zweig = text.substring(klammerAuf, ende)
+
+        // Vorher stand hier nur ein Kommentar. Jetzt muss der Zweig zaehlen,
+        // damit die Warnung entstehen kann.
+        assertTrue(
+            "Der Zweig muss den Kanal zaehlen, steht aber: " +
+                zweig.replace("\n", " ").takeLast(160),
+            zweig.contains("missingTargetNode++")
+        )
+
+        // Und der Zaehler muss auch ausgewertet werden — die Kennung darf
+        // nicht nur definiert sein.
+        assertTrue(
+            "Der Zaehler wird nirgends zu einer Warnung",
+            text.contains("$missingTargetNode$SEP$WARN_MISSING_TARGET_NODE")
+        )
     }
 }

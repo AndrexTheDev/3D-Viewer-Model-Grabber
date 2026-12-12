@@ -535,6 +535,10 @@ object StringsDe : Strings {
     override val warnEmptyChannels = "Eine Animation enthält keine Kanäle"
     override fun warnEmptyChannelsCount(count: Int) =
         "$count Animationen enthalten keine Kanäle"
+    override val warnMissingTargetNode =
+        "Ein Animationskanal zeigt auf einen Knoten, den es nicht gibt"
+    override fun warnMissingTargetNodeCount(count: Int) =
+        "$count Animationskanäle zeigen auf Knoten, die es nicht gibt"
     override val warnSkinNoJoints = "Ein Skin hat keine Gelenke"
     override val warnSkinMissingJoint =
         "Ein Skin verweist auf ein Gelenk, das es nicht gibt"

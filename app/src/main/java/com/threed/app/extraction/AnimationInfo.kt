@@ -52,6 +52,15 @@ object AnimationInfoKeys {
     const val SKIN_NO_JOINTS = "warn:skin-no-joints"
     const val SKIN_MISSING_JOINT = "warn:skin-missing-joint"
     const val SKIN_NO_BIND_POSE = "warn:skin-no-bindpose"
+
+    /**
+     * Kapitel 145: Ein Kanal zeigt auf einen Knoten, den es nicht gibt.
+     *
+     * Der Fall stand seit jeher in der Klassen-Doku als „formal vorhanden und
+     * praktisch unbrauchbar" — gemeldet wurde er nie. Der Kanal verschwand
+     * stillschweigend aus dem Zaehler.
+     */
+    const val MISSING_TARGET_NODE = "warn:missing-target-node"
 }
 
 private const val WARN_FIXED_MATRIX = AnimationInfoKeys.FIXED_MATRIX
@@ -59,6 +68,7 @@ private const val WARN_EMPTY_CHANNELS = AnimationInfoKeys.EMPTY_CHANNELS
 private const val WARN_SKIN_NO_JOINTS = AnimationInfoKeys.SKIN_NO_JOINTS
 private const val WARN_SKIN_MISSING_JOINT = AnimationInfoKeys.SKIN_MISSING_JOINT
 private const val WARN_SKIN_NO_BIND_POSE = AnimationInfoKeys.SKIN_NO_BIND_POSE
+private const val WARN_MISSING_TARGET_NODE = AnimationInfoKeys.MISSING_TARGET_NODE
 
 object AnimationInfo {
 
@@ -127,6 +137,7 @@ object AnimationInfo {
         val paths = mutableSetOf<String>()
         var duration = 0.0
         var emptyAnimations = 0
+        var missingTargetNode = 0
 
         animations?.forEach { element ->
             val animation = element as? JsonObject ?: return@forEach
@@ -148,7 +159,16 @@ object AnimationInfo {
                     return@forEach
                 }
                 if (nodeIndex != null && (nodeIndex < 0 || nodeIndex >= nodeCount)) {
-                    // Zielknoten existiert nicht.
+                    // Zielknoten existiert nicht. Der Kanal zaehlt nicht als
+                    // brauchbar — aber er verschwindet nicht mehr stumm.
+                    //
+                    // Kapitel 145: Vorher stand hier ein nacktes
+                    // `return@forEach`. Die Klassen-Doku fuehrt genau diesen
+                    // Fall als einen von fuenf auf, und es war der einzige
+                    // ohne Warnung: Ein Modell, dessen saemtliche Kanaele ins
+                    // Leere zeigen, galt als "statisch" — obwohl die Datei
+                    // Animationen behauptet.
+                    missingTargetNode++
                     return@forEach
                 }
 
@@ -177,6 +197,10 @@ object AnimationInfo {
             // Anzahl mitliefern: Der Text haengt von ihr ab, und die
             // Oberflaeche soll ihn in ihrer Sprache bilden.
             warnings += "$emptyAnimations$SEP$WARN_EMPTY_CHANNELS"
+        }
+
+        if (missingTargetNode > 0) {
+            warnings += "$missingTargetNode$SEP$WARN_MISSING_TARGET_NODE"
         }
 
         // Skins

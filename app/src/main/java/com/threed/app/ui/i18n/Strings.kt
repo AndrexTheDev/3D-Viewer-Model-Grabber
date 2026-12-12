@@ -397,6 +397,10 @@ interface Strings {
     val warnFixedMatrix: String
     val warnEmptyChannels: String
     fun warnEmptyChannelsCount(count: Int): String
+
+    /** Kapitel 145: Animationskanaele, deren Zielknoten fehlt. */
+    val warnMissingTargetNode: String
+    fun warnMissingTargetNodeCount(count: Int): String
     val warnSkinNoJoints: String
     val warnSkinMissingJoint: String
     val warnSkinNoBindPose: String
