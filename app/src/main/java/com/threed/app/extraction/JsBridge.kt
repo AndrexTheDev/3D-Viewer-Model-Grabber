@@ -692,11 +692,23 @@ class JsBridge(
             )
         )
         if (outcome is ExportFidelity.Outcome.Lost) {
-            pushError(
-                BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION,
-                // Kennung, nicht Satz: Der Text entsteht in der Oberflaeche.
-                outcome.what.name
-            )
+            // Kapitel 146: Alle Verluste melden, nicht nur den ersten.
+            //
+            // Vorher stand hier `outcome.what.name` — ein Verlust. Bei einer
+            // Seite mit Materialien, Texturen, Lichtern, Kameras und Metadaten,
+            // deren Export nichts davon schreibt, erfuhr der Nutzer nur von den
+            // Materialien. Nachholen ging nicht: `exportExpectations.take()`
+            // hat den Eintrag oben schon entfernt.
+            //
+            // pushError sammelt bis zu fuenf Meldungen — genau die Groessen-
+            // ordnung, um die es hier geht.
+            outcome.all.forEach { verlust ->
+                pushError(
+                    BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION,
+                    // Kennung, nicht Satz: Der Text entsteht in der Oberflaeche.
+                    verlust.name
+                )
+            }
         }
     }
 
