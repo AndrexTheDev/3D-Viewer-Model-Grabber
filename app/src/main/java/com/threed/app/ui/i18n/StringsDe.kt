@@ -75,6 +75,9 @@ object StringsDe : Strings {
 
     override fun compressedNeedsDecoderFmt(summary: String) =
         "Gespeichert ($summary). Entpacken ist aus — die Datei braucht zum Öffnen noch einen Decoder."
+    override fun compressedOptionalFmt(summary: String) =
+        "Gespeichert ($summary). Entpacken ist aus — die Datei öffnet trotzdem, " +
+            "nur mit weniger Details."
     override fun unpackingFmt(summary: String) = "Gespeichert ✓ — $summary, wird entpackt …"
     override val unpackedOk = "Entpackt und als zweite Kopie gespeichert ✓"
     override val unpackFailed =

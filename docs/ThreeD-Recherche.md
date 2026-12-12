@@ -12117,6 +12117,117 @@ Was jetzt feststeht und im Code benannt ist: Der heutige Schutz ist ein
 | Schema-Prüfung in `resolve` | keine | **offen, benannt** |
 | Kotlin-Tests | 856 | 862 |
 
+## 144. Komprimiert ist nicht dasselbe wie „braucht einen Decoder“
+
+`CompressedModelReader` (120 Zeilen) ordnet eine GLB nach ihren Erweiterungen
+ein. Klein genug, um vollständig zu lesen — und der Fehler liegt im Kern.
+
+### 144.1 Die Unterscheidung ist dokumentiert und geht verloren
+
+`GlbParser` beschreibt die beiden Listen ausdrücklich:
+
+```
+extensionsUsed     = "kann vorkommen, ignoriere es notfalls"
+extensionsRequired = "ohne Decoder oeffnet die Datei nicht"
+```
+
+`CompressedModelReader.analyze` nimmt beide Listen und **mischt sie**:
+
+```kotlin
+val all = (extensionsUsed + extensionsRequired).distinct()
+...
+needsDecoding = compression != Compression.NONE
+```
+
+Damit ist `needsDecoding` für beide Fälle `true`. Die Information, die den
+Unterschied macht, wird oben sorgfältig getrennt gespeichert und unten
+weggeworfen:
+
+```kotlin
+data class Analysis(
+    val extensionsRequired: List<String> = emptyList(),   // gespeichert ...
+```
+
+`grep -rn "analysis\.extensions"` → **keine Lesestelle.** Das Feld steht da
+und niemand fragt danach.
+
+### 144.2 Was der Nutzer zu lesen bekommt
+
+Der Satz in beiden Sprachen:
+
+```
+"Gespeichert ($summary). Entpacken ist aus — die Datei braucht zum
+ Öffnen noch einen Decoder."
+```
+
+Für eine `.glb`, die `KHR_draco_mesh_compression` **nur in
+`extensionsUsed`** führt, ist das unwahr: Ein Leser darf sie ignorieren, die
+Datei öffnet in jedem Viewer — nur mit weniger Details.
+
+| Fall | Aussage der App | zutreffend |
+|---|---|---|
+| Draco in `extensionsRequired` | braucht einen Decoder | **ja** |
+| Draco in `extensionsUsed` | braucht einen Decoder | **nein** |
+| webp in `extensionsRequired` | (nicht erwähnt) | ja, nicht komprimiert |
+
+### 144.3 Der Fix
+
+Ein eigenes Feld für die eigentliche Frage:
+
+```kotlin
+val decoderRequired: Boolean = false,
+```
+
+berechnet aus **nur** `extensionsRequired`. Neu ist außerdem, dass die drei
+Erkenner an einer Stelle stehen und von beiden Seiten benutzt werden — vorher
+hätte jede Änderung an der Namensliste an zwei Stellen nachgezogen werden
+müssen, und genau so entstehen Fehler wie dieser.
+
+Die Anzeige verzweigt jetzt:
+
+```kotlin
+if (analysis.decoderRequired) t.compressedNeedsDecoderFmt(analysis.summary)
+else                          t.compressedOptionalFmt(analysis.summary)
+```
+
+Der zweite Satz sagt, was stimmt: „die Datei öffnet trotzdem, nur mit weniger
+Details."
+
+### 144.4 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „Kompressions-Erweiterung nur in extensionsUsed verlangt KEINEN Decoder" | Kompilierfehler | grün |
+| „die Oberflaeche fragt decoderRequired" | **rot** (hängt an `needsDecoding`) | grün |
+| „beide Seiten benutzen dieselbe Namensliste" | Kompilierfehler | grün |
+
+Der Verhaltenstest kommt ohne den neuen Namen im Testcode aus: Er liest
+`BrowserScreen.kt` und verlangt, dass der Aufruf von
+`compressedNeedsDecoderFmt` in einer Verzweigung über `decoderRequired`
+steht. Gegen `git show origin/main:` nachgerechnet — rot.
+
+### 144.5 Zwei Nebenbefunde, nicht behoben
+
+1. **`decide()` und `needsDecodingHint()`** werden im Produktionscode
+   **nirgends** gerufen — nur in Tests. Die Oberfläche verzweigt selbst in
+   `BrowserScreen`. Beide sind damit toter Code mit Testabdeckung; das ist
+   nicht derselbe Fehler wie 142 (dort war die Wache *nötig* und hing
+   daneben), aber es ist derselbe Geruch.
+2. **`EXT_texture_ktx2`** wurde als `NONE` eingeordnet, obwohl es dieselbe
+   Kompression bezeichnet wie `KHR_texture_basisu` — nur mit einem Decoder,
+   der kein WASM braucht. Der Erkenner prüfte nur auf `basis`. Die
+   Klammer `|| name.contains("ktx2")` in `isKtx2` behebt es mit.
+
+### 144.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| „braucht einen Decoder" bei nur `extensionsUsed` | behauptet | nicht mehr |
+| `Analysis.extensionsRequired` | gespeichert, nie gelesen | entscheidet |
+| Erkenner-Namen | 2 Stellen | 1 Stelle |
+| `EXT_texture_ktx2` | `NONE` | `KTX2` |
+| Kotlin-Tests | 862 | 869 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

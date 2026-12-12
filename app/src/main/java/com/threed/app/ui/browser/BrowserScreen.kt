@@ -915,7 +915,16 @@ private suspend fun saveDetectedModel(
     }
 
     if (!container.settings.current.decodeCompressed) {
-        onMessage(t.compressedNeedsDecoderFmt(analysis.summary))
+        // Kapitel 144: "braucht einen Decoder" stimmt nur, wenn die
+        // Erweiterung in `extensionsRequired` steht. Sonst oeffnet die
+        // Datei ueberall, und der Hinweis waere unwahr.
+        onMessage(
+            if (analysis.decoderRequired) {
+                t.compressedNeedsDecoderFmt(analysis.summary)
+            } else {
+                t.compressedOptionalFmt(analysis.summary)
+            }
+        )
         return
     }
 

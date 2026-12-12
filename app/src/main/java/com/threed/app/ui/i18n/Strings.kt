@@ -108,6 +108,13 @@ interface Strings {
     /** Grund-Text: unbekannt. */
     val saveFailedUnknown: String
     fun compressedNeedsDecoderFmt(summary: String): String
+
+    /**
+     * Kapitel 144: Die Datei ist komprimiert, aber der Decoder ist NICHT
+     * Pflicht — sie oeffnet ueberall, nur mit weniger Details. Der Satz darf
+     * deshalb nicht behaupten, sie brauche einen Decoder.
+     */
+    fun compressedOptionalFmt(summary: String): String
     fun unpackingFmt(summary: String): String
     val unpackedOk: String
     val unpackFailed: String
