@@ -12342,6 +12342,130 @@ Alarm erzeugt:
 | Kanal ins Leere bei `hasUsableAnimation` | stillschweigend statisch | Warnung |
 | Kotlin-Tests | 869 | 876 |
 
+## 146. Fünf Verluste, eine Meldung
+
+`ExportFidelity` vergleicht, was die Seite hatte, mit dem, was im exportierten
+GLB steht. Die letzte ungelesene Datei im Extraktionspfad — 187 Zeilen.
+
+### 146.1 Die `when`-Kette kehrt beim ersten Treffer zurück
+
+```kotlin
+return when {
+    animationsLost && skinsLost -> Outcome.Lost(ANIMATIONS_AND_RIGGING)
+    animationsLost && (materialsLost || texturesLost) -> Outcome.Lost(ANIMATIONS_AND_MATERIALS)
+    animationsLost -> Outcome.Lost(ANIMATIONS_ONLY)
+    skinsLost -> Outcome.Lost(RIGGING_ONLY)
+    materialsLost -> Outcome.Lost(MATERIALS_ONLY)
+    ...
+    else -> Outcome.Kept
+}
+```
+
+Das Ergebnis trägt **genau ein** `What`. Alle weiteren Verluste sind berechnet
+und dann verworfen.
+
+Gemessen an einem realistischen Fall — eine Seite mit Materialien, Texturen,
+Lichtern, Kameras und Metadaten, deren Export nichts davon schreibt:
+
+| | |
+|---|---|
+| tatsächliche Verluste | **5** (`mat`, `tex`, `light`, `cam`, `meta`) |
+| gemeldet | **1** (`MATERIALS_ONLY`) |
+| verschwiegen | **4** |
+
+### 146.2 Ein Nachtrag ist nicht möglich
+
+```
+ExportExpectations.take(jobId)   ->  entries.remove(jobId)?.expected
+```
+
+„Holt und entfernt die Erwartung — ein Export wird nur einmal geprüft." Der
+nächste Export prüft gegen eine **frische** Erwartung. Was hier verworfen wird,
+kommt nicht wieder.
+
+### 146.3 Der Kommentar in `Lost` sagt es selbst
+
+```kotlin
+/** Mehreres gleichzeitig: Animationen und Materialien. */
+ANIMATIONS_AND_MATERIALS
+```
+
+Es gibt genau **einen** Fall für „mehreres gleichzeitig", und er deckt nur
+Animationen plus Materialien ab. Für Materialien plus Lichter plus Kameras gab
+es keinen — und keinen Weg, ihn auszudrücken.
+
+### 146.4 Der Fix
+
+Sammeln statt zurückkehren:
+
+```kotlin
+val lost = buildList {
+    if (animationsLost && skinsLost) add(ANIMATIONS_AND_RIGGING) else { ... }
+    if (materialsLost) add(MATERIALS_ONLY)
+    if (texturesLost) add(TEXTURES_ONLY)
+    if (morphsLost) add(MORPHS_ONLY)
+    if (lightsLost) add(LIGHTS_ONLY)
+    if (camerasLost) add(CAMERAS_ONLY)
+    if (metadataLost) add(METADATA_ONLY)
+}
+return if (lost.isEmpty()) Outcome.Kept else Outcome.Lost(lost.first(), lost)
+```
+
+`Lost.what` bleibt der schwerwiegendste Fall — für Aufrufer, die eine Zeile
+zeigen wollen. `Lost.all` ist die vollständige Liste. `JsBridge` meldet jeden
+Eintrag; `pushError` sammelt bis zu fünf, und mehr als fünf Verlustarten
+gleichzeitig sind praktisch nicht erreichbar.
+
+### 146.5 Die Rangfolge darf sich nicht verschieben
+
+Ein Fix an einer `when`-Kette ist genau die Stelle, an der man versehentlich
+Verhalten ändert. Deshalb gegen **alle** Kombinationen geprüft:
+
+```
+256 Kombinationen der acht Verlustarten
+  Abweichungen beim ersten Fall:  0     (muss 0 sein)
+  Kombinationen mit mehreren Verlusten: 246
+```
+
+**0 Abweichungen** — jeder bestehende Test bekommt dasselbe `what` wie vorher.
+Und **246 von 256 (96 %)** hatten mehr als einen Verlust, der verfiel.
+
+### 146.6 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „mehrere Verluste werden alle gemeldet" | **rot** | grün |
+| „die Bruecke meldet jeden Verlust einzeln" | **rot** | grün |
+| „keine Verlustart faellt aus der Meldung" | grün | grün (Wächter) |
+| 256 Kombinationen, erster Fall | — | 0 Abweichungen |
+
+### 146.7 Ein Nebenfund
+
+`engineKeepsAnimations()` wird im Produktionscode **nirgends** gerufen — nur
+in Tests. Dritter Fall dieser Art nach `decide()` und `needsDecodingHint()` in
+Kapitel 144.
+
+### 146.8 Ein Werkzeug statt eines wiederkehrenden Fehlers
+
+Drei Kapitel hintereinander habe ich die Klammerbilanz mit einem Einzeiler
+gerechnet, der Kommentare und Zeichen-Literale falsch behandelt — und zweimal
+einen Fehler im Produktionscode gemeldet, den es nicht gab. In diesem Kapitel
+zählte er `'{'`/`'}'` als Klammern (+3) und riss ein String-Literal an `"//"`
+entzwei.
+
+Jetzt steht der Zähler als `tools/kt-bilanz.py` im Repo, mit einem Lexer, der
+Kommentare nur außerhalb von Strings entfernt und Zeichen-Literale
+überspringt.
+
+### 146.9 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| gemeldete Verluste bei 5 gleichzeitigen | 1 | 5 |
+| Kombinationen mit verworfenem Verlust | 246 von 256 | 0 |
+| Rangfolge (erster Fall) | — | unverändert, 256/256 |
+| Kotlin-Tests | 876 | 882 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

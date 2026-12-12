@@ -72,6 +72,25 @@ object ExportFidelity {
          * `BridgeMessages` (Kind.SAVED_WITHOUT_ANIMATION).
          */
         data class Lost(val what: Lost.What) : Outcome() {
+
+            /**
+             * Kapitel 146: Alle Verluste, nicht nur der erste.
+             *
+             * Der Befund: `check` waehlte **einen** Fall aus und verwarf den
+             * Rest. Bei einer Seite mit Materialien, Texturen, Lichtern,
+             * Kameras und Metadaten, deren Export nichts davon schreibt, wurde
+             * "MATERIALS_ONLY" gemeldet — vier Verluste blieben unerwaehnt.
+             *
+             * Ein Nachtrag kam auch nicht: `ExportExpectations.take()` entfernt
+             * den Eintrag beim ersten Zugriff, der naechste Export prueft also
+             * gegen eine frische Erwartung.
+             *
+             * [what] bleibt der schwerwiegendste Fall — fuer Aufrufer, die nur
+             * eine Zeile zeigen wollen. [all] ist die vollstaendige Liste, in
+             * derselben Rangfolge.
+             */
+            val all: List<Lost.What> = listOf(what)
+
             /** Was genau fehlt. */
             enum class What {
                 ANIMATIONS_AND_RIGGING,
@@ -130,41 +149,42 @@ object ExportFidelity {
         val camerasLost = expected.hadCameras == true && !actual.hasCameras
         val metadataLost = expected.hadMetadata == true && !actual.hasExtras
 
-        return when {
-            // Animation und Rigging zuerst: Das ist der Verlust, der am
-            // meisten kostet (eine starre Pose statt eines bewegten Modells).
-            animationsLost && skinsLost ->
-                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_AND_RIGGING)
-
-            animationsLost && (materialsLost || texturesLost) ->
-                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_AND_MATERIALS)
-
-            animationsLost ->
-                Outcome.Lost(Outcome.Lost.What.ANIMATIONS_ONLY)
-
-            skinsLost ->
-                Outcome.Lost(Outcome.Lost.What.RIGGING_ONLY)
-
-            materialsLost ->
-                Outcome.Lost(Outcome.Lost.What.MATERIALS_ONLY)
-
-            texturesLost ->
-                Outcome.Lost(Outcome.Lost.What.TEXTURES_ONLY)
-
-            morphsLost ->
-                Outcome.Lost(Outcome.Lost.What.MORPHS_ONLY)
-
-            lightsLost ->
-                Outcome.Lost(Outcome.Lost.What.LIGHTS_ONLY)
-
-            camerasLost ->
-                Outcome.Lost(Outcome.Lost.What.CAMERAS_ONLY)
-
-            metadataLost ->
-                Outcome.Lost(Outcome.Lost.What.METADATA_ONLY)
-
-            else -> Outcome.Kept
+        // Kapitel 146: Erst sammeln, dann gewichten.
+        //
+        // Vorher stand hier eine `when`-Kette, die beim ersten Treffer
+        // zurueckkehrte. Bei mehreren gleichzeitigen Verlusten wurde damit
+        // nur der erste gemeldet und der Rest verschwiegen.
+        //
+        // Die Rangfolge ist unveraendert — der schwerwiegendste Fall steht
+        // vorn. Der Unterschied: Die uebrigen gehen nicht mehr verloren.
+        val lost = buildList {
+            // Animation und Rigging zusammen: der Verlust, der am meisten
+            // kostet (eine starre Pose statt eines bewegten Modells).
+            if (animationsLost && skinsLost) add(Outcome.Lost.What.ANIMATIONS_AND_RIGGING)
+            else {
+                if (animationsLost) {
+                    // Animationen plus fehlende Materialien/Texturen ist ein
+                    // eigener Fall: "starr UND grau" ist eine andere Aussage
+                    // als "starr".
+                    add(
+                        if (materialsLost || texturesLost) {
+                            Outcome.Lost.What.ANIMATIONS_AND_MATERIALS
+                        } else {
+                            Outcome.Lost.What.ANIMATIONS_ONLY
+                        }
+                    )
+                }
+                if (skinsLost) add(Outcome.Lost.What.RIGGING_ONLY)
+            }
+            if (materialsLost) add(Outcome.Lost.What.MATERIALS_ONLY)
+            if (texturesLost) add(Outcome.Lost.What.TEXTURES_ONLY)
+            if (morphsLost) add(Outcome.Lost.What.MORPHS_ONLY)
+            if (lightsLost) add(Outcome.Lost.What.LIGHTS_ONLY)
+            if (camerasLost) add(Outcome.Lost.What.CAMERAS_ONLY)
+            if (metadataLost) add(Outcome.Lost.What.METADATA_ONLY)
         }
+
+        return if (lost.isEmpty()) Outcome.Kept else Outcome.Lost(lost.first(), lost)
     }
 
     /**
