@@ -32,6 +32,19 @@ object CompressedModelReader {
         val extensionsRequired: List<String> = emptyList(),
         val compression: Compression = Compression.NONE,
         val needsDecoding: Boolean = false,
+        /**
+         * Kapitel 144: Braucht die Datei wirklich einen Decoder zum Oeffnen?
+         *
+         * Nur eine Erweiterung in `extensionsRequired` heisst das. Steht sie
+         * bloss in `extensionsUsed`, darf ein Leser sie ignorieren — die
+         * Datei oeffnet dann ueberall, nur mit weniger Details.
+         *
+         * Der Unterschied ist in [GlbParser] dokumentiert, ging hier aber
+         * verloren: [needsDecoding] mischt beide Listen. Die Oberflaeche
+         * meldete deshalb auch fuer eine Datei, die in jedem Viewer oeffnet,
+         * "die Datei braucht zum Oeffnen noch einen Decoder".
+         */
+        val decoderRequired: Boolean = false,
         /** Klartext-Beschreibung für die Oberfläche */
         val summary: String = ""
     )
@@ -51,9 +64,9 @@ object CompressedModelReader {
     fun analyze(extensionsUsed: List<String>, extensionsRequired: List<String>): Analysis {
         val all = (extensionsUsed + extensionsRequired).distinct()
 
-        val hasDraco = all.any { it.contains("draco", ignoreCase = true) }
-        val hasMeshopt = all.any { it.contains("meshopt", ignoreCase = true) }
-        val hasKtx2 = all.any { it.contains("basis", ignoreCase = true) }
+        val hasDraco = all.any { isDraco(it) }
+        val hasMeshopt = all.any { isMeshopt(it) }
+        val hasKtx2 = all.any { isKtx2(it) }
 
         val kinds = listOf(hasDraco, hasMeshopt, hasKtx2).count { it }
         val compression = when {
@@ -77,9 +90,34 @@ object CompressedModelReader {
             extensionsRequired = extensionsRequired,
             compression = compression,
             needsDecoding = compression != Compression.NONE,
+            decoderRequired = isDecoderRequired(extensionsRequired),
             summary = summary
         )
     }
+
+    /*
+     * Kapitel 144: Die drei Erkenner stehen einmal da und werden von beiden
+     * Seiten benutzt — von der Einordnung der Kompression und von der Frage,
+     * ob ein Decoder Pflicht ist. Vorher haette jede Aenderung an der Liste
+     * der Namen an zwei Stellen nachgezogen werden muessen.
+     */
+    private fun isDraco(name: String) = name.contains("draco", ignoreCase = true)
+
+    private fun isMeshopt(name: String) = name.contains("meshopt", ignoreCase = true)
+
+    private fun isKtx2(name: String) =
+        name.contains("basis", ignoreCase = true) || name.contains("ktx2", ignoreCase = true)
+
+    /**
+     * Steht eine Kompressions-Erweiterung in `extensionsRequired`?
+     *
+     * Kapitel 144: `extensionsRequired` ist die einzige Liste, die einen
+     * Leser bindet. Was nur in `extensionsUsed` steht, darf ignoriert
+     * werden — so steht es in der glTF-Spezifikation und so ist es in
+     * [GlbParser] beschrieben.
+     */
+    private fun isDecoderRequired(required: List<String>): Boolean =
+        required.any { isDraco(it) || isMeshopt(it) || isKtx2(it) }
 
     /**
      * Wie das Modell behandelt werden soll.
