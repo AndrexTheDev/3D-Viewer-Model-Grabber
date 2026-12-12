@@ -473,5 +473,8 @@ class AcceptanceTest {
         override val warnSkinNoJoints = t.warnSkinNoJoints
         override val warnSkinMissingJoint = t.warnSkinMissingJoint
         override val warnSkinNoBindPose = t.warnSkinNoBindPose
+        override val warnMissingTargetNode = t.warnMissingTargetNode
+        override fun warnMissingTargetNodeCount(count: Int) =
+            t.warnMissingTargetNodeCount(count)
     }
 }

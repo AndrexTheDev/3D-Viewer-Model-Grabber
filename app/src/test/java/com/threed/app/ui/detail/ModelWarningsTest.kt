@@ -1,7 +1,9 @@
 package com.threed.app.ui.detail
 
 import com.threed.app.data.db.ExtractedModelEntity
+import com.threed.app.extraction.AnimationInfoKeys
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,6 +44,8 @@ class ModelWarningsTest {
         override val warnFixedMatrix = "feste Matrix"
         override val warnEmptyChannels = "eine Animation ohne Kanaele"
         override fun warnEmptyChannelsCount(count: Int) = "$count ohne Kanaele"
+        override val warnMissingTargetNode = "ein Kanal ins Leere"
+        override fun warnMissingTargetNodeCount(count: Int) = "$count ins Leere"
         override val warnSkinNoJoints = "Skin ohne Gelenke"
         override val warnSkinMissingJoint = "fehlendes Gelenk"
         override val warnSkinNoBindPose = "keine Bind-Pose"
@@ -103,6 +107,39 @@ class ModelWarningsTest {
             assertEquals("$key wurde nicht uebersetzt", 1, text.size)
             assertTrue("$key ergab keinen Text", text.first().isNotBlank())
             assertTrue("$key blieb roh", !text.first().startsWith("warn:"))
+        }
+    }
+
+    @Test
+    fun `missing target node warnings carry their count`() {
+        // Kapitel 145: derselbe Aufbau wie bei empty-channels.
+        val one = AnimationSummary.warnings(model("1|warn:missing-target-node"), labels)
+        assertEquals(listOf("ein Kanal ins Leere"), one)
+
+        val four = AnimationSummary.warnings(model("4|warn:missing-target-node"), labels)
+        assertEquals(listOf("4 ins Leere"), four)
+    }
+
+    @Test
+    fun `alle Kennungen aus AnimationInfoKeys werden uebersetzt`() {
+        // Der Waechter gegen die naechste stille Kennung: Jede Kennung, die
+        // AnimationInfo liefern kann, muss hier einen Text bekommen — keine
+        // darf als roher String durchfallen.
+        val alle = listOf(
+            AnimationInfoKeys.FIXED_MATRIX,
+            AnimationInfoKeys.SKIN_NO_JOINTS,
+            AnimationInfoKeys.SKIN_MISSING_JOINT,
+            AnimationInfoKeys.SKIN_NO_BIND_POSE,
+            "1|" + AnimationInfoKeys.EMPTY_CHANNELS,
+            "1|" + AnimationInfoKeys.MISSING_TARGET_NODE
+        )
+        val texte = AnimationSummary.warnings(model(alle.joinToString(";")), labels)
+        assertEquals("sechs Warnungen erwartet", 6, texte.size)
+        for (text in texte) {
+            assertFalse(
+                "Kennung wurde nicht uebersetzt: $text",
+                text.startsWith("warn:")
+            )
         }
     }
 }

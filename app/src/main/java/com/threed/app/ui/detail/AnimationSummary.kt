@@ -158,6 +158,12 @@ object AnimationSummary {
                     val count = warning.substringBefore('|').toIntOrNull() ?: 0
                     if (count > 1) labels.warnEmptyChannelsCount(count)
                     else labels.warnEmptyChannels
+                } else if (warning.endsWith(AnimationInfoKeys.MISSING_TARGET_NODE)) {
+                    // Kapitel 145: derselbe Aufbau wie oben — die Anzahl
+                    // reist im Kennungsstring mit.
+                    val count = warning.substringBefore('|').toIntOrNull() ?: 0
+                    if (count > 1) labels.warnMissingTargetNodeCount(count)
+                    else labels.warnMissingTargetNode
                 } else {
                     // Unbekannte Warnung unveraendert zeigen — besser als
                     // sie zu verschlucken.
@@ -175,6 +181,10 @@ object AnimationSummary {
         val warnSkinNoJoints: String
         val warnSkinMissingJoint: String
         val warnSkinNoBindPose: String
+
+        /** Kapitel 145: Kanaele, deren Zielknoten es nicht gibt. */
+        val warnMissingTargetNode: String
+        fun warnMissingTargetNodeCount(count: Int): String
         fun animations(count: Int): String
         val rigging: String
         val riggedPoseOnly: String

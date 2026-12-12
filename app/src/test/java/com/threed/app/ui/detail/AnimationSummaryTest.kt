@@ -68,6 +68,8 @@ class AnimationSummaryTest {
         override val warnSkinNoJoints = "Skin ohne Gelenke"
         override val warnSkinMissingJoint = "Skin verweist auf fehlendes Gelenk"
         override val warnSkinNoBindPose = "Skin ohne Bind-Pose"
+        override val warnMissingTargetNode = "Kanal ohne Zielknoten"
+        override fun warnMissingTargetNodeCount(count: Int) = "$count Kanaele ohne Ziel"
     }
 
     @Test

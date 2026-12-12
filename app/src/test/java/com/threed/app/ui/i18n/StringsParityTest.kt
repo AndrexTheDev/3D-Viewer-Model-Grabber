@@ -257,11 +257,15 @@ class StringsParityTest {
         val de = setOf(
             StringsDe.warnFixedMatrix, StringsDe.warnEmptyChannels,
             StringsDe.warnEmptyChannelsCount(3), StringsDe.warnSkinNoJoints,
-            StringsDe.warnSkinMissingJoint, StringsDe.warnSkinNoBindPose
+            StringsDe.warnSkinMissingJoint, StringsDe.warnSkinNoBindPose,
+            // Kapitel 145
+            StringsDe.warnMissingTargetNode, StringsDe.warnMissingTargetNodeCount(2)
         )
-        assertEquals("Zwei Auffaelligkeiten teilen sich denselben Text", 6, de.size)
+        assertEquals("Zwei Auffaelligkeiten teilen sich denselben Text", 8, de.size)
         assertTrue(StringsDe.warnEmptyChannelsCount(3).contains("3"))
         assertTrue(StringsEn.warnEmptyChannelsCount(3).contains("3"))
+        assertTrue(StringsDe.warnMissingTargetNodeCount(2).contains("2"))
+        assertTrue(StringsEn.warnMissingTargetNodeCount(2).contains("2"))
         assertTrue(StringsDe.warningsTitle.isNotBlank())
         assertTrue(StringsEn.warningsTitle.isNotBlank())
     }

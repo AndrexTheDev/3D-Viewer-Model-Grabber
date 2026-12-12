@@ -12228,6 +12228,120 @@ steht. Gegen `git show origin/main:` nachgerechnet — rot.
 | `EXT_texture_ktx2` | `NONE` | `KTX2` |
 | Kotlin-Tests | 862 | 869 |
 
+## 145. Der fünfte Fall hatte keine Stimme
+
+`AnimationInfo` wertet Animations-, Skin- und Morph-Daten aus. Die
+Klassen-Doku nennt fünf Fälle, die „formal vorhanden und praktisch
+unbrauchbar" sind. Vier davon erzeugen eine Warnung. Einer nicht.
+
+### 145.1 Die Liste und ihre Stimmen
+
+| Fall aus der Klassen-Doku | Kennung |
+|---|---|
+| eine Animation ohne Kanäle (`channels: []`) | `EMPTY_CHANNELS` |
+| **ein Kanal, dessen Zielknoten es nicht gibt** | **— keine —** |
+| ein animierter Knoten mit `matrix` statt TRS | `FIXED_MATRIX` |
+| ein Skin, dessen `joints` auf fehlende Knoten zeigen | `SKIN_MISSING_JOINT` |
+| ein Skin ohne `inverseBindMatrices` | `SKIN_NO_BIND_POSE` |
+
+Dazu kommt `SKIN_NO_JOINTS` (`joints: []`), das im Code steht, aber nicht in
+der Doku — der umgekehrte Fall, harmlos.
+
+### 145.2 Der stille Ausstieg
+
+```kotlin
+if (nodeIndex != null && (nodeIndex < 0 || nodeIndex >= nodeCount)) {
+    // Zielknoten existiert nicht.
+    return@forEach
+}
+```
+
+Ein Kommentar und ein Sprung. Der Kanal zählt nicht als brauchbar — richtig —
+aber **er verschwindet ohne Meldung**. Gemessen:
+
+| Fall | Warnungen | Kanäle gezählt |
+|---|---|---|
+| Zielknoten 7, aber nur 3 Knoten | 0 | 0 |
+| Zielknoten 99, aber nur 3 Knoten | 0 | 0 |
+| Zielknoten 1, 3 Knoten da | 0 | 1 |
+
+### 145.3 Die Folge reicht weiter als ein fehlender Satz
+
+```kotlin
+val hasUsableAnimation: Boolean
+    get() = animationCount > 0 && channelCount > 0
+```
+
+Eine Datei mit einer Animation, deren **einziger** Kanal ins Leere zeigt,
+hat `animationCount = 1` und `channelCount = 0`. Damit gilt sie als
+**statisch** — obwohl die Datei Animationen behauptet. Der Nutzer sieht ein
+Modell ohne Animation und erfährt nicht, warum.
+
+### 145.4 Der Test schrieb das Schweigen fest
+
+```kotlin
+@Test
+fun `channel to missing node does not count`() {
+    ...
+    assertEquals(0, r.channelCount)
+    assertFalse(r.hasUsableAnimation)
+}
+```
+
+Der Test prüft den Zähler — und **nur** den Zähler. Er hätte nie bemerkt,
+dass der Fall ohne Warnung bleibt, weil er nie nach einer fragt. Das ist die
+Lehre: Ein Test, der nur die halbe Zusicherung prüft, deckt die andere Hälfte
+zu.
+
+### 145.5 Der Fix
+
+Neue Kennung mit demselben Aufbau wie `EMPTY_CHANNELS` — die Anzahl reist im
+String mit, die Grammatik bildet die Oberfläche:
+
+```kotlin
+const val MISSING_TARGET_NODE = "warn:missing-target-node"
+...
+missingTargetNode++
+...
+warnings += "$missingTargetNode$SEP$WARN_MISSING_TARGET_NODE"
+```
+
+Anzeige in beiden Sprachen, Parser-Zweig in `AnimationSummary`, Labels in
+`ModelDetailScreen`. Der bestehende Test wird **erweitert**, nicht ersetzt.
+
+### 145.6 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „channel to missing node does not count" (+ Warnung) | **rot** | grün |
+| „kein stiller Ausstieg mehr im Kanal-Rumpf" | **rot** | grün |
+| „alle Kennungen aus AnimationInfoKeys werden uebersetzt" | **rot** | grün |
+| „ein Kanal mit gueltigem Ziel erzeugt keine Warnung" | grün | grün |
+
+### 145.7 Zwei Messfehler auf dem Weg
+
+Beide betrafen **mich**, nicht den Code — und beide hätten einen falschen
+Alarm erzeugt:
+
+1. Der Verhaltenstest schnitt den Block mit `start + 600` Zeichen. Mein
+   eigener Kommentar im Zweig ist länger; der Test las nur den Kommentar und
+   blieb rot. **Derselbe Fehler wie in Kapitel 142** — eine willkürliche
+   Zahl statt einer strukturellen Grenze. Jetzt: Klammerbilanz.
+2. Der zweite Versuch suchte das `return@forEach` als Blockende — und fand
+   das Wort **im eigenen Kommentar**. Die Klammerbilanz löst auch das.
+3. Der Klammerzähler zählte `'{'` und `'}'` als Klammern. Die Zeichen-Literale
+   im Test selbst brachten die Bilanz auf +1, und ich hielt es für einen
+   Fehler im Produktionscode. Nach Korrektur des Zählers: alle vier Dateien
+   Bilanz 0.
+
+### 145.8 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Fälle aus der Klassen-Doku ohne Warnung | 1 von 5 | 0 |
+| Kanal ins Leere bei `hasUsableAnimation` | stillschweigend statisch | Warnung |
+| Kotlin-Tests | 869 | 876 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

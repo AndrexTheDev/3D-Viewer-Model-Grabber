@@ -673,6 +673,9 @@ private fun animationLabels(t: com.threed.app.ui.i18n.Strings): AnimationSummary
         override val warnFixedMatrix = t.warnFixedMatrix
         override val warnEmptyChannels = t.warnEmptyChannels
         override fun warnEmptyChannelsCount(count: Int) = t.warnEmptyChannelsCount(count)
+        override val warnMissingTargetNode = t.warnMissingTargetNode
+        override fun warnMissingTargetNodeCount(count: Int) =
+            t.warnMissingTargetNodeCount(count)
         override val warnSkinNoJoints = t.warnSkinNoJoints
         override val warnSkinMissingJoint = t.warnSkinMissingJoint
         override val warnSkinNoBindPose = t.warnSkinNoBindPose
