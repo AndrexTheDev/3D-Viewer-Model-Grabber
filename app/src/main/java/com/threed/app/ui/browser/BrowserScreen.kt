@@ -621,15 +621,22 @@ fun BrowserScreen(container: AppContainer) {
                                             extractionSource = model.source
                                         )
                                         if (outcome.wasNew) ok++ else skipped++
+                                        // Kapitel 153: Das Haekchen gehoert auf
+                                        // den Erfolgspfad. Vorher stand dieser
+                                        // Aufruf HINTER dem catch — auch ein
+                                        // fehlgeschlagener Download wurde als
+                                        // gespeichert markiert. Folge: Der Knopf
+                                        // wurde zum Haekchen, und der einzige Weg
+                                        // zu diesem Modell war versperrt.
+                                        withContext(Dispatchers.Main) {
+                                            bridge.markSaved(model.url)
+                                        }
                                     } catch (e: Exception) {
                                         // Ursache behalten statt wegwerfen:
                                         // "1 fehlgeschlagen" ohne Grund liess
                                         // den Nutzer raten, was zu tun ist.
                                         failed++
                                         failedBy.add(SaveFailure.classify(e).cause)
-                                    }
-                                    withContext(Dispatchers.Main) {
-                                        bridge.markSaved(model.url)
                                     }
                                 }
                                 withContext(Dispatchers.Main) {
@@ -912,6 +919,9 @@ private suspend fun saveDetectedModel(
 ) {
     if (container.repository.existsForUrl(model.url)) {
         onMessage(t.alreadyInLibrary)
+        // Kapitel 153: Das Modell liegt in der Bibliothek — das Haekchen
+        // gehoert gesetzt, auch wenn in diesem Lauf nichts geschrieben wurde.
+        bridge.markSaved(model.url)
         return
     }
 
@@ -940,11 +950,15 @@ private suspend fun saveDetectedModel(
     }
     if (!outcome.wasNew) {
         onMessage(t.alreadyInLibrary)
+        bridge.markSaved(model.url)
         return
     }
     if (outcome.packedSiblings > 0) {
         // Die Datei ist jetzt eigenstaendig — kein Decoder-Hinweis noetig.
         onMessage(t.gltfPackedFmt(outcome.packedSiblings))
+        // Der Weg, der vorher als einziger ein Haekchen setzte, war die
+        // Sammel-Schleife. Hier fehlte es — samt allen anderen.
+        bridge.markSaved(model.url)
         return
     }
     val saved = outcome.model
@@ -965,6 +979,7 @@ private suspend fun saveDetectedModel(
 
     if (analysis == null || !analysis.needsDecoding) {
         onMessage(t.modelSaved)
+        bridge.markSaved(model.url)
         return
     }
 

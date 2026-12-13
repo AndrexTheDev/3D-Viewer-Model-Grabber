@@ -13141,4 +13141,114 @@ gesetzt, obwohl die Seite über `FileChooserParams` einen Verzeichniswunsch
 `RejectDirectory` ist also nicht falsch, aber er ist heute **unerreichbar**.
 Das ist ein eigener Befund und ein eigener Schritt.
 
+## 153. Ein Häkchen, das log, und eines, das fehlte
+
+Die Modellliste zeigt pro erkanntem Modell entweder einen Download-Knopf, einen
+Kreisel oder ein Häkchen:
+
+```kotlin
+when {
+    alreadySaved -> Icon(Icons.Filled.Check, contentDescription = t.alreadySaved)
+    isSaving -> CircularProgressIndicator(...)
+    else -> IconButton(onClick = onSave) { Icon(Icons.Filled.Download, ...) }
+}
+```
+
+`alreadySaved` kommt aus `savedUrls.contains(model.normalizedKey)`. Die Frage,
+die den Befund auslöste, war unspektakulär: **Wer füllt `savedUrls`?**
+
+```bash
+grep -rn "markSaved(" app/src/main/java/
+```
+
+> `extraction/JsBridge.kt:108` (Definition) · `ui/browser/BrowserScreen.kt:632` —
+> **eine** Aufrufstelle.
+
+Und die liegt in der Schleife hinter „Alle speichern". Nicht in
+`saveDetectedModel` — dem Weg, den der einzelne Download-Knopf nimmt.
+
+### Befund 1: Das Häkchen fehlte
+
+Wer ein Modell einzeln speichert, sieht danach weiter den Download-Knopf. Die
+App weiß längst, dass das Modell in der Bibliothek liegt — sie sagt es nur nicht.
+Ein zweiter Klick läuft dann in den `existsForUrl`-Zweig und meldet „schon in der
+Bibliothek". Der Nutzer erfährt erst beim Klick, was er hätte sehen sollen.
+
+### Befund 2: Das Häkchen log
+
+In der Sammel-Schleife stand der Aufruf **hinter** dem `catch`:
+
+```kotlin
+all.forEachIndexed { index, model ->
+    try {
+        val outcome = container.repository.downloadIfNew(...)
+        if (outcome.wasNew) ok++ else skipped++
+    } catch (e: Exception) {
+        failed++
+        failedBy.add(SaveFailure.classify(e).cause)
+    }
+    withContext(Dispatchers.Main) {
+        bridge.markSaved(model.url)        // auch nach dem Fehler
+    }
+}
+```
+
+Ein fehlgeschlagener Download wurde als gespeichert markiert. Das ist schlimmer
+als ein falsches Häkchen, denn das Häkchen ist die **einzige** Anzeige für
+„liegt schon da". Ein Modell, das nie ankam, lässt sich über diesen Weg nicht
+mehr speichern: Der Knopf ist zu einem Häkchen geworden, und ein erneuter
+Versuch ist nicht mehr auslösbar.
+
+### Der Fix
+
+Die Regel steht als eigene, prüfbare Funktion — die Frage lautet nicht „wurde
+etwas heruntergeladen", sondern „liegt das Modell jetzt in der Bibliothek":
+
+```kotlin
+fun saved(outcome: Outcome): Boolean = when (outcome) {
+    is Outcome.Saved -> true
+    is Outcome.AlreadyThere -> true      // fürs Häkchen zählt beides
+    is Outcome.Failed -> false           // der Knopf muss bleiben
+}
+```
+
+An den Aufrufstellen:
+
+1. `markSaved` wandert in den `try`-Zweig, unmittelbar nach `wasNew/skipped`.
+2. `saveDetectedModel` meldet auf **allen vier** Erfolgspfaden: „schon
+   vorhanden" (vor dem Download), „schon vorhanden" (nach dem Download),
+   gepackte Geschwister und unkomprimiert gespeichert.
+
+Die beiden Zweige „schon vorhanden" setzen das Häkchen mit Absicht: Dort wurde in
+diesem Lauf nichts geschrieben, aber das Modell liegt in der Bibliothek — und
+genau das bedeutet das Häkchen.
+
+### Was der Test festhält
+
+`SavedUrlRuleTest` (7 `@Test`): neu gespeichert, schon vorhanden und
+fehlgeschlagen werden unterschieden; Fehlschlag und Erfolg sind nicht derselbe
+Wert; das Fragment ändert den Schlüssel nicht; und zwei Wächter im Quelltext —
+`markSaved` steht **vor** dem `catch` der Sammel-Schleife, und
+`saveDetectedModel` meldet auf vier Erfolgspfaden.
+
+Gegenprobe gegen `origin/main`:
+
+| Prüfung | alt | neu |
+|---|---|---|
+| `markSaved` vor dem `catch` | **False** | True |
+| Häkchen-Aufrufe in `saveDetectedModel` | **0** | 4 |
+| `markSaved` gesamt | 1 | 5 |
+
+Kotlin-Tests: 920 → **927**.
+
+### Grenzen
+
+Der Test prüft Quelltextstruktur und die Regel — nicht, ob Compose das Häkchen
+tatsächlich zeichnet. Es gibt in der Sandbox kein JDK und keinen Emulator.
+
+Der Schlüssel-Vergleich hängt an `UrlKey.of`; `SavedUrlRule.key` benutzt dieselbe
+Funktion wie `model.normalizedKey`. Dass beide Wege übereinstimmen, ist damit
+belegt — nicht, dass `UrlKey.of` die richtige Normalisierung ist. Das war Kapitel
+105 und ist abgeschlossen.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
