@@ -433,6 +433,25 @@ interface Strings {
      * Der Rat: neu laden. Die Seite hat eine aeltere Fassung des Skripts.
      */
     val bridgeStageUnavailable: String
+
+    /**
+     * Rueckmeldung nach einem Export, bei dem etwas fehlt.
+     *
+     * Der Befund (Kapitel 162): Hier stand "Datei gespeichert, aber ohne
+     * Animation: $reason". Der Satz behauptete damit zwei Dinge, die beide
+     * nicht stimmen muessen — und einen davon doppelt:
+     *
+     *   - "ohne Animation" ist falsch, wenn nur Metadaten oder Kameras
+     *     fehlen. Der Nutzer sucht dann den Fehler an der falschen Stelle.
+     *   - "aber" wiegt den Verlust gegen das Speichern auf. Fehlen nur
+     *     Metadaten, ist der Export ansonsten vollstaendig — "aber" klingt
+     *     nach einem groesseren Schaden, als es ist.
+     *   - Fehlen Animationen, stand der Begriff zweimal im Satz:
+     *     "ohne Animation: Animationen und Rigging fehlen im Export".
+     *
+     * [reason] ist bereits ein vollstaendiger Satz (aus `lostText`), der
+     * sagt, WAS fehlt. Der Rahmen davor braucht keine eigene Aussage.
+     */
     fun bridgeSavedWithoutAnimationFmt(reason: String): String
     val bridgeExportBusy: String
     val bridgeExportNotStarted: String

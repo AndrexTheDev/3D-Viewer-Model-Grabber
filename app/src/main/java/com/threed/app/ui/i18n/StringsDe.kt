@@ -561,7 +561,10 @@ object StringsDe : Strings {
             "Seite neu und starte den Export erneut."
 
     override fun bridgeSavedWithoutAnimationFmt(reason: String) =
-        "Datei gespeichert, aber ohne Animation: $reason"
+        // Kapitel 162: Vorher "Datei gespeichert, aber ohne Animation: $reason".
+        // Das behauptete einen Animationsverlust auch dann, wenn nur Metadaten
+        // fehlten, und dopelte den Begriff, wenn Animationen wirklich fehlten.
+        "Datei gespeichert. Fehlt im Export: $reason"
     override val bridgeExportBusy = "Zu viele gleichzeitige Exporte — bitte kurz warten"
     override val bridgeExportNotStarted = "Export konnte nicht gestartet werden"
     override fun bridgeExportChunkFailedFmt(reason: String) =
