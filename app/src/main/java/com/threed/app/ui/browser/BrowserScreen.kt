@@ -130,7 +130,7 @@ fun BrowserScreen(container: AppContainer) {
     var busy by remember { mutableStateOf<BusyStatus.State?>(null) }
     var busyElapsed by remember { mutableLongStateOf(0L) }
     var isExtracting by remember { mutableStateOf(false) }
-    var savedBefore by remember { mutableStateOf(0) }
+    var savedBefore by remember { mutableStateOf(0L) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -156,7 +156,9 @@ fun BrowserScreen(container: AppContainer) {
     val webViewClient = session.client!!
 
     val detected by bridge.detected.collectAsState()
-    val savedCount by bridge.savedCount.collectAsState()
+    // Kapitel 151: `bridge.savedCount` wird hier nicht mehr beobachtet —
+    // der Zaehler kam nie an, wenn „Alle speichern" gespeichert hat.
+    // Die Ereignisse liefert `repository.saved` (Zaehler und ID zusammen).
     val errors by bridge.errors.collectAsState()
     val messages by bridge.messages.collectAsState()
     val savedUrls by bridge.savedUrls.collectAsState()
@@ -704,13 +706,27 @@ fun BrowserScreen(container: AppContainer) {
     }
 
     // Rueckmeldung: hat der Szene-Export etwas gespeichert?
-    LaunchedEffect(savedCount) {
-        if (savedCount > savedBefore) {
-            savedBefore = savedCount
+    // Kapitel 151: EIN Ereignis statt zweier Zustaende.
+    //
+    // Vorher: `LaunchedEffect(savedCount)` beobachtete den Zaehler der
+    // Bruecke, und `captureThumbnail` las `repository.lastSavedModelId`
+    // selbst. Zwei Quellen, die zusammengehoeren mussten, aber nicht
+    // gekoppelt waren:
+    //
+    //  - „Alle speichern" (`downloadIfNew`) erhoehte `savedCount` nie —
+    //    diese Modelle bekamen kein Vorschaubild, ohne dass es irgendwo stand.
+    //  - Wer den Zaehler erhoehte, konnte eine ID aus einem anderen
+    //    Speichervorgang lesen.
+    //
+    // Jetzt liefert `repository.saved` beides zusammen: Zaehler und ID.
+    val savedEvent by container.repository.saved.collectAsState()
+    LaunchedEffect(savedEvent.count) {
+        if (savedEvent.count > savedBefore) {
+            savedBefore = savedEvent.count
             snackbar.showSnackbar(t.sceneSaved)
-            captureThumbnail(webView, container, scope)
-        } else if (savedCount < savedBefore) {
-            savedBefore = savedCount
+            captureThumbnail(webView, container, scope, savedEvent.modelId)
+        } else if (savedEvent.count < savedBefore) {
+            savedBefore = savedEvent.count
         }
     }
 
@@ -760,9 +776,18 @@ fun BrowserScreen(container: AppContainer) {
 private fun captureThumbnail(
     webView: WebView,
     container: AppContainer,
-    scope: kotlinx.coroutines.CoroutineScope
+    scope: kotlinx.coroutines.CoroutineScope,
+    /**
+     * Das Modell, zu dem der Screenshot gehoert.
+     *
+     * Kapitel 151: Vorher las diese Funktion `repository.lastSavedModelId`
+     * selbst. Der Wert konnte inzwischen zu einem *anderen* Modell gehoeren —
+     * die ID kam aus einem globalen Feld, das Ereignis aus einem Zaehler in
+     * der Bruecke. Jetzt kommt beides aus derselben Quelle.
+     */
+    modelId: Long? = container.repository.lastSavedModelId
 ) {
-    val modelId = container.repository.lastSavedModelId ?: return
+    if (modelId == null) return
     try {
         // Skalierter Screenshot (Breite max. 512 px) für kleine Dateien
         val contentWidth = webView.width.takeIf { it > 0 } ?: 1080
