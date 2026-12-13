@@ -12778,6 +12778,98 @@ diesem Gerät.
 | Tests für den Namenskonflikt | 0 | 10 |
 | Kotlin-Tests | 895 | 905 |
 
+## 150. Zwei Wörter, zwei Bedeutungen, eine Zeile
+
+`ModelDetailScreen.kt` (701 Zeilen) — die größte ungelesene Datei der
+Oberfläche. Vorschau, Aktionen, Metadaten, Warnungen. Der Befund ist klein
+und steht an der sichtbarsten Stelle.
+
+### 150.1 Der Befund
+
+```kotlin
+Text(t.metadata, style = MaterialTheme.typography.titleMedium)   // Überschrift
+...
+if (model.hasExtras) MetadataRow(t.metadata, t.yes)              // Zeile
+```
+
+Dieselbe Zeichenkette an zwei Stellen mit zwei Bedeutungen. Auf dem Schirm:
+
+```
+Metadaten                    ← Abschnittstitel
+Format            GLB
+Größe             4,2 MB
+...
+Metadaten         Ja         ← Zeile
+```
+
+„Metadaten: Ja" soll sagen: *das GLB enthält einen nicht-leeren
+`extras`-Block.* Unter der Überschrift „Metadaten" gelesen heißt es dagegen
+nichts — alles darunter sind Metadaten.
+
+### 150.2 Der Fix
+
+```kotlin
+val extrasBlock: String   // DE: "Zusatzangaben (extras)", EN: "Extra data (extras)"
+```
+
+Auf dem Schirm steht jetzt:
+
+```
+Metadaten                    ← Abschnittstitel
+...
+Zusatzangaben (extras)   Ja  ← Zeile
+```
+
+### 150.3 Der Wächter ist der eigentliche Gewinn
+
+Ein einzelner Fall ist schnell behoben. Interessant ist das **Muster**: Ein
+Text, der als Abschnittstitel dient, taucht gleichzeitig als Zeilenlabel auf.
+Das lässt sich prüfen, ohne den einen Fall zu kennen:
+
+```kotlin
+val titel = Regex("""Text\(\s*t\.(\w+)\s*,\s*style = MaterialTheme\.typography\.title""")
+    .findAll(text).map { it.groupValues[1] }.toSet()
+
+val doppelt = titel.filter { name -> text.contains("MetadataRow(t.$name,") }
+```
+
+Der Test scheitert, sobald irgendein Überschriftstext auch als Zeilenlabel
+verwendet wird — nicht nur `metadata`. Gegen die alte Fassung gerechnet:
+`ROT (['metadata'])`.
+
+### 150.4 Zwei geprüfte Verdachtsfälle ohne Befund
+
+1. **`exportMessage` deckt alle `ExportResult`-Fälle ab.** Die `when` ist
+   erschöpfend über `Done`, `SourceMissing`, `PermissionNeeded`, `NoSpace`,
+   `Rejected` — genau die fünf Typen des `sealed interface`. Geprüft, indem
+   die Schnittstelle vollständig gelesen wurde; `classify` erzeugt nur diese.
+   **Hält.**
+2. **Die Berechtigungsprüfung steht zweimal da** — einmal in
+   `ModelFileStore.needsLegacyPermission()`, einmal nachgebaut im
+   DetailScreen. Die beiden Ausdrücke sind heute **identisch** (gemessen:
+   `SDK_INT < Q && checkSelfPermission(WRITE_EXTERNAL_STORAGE) != GRANTED`),
+   also kein Verhaltensfehler. Nicht geändert: Der nachgebaute Ausdruck
+   bräuchte ein `@Suppress("DEPRECATION")` in einer Datei ohne
+   `allWarningsAsErrors`-Ausnahme, und das Risiko einer Compiler-Warnung im
+   Release-Build wäre größer als der Nutzen einer Auslagerung. **Als Befund
+   benannt, nicht behoben.**
+
+### 150.5 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „die extras-Zeile benutzt nicht dasselbe Label" | **rot** | grün |
+| „kein Abschnitt benutzt einen Ueberschriftstext als Zeilenlabel" | **rot** | grün |
+| „der neue Text existiert in beiden Sprachen" | — | grün |
+
+### 150.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| „Metadaten" doppelt mit zwei Bedeutungen | ja | nein |
+| Wächter gegen das Muster | — | 1 Test |
+| Kotlin-Tests | 905 | 908 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

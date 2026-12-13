@@ -221,6 +221,16 @@ interface Strings {
     val fileGone: String
     val noAppToOpen: String
     val metadata: String
+
+    /**
+     * Kapitel 150: Label fuer den `extras`-Block im GLB.
+     *
+     * Der Befund: Die Zeile benutzte [metadata] — dieselbe Zeichenkette wie
+     * die Ueberschrift des Abschnitts. Auf dem Schirm stand "Metadaten" als
+     * Titel und "Metadaten: Ja" als Zeile darunter, mit zwei verschiedenen
+     * Bedeutungen.
+     */
+    val extrasBlock: String
     val format: String
     val size: String
     val source: String
