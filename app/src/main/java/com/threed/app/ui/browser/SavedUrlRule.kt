@@ -70,6 +70,50 @@ object SavedUrlRule {
     }
 
     /**
+     * Führt den Merksatz auf das zurück, was er beschreiben soll: die
+     * Bibliothek selbst.
+     *
+     * Kapitel 154. Der Befund: `savedUrls` wurde 1:1 gepflegt — gesetzt beim
+     * Speichern, geleert beim Seitenwechsel. Abgeleitet nie. Damit gibt es
+     * zwei Wege, auf denen er von der Bibliothek abdriftet:
+     *
+     *  1. **Löschen.** `ModelRepository.delete` entfernt Datei, Vorschaubild
+     *     und Zeile — `savedUrls` bleibt unberührt. Wer ein Modell löscht und
+     *     auf dieselbe Seite zurückkehrt, sieht dort ein Häkchen für ein
+     *     Modell, das nicht mehr existiert. Der Knopf ist weg, der Weg dorthin
+     *     versperrt.
+     *  2. **Seitenwechsel.** `onPageStarted` ruft `resetDetected()` und leert
+     *     den Satz. Die Bibliothek behält ihre Einträge. Nach der Rückkehr im
+     *     Verlauf oder einem erneuten Seitenaufruf sind alle Häkchen weg,
+     *     obwohl nichts gelöscht wurde. Das ist derselbe Fehler wie Kapitel
+     *     153, nur andersherum: nicht „Häkchen, wo keines hingehört", sondern
+     *     „kein Häkchen, wo eines hingehört".
+     *
+     * Die Lösung ist nicht ein weiterer Pflegepunkt (`delete` meldet zurück,
+     * `resetDetected` fragt nach), sondern die Ableitung: Der Satz wird aus
+     * der Liste der vorhandenen Modelle gebildet. Was nicht in der Bibliothek
+     * liegt, kann kein Häkchen haben; was dort liegt, bekommt eines.
+     *
+     * Kein Zuschlag aus der Bruecke. Der erste Versuch dieses Kapitels
+     * vereinigte den abgeleiteten Satz mit `bridge.savedUrls` — in der
+     * Annahme, die Bibliothek laufe der Anzeige nach. Die Gegenprobe zeigte
+     * das Gegenteil: `markSaved` wird beim Loeschen nie zurueckgenommen,
+     * also brachte die Vereinigung genau den Befund 1 zurueck, den sie
+     * beheben sollte. Und der Zuschlag war unnoetig — das Schreiben in die
+     * Datenbank passiert VOR `markSaved`, und `observeModels()` ist ein
+     * Room-Flow, der die neue Zeile selbst emittiert.
+     *
+     * @param library alle Modelle, die gerade in der Bibliothek liegen
+     */
+    fun fromLibrary(
+        library: List<com.threed.app.data.db.ExtractedModelEntity>
+    ): Set<String> = library.mapNotNullTo(HashSet(library.size)) { model ->
+        model.sourceUrl
+            .takeIf { it.isNotBlank() }
+            ?.let { UrlKey.of(it) }
+    }
+
+    /**
      * Der Schlüssel, unter dem eine URL im Satz steht.
      *
      * `savedUrls` enthält normalisierte Schlüssel, die Liste fragt mit
