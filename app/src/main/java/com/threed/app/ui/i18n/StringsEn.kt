@@ -198,6 +198,7 @@ object StringsEn : Strings {
     override val fileGone = "The file is no longer there"
     override val noAppToOpen = "No app found that can open this format"
     override val metadata = "Metadata"
+    override val extrasBlock = "Extra data (extras)"
     override val format = "Format"
     override val size = "Size"
     override val source = "Source"

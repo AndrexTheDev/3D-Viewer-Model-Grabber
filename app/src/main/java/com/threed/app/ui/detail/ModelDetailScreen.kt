@@ -608,7 +608,10 @@ private fun MetadataSection(model: ExtractedModelEntity) {
         model.gltfVersion?.let { MetadataRow(t.gltfVersion, it) }
         model.generator?.let { MetadataRow(t.generator, it) }
         model.copyright?.let { MetadataRow(t.copyright, it) }
-        if (model.hasExtras) MetadataRow(t.metadata, t.yes)
+        // Kapitel 150: eigener Text. Vorher stand hier `t.metadata` — dieselbe
+        // Zeichenkette wie die Ueberschrift dieses Abschnitts. Auf dem Schirm
+        // hiess es dann oben "Metadaten" und in der Liste "Metadaten  Ja".
+        if (model.hasExtras) MetadataRow(t.extrasBlock, t.yes)
         model.extensionsUsed?.takeIf { it.isNotBlank() }?.let {
             MetadataRow(t.extensions, it.replace(",", ", "))
         }
