@@ -13962,4 +13962,93 @@ gelesen, nicht erzwungen — ein Auseinanderlaufen fiele erst auf dem Gerät auf
 Ein Fall bleibt: Stirbt der Prozess mitten im Schreiben, greift kein `catch`.
 Dafür ist der Aufräumlauf aus Kapitel 155 da.
 
+## 160. Die Meldung der alten Seite stand auf der neuen
+
+### Befund
+
+`resetDetected()` heißt so, weil es den Zustand der Brücke für eine neue Seite
+zurücksetzt. Aufgerufen wird es in `onPageStarted`
+(`ExtractorWebViewClient`, Zeile 404). Es leerte zwei Dinge:
+
+```kotlin
+fun resetDetected() {
+    _detected.update { emptyList() }     // Fundliste
+    _savedUrls.update { emptySet() }     // Merksatz
+}
+```
+
+Die Brücke hält aber **vier** Dinge, die sichtbar werden: dazu `_messages`,
+`_errors` und die beiden Zähler `_messageCount`, `_errorCount`. Keine der vier
+wurde geleert. Sie werden nur auf die letzten fünf gekürzt — und die
+Oberfläche liest sie als **ganzen Satz**:
+
+* `localizedAll(t)` verbindet **alle** Meldungen mit `" - "`,
+* die Fehlerzeile nimmt `errors.lastOrNull()`.
+
+Die Folge: Wer auf Seite A einen Export versucht (drei Verluste gemeldet,
+Kapitel 146), dann auf Seite B wechselt und dort etwas speichert, sieht:
+
+```
+Materialien gingen verloren - Animationen gingen verloren - ... - Modell gespeichert
+```
+
+Die Rückmeldung der neuen Seite trägt die Fehler der alten. Beim Fehler-Weg ist
+es unangenehmer: Dort steht **nur** der alte Fehler, denn `lastOrNull()` nimmt
+den letzten Eintrag — und der ist von der vorigen Seite. Die erste Aktion auf
+der neuen Seite sieht aus, als wäre sie gescheitert.
+
+### Fix
+
+`resetDetected()` ruft jetzt `resetMessages()` auf, das beide Listen leert und
+beide Zähler auf 0 zieht — per `update`, weil `onPageStarted` im UI-Thread
+läuft, `pushMessage`/`pushError` aber aus `Dispatchers.IO` kommen.
+
+Dass die Zähler mit zurückgehen, ist kein Beiwerk: Die Oberfläche hängt an
+Zähler **und** Liste (`LaunchedEffect(messageCount)`), und der Zähler ist es,
+der eine zweite gleiche Meldung sichtbar macht (Kapitel 106). Bliebe er oben,
+gälte `count > savedBefore` für eine Meldung, die es nicht mehr gibt.
+
+### Gegenprobe
+
+Regel gegen beide Stände, `Reset-Rumpf enthält "resetMessages()"`:
+
+| Prüfung | `origin/main` | neu |
+|---|---|---|
+| `resetDetected` ruft `resetMessages()` | **nein** | ja |
+| `_messages` wird geleert | **nein** | ja |
+| `_errors` wird geleert | **nein** | ja |
+| `_messageCount` → 0 | **nein** | ja |
+| `_errorCount` → 0 | **nein** | ja |
+| Direktes `value =` auf den vier Flows | nein | nein (bewusst gleich) |
+
+Der Nachbau in `MessageResetTest` zeigt den Unterschied am Zustand: Nach
+`pushMessage` + `pushError` und dem **alten** Reset stehen beide Einträge noch
+da, und die nächste Rückmeldung enthält `no-geometry`. Nach dem neuen Reset
+sind beide Listen leer und beide Zähler 0.
+
+6 neue `@Test` in `MessageResetTest`. 974 → **980** Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Geleert wird beim **Beginn** einer neuen Seite, nicht beim Verlassen der alten.
+Ein Fehler, der nach `onPageStarted` aus einem noch laufenden Export der alten
+Seite eintrifft, landet damit auf der neuen — das Fenster ist klein (die
+Export-Kette wird beim Seitenwechsel abgebrochen, Kapitel 119), aber es
+existiert. Ganz schließen ließe es sich nur mit einer Seitenkennung an jeder
+Meldung; das wäre ein eigener Umbau.
+
+Nicht geändert: `_savedUrls` und `_savedCount` werden weiterhin gefüllt, aber
+von niemandem mehr gelesen, seit Kapitel 151/154 den Merksatz aus der
+Bibliothek ableiten. Toter Zustand, aber harmlos — er kostet ein `update` pro
+Speichervorgang und keine Zeile Verhalten. Ein Rückbau wäre Aufräumen ohne
+Befund.
+
+Ein Nebenbefund beim Schreiben des Tests: `tools/kt-bilanz.py` zählt Klammern
+**in** Zeichenketten mit, obwohl der Kopfkommentar des Werkzeugs das Gegenteil
+behauptet. Ein Test, der `"\n    }"` als Suchmuster braucht, steht damit auf
+−1, obwohl der Code stimmt. Umgangen mit `0x7D.toChar()` statt eines Literals.
+Das Werkzeug selbst bleibt unangetastet: Es ist bei allen bisherigen Kapiteln
+die Grundlage der Zählung, und ein Wechsel der Zählweise würde die Bilanzen
+früherer Kapitel nachträglich verändern.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

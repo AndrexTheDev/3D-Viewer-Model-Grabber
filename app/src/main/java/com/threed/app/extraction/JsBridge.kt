@@ -130,6 +130,39 @@ class JsBridge(
     fun resetDetected() {
         _detected.update { emptyList() }
         _savedUrls.update { emptySet() }
+        resetMessages()
+    }
+
+    /**
+     * Leert Meldungen und Fehler — und zieht die beiden Zaehler auf 0 zurueck.
+     *
+     * Der Befund (Kapitel 160): `resetDetected()` leerte die Fundliste und den
+     * Merksatz, aber nicht die Meldungs- und Fehlerlisten. Beide werden auf
+     * die letzten fuenf gekuerzt und nie geleert, und die Oberflaeche liest
+     * sie als GANZEN Satz:
+     *
+     *   - `localizedAll` verbindet alle Meldungen mit " - ",
+     *   - die Fehlerzeile nimmt `errors.lastOrNull()`.
+     *
+     * Wer auf einer Seite fehlgeschlagene Exporte hatte und weiterklickt,
+     * sieht deren Meldungen als Teil der Rueckmeldung der naechsten Seite.
+     * Besonders unangenehm: ein Fehler von der alten Seite erscheint
+     * womoeglich bei der ersten Aktion auf der neuen — als waere sie
+     * gescheitert.
+     *
+     * Warum auch die Zaehler: Die Oberflaeche haengt an Zaehler UND Liste
+     * (sonst bliebe eine zweite gleiche Meldung unsichtbar, Kapitel 106).
+     * Beides muss in dieselbe Richtung, sonst gilt anschliessend
+     * `count > savedBefore` fuer eine Meldung, die es gar nicht mehr gibt.
+     *
+     * `update` statt `value =` wie ueberall sonst: `onPageStarted` laeuft im
+     * UI-Thread, `pushMessage`/`pushError` kommen aus `Dispatchers.IO`.
+     */
+    private fun resetMessages() {
+        _messages.update { emptyList() }
+        _errors.update { emptyList() }
+        _messageCount.update { 0 }
+        _errorCount.update { 0 }
     }
 
     /**
