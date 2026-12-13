@@ -13753,4 +13753,102 @@ Nicht geprüft: ob **andere** Bildschirme dasselbe Problem haben. `BrowserScreen
 hält seinen Zustand in der `BrowserSession` (bewusst, Kapitel 115),
 `SettingsScreen` ist nicht durchsucht.
 
+## 158. Die Hilfe-Suche fand nicht, was auf dem Bildschirm stand
+
+Der Erststart-Fluss (`SetupWizard`, `legalPending`, `LegalNoticeGate`) wurde
+zuerst geprüft — und ist sauber: „Überspringen" gibt es nur auf dem ersten
+Schritt, auf dem Schritt „Rechtliches" führt nur „Weiter" und setzt die
+Einwilligung, und das `LegalNoticeGate` fängt jeden Weg ab, der ohne
+Zustimmung endet. Der Verdacht war falsch; `ConsentFlowTest` hält die Trennung
+fest.
+
+Der Befund lag eine Datei weiter, in `HelpScreen`.
+
+### Der Anlass
+
+Die Hilfetexte enthalten Markdown-Marker. `formatHelpText` entfernt sie beim
+Rendern:
+
+```kotlin
+formatHelpText("Start **wichtig** Ende").text   // → "Start wichtig Ende"
+```
+
+Die Suche lief aber gegen den **rohen** Text:
+
+```kotlin
+val visible = remember(topics, query) {
+    topics.filter { topic ->
+        topic.title.contains(needle, ignoreCase = true) ||
+            topic.body.contains(needle, ignoreCase = true)     // ← roh
+    }
+}
+```
+
+### Was das kostet
+
+Im Hilfetext steht:
+
+> „1. Geh in den Tab **Browser** und tippe oder füge die Adresse ein."
+
+Auf dem Bildschirm liest der Nutzer **„Tab Browser"**. Gibt er das in die Suche
+ein, prüft der Code gegen `Tab **Browser**` — und findet nichts.
+
+| Suchbegriff | alt | neu |
+|---|---|---|
+| `Tab Browser` | **kein Treffer** | Treffer |
+| `Rundknopf unten` | **kein Treffer** | Treffer |
+| `wichtig Ende` | **kein Treffer** | Treffer |
+| `Browser` | Treffer | Treffer |
+| `ohne Marker` | Treffer | Treffer |
+
+Für den Nutzer ist „kein Treffer" nicht von „dazu gibt es keinen Abschnitt" zu
+unterscheiden. Der Abschnitt war da; die Suche sah Zeichen, die niemand sieht.
+
+Besonders unangenehm: Die Treffer, die **funktionieren**, sind genau die
+einzelnen Wörter (`Browser`). Je präziser der Nutzer sucht, desto eher scheitert
+er — die Suche bestraft die richtige Eingabe.
+
+### Der Fix
+
+```kotlin
+HelpSearch.visibleText(topic.body).contains(needle, ignoreCase = true)
+```
+
+`HelpSearch.visibleText` bildet dieselbe Regel ab wie `formatHelpText`:
+`**` verschwindet **paarweise**, ein einzelner Marker bleibt stehen (so rendert
+`formatHelpText` ihn auch — Kapitel 122 hielt fest, dass ein Tippfehler im Text
+keine Zeile kosten darf).
+
+Die Äquivalenz ist nicht behauptet, sondern gemessen: Über **90** Hilfe- und
+Wizard-Texte (45 je Sprache) liefert `visibleText` genau denselben String wie
+`formatHelpText(...).text` — **keine Abweichung**. Der Test prüft das an
+denselben Fällen wie `HelpTextTest`.
+
+### Was der Test festhält
+
+`HelpSearchTest` (9 `@Test`): einfacher Text bleibt unverändert; Marker
+verschwinden wie beim Rendern; mehrere Marker alle; ein einzelner bleibt stehen;
+Text nach einem einzelnen Marker bleibt erhalten; die Suche findet einen
+Ausdruck **über** eine Fettmarkierung hinweg (mit der Gegenprobe, dass der
+Rohtext ihn nicht enthält); der Marker selbst ist kein Suchbegriff mehr;
+`visibleText` stimmt mit `formatHelpText(...).text` überein; und ein Wächter im
+Quelltext — `topic.body.contains(` darf nicht mehr vorkommen,
+`HelpSearch.visibleText(` genau einmal.
+
+Gegenprobe gegen `origin/main`: `topic.body.contains` `1 → 0`,
+`HelpSearch.visibleText` `0 → 1`, `object HelpSearch` fehlte ganz. Im Verhalten
+drehen sich drei von fünf Suchbegriffen von „kein Treffer" zu „Treffer"; die
+beiden, die vorher funktionierten, bleiben unverändert.
+
+Kotlin-Tests: 959 → **968**.
+
+### Grenzen
+
+Der Test prüft `visibleText` gegen `formatHelpText` — beides im selben Projekt,
+also nicht gegen die Compose-Darstellung selbst. Die Suche bleibt eine
+`contains`-Prüfung ohne Wortgrenzen: „Browser" trifft auch „Browserverlauf".
+
+Nicht geprüft: ob der Wizard inhaltlich das Richtige erklärt. Acht Schritte,
+zwei Sprachen — das ist eine redaktionelle Frage, keine des Codes.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

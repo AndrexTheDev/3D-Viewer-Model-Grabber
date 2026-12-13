@@ -70,7 +70,16 @@ fun HelpScreen(onStartWizard: () -> Unit) {
         if (needle.isEmpty()) topics
         else topics.filter { topic ->
             topic.title.contains(needle, ignoreCase = true) ||
-                topic.body.contains(needle, ignoreCase = true)
+                // Kapitel 158: Gegen den SICHTBAREN Text suchen, nicht gegen
+                // den rohen.
+                //
+                // Der Befund: Hier stand `topic.body.contains(needle)`. Der
+                // Body enthaelt Markdown-Marker (`**Browser**`), gerendert
+                // wird er ohne sie (siehe `formatHelpText`). Wer „Tab
+                // Browser" eingibt — genau das, was auf dem Bildschirm
+                // steht — fand nichts, weil im Rohtext `Tab **Browser**`
+                // steht. Die Suche sah Zeichen, die der Nutzer nie sieht.
+                HelpSearch.visibleText(topic.body).contains(needle, ignoreCase = true)
         }
     }
 
@@ -220,3 +229,48 @@ private fun helpTopics(t: Strings): List<HelpTopic> = listOf(
     HelpTopic("legal", t.helpSectionLegal, t.helpBodyLegal),
     HelpTopic("glossary", t.helpSectionGlossary, t.helpBodyGlossary)
 )
+
+/**
+ * Kapitel 158: Die Hilfe-Suche fand nicht, was auf dem Bildschirm stand.
+ *
+ * `formatHelpText` entfernt die `**`-Marker beim Rendern — die Suche lief
+ * aber gegen den rohen Text. Wer „Tab Browser" eingab (so steht es auf dem
+ * Bildschirm), traf auf `Tab **Browser**` und fand nichts.
+ *
+ * Fuer den Nutzer ist das nicht unterscheidbar von „dazu gibt es keinen
+ * Abschnitt". Der Text war da, die Suche sah ihn nur anders.
+ */
+object HelpSearch {
+
+    /**
+     * Der Text, den `formatHelpText` anzeigen wuerde — ohne Marker.
+     *
+     * Bewusst dieselbe Regel: `**` verschwindet paarweise. Ein einzelnes
+     * `**` ohne Gegenstueck bleibt stehen (so rendert `formatHelpText` es
+     * auch) — die Suche soll nicht mehr verstecken als die Anzeige.
+     */
+    fun visibleText(raw: String): String {
+        // `substring` statt `append(raw, start, end)`: Letzteres haengt an
+        // der Ueberladung `append(CharSequence, Int, Int)` und ist je nach
+        // Kotlin-Version mehrdeutig. `substring` ist eindeutig.
+        val aus = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val start = raw.indexOf("**", i)
+            if (start < 0) {
+                aus.append(raw.substring(i))
+                break
+            }
+            aus.append(raw.substring(i, start))
+            val ende = raw.indexOf("**", start + 2)
+            if (ende < 0) {
+                // Kein Gegenstueck: unveraendert uebernehmen, wie beim Rendern.
+                aus.append(raw.substring(start))
+                break
+            }
+            aus.append(raw.substring(start + 2, ende))
+            i = ende + 2
+        }
+        return aus.toString()
+    }
+}
