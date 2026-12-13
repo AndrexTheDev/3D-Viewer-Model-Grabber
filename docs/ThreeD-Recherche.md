@@ -13382,4 +13382,136 @@ Eine Lücke bleibt bewusst offen: Ein Modell, dessen **Datei** verschwunden ist,
 aber dessen Zeile noch steht, gilt weiterhin als gespeichert — bis
 `pruneMissingFiles` läuft. Das ist ein eigener Befund.
 
+## 155. Aufräumen kannte nur eine Richtung
+
+Kapitel 154 endete mit einer offengelegten Lücke: Ein Modell, dessen Datei
+verschwunden ist, dessen Zeile aber steht, gilt bis `pruneMissingFiles` als
+gespeichert. Beim Nachmessen dieser Funktion fiel die andere Richtung auf.
+
+### Der Aufräumlauf
+
+```kotlin
+suspend fun pruneMissingFiles(): Int = withContext(Dispatchers.IO) {
+    val missing = dao.allOnce().filter { !File(it.filePath).exists() }
+    missing.forEach {
+        it.thumbnailPath?.let { t -> fileStore.delete(t) }
+        dao.delete(it)
+    }
+    missing.size
+}
+```
+
+Die eine Frage lautet: **Gibt es zu jedem Eintrag eine Datei?** Wenn nicht, weg
+damit. Die umgekehrte Frage wird nirgends gestellt: **Gibt es zu jeder Datei
+einen Eintrag?**
+
+### Warum die zweite Richtung zählt
+
+Der Schreibpfad lädt sie ein, denn er schreibt in dieser Reihenfolge:
+
+```kotlin
+val file = fileStore.saveModel(bytes, format)   // Datei liegt jetzt da
+insertRecord(file = file, …)                    // … und erst jetzt der Eintrag
+```
+
+Bricht zwischen den beiden Zeilen etwas ab — der Prozess wird beendet, der
+Speicher ist voll, `insertRecord` wirft — dann bleibt die Datei liegen. Sie ist
+für den Nutzer unsichtbar, denn die Bibliothek zeigt Einträge. Und keine
+Reinigung erfasst sie: `pruneMissingFiles` sucht Dateien zu Einträgen, nicht
+Einträge zu Dateien.
+
+Die Folgen sind leise und dauerhaft: Die Datei belegt Platz bis zur
+Deinstallation. Die Einstellungen zeigen den Verbrauch, „Aufräumen" meldet
+„nichts zu tun" — und der Nutzer kann die Differenz zwischen beiden Zahlen nicht
+auflösen. Für diese App mit 512-MB-Exporten und 1-GB-Gesamtlimit ist das
+relevant.
+
+Dass die Aufräumfunktion überhaupt selbst aufräumt, war übrigens ein
+Unterschied in derselben Klasse: `saveModelStream` löscht die angebrochene Datei
+im `catch` (`file.delete()`), `saveModel` tut das nicht. Bei einem Abbruch
+*innerhalb* der Funktion bleibt dort also eine Datei zurück, die niemand kennt.
+
+### Der Fix
+
+Eine reine Verzeichnisoperation, absichtlich konservativ:
+
+```kotlin
+internal fun orphans(ordner: File, known: Set<String>, now: Long = …): List<File> {
+    val bekannt = known.mapNotNullTo(HashSet(known.size)) { File(it).name.takeIf { n -> n.isNotBlank() } }
+    return ordner.listFiles()
+        ?.filter { it.isFile }
+        ?.filter { datei ->
+            datei.name !in bekannt &&
+                OWN_NAME.matches(datei.name) &&
+                now - datei.lastModified() > ORPHAN_GRACE_MS
+        }
+        ?.sortedBy { it.name }
+        .orEmpty()
+}
+```
+
+Drei Bedingungen, alle drei nötig:
+
+1. **Kein Eintrag** — verglichen über den **Dateinamen**, nicht den Pfad:
+   `known` enthält Pfade aus der Datenbank, der Lauf arbeitet im Modellordner.
+2. **Eigener Name** — Muster `<millis>_<seq>[_stream].<endung>`. Nur solche
+   Dateien legt `ModelFileStore` selbst an. Ein fremder Name kann von einem
+   Export, einer älteren Version oder dem System stammen und wird nicht
+   angefasst.
+3. **Schonfrist von einer Stunde** — der Eintrag entsteht unmittelbar nach dem
+   Schreiben. Ein Aufräumlauf im selben Moment sähe eine Datei ohne Eintrag, die
+   eine Millisekunde später einen bekommt, und würde ein frisch gespeichertes
+   Modell löschen.
+
+Im Aufräumlauf:
+
+```kotlin
+val verbliebene = dao.allOnce().mapTo(HashSet()) { it.filePath }
+fileStore.deleteOrphans(verbliebene)
+```
+
+### Was der Test festhält
+
+`OrphanFileTest` (10 `@Test`) — mit einem echten `TemporaryFolder`, nicht mit
+Attrappen: eine Datei ohne Eintrag ist eine Waise; eine mit Eintrag bleibt; der
+Vergleich läuft über den Dateinamen (der blosse Name schützt ebenfalls); eine
+frische Datei bleibt; fremde Namen bleiben; das `_stream`-Muster wird erkannt;
+ein gemischter Ordner meldet genau eine Waise; ohne Waisen ist die Liste leer;
+ein fehlendes Verzeichnis ergibt eine leere Liste statt eines Absturzes; und ein
+Wächter im Quelltext — `pruneMissingFiles` ruft `deleteOrphans` und liest die
+bekannten Pfade aus der Datenbank.
+
+Gegenprobe gegen `origin/main`:
+
+| Prüfung | alt | neu |
+|---|---|---|
+| `orphans` definiert | **fehlt** | vorhanden |
+| `deleteOrphans` definiert | **fehlt** | vorhanden |
+| `pruneMissingFiles` ruft `deleteOrphans` | **fehlt** | vorhanden |
+| Fall „Datei ohne Eintrag" | **0 gemeldet** | 1 gemeldet |
+| Fall „Eintrag ohne Datei" | 1 gemeldet | 1 gemeldet (unverändert) |
+
+Die letzte Zeile ist Absicht: Die bestehende Richtung darf sich nicht ändern.
+
+Kotlin-Tests: 934 → **944**.
+
+### Grenzen
+
+Der Test läuft gegen ein echtes Dateisystem im Temp-Verzeichnis, aber nicht
+gegen Androids `filesDir`. Dass `orphans` den richtigen Ordner bekommt, prüft
+der Quelltext-Wächter, nicht ein Lauf.
+
+Die Schonfrist ist eine Setzung, keine Messung: Eine Stunde ist großzügig
+gewählt, weil Waisen durch Abbrüche entstehen und nicht durch schnelle Abläufe.
+Ein Aufräumlauf unmittelbar nach einem Abbruch lässt die Waise also liegen — sie
+verschwindet beim nächsten.
+
+Nicht behoben: `saveModel` räumt bei einem Abbruch innerhalb der Funktion nicht
+auf, `saveModelStream` schon. Der Aufräumlauf fängt den Fall inzwischen ab, aber
+die Asymmetrie in derselben Klasse bleibt — ein eigener Schritt.
+
+Weiterhin offen (aus Kapitel 154): Eine Zeile, deren Datei fehlt, gilt bis zum
+nächsten Aufräumlauf als gespeichert. Das Häkchen zeigt dann auf eine Datei, die
+sich nicht öffnen lässt.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

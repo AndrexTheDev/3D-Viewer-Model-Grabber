@@ -20,11 +20,99 @@ class ModelFileStore(context: Context) {
 
     companion object {
         const val GLB_MIME = "model/gltf-binary"
+
+        /**
+         * Schonfrist fuer Waisen.
+         *
+         * Der Eintrag zur Datei entsteht unmittelbar nach dem Schreiben; ein
+         * Aufraeumlauf, der im selben Moment startet, saehe eine Datei ohne
+         * Eintrag, die eine Millisekunde spaeter einen bekommt. Eine Stunde
+         * ist grosszuegig — Waisen entstehen durch Abbrueche, nicht durch
+         * schnelle Ablaeufe.
+         */
+        const val ORPHAN_GRACE_MS = 60L * 60 * 1000
+
+        /** Dateinamen, die [uniqueFile] erzeugt: `<millis>_<seq>[_stream].<ext>`. */
+        private val OWN_NAME = Regex("^\\d+_\\d+(_stream)?\\.[A-Za-z0-9]+$")
+
+        /**
+         * Dateien in [ordner], zu denen es keinen Eintrag gibt.
+         *
+         * Absichtlich ohne Android-Typen: eine reine Verzeichnisoperation,
+         * damit die Regel ohne Geraet pruefbar ist. Konservativ in beide
+         * Richtungen — fremde Namen werden nie angefasst, und eine Datei
+         * innerhalb der Schonfrist gilt nicht als Waise.
+         */
+        internal fun orphans(
+            ordner: File,
+            known: Set<String>,
+            now: Long = System.currentTimeMillis()
+        ): List<File> {
+            // Vergleich ueber den Dateinamen: `known` enthaelt Pfade, der
+            // Aufraeumlauf arbeitet im Modellordner.
+            val bekannt = known.mapNotNullTo(HashSet(known.size)) { pfad ->
+                File(pfad).name.takeIf { it.isNotBlank() }
+            }
+            return ordner.listFiles()
+                ?.filter { it.isFile }
+                ?.filter { datei ->
+                    datei.name !in bekannt &&
+                        OWN_NAME.matches(datei.name) &&
+                        // Schonfrist: Eine gerade geschriebene Datei, deren
+                        // Eintrag noch folgt, darf nicht weggeraeumt werden.
+                        now - datei.lastModified() > ORPHAN_GRACE_MS
+                }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        }
     }
 
     private val appContext: Context = context.applicationContext
     private val modelsDir: File = File(appContext.filesDir, "models").apply { mkdirs() }
     private val thumbsDir: File = File(appContext.cacheDir, "thumbs").apply { mkdirs() }
+
+    /**
+     * Kapitel 155: Aufräumen kannte nur eine Richtung.
+     *
+     * `pruneMissingFiles` fragte: Gibt es zu jedem Eintrag eine Datei? Wenn
+     * nicht, Eintrag weg. Die umgekehrte Frage wurde nie gestellt: Gibt es zu
+     * jeder Datei einen Eintrag?
+     *
+     * Der Schreibpfad laedt die Frage ein, denn er schreibt in dieser
+     * Reihenfolge:
+     *
+     * ```kotlin
+     * val file = fileStore.saveModel(bytes, format)   // Datei liegt jetzt da
+     * insertRecord(file = file, …)                    // … und erst jetzt der Eintrag
+     * ```
+     *
+     * Bricht zwischen den beiden Zeilen etwas ab — Prozess beendet, Speicher
+     * voll, Ausnahme aus `insertRecord` —, bleibt die Datei liegen. Sie ist
+     * fuer den Nutzer unsichtbar (die Bibliothek zeigt Eintraege) und wird von
+     * keiner Reinigung erfasst: `pruneMissingFiles` sucht Dateien zu
+     * Eintraegen, nicht Eintraege zu Dateien.
+     *
+     * Folge: Die Datei belegt Platz bis zur Deinstallation. Die Einstellungen
+     * zeigen den Verbrauch, „Aufräumen" meldet „nichts zu tun" — und der
+     * Nutzer kann die Differenz nicht aufloesen.
+     *
+     * Diese Funktion beantwortet die zweite Richtung. Sie ist absichtlich
+     * konservativ: Eine Datei gilt nur dann als Waise, wenn ihr Name dem
+     * Muster von [uniqueFile] entspricht **und** sie nicht in [known] steht.
+     * Alles, was nicht sicher zuzuordnen ist, bleibt liegen.
+     */
+    fun orphanFiles(known: Set<String>, now: Long = System.currentTimeMillis()): List<File> =
+        orphans(modelsDir, known, now)
+
+    /** Loescht die gefundenen Waisen und meldet die freigewordene Menge. */
+    fun deleteOrphans(known: Set<String>, now: Long = System.currentTimeMillis()): Long {
+        var frei = 0L
+        orphanFiles(known, now).forEach { datei ->
+            val groesse = datei.length()
+            if (datei.delete()) frei += groesse
+        }
+        return frei
+    }
 
     /**
      * Eindeutiger Dateiname.

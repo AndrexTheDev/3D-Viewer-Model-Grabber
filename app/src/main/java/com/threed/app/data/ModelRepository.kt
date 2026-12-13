@@ -673,6 +673,15 @@ class ModelRepository(
             it.thumbnailPath?.let { t -> fileStore.delete(t) }
             dao.delete(it)
         }
+        // Kapitel 155: Die zweite Richtung. Bisher fiel hier nur auf, zu
+        // welchem Eintrag keine Datei gehoert — nicht, zu welcher Datei kein
+        // Eintrag. Der Schreibpfad laedt Waisen ein: `saveModel` legt die
+        // Datei an, `insertRecord` folgt gleich darauf; bricht es dazwischen
+        // ab, belegt die Datei Platz, ohne dass sie irgendwo erscheint.
+        // `orphanFiles` ist absichtlich konservativ (Namensmuster plus
+        // Schonfrist) — alles Unklare bleibt liegen.
+        val verbliebene = dao.allOnce().mapTo(HashSet()) { it.filePath }
+        fileStore.deleteOrphans(verbliebene)
         missing.size
     }
 
