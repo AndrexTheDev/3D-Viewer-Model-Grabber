@@ -14051,4 +14051,104 @@ Das Werkzeug selbst bleibt unangetastet: Es ist bei allen bisherigen Kapiteln
 die Grundlage der Zählung, und ein Wechsel der Zählweise würde die Bilanzen
 früherer Kapitel nachträglich verändern.
 
+## 161. Acht Verluste gesammelt, einer gezeigt — und das war der kleinste
+
+### Befund
+
+Kapitel 146 hatte `ExportFidelity.check` repariert: Statt beim ersten Verlust
+abzubrechen, sammelt es jetzt alle in `outcome.all`, sortiert nach Schwere.
+Der Kommentar dort sagt es deutlich — "Alle Verluste melden, nicht nur den
+ersten." Und `JsBridge.reportFidelity` tat genau das:
+
+```kotlin
+outcome.all.forEach { verlust ->
+    pushError(BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION, verlust.name)
+}
+```
+
+Nur: Die Oberfläche zeigt davon **einen** (`errors.lastOrNull()`, Kapitel 160
+hat das gerade erst dokumentiert). Und `lastOrNull()` nimmt den **letzten** —
+in einer nach Schwere sortierten Liste also den **unwichtigsten**.
+
+Gemessen an `check` sind acht Verluste gleichzeitig möglich:
+
+| Verlust | Bedingung |
+|---|---|
+| `ANIMATIONS_AND_RIGGING` | Animationen **und** Skins weg |
+| `ANIMATIONS_AND_MATERIALS` | Animationen plus Materialien/Texturen weg |
+| `ANIMATIONS_ONLY`, `RIGGING_ONLY` | je einzeln |
+| `MATERIALS_ONLY`, `TEXTURES_ONLY` | je einzeln |
+| `MORPHS_ONLY`, `LIGHTS_ONLY`, `CAMERAS_ONLY`, `METADATA_ONLY` | je einzeln |
+
+Bei einem Export, der nichts davon mitnimmt, schickte die Brücke sieben
+Meldungen. Die Liste hält fünf (`.takeLast(5)`) — die **ersten beiden fielen
+also schon in der Brücke weg**, darunter `ANIMATIONS_AND_RIGGING`, der
+schwerste Fall. Von den fünf verbliebenen zeigte die Oberfläche den letzten:
+`METADATA_ONLY`.
+
+Der Nutzer las:
+
+> Datei gespeichert, aber ohne Animation: Metadaten fehlen
+
+während Animationen, Rigging, Materialien, Texturen, Morphs, Lichter und
+Kameras ebenfalls weg waren. Die Formulierung ist zudem irreführend: Der Satz
+beginnt mit "ohne Animation", gemeint war "ohne Metadaten".
+
+Zweiter Schaden: Die fünf Einträge verdrängten jede andere Meldung aus der
+Liste. Eine Fehlermeldung, die während des Exports auflief, war weg.
+
+### Fix
+
+Die ganze Reihe reist in **einer** Meldung, getrennt durch `|`:
+
+```kotlin
+pushError(
+    BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION,
+    outcome.all.joinToString("|") { it.name }
+)
+```
+
+`BridgeMessages.lostTextOf` zerlegt sie und übersetzt jeden Teil — in der
+Reihenfolge, in der sie kommen, also schwerster Verlust zuerst. Ein einzelner
+Wert bleibt unverändert (`lostText` fällt dafür durch), damit der häufige Fall
+denselben Wortlaut behält.
+
+Ein Zähler bleibt ein Zähler: Sieben Verluste sind **ein** Vorgang, nicht
+sieben. Deshalb eine Meldung, nicht sieben.
+
+### Gegenprobe
+
+| Prüfung | `origin/main` | neu |
+|---|---|---|
+| `pushError` in Schleife über `outcome.all` | **ja** | nein |
+| `outcome.all.joinToString` | **nein** | ja |
+| `lostTextOf` / `LOST_SEPARATOR` | **fehlt** | vorhanden |
+| Meldungen für sieben Verluste | **7** (5 nach Kürzung) | 1 |
+| davon sichtbar | **1** — der unwichtigste | alle |
+| Einzelner Verlust, Wortlaut | gleich | gleich *(bewusst)* |
+
+`LostLossTextTest` prüft gegen die echten `StringsDe`/`StringsEn`: dass jede
+der zehn Kennungen in beiden Sprachen übersetzt wird (kein roher Name im
+Satz), dass die Reihenfolge erhalten bleibt, dass leere Trenner (`"A||B"`)
+keinen leeren Satz erzeugen und dass `check` weiterhin alle Verluste liefert.
+
+989 Kotlin-Tests (von 980), JS 235/0.
+
+### Grenzen
+
+Der Text wird lang: Sieben Verluste in einem Satz sind ein Bandwurm. Das ist
+die bewusste Wahl gegenüber "einer sichtbar, sechs verschwiegen" — und die
+Reihenfolge trägt: Wer nur die erste Zeile liest, sieht den schwersten
+Verlust. Eine Aufzählung mit Zeilenumbrüchen wäre die nächste Stufe, verlangt
+aber eine mehrzeilige Snackbar.
+
+Nicht behoben: Der Satzanfang bleibt "Datei gespeichert, aber ohne Animation",
+auch wenn es um Metadaten geht. Das ist ein Sprachproblem in
+`bridgeSavedWithoutAnimationFmt` (DE und EN), kein Logikproblem — ein eigener
+Befund für ein späteres Kapitel.
+
+Die Grenze von fünf Einträgen in der Fehlerliste bleibt. Sie ist jetzt
+weniger schädlich, weil ein Vorgang nur noch einen Eintrag erzeugt, aber
+mehrere Vorgänge hintereinander überschreiben sich weiterhin.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

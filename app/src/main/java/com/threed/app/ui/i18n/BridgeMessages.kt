@@ -330,6 +330,26 @@ object BridgeMessages {
         else -> what
     }
 
+    /** Trenner, mit dem mehrere Verlust-Kennungen in einem Wert reisen. */
+    const val LOST_SEPARATOR = "|"
+
+    /**
+     * Mehrere Verlust-Kennungen als EIN Satz — in der Reihenfolge, in der sie
+     * kommen (die schwersten zuerst, so liefert es [ExportFidelity]).
+     *
+     * Der Befund (Kapitel 161): Die Extraktionsschicht schickte je Verlust
+     * eine eigene Meldung. Die Oberflaeche zeigt aber immer nur die letzte —
+     * und das war der unwichtigste Verlust. Gemessen an
+     * `ExportFidelity.check` sind acht gleichzeitig moeglich; von fuenf
+     * gemeldeten kam also der falsche an, die uebrigen drei fielen ganz weg.
+     *
+     * Ein einzelner Wert bleibt unveraendert: `lostText` faellt dafuer durch.
+     */
+    fun lostTextOf(value: String, t: Strings): String =
+        value.split(LOST_SEPARATOR)
+            .filter { it.isNotBlank() }
+            .joinToString(", ") { lostText(it.trim(), t) }
+
     /**
      * Uebersetzte Meldung.
      *
@@ -354,7 +374,7 @@ object BridgeMessages {
             Kind.WEBGL_FAILED -> t.bridgeWebglFailedFmt(value)
             Kind.STAGE_UNAVAILABLE -> t.bridgeStageUnavailable
             Kind.SAVED_WITHOUT_ANIMATION ->
-                t.bridgeSavedWithoutAnimationFmt(lostText(value, t))
+                t.bridgeSavedWithoutAnimationFmt(lostTextOf(value, t))
             Kind.EXPORT_BUSY -> t.bridgeExportBusy
             Kind.EXPORT_NOT_STARTED -> t.bridgeExportNotStarted
             Kind.EXPORT_CHUNK_FAILED -> t.bridgeExportChunkFailedFmt(value)

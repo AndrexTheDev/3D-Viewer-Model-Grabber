@@ -733,15 +733,32 @@ class JsBridge(
             // Materialien. Nachholen ging nicht: `exportExpectations.take()`
             // hat den Eintrag oben schon entfernt.
             //
-            // pushError sammelt bis zu fuenf Meldungen — genau die Groessen-
-            // ordnung, um die es hier geht.
-            outcome.all.forEach { verlust ->
-                pushError(
-                    BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION,
-                    // Kennung, nicht Satz: Der Text entsteht in der Oberflaeche.
-                    verlust.name
-                )
-            }
+            // Kapitel 161: EINE Meldung statt fuenf.
+            //
+            // Kapitel 146 schickte je Verlust einen eigenen `pushError` — bis
+            // zu fuenf, denn so viele haelt die Liste. Die Oberflaeche zeigt
+            // davon aber genau EINEN (`errors.lastOrNull()`), und der letzte
+            // ist der UNWICHTIGSTE: `all` ist nach Schwere sortiert, der
+            // schwerste Fall steht vorn.
+            //
+            // Gemessen an `check`: acht Verluste sind gleichzeitig moeglich
+            // (Animation+Rigging, Materialien, Texturen, Morphs, Lichter,
+            // Kameras, Metadaten). Bei einem Export ohne all das meldete
+            // Kapitel 146 also fuenf Eintraege, und der Nutzer las
+            // "ohne Animation: Metadaten fehlen" — waehrend Animation UND
+            // Rigging weg waren. Dazu kam: Die fuenf verdraengten jede andere
+            // Meldung aus der Liste, und die Fortsetzung der Reihe fiel
+            // stillschweigend weg.
+            //
+            // Jetzt reist die ganze Reihe in EINER Meldung (durch "|"
+            // getrennt) und die Oberflaeche macht daraus einen Satz. Ein
+            // Zaehler bleibt ein Zaehler: Fuenf Verluste sind ein Vorgang,
+            // nicht fuenf.
+            pushError(
+                BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION,
+                // Kennungen, nicht Saetze: Der Text entsteht in der Oberflaeche.
+                outcome.all.joinToString("|") { it.name }
+            )
         }
     }
 
