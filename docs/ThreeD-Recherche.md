@@ -12572,6 +12572,113 @@ Die vier Tests sind die ersten.
 | Tests für den Wizard | 0 | 4 |
 | Kotlin-Tests | 882 | 887 |
 
+## 148. Die Oberfläche kannte die Grenzen nicht
+
+`SettingsScreen.kt` (356 Zeilen). Zwei Befunde, beide an derselben Naht:
+Die Ansicht führt eigene Zahlen, während die Datenquelle andere kennt.
+
+### 148.1 „Gespeichert: Alles in Ordnung — nichts fehlt"
+
+Der Aufräum-Knopf schrieb sein Ergebnis in dasselbe Feld wie die
+Speicherangabe:
+
+```kotlin
+var storageInfo by remember { mutableStateOf<String?>(null) }
+...
+storageInfo = if (removed > 0) t.cleanupResultFmt(removed) else t.cleanupNothing
+```
+
+Gerendert wird das mit:
+
+```kotlin
+Text(t.storedFmt(storageInfo ?: "…"))    // "Gespeichert: $info"
+```
+
+Auf dem Schirm stand nach einem Klick:
+
+| Aktion | Anzeige |
+|---|---|
+| Aufräumen, 3 entfernt | **„Gespeichert: 3 fehlende Datei(en) entfernt"** |
+| Aufräumen, nichts fehlt | **„Gespeichert: Alles in Ordnung — nichts fehlt"** |
+
+Und die Zahl der Modelle samt Speichergröße war danach **weg** — sie kam erst
+über „Aktualisieren" zurück.
+
+Zwei verschiedene Dinge lagen in einem Feld: eine Kennzahl und eine
+Rückmeldung.
+
+### 148.2 Die Slider deckten den erlaubten Bereich nicht ab
+
+| Einstellung | Slider | erlaubt (`ExtractionSettings`) | erreichbar |
+|---|---|---|---|
+| Zeitlimit | `30f..600f` | `MIN_TIMEOUT`..`MAX_TIMEOUT` = **10..600** | 580 von 590 s |
+| Größengrenze | `0f..500f` | 0..`MAX_MAX_SIZE` = **0..2048** | **500 von 2048 MB (24 %)** |
+
+Bei der Größengrenze waren **1548 MB** des erlaubten Bereichs über die
+Oberfläche nicht erreichbar. Wer 1200 MB einstellt (per Sicherung, anderer
+Weg, ältere Version), sieht den Griff am Anschlag; beim nächsten Ziehen fällt
+der Wert auf 500 zurück.
+
+### 148.3 Der Fix
+
+**Zwei Felder statt einem**, und die Kennzahl wird nach dem Aufräumen neu
+gelesen statt überschrieben:
+
+```kotlin
+var storageNotice by remember { mutableStateOf<String?>(null) }
+...
+storageNotice = t.cleanupResultFmt(removed)
+storageInfo = runCatching { storageSummary(container, locale) }.getOrNull()
+```
+
+Die Meldung steht als eigene Zeile; „Aktualisieren" löscht sie, weil eine
+Meldung vom letzten Lauf neben einer frischen Zahl irreführend ist.
+
+**Slider an die Datenquelle gebunden** statt an eine zweite Zahlenliste:
+
+```kotlin
+range = ExtractionSettings.MIN_TIMEOUT.toFloat()..ExtractionSettings.MAX_TIMEOUT.toFloat()
+range = 0f..ExtractionSettings.MAX_MAX_SIZE.toFloat()
+```
+
+Damit kann eine Änderung an der Grenze nicht mehr an der Oberfläche
+vorbeigehen. Das ist derselbe Grundsatz wie bei `AnimationInfoKeys` (145) und
+`CompressedModelReader` (144).
+
+### 148.4 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „der Raeumlauf schreibt nicht in die Speicherangabe" | **rot** | grün |
+| „die Meldung wird nicht durch storedFmt gerendert" | **rot** | grün |
+| „Aktualisieren raeumt die alte Meldung weg" | **rot** | grün |
+| „der Timeout-Slider deckt den erlaubten Bereich ab" | **rot** | grün |
+| „der Groessen-Slider deckt den erlaubten Bereich ab" | **rot** | grün |
+
+### 148.5 Drei eigene Messfehler, alle im Testcode
+
+1. Ein Fenster von 400 Zeichen um `pruneMissingFiles()` griff in den
+   **Nachbarknopf** und fand dort `storageNotice = null`.
+2. Danach habe ich die Knöpfe verwechselt: `Text(t.cleanup)` steht im
+   Aktualisieren-Element, `Text(t.refresh)` im Aufräumen-Element. Ich hatte
+   die Beschriftungen andersherum vermutet, als sie im Code stehen.
+3. `blockAb(text, "t.timeoutLabel")` schnitt am **Parameter** der Funktion
+   statt am **Aufruf** — 57 Zeichen Block, keine `range`-Zeile.
+
+Die Lehre ist dieselbe wie in 142, 145 und 146, nur eine Ebene tiefer:
+**Ein Block muss strukturell geschnitten werden, und der Anker muss das
+richtige Element sein.** Klammerbilanz allein genügt nicht, wenn sie am
+falschen Punkt ansetzt.
+
+### 148.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| Anzeige nach Aufräumen | „Gespeichert: 3 entfernt" | Meldung + Kennzahl |
+| Größengrenze erreichbar | 500 von 2048 MB | 2048 von 2048 |
+| Zeitlimit erreichbar | 580 von 590 s | 590 von 590 |
+| Kotlin-Tests | 887 | 895 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
