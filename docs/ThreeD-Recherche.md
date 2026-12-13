@@ -13251,4 +13251,135 @@ Funktion wie `model.normalizedKey`. Dass beide Wege übereinstimmen, ist damit
 belegt — nicht, dass `UrlKey.of` die richtige Normalisierung ist. Das war Kapitel
 105 und ist abgeschlossen.
 
+## 154. Der Merksatz driftet von der Bibliothek weg
+
+Kapitel 153 endete mit einem Häkchen, das auf allen vier Erfolgspfaden gesetzt
+wird. Dieses Kapitel fragt weiter: **Wer nimmt es zurück?**
+
+```bash
+grep -rn "_savedUrls.update\|markSaved(\|resetDetected(" app/src/main/java/
+```
+
+Zwei Schreibzugriffe: `markSaved` hängt an, `resetDetected` leert. Und
+`resetDetected` hängt an `onPageStarted`. Nichts davon kennt die Bibliothek.
+
+Damit gibt es zwei Wege, auf denen `savedUrls` von `observeModels()` abdriftet —
+die Bibliothek und der Merksatz sind zwei Wahrheiten über denselben Sachverhalt.
+
+### Befund 1: Löschen nimmt das Häkchen nicht zurück
+
+```kotlin
+suspend fun delete(model: ExtractedModelEntity) = withContext(Dispatchers.IO) {
+    fileStore.delete(model.filePath)
+    model.thumbnailPath?.let { fileStore.delete(it) }
+    dao.delete(model)
+    if (lastSavedModelId == model.id) lastSavedModelId = null
+}
+```
+
+Datei, Vorschaubild, Zeile — alles weg. `savedUrls` bleibt. Wer ein Modell
+löscht und auf dieselbe Seite zurückkehrt, sieht dort ein Häkchen für ein
+Modell, das nicht mehr existiert. Und weil das Häkchen den Knopf **ersetzt**,
+ist der Weg zu diesem Modell versperrt: Er lässt sich nicht einmal mehr
+versehentlich erneut speichern.
+
+Das ist derselbe Mechanismus wie in Kapitel 153, nur andersherum: nicht
+„Häkchen, wo keines hingehört" durch einen Fehlschlag, sondern durch eine
+Löschung.
+
+### Befund 2: Der Seitenwechsel löscht alle Häkchen
+
+```kotlin
+override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+    ...
+    bridge.resetDetected()     // leert _detected UND _savedUrls
+```
+
+Der Kommentar an dieser Stelle begründet das für `_detected` — Modelle der
+vorherigen Seite sollen nicht auf der neuen erscheinen. Für `_savedUrls` ist die
+Begründung falsch: Ob ein Modell in der Bibliothek liegt, hängt nicht an der
+gerade geladenen Seite. Nach einem Seitenwechsel und der Rückkehr sind alle
+Häkchen weg, obwohl nichts gelöscht wurde — auch Kapitel 153 rückwärts.
+
+### Fix: ableiten statt pflegen
+
+Ein weiterer Pflegepunkt (`delete` meldet zurück, `resetDetected` fragt nach)
+wäre der dritte Ort, der dieselbe Wahrheit führt. Stattdessen wird der Satz
+gebildet:
+
+```kotlin
+fun fromLibrary(library: List<ExtractedModelEntity>): Set<String> =
+    library.mapNotNullTo(HashSet(library.size)) { model ->
+        model.sourceUrl.takeIf { it.isNotBlank() }?.let { UrlKey.of(it) }
+    }
+```
+
+`BrowserScreen` beobachtet die Bibliothek über denselben Flow, den auch
+`LibraryScreen` benutzt:
+
+```kotlin
+val libraryModels by remember(container.repository) {
+    container.repository.observeModels()
+}.collectAsState(initial = emptyList())
+val savedUrls = SavedUrlRule.fromLibrary(libraryModels)
+```
+
+Was nicht in der Bibliothek liegt, kann kein Häkchen haben. Was dort liegt,
+bekommt eines. `bridge.savedUrls` wird nicht mehr gelesen.
+
+### Der Fehler in meinem ersten Fix
+
+Der erste Versuch vereinigte den abgeleiteten Satz mit dem Brücken-Satz:
+
+```kotlin
+val abgeleitet = library.mapNotNull { ... }
+return abgeleitet + extra        // extra = bridge.savedUrls
+```
+
+Die Begründung war eine Annahme: Die Bibliothek laufe der Anzeige nach, der
+Zuschlag überbrücke den Moment. **Die Gegenprobe widerlegte das** — Befund 1
+blieb bei `alt=True`, weil `markSaved` beim Löschen nicht zurückgenommen wird und
+der Schlüssel die Vereinigung überlebte. Der Zuschlag brachte genau den Fehler
+zurück, den er beheben sollte.
+
+Und er war überflüssig: `dao.insert` läuft **vor** `reportSaved` (Kapitel 151),
+und `observeModels()` ist ein Room-Flow, der die neue Zeile selbst emittiert.
+Ohne Zuschlag stimmen beide Fälle.
+
+### Was der Test festhält
+
+`LibrarySavedUrlTest` (7 `@Test`): ein Modell in der Bibliothek bekommt ein
+Häkchen; ein gelöschtes verliert es; nach einem Seitenwechsel bleiben beide
+Häkchen; kein Zuschlag aus der Brücke; leere und fehlende Quell-URLs erzeugen
+keinen Schlüssel (sonst wäre `contains("")` für jedes Modell ohne URL wahr);
+Fragment und Query ändern den Schlüssel nicht; und ein Wächter im Quelltext —
+`val savedUrls by bridge.savedUrls` darf nicht mehr vorkommen, `fromLibrary` und
+`observeModels` müssen je genau einmal stehen.
+
+Gegenprobe gegen `origin/main` (Python-Nachbau beider Sätze):
+
+| Fall | alt | neu | |
+|---|---|---|---|
+| gespeichert, in der Bibliothek | Häkchen | Häkchen | gleich |
+| **gelöscht** | Häkchen | **kein Häkchen** | Fehler behoben |
+| **nach Seitenwechsel** | kein Häkchen | **Häkchen** | Fehler behoben |
+
+Dazu im Quelltext: Brücken-Satz direkt `1 → 0`, `fromLibrary` `0 → 1`,
+`observeModels` `0 → 1`.
+
+Kotlin-Tests: 927 → **934**.
+
+### Grenzen
+
+Der Test kann nicht ausführen, was er prüft — kein JDK, kein Emulator. Geprüft
+werden die Ableitung und die Verdrahtung im Quelltext, nicht ob Room tatsächlich
+emittiert.
+
+`bridge.savedUrls` bleibt bestehen und wird weiter gefüllt; gelesen wird es nicht
+mehr. Ein Rückbau wäre ein eigener Schritt (wie bei `savedCount` in Kapitel 151).
+
+Eine Lücke bleibt bewusst offen: Ein Modell, dessen **Datei** verschwunden ist,
+aber dessen Zeile noch steht, gilt weiterhin als gespeichert — bis
+`pruneMissingFiles` läuft. Das ist ein eigener Befund.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

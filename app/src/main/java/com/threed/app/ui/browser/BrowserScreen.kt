@@ -161,7 +161,23 @@ fun BrowserScreen(container: AppContainer) {
     // Die Ereignisse liefert `repository.saved` (Zaehler und ID zusammen).
     val errors by bridge.errors.collectAsState()
     val messages by bridge.messages.collectAsState()
-    val savedUrls by bridge.savedUrls.collectAsState()
+    // Kapitel 154: Der Merksatz wird ABGELEITET, nicht gepflegt.
+    //
+    // Vorher kam `savedUrls` direkt aus der Bruecke: gesetzt beim Speichern,
+    // geleert beim Seitenwechsel. Abgeleitet nie. Damit driftete er in zwei
+    // Richtungen von der Bibliothek weg — nach dem Loeschen zeigte er ein
+    // Haekchen fuer ein Modell, das nicht mehr existiert, und nach einem
+    // Seitenwechsel fehlten alle Haekchen, obwohl nichts geloescht wurde.
+    //
+    // Die Bibliothek ist die Wahrheit; sie meldet sich ueber `observeModels`.
+    // Kein Zuschlag aus der Bruecke: `markSaved` wird beim Loeschen nie
+    // zurueckgenommen, eine Vereinigung braechte den Fehler zurueck. Und er
+    // waere unnoetig — das Schreiben passiert VOR `markSaved`, und der
+    // Room-Flow emittiert die neue Zeile selbst.
+    // Dasselbe Muster wie in `LibraryScreen`: Flow merken, dann beobachten.
+    val libraryFlow = remember(container.repository) { container.repository.observeModels() }
+    val libraryModels by libraryFlow.collectAsState(initial = emptyList())
+    val savedUrls = SavedUrlRule.fromLibrary(libraryModels)
     val messageCount by bridge.messageCount.collectAsState()
     val errorCount by bridge.errorCount.collectAsState()
 
