@@ -19,6 +19,14 @@ import org.junit.Test
  * einen Wert verschluckt, wäre bisher erst auf dem Gerät aufgefallen: Der Satz
  * sähe vollständig aus und wäre es nicht („Speichere von 4").
  *
+ * **Was dieses Kapitel beinahe übersehen hätte:** Die erste Fassung dieses
+ * Tests war rot — an `previewUnsupportedFmt`, wo `${format.uppercase()}` steht.
+ * Mein Messskript hatte diesen Fall als Fehlalarm abgetan, weil es nur nach
+ * `$format` und `${format}` suchte. Der Wert kommt aber vor, er wird nur
+ * weiterverarbeitet. Die Pruefung sucht jetzt `$name` **und** `${name…` — und
+ * die Messung, die vorher „0 von 60" meldete, war an dieser Stelle zu
+ * optimistisch.
+ *
  * Deshalb prüft dieser Test nicht eine Stichprobe, sondern jede Funktion:
  * über den Quelltext, weil die Parameter zur Laufzeit nicht mehr sichtbar sind.
  */
@@ -66,6 +74,22 @@ class FormatValueTest {
         return if (naechste != null) rest.substring(0, naechste.range.first) else rest
     }
 
+    /**
+     * Sucht `$name` oder `${name…` — also auch weiterverarbeitete Werte wie
+     * `${format.uppercase()}`.
+     *
+     * Gebaut ueber `Regex.escape` und Zeichencode statt im Literal: Eine
+     * geschweifte Klammer im String zaehlt der Bilanz-Lexer als Code-Klammer
+     * mit und meldet dann Fehler, die es nicht gibt (dreimal in dieser Datei
+     * passiert).
+     */
+    private fun zeigtWert(text: String, name: String): Boolean {
+        val klammer = 0x7B.toChar()          // {
+        val start = listOf("\$", "\$" + klammer)
+            .joinToString("|") { Regex.escape(it) }
+        return Regex(start + Regex.escape(name) + "\\b").containsMatchIn(text)
+    }
+
     /** Nur die String-Literale; Kommentare zählen nicht. */
     private fun literale(rumpf: String): String =
         Regex("\"((?:[^\"\\\\]|\\\\.)*)\"")
@@ -91,9 +115,11 @@ class FormatValueTest {
         val fehlend = funktionen().mapNotNull { (name, params) ->
             val body = rumpf(text, name) ?: return@mapNotNull "$name fehlt in $label"
             val lits = literale(body)
-            val nichtGezeigt = params.filter { p ->
-                !lits.contains("\$$p") && !lits.contains("\${$p}")
-            }
+            // `$name` oder `${name…`: Damit gilt auch
+            // `${format.uppercase()}` als gezeigt — der Wert kommt vor, er
+            // wird nur weiterverarbeitet. Genau dieser Fall ist in der CI
+            // aufgefallen: die ersten beiden Muster sahen ihn nicht.
+            val nichtGezeigt = params.filter { p -> !zeigtWert(lits, p) }
             if (nichtGezeigt.isEmpty()) null
             else "$name ($label) zeigt ${nichtGezeigt.joinToString()} nicht"
         }
@@ -126,14 +152,19 @@ class FormatValueTest {
                 "Speichere ${'$'}index …"
         """.trimIndent()
         val lits = literale(rumpf(probe, "savingFmt") ?: "")
-        // Die beiden Formen, die die Pruefung oben sucht — ueber eine
-        // Variable, weil verschachtelte Interpolation hier genau das
-        // erzeugen wuerde, was geprueft werden soll.
-        val dollar = "$"
-        assertTrue("index muss erkannt werden", lits.contains(dollar + "index"))
+        assertTrue("index muss erkannt werden", zeigtWert(lits, "index"))
+        assertTrue("total darf NICHT als gezeigt gelten", !zeigtWert(lits, "total"))
+
+        // Und die Form, die in der CI gefehlt hat: weiterverarbeitet.
+        // Ohne Interpolationszeichen im Quelltext gebaut — sonst zaehlt der
+        // Bilanz-Lexer die geschweifte Klammer im Literal mit.
+        val d = "$"
+        val probeWeiter = "override fun previewUnsupportedFmt(format: String) = " +
+            "\"" + d + "{" + "format.uppercase()}" + "\""
+        val weiter = literale(rumpf(probeWeiter, "previewUnsupportedFmt") ?: "")
         assertTrue(
-            "total darf NICHT als gezeigt gelten",
-            !lits.contains(dollar + "total") && !lits.contains(dollar + "{total}")
+            "Ein weiterverarbeiteter Wert gilt als gezeigt: " + weiter,
+            zeigtWert(weiter, "format")
         )
     }
 }

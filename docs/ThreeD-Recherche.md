@@ -13537,6 +13537,26 @@ Literale aus Folgefunktionen mit und meldete elf Fehlalarme):
 für alle 60 Funktionen. Dieses Kapitel hat keinen Textfehler gefunden, sondern
 eine Lücke im Schutz.
 
+### Nachtrag: die Messung war zu optimistisch
+
+Der erste Testlauf in der CI war **rot** — an `previewUnsupportedFmt`:
+
+```kotlin
+override fun previewUnsupportedFmt(format: String) =
+    "Das Format ${format.uppercase()} kann die Vorschau nicht laden. " + …
+```
+
+Der Wert `format` kommt im Satz vor, er wird nur weiterverarbeitet
+(`.uppercase()`). Mein Messskript suchte `$format` und `${format}` — beides steht
+dort nicht. Es hatte den Fall vorher als Fehlalarm eingestuft, und die Tabelle
+oben meldete „0 von 60", obwohl die Prüfung diesen Text nicht hätte durchgehen
+lassen dürfen.
+
+Die Prüfung sucht jetzt `$name` **und** `${name…`, also auch weiterverarbeitete
+Werte. Damit sind alle 60 grün — und die frühere Zahl war an genau einer Stelle
+zu freundlich. Das ist der zweite Fall in dieser Reihe, in dem die Gegenprobe
+einen Fehler im *Fix* fand statt im Code (nach Kapitel 154).
+
 ### Die eigentliche Lücke
 
 | | |
