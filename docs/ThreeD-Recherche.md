@@ -13851,4 +13851,115 @@ also nicht gegen die Compose-Darstellung selbst. Die Suche bleibt eine
 Nicht geprüft: ob der Wizard inhaltlich das Richtige erklärt. Acht Schritte,
 zwei Sprachen — das ist eine redaktionelle Frage, keine des Codes.
 
+## 159. Vier Schreibwege, zwei Verhalten
+
+Kapitel 155 hatte einen Nebenbefund notiert: `saveModelStream` löscht die
+angebrochene Datei im `catch`, `saveModel` nicht. Beim Nachmessen waren es
+**vier** Schreibwege:
+
+| Funktion | Sicherung vorher |
+|---|---|
+| `saveModelStream` | ja — `catch { file.delete() }` |
+| `saveModel` | **nein** |
+| `saveThumbnail` | **nein** |
+| `adoptFile` (Kopier-Zweig) | **nein** |
+
+Drei von vier Stellen hatten keine. Dieselbe Klasse, dieselbe Aufgabe, drei
+verschiedene Antworten — je nachdem, ob der Autor beim Schreiben daran gedacht
+hatte.
+
+### Was ein Abbruch kostet
+
+`write` kann mitten im Schreiben scheitern. Der realistische Fall ist
+`ENOSPC`: Der Speicher läuft voll, nachdem einige hundert Megabyte geschrieben
+wurden. Der `use`-Block schließt den Strom, die Ausnahme steigt auf — und die
+Datei bleibt liegen.
+
+Sie heisst wie ein Modell, ist keines, und erscheint in keiner Liste. Der
+Aufräumlauf aus Kapitel 155 holt sie erst nach einer Stunde, und nur wenn ihr
+Name dem Muster von `uniqueFile` entspricht.
+
+Am unangenehmsten bei `adoptFile`: Das ist der Weg für Szene-Exporte. Bricht
+das Kopieren ab, liegt eine halbe Datei im Modellordner, und die **Quelle**
+bleibt zusätzlich liegen — sie wird nur nach vollständigem Kopieren gelöscht.
+Aus einem Abbruch werden zwei Dateien.
+
+### Der Fix: eine Stelle
+
+```kotlin
+private fun writeOrDiscard(file: File, schreiben: (FileOutputStream) -> Unit): File {
+    try {
+        FileOutputStream(file).use { out -> schreiben(out) }
+    } catch (e: Exception) {
+        runCatching { file.delete() }
+        throw e
+    }
+    return file
+}
+```
+
+Alle vier Wege benutzen sie jetzt:
+
+```kotlin
+fun saveModel(...)        = writeOrDiscard(file) { out -> out.write(bytes) }
+fun saveThumbnail(...)    = writeOrDiscard(file) { out -> out.write(bytes) }
+fun saveModelStream(...)  = writeOrDiscard(file) { out -> StreamCopy.copy(input, out, maxBytes) }
+fun adoptFile(...)        = writeOrDiscard(target) { out -> /* Kopie */ }
+```
+
+Zwei Entscheidungen darin:
+
+**`runCatching { file.delete() }`** — der Löschversuch darf den ursprünglichen
+Fehler nicht verdecken. Scheitert er (etwa weil das Verzeichnis weg ist), ist die
+Ausnahme vom Schreiben die interessante — „kein Speicherplatz" nützt dem Nutzer
+mehr als „Löschen fehlgeschlagen".
+
+**Der `FileOutputStream` steht nur noch an einer Stelle.** Vorher an vier. Jedes
+neue Schreibziel war damit eine neue Gelegenheit, die Sicherung zu vergessen —
+genau das war dreimal passiert.
+
+### Was der Test festhält
+
+`WriteFailureTest` (6 `@Test`), gegen ein echtes `TemporaryFolder`: In das
+Lambda wird ein Teil geschrieben, dann geworfen — so lässt sich `ENOSPC`
+nachstellen, ohne den Speicher zu füllen. (Der erste Versuch erbte von
+`FileOutputStream`, um nach einer Byte-Zahl zu scheitern; das öffnete einen
+zweiten Strom auf dieselbe Datei, während die Sicherung sie löschte. Verworfen.)
+
+- ein erfolgreicher Schreibvorgang hinterlässt die Datei (1024 Bytes)
+- ein gescheiterter hinterlässt **keine** halbe Datei
+- die Gegenprobe: ohne Sicherung bleibt die Datei mit den geschriebenen Bytes
+  liegen (angebrochen, >0 und <1000)
+- der ursprüngliche Fehler kommt beim Aufrufer an, nicht der Löschfehler
+- `FileOutputStream(` kommt im Quelltext **genau einmal** vor
+- `writeOrDiscard(` genau fünfmal (vier Aufrufe plus Definition)
+- `StreamCopy.copy(input, out, maxBytes)` bleibt erhalten — die Grenzprüfung
+  darf beim Umbau nicht mit verschwinden
+
+Gegenprobe gegen `origin/main`:
+
+| Prüfung | alt | neu |
+|---|---|---|
+| `FileOutputStream(`-Stellen | **4** | 1 |
+| `writeOrDiscard` | **fehlt** | 5 (Definition + 4 Aufrufe) |
+| `saveModel` gesichert | **nein** | ja |
+| `saveModelStream` gesichert | ja | ja |
+| `saveThumbnail` gesichert | **nein** | ja |
+| `adoptFile` (Kopier-Zweig) gesichert | **nein** | ja |
+
+Kotlin-Tests: 968 → **974**.
+
+### Grenzen
+
+`ENOSPC` ist nachgestellt, nicht erzeugt. Der Test braucht weder Android noch
+ein volles Dateisystem — er prüft die Sicherung, nicht den Fehler selbst.
+
+Die Schreibfunktionen leben in einer Klasse mit `Context`-Abhängigkeit und sind
+deshalb nicht direkt aufrufbar; der Test prüft `writeOrDiscard` als Nachbau
+**derselben Form** und die Struktur im Quelltext. Dass beide übereinstimmen, ist
+gelesen, nicht erzwungen — ein Auseinanderlaufen fiele erst auf dem Gerät auf.
+
+Ein Fall bleibt: Stirbt der Prozess mitten im Schreiben, greift kein `catch`.
+Dafür ist der Aufräumlauf aus Kapitel 155 da.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
