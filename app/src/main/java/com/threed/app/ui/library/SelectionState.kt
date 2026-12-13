@@ -111,10 +111,14 @@ class SelectionState(
  */
 @androidx.compose.runtime.Composable
 fun rememberSelectionState(): SelectionState {
+    // Der Saver arbeitet auf dem MutableState, nicht auf dem nackten Satz:
+    // `rememberSaveable { mutableStateOf(...) }` gibt den State zurueck, und
+    // genau dessen Wert sichert der Saver.
     val saved = androidx.compose.runtime.saveable.rememberSaveable(
-        saver = androidx.compose.runtime.saveable.listSaver(
-            save = { it.toList() },
-            restore = { it.toSet() }
+        saver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.MutableState<Set<Long>>, Long>(
+            // `save` hat einen SaverScope-Empfänger; `it` ist der State.
+            save = { it.value.toList() },
+            restore = { liste -> androidx.compose.runtime.mutableStateOf(liste.toSet()) }
         )
     ) {
         androidx.compose.runtime.mutableStateOf(emptySet<Long>())
