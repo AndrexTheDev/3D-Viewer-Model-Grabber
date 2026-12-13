@@ -230,7 +230,15 @@ class ModelFileStore(context: Context) {
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "ThreeD"
         ).apply { mkdirs() }
-        val target = File(dir, displayName)
+        // Kapitel 149: Nicht ueberschreiben.
+        //
+        // Der Befund: `copyTo(target, overwrite = true)` ersetzte eine
+        // vorhandene Datei gleichen Namens still. Auf Android 10+ legt
+        // MediaStore bei Namenskonflikt dagegen automatisch "name (1).glb"
+        // an. Dieselbe Handlung hatte damit auf zwei Android-Versionen zwei
+        // verschiedene Ergebnisse — hier Datenverlust, dort eine zweite
+        // Datei.
+        val target = FreeFileName.inDir(dir, displayName)
         return try {
             source.copyTo(target, overwrite = true)
             // Auf API 26–28 gibt es kein IS_PENDING. Ein halb geschriebener

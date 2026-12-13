@@ -12679,6 +12679,105 @@ falschen Punkt ansetzt.
 | Zeitlimit erreichbar | 580 von 590 s | 590 von 590 |
 | Kotlin-Tests | 887 | 895 |
 
+## 149. Zwei Android-Versionen, zwei Ergebnisse
+
+`ModelFileStore.kt` (292 Zeilen) — die letzte ungelesene Datei der
+Speicherschicht. Der Export in den Download-Ordner hat zwei Wege, und sie
+verhalten sich bei einem belegten Namen unterschiedlich.
+
+### 149.1 Der Befund
+
+```kotlin
+// Android 8/9 (exportLegacy)
+val target = File(dir, displayName)
+source.copyTo(target, overwrite = true)      // überschreibt
+```
+
+```kotlin
+// Android 10+ (exportViaMediaStore)
+put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+resolver.insert(...)                          // Android nummeriert selbst
+```
+
+Zweiter Export desselben Modells, `chair.glb` liegt schon im Ordner:
+
+| Weg | Ergebnis |
+|---|---|
+| Android 8/9 | `chair.glb` wird **ersetzt** — still, ohne Hinweis |
+| Android 10+ | `chair (1).glb` entsteht daneben |
+
+Dieselbe Handlung. Auf dem einen Gerät verschwindet der frühere Export, auf
+dem anderen bleibt er. Für den Nutzer ist das nicht vorhersagbar, und der
+Verlust ist der schlechtere Fall.
+
+### 149.2 Der Fix
+
+Eine Regel für beide Wege, in einer eigenen Einheit ohne Android-Abhängigkeit:
+
+```kotlin
+object FreeFileName {
+    fun inDir(dir: File, displayName: String): File     // fragt das Dateisystem
+    fun next(displayName: String, belegt: (String) -> Boolean): String
+}
+```
+
+`exportLegacy` nimmt jetzt `FreeFileName.inDir(dir, displayName)` statt
+`File(dir, displayName)`. `copyTo(..., overwrite = true)` bleibt — es schreibt
+auf einen Namen, der gerade als frei geprüft wurde.
+
+Die modernere Variante ist die Vorgabe: Der Legacy-Pfad wird an das
+MediaStore-Verhalten **angenähert**, nicht umgekehrt.
+
+### 149.3 Die Randfälle sind der Punkt
+
+Ein Namensgenerator ist ein Ort, an dem kleine Fehler jahrelang niemandem
+auffallen. Deshalb acht Fälle im Test, mit echtem Verzeichnis:
+
+| Fall | Ergebnis |
+|---|---|
+| `chair.glb` frei | `chair.glb` |
+| `chair.glb` belegt | `chair (1).glb` |
+| `chair.glb` + `chair (1).glb` belegt | `chair (2).glb` |
+| `szene.gltf` belegt | `szene (1).gltf` — Endung bleibt |
+| `Modell 2.0.glb` belegt | `Modell 2.0 (1).glb` — letzter Punkt trennt |
+| `modell` (ohne Endung) belegt | `modell (1)` |
+| `.hidden` belegt | `.hidden (1)` — **führender** Punkt ist keine Endung |
+| `modell.` belegt | `modell. (1)` — **abschließender** Punkt ist keine Endung |
+
+Die letzten beiden sind die interessanten: Mit `substringAfterLast('.')` wäre
+aus `.hidden` ein leerer Rumpf und aus `modell.` eine leere Endung geworden.
+Deshalb `punkt > 0 && punkt < length - 1`.
+
+### 149.4 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „belegter Name bekommt eine Nummer" | Ordner hat die Klasse nicht | grün |
+| „Nummer zaehlt hoch statt zu ueberschreiben" | — | grün |
+| „der Punkt am Anfang ist keine Endung" | — | grün |
+| „der Punkt am Ende ist keine Endung" | — | grün |
+| `exportLegacy` benutzt `FreeFileName` | **rot** (ungeprüfter Name) | grün |
+
+Acht Fälle vorher in Python gegen die echte Logik nachgerechnet: 8 von 8.
+Dazu 50 Kollisionen hintereinander — alle eindeutig, keiner doppelt.
+
+### 149.5 Was nicht geprüft ist
+
+Der **MediaStore-Pfad selbst** braucht ein Gerät und ist hier nicht getestet.
+Getestet ist die gemeinsame Regel und ihre Anwendung im Legacy-Pfad. Die
+Aussage „Android nummeriert bei `DISPLAY_NAME`-Konflikt selbst" stammt aus dem
+dokumentierten Verhalten des `MediaProvider`, nicht aus einer Messung auf
+diesem Gerät.
+
+### 149.6 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| zweiter Export auf Android 8/9 | ersetzt still | zweite Datei |
+| Namensregel | 1 Weg, 1 anderer Weg | 1 Regel für beide |
+| Tests für den Namenskonflikt | 0 | 10 |
+| Kotlin-Tests | 895 | 905 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
