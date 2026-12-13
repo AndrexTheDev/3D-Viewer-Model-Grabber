@@ -85,8 +85,16 @@ class FormatValueTest {
      */
     private fun zeigtWert(text: String, name: String): Boolean {
         val klammer = 0x7B.toChar()          // {
-        val start = listOf("\$", "\$" + klammer)
-            .joinToString("|") { Regex.escape(it) }
+        // Die Alternation MUSS in einer Gruppe stehen. Ohne sie bindet `|`
+        // schwaecher als die Fortsetzung: `\$|\$\{total` heisst
+        // „ein Dollar" ODER „${total" — die erste Alternative trifft dann
+        // jedes Dollar-Zeichen, und `total` gilt immer als gezeigt.
+        // Genau daran war der erste CI-Lauf rot.
+        // Nur das Dollarzeichen, ohne Backslash davor: Regex.escape macht
+        // daraus `\$`. Stand hier ein Backslash, wurde DOPPELT escaped und
+        // das Muster fand nichts mehr.
+        val dollar = "$"
+        val start = "(?:" + listOf(dollar, dollar + klammer).joinToString("|") { Regex.escape(it) } + ")"
         return Regex(start + Regex.escape(name) + "\\b").containsMatchIn(text)
     }
 
