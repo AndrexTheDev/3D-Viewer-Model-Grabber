@@ -12466,6 +12466,112 @@ Kommentare nur außerhalb von Strings entfernt und Zeichen-Literale
 | Rangfolge (erster Fall) | — | unverändert, 256/256 |
 | Kotlin-Tests | 876 | 882 |
 
+## 147. Der Knopf wirkt eine Sitzung lang
+
+Beginn der UI-Schicht. `SetupWizard.kt` (255 Zeilen) ist der Einführungs-
+Wizard — optional, einmalig, mit dem Verantwortungshinweis als eigenem Schritt.
+
+### 147.1 Zwei Bausteine, die niemand benutzt
+
+```kotlin
+/** Für „Einführung erneut zeigen" in den Einstellungen. */
+fun reset(context: Context) { ... putBoolean(KEY_DONE, false) ... }
+```
+
+```kotlin
+override val introReset = "Die Einführung erscheint beim nächsten Start"
+```
+
+Beide vorhanden, beide in beiden Sprachen, beide mit der Absicht im Kommentar.
+`grep -rn "IntroState.reset"` → **0 Aufrufe.**
+
+Das ist der vierte Fall dieser Art nach `decide()`, `needsDecodingHint()` und
+`engineKeepsAnimations()` — mit einem Unterschied: Hier ist der Baustein nicht
+nur ungenutzt, sondern **gebraucht**.
+
+### 147.2 Was der Nutzer erlebt
+
+Der Knopf existiert und ist verdrahtet:
+
+```
+SettingsScreen:  onClick = onShowIntro
+ThreeDNavHost:   onShowIntro = { intro.show() }
+SetupWizard:     open = { visible = true }        ← hier fehlt etwas
+```
+
+Der Ablauf gemessen:
+
+| Schritt | Zustand nachher |
+|---|---|
+| Start (intro_done = true) | `visible = false` |
+| „Einführung erneut zeigen" | `visible = true` |
+| Wizard beendet | `markDone` → intro_done = **true** |
+| **Nächster Start** | `visible = false` |
+
+**Der Knopf wirkt für genau eine Sitzung.** Wer die Einführung erneut sehen
+will und die App danach schließt, hat sie beim nächsten Start wieder nicht.
+
+Und der Text sagt das Gegenteil: „Die Einführung erscheint beim nächsten
+Start."
+
+### 147.3 Der Fix
+
+```kotlin
+open = {
+    IntroState.reset(context)
+    visible = true
+}
+```
+
+`markDone` beim Abschluss räumt hinterher auf — der gespeicherte Wert ist dann
+wieder `true`, sobald der Wizard zu Ende ist. Wer ihn abbricht und die App
+schließt, bekommt ihn beim nächsten Start erneut, was der Absicht entspricht.
+
+### 147.4 Warum das kein „unbenutzter Code" ist
+
+Die Unterscheidung ist wichtig für die Bewertung:
+
+| Fall | Bedeutung |
+|---|---|
+| `decide()` (144) | Die Oberfläche verzweigt selbst — der Baustein ist überflüssig |
+| `reset()` (147) | Ohne ihn fehlt ein Verhalten — der Baustein wird gebraucht |
+
+Bei `decide()` ist die richtige Antwort „entfernen oder benutzen". Bei `reset()`
+ist sie eindeutig: benutzen.
+
+### 147.5 Zwei geprüfte Verdachtsfälle ohne Befund
+
+1. **`formatHelpText` fehlt beim Sprachschritt.** Die anderen Schritte laufen
+   durch den `**fett**`-Parser, `LanguageStep` und `LegalStep` nicht. Gemessen:
+   keiner der beiden Texte enthält `**` — heute kein sichtbarer Fehler, nur
+   eine Inkonsistenz. Nicht geändert.
+2. **Das Überspringen umgeht den Hinweis.** Die Klassen-Doku sagt: „Wer den
+   Wizard überspringt, muss den Hinweis weiterhin sehen." Der Wizard setzt ihn
+   nicht selbst; getragen wird die Zusicherung von `legalPending` im NavHost,
+   das aus `LegalNotice.hasAccepted` kommt. **Hält.** Als Test festgehalten.
+
+### 147.6 Gegenprobe
+
+| Prüfung | alte Fassung | neu |
+|---|---|---|
+| „open setzt den gespeicherten Zustand zurueck" | **rot** | grün |
+| „reset wird im Produktionscode benutzt" | **rot** (0 Aufrufe) | grün (1) |
+| „Ueberspringen umgeht den Hinweis nicht" | grün | grün |
+| „die Einstellungen zeigen den Knopf" | grün | grün |
+
+Zum ersten Mal in diesem Projekt gab es für diesen Bereich **keinen einzigen
+Test** — `grep -rln "IntroState\|SetupWizard" app/src/test/java/` war leer.
+Die vier Tests sind die ersten.
+
+### 147.7 Stand
+
+| Prüfung | vorher | jetzt |
+|---|---|---|
+| „Einführung erneut zeigen" nach Neustart | weg | bleibt |
+| `IntroState.reset` | 0 Aufrufe | 1 |
+| Tests für den Wizard | 0 | 4 |
+| Kotlin-Tests | 882 | 887 |
+
 ---
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
