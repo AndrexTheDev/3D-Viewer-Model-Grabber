@@ -64,6 +64,17 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
     // Belegter Speicher: erst beim Öffnen ermitteln, nicht beim Aufbau der
     // Ansicht — sonst steht dort kurz ein Platzhalter.
     var storageInfo by remember { mutableStateOf<String?>(null) }
+
+    // Kapitel 148: Rueckmeldung und Kennzahl sind zwei Dinge.
+    //
+    // Der Befund: "Aufraeumen" schrieb sein Ergebnis nach `storageInfo`, also
+    // in dasselbe Feld wie die Speicherangabe. Gerendert wird das mit
+    // `t.storedFmt`, und daraus wurde:
+    //     "Gespeichert: 3 fehlende Datei(en) entfernt"
+    //     "Gespeichert: Alles in Ordnung — nichts fehlt"
+    // Ausserdem war die Zahl der Modelle danach weg, bis jemand
+    // "Aktualisieren" drueckte.
+    var storageNotice by remember { mutableStateOf<String?>(null) }
     val locale = com.threed.app.ui.library.localeFor(
         com.threed.app.ui.i18n.LocalLanguage.current
     )
@@ -133,7 +144,16 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
                     t.timeoutFmt(values.downloadTimeoutSeconds)
                 },
                 value = values.downloadTimeoutSeconds.toFloat(),
-                range = 30f..600f,
+                // Kapitel 148: Die Grenzen kommen aus der Datenquelle, nicht
+                // aus einer zweiten Liste in der Oberflaeche.
+                //
+                // Der Befund: Hier stand `30f..600f`, waehrend
+                // ExtractionSettings unten 10..600 erlaubt. Wer 10 oder 20
+                // Sekunden wollte, konnte sie nicht einstellen — und ein
+                // gespeicherter Wert unter 30 lag ausserhalb des Sliders,
+                // dessen Griff dann am Rand klebte.
+                range = com.threed.app.data.ExtractionSettings.MIN_TIMEOUT.toFloat()..
+                    com.threed.app.data.ExtractionSettings.MAX_TIMEOUT.toFloat(),
                 steps = 0,
                 onChange = { settings.setTimeoutSeconds(it.toInt()) }
             )
@@ -145,7 +165,15 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
                     t.maxSizeFmt(values.maxModelSizeMb)
                 },
                 value = values.maxModelSizeMb.toFloat(),
-                range = 0f..500f,
+                // Kapitel 148: Derselbe Befund, groesser.
+                //
+                // Hier stand `0f..500f`, waehrend normalizedMaxSize bis
+                // MAX_MAX_SIZE = 2048 erlaubt. 1548 MB des erlaubten
+                // Bereichs waren ueber die Oberflaeche nicht erreichbar, und
+                // ein gespeicherter Wert ueber 500 liess den Griff am Anschlag
+                // stehen — beim naechsten Ziehen fiel er auf 500 zurueck.
+                range = 0f..
+                    com.threed.app.data.ExtractionSettings.MAX_MAX_SIZE.toFloat(),
                 steps = 0,
                 onChange = { settings.setMaxModelSizeMb(it.toInt()) }
             )
@@ -238,11 +266,24 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
                 modifier = Modifier.padding(top = 16.dp)
             )
             Text(t.storedFmt(storageInfo ?: "…"))
+            // Kapitel 148: Die Rueckmeldung steht als eigener Satz da, nicht
+            // hinter "Gespeichert: ".
+            storageNotice?.let { notice ->
+                Text(
+                    notice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
             Row(modifier = Modifier.padding(top = 8.dp)) {
                 OutlinedButton(
                     onClick = {
                         scope.launch {
                             storageInfo = storageSummary(container, locale)
+                            // Eine alte Meldung neben einer frischen Zahl ist
+                            // irrefuehrend — sie gehoert zum letzten Lauf.
+                            storageNotice = null
                         }
                     }
                 ) {
@@ -253,11 +294,17 @@ fun SettingsScreen(container: AppContainer, onShowIntro: () -> Unit = {}) {
                         scope.launch {
                             // Verweise auf gelöschte Dateien entfernen
                             val removed = container.repository.pruneMissingFiles()
-                            storageInfo = if (removed > 0) {
+                            storageNotice = if (removed > 0) {
                                 t.cleanupResultFmt(removed)
                             } else {
                                 t.cleanupNothing
                             }
+                            // Kapitel 148: Die Kennzahl wird neu gelesen, nicht
+                            // ueberschrieben. Nach dem Aufraeumen kann sie sich
+                            // geaendert haben, und der Nutzer soll das sehen.
+                            storageInfo = runCatching {
+                                storageSummary(container, locale)
+                            }.getOrNull()
                         }
                     },
                     modifier = Modifier.padding(start = 8.dp)
