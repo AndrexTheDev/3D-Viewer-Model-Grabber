@@ -127,7 +127,7 @@ class SettingsStorageNoticeTest {
         // Der Block ist das onClick-Lambda des Aufraeum-Knopfs. Geschnitten
         // wird er ueber die Klammerbilanz ab dem Auftrag "Aufräumen", nicht
         // ueber ein Zeichenfenster: Sonst greift man in den Nachbarknopf.
-        val knopf = blockAbAbPrune(einstellungen)
+        val knopf = blockAbPrune(einstellungen)
         assertTrue(
             "Der Raeumlauf fehlt im Knopf-Block: " +
                 code(knopf).lines().joinToString(" | ").take(200),
@@ -175,7 +175,7 @@ class SettingsStorageNoticeTest {
     @Test
     fun `nach dem Aufraeumen wird die Kennzahl neu gelesen`() {
         // Sonst zeigt die Zeile nach dem Aufraeumen einen veralteten Wert.
-        val knopf = blockAbAbPrune(einstellungen)
+        val knopf = blockAbPrune(einstellungen)
         assertTrue(
             "Nach dem Aufraeumen muss storageSummary neu laufen: " +
                 code(knopf).lines().joinToString(" | ").take(240),
