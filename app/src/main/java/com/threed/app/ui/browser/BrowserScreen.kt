@@ -248,11 +248,40 @@ fun BrowserScreen(container: AppContainer) {
         val callback = pendingFileCallback
         pendingFileCallback = null
         if (callback == null) return@rememberLauncherForActivityResult
-        // `parseResult` liefert null, wenn der Nutzer abgebrochen hat — und
-        // genau dann MUSS der Rueckruf mit null gerufen werden: Sonst wartet
-        // die Seite fuer immer und jeder weitere Upload bleibt haengen.
-        val uris = android.webkit.WebChromeClient.FileChooserParams
-            .parseResult(result.resultCode, result.data)
+        // Kapitel 152: Die Auswahl selbst aufloesen, nicht ueber
+        // `FileChooserParams.parseResult`.
+        //
+        // `parseResult` liest nur `intent.getData()` (Chromium:
+        // `AwContentsClient.parseFileChooserResult`). Eine Mehrfachauswahl
+        // legt das System aber in `ClipData` ab und laesst `getData()` null —
+        // `parseResult` liefert dann null, und null heisst fuer die Seite
+        // „abgebrochen". Der Nutzer waehlt .gltf und Texturen, bestaetigt,
+        // und auf der Seite passiert nichts.
+        val data = result.data
+        val auswahl = UploadResult.chosen(
+            hasData = result.resultCode == android.app.Activity.RESULT_OK &&
+                data?.data != null,
+            dataCount = if (data?.data != null) 1 else 0,
+            clipCount = data?.clipData?.itemCount ?: 0
+        )
+        val uris: Array<android.net.Uri>? = when (auswahl) {
+            is UploadResult.Selection.None -> null
+            is UploadResult.Selection.Many -> {
+                val clip = data?.clipData
+                // `getUri()` ist als nullable deklariert; ein Eintrag ohne URI
+                // wuerde die Seite mit einem null-Element im Array beliefern.
+                val ausClip = if (clip != null) {
+                    (0 until clip.itemCount)
+                        .mapNotNull { i -> clip.getItemAt(i).uri }
+                        .takeIf { it.isNotEmpty() }
+                } else null
+                // Die vollstaendige Auswahl steht in ClipData; sonst data.
+                ausClip?.toTypedArray() ?: data?.data?.let { arrayOf(it) }
+            }
+        }
+        // null ist hier die richtige Antwort: Der Nutzer hat abgebrochen,
+        // oder der Dialog lieferte nichts Verwertbares. Ohne diesen Aufruf
+        // wartet die Seite fuer immer und jeder weitere Upload haengt.
         callback.onReceiveValue(uris)
     }
     // Einmal pro Komposition zuweisen — der Zustand haelt die Referenz.
