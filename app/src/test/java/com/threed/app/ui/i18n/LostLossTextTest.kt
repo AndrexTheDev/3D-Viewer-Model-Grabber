@@ -42,13 +42,13 @@ class LostLossTextTest {
         // Gegenprobe zur Umstellung: Der haeufige Fall (ein Verlust) darf sich
         // nicht veraendern, weder im Wortlaut noch in der Form.
         assertEquals(
-            StringsDe().bridgeSavedWithoutAnimationFmt(
-                StringsDe().bridgeLostMaterialsOnly
+            StringsDe.bridgeSavedWithoutAnimationFmt(
+                StringsDe.bridgeLostMaterialsOnly
             ),
             BridgeMessages.text(
                 BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION,
                 "MATERIALS_ONLY",
-                StringsDe()
+                StringsDe
             )
         )
     }
@@ -58,9 +58,9 @@ class LostLossTextTest {
         val wert = listOf("ANIMATIONS_AND_RIGGING", "MATERIALS_ONLY", "LIGHTS_ONLY")
             .joinToString(BridgeMessages.LOST_SEPARATOR)
         val text = BridgeMessages.text(
-            BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION, wert, StringsDe()
+            BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION, wert, StringsDe
         )
-        val t = StringsDe()
+        val t = StringsDe
         assertTrue("Animationen fehlen im Text: $text", text.contains(t.bridgeLostAnimationAndRigging))
         assertTrue("Materialien fehlen im Text: $text", text.contains(t.bridgeLostMaterialsOnly))
         assertTrue("Lichter fehlen im Text: $text", text.contains(t.bridgeLostLightsOnly))
@@ -73,9 +73,9 @@ class LostLossTextTest {
         val wert = listOf("ANIMATIONS_AND_RIGGING", "METADATA_ONLY")
             .joinToString(BridgeMessages.LOST_SEPARATOR)
         val text = BridgeMessages.text(
-            BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION, wert, StringsDe()
+            BridgeMessages.Kind.SAVED_WITHOUT_ANIMATION, wert, StringsDe
         )
-        val t = StringsDe()
+        val t = StringsDe
         assertTrue(
             "Der schwerste Verlust gehoert an den Anfang: $text",
             text.indexOf(t.bridgeLostAnimationAndRigging) <
@@ -88,7 +88,7 @@ class LostLossTextTest {
         // Die eigentliche Zusage: Was in der Liste steht, steht auch im Satz —
         // und keine Kennung erscheint als Rohtext (das waere ein fehlender
         // Zweig in lostText).
-        val t = StringsDe()
+        val t = StringsDe
         val wert = alleKennungen.joinToString(BridgeMessages.LOST_SEPARATOR)
         val text = BridgeMessages.lostTextOf(wert, t)
         alleKennungen.forEach { kennung ->
@@ -108,7 +108,7 @@ class LostLossTextTest {
     fun `beide Sprachen uebersetzen jede Kennung`() {
         // Ein fehlender Zweig in lostText gibt die Kennung zurueck (else -> what).
         // Genau das soll auffallen: Auf beiden Sprachen muss ein Satz entstehen.
-        listOf(StringsDe(), StringsEn()).forEach { t ->
+        listOf(StringsDe, StringsEn).forEach { t ->
             alleKennungen.forEach { kennung ->
                 val uebersetzt = BridgeMessages.lostText(kennung, t)
                 assertFalse(
@@ -130,11 +130,11 @@ class LostLossTextTest {
             "MORPHS_ONLY", "LIGHTS_ONLY", "CAMERAS_ONLY", "METADATA_ONLY"
         )
         val wert = acht.joinToString(BridgeMessages.LOST_SEPARATOR)
-        val text = BridgeMessages.lostTextOf(wert, StringsEn())
+        val text = BridgeMessages.lostTextOf(wert, StringsEn)
         acht.forEach { kennung ->
             assertTrue(
                 "$kennung fehlt, obwohl die Oberflaeche nur diese eine Meldung zeigt",
-                text.contains(BridgeMessages.lostText(kennung, StringsEn()))
+                text.contains(BridgeMessages.lostText(kennung, StringsEn))
             )
         }
     }
@@ -143,7 +143,7 @@ class LostLossTextTest {
     fun `leere und doppelte Trenner erzeugen keine leeren Saetze`() {
         // Ein Wert wie "A||B" oder "A|" darf keinen leeren Eintrag erzeugen —
         // sonst stuende ", ," im Text.
-        val t = StringsDe()
+        val t = StringsDe
         assertEquals(
             BridgeMessages.lostText("MATERIALS_ONLY", t),
             BridgeMessages.lostTextOf("|MATERIALS_ONLY||", t)
