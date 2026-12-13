@@ -240,7 +240,25 @@ fun rememberIntroState(context: Context): IntroUiState {
                 IntroState.markDone(context)
                 visible = false
             },
-            open = { visible = true }
+            open = {
+                // Kapitel 147: Oeffnen heisst auch zuruecksetzen.
+                //
+                // Der Befund: `open` setzte nur `visible = true`. Der Knopf
+                // "Einfuehrung erneut zeigen" wirkte damit fuer genau eine
+                // Sitzung — nach dem Neustart las `isDone` weiterhin `true`,
+                // und die Einfuehrung war wieder weg.
+                //
+                // `IntroState.reset(context)` stand mit dem Kommentar "Fuer
+                // 'Einfuehrung erneut zeigen' in den Einstellungen" in der
+                // Datei und wurde NIRGENDS gerufen. Ebenso der Text
+                // `introReset` ("Die Einfuehrung erscheint beim naechsten
+                // Start") in beiden Sprachen.
+                //
+                // Mit dem Zuruecksetzen stimmt die Ansage: Wer die Einfuehrung
+                // erneut oeffnet, bekommt sie beim naechsten Start wieder.
+                IntroState.reset(context)
+                visible = true
+            }
         )
     }
 }
