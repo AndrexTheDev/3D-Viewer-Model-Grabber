@@ -96,11 +96,32 @@ class SelectionState(
     }
 }
 
-/** Compose-Helfer: Auswahl, die Neuzusammensetzungen übersteht. */
+/**
+ * Compose-Helfer: Auswahl, die Neuzusammensetzungen übersteht.
+ *
+ * Kapitel 157: `rememberSaveable` statt `remember`. Die Navigation verspricht
+ * mit `restoreState = true`, den Zustand eines Tabs wiederherzustellen — ein
+ * `remember` überlebt das Verlassen des Ziels aber nicht. Wer Modelle
+ * auswählt, zu den Einstellungen wechselt und zurückkommt, fand eine leere
+ * Auswahl vor: Die Mehrfachauswahl war weg, ohne dass etwas sie beendet hätte.
+ *
+ * `Set<Long>` ist über die Standard-Saver von Compose sicherbar (Liste von
+ * Longs); `SelectionState` selbst nicht, deshalb wird der Satz gesichert und
+ * die Hülle darum neu gebaut.
+ */
 @androidx.compose.runtime.Composable
 fun rememberSelectionState(): SelectionState {
-    val state = androidx.compose.runtime.remember {
+    // Der Saver arbeitet auf dem MutableState, nicht auf dem nackten Satz:
+    // `rememberSaveable { mutableStateOf(...) }` gibt den State zurueck, und
+    // genau dessen Wert sichert der Saver.
+    val saved = androidx.compose.runtime.saveable.rememberSaveable(
+        saver = androidx.compose.runtime.saveable.listSaver<androidx.compose.runtime.MutableState<Set<Long>>, Long>(
+            // `save` hat einen SaverScope-Empfänger; `it` ist der State.
+            save = { it.value.toList() },
+            restore = { liste -> androidx.compose.runtime.mutableStateOf(liste.toSet()) }
+        )
+    ) {
         androidx.compose.runtime.mutableStateOf(emptySet<Long>())
     }
-    return androidx.compose.runtime.remember(state) { SelectionState(state) }
+    return androidx.compose.runtime.remember(saved) { SelectionState(saved) }
 }

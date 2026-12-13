@@ -13626,4 +13626,131 @@ Die Lücke bei den festen Zahlen ist enger als sie klingt: Verglichen werden nur
 Ziffern in den String-Literalen. Ein deutscher Satz, der „drei" schreibt und ein
 englischer, der „3" schreibt, fiele nicht auf.
 
+## 157. Die Navigation versprach eine Wiederherstellung, die es nicht gab
+
+`ThreeDNavHost` navigiert zwischen den Tabs so:
+
+```kotlin
+navController.navigate(tab.route) {
+    popUpTo(Routes.BROWSER) { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}
+```
+
+`saveState` und `restoreState` sind eine Zusage: Der Zustand des Ziels wird
+gesichert und beim Zurückkehren wiederhergestellt. Der Code liest sich, als
+wäre an den Tab-Wechsel gedacht worden.
+
+### Was tatsächlich gesichert wird
+
+`restoreState` stellt wieder her, **was Compose sichern kann**. Ein `remember`
+ist das nicht: Es überlebt Neuzusammensetzungen, nicht das Verlassen des Ziels.
+
+```bash
+grep -n "var search by\|var favoritesOnly by\|var sortMode by" LibraryScreen.kt
+```
+
+> `var search by remember { mutableStateOf("") }`
+> `var favoritesOnly by remember { mutableStateOf(false) }`
+> `var sortMode by remember { mutableStateOf(SortMode.NEWEST) }`
+
+Alle drei — und die Mehrfachauswahl — hingen an `remember`. Ebenso sechs weitere
+Zustände des Bildschirms.
+
+Folge: Wer in der Bibliothek sucht, zu den Einstellungen wechselt und
+zurückkommt, findet eine **leere Suche und die Standardsortierung** vor. Dasselbe
+nach dem Öffnen eines Details. Für den Nutzer sieht das aus wie ein Fehler der
+App — die Suche ist verschwunden, obwohl er nichts gelöscht hat.
+
+Besonders unangenehm bei der Auswahl: Wer sechs Modelle markiert, in die
+Einstellungen wechselt und zurückkommt, hat eine leere Auswahl. Nichts hat sie
+beendet.
+
+### Der Gegensatz im selben Projekt
+
+`SetupWizard` und `HelpScreen` machen es richtig:
+
+```bash
+grep -n rememberSaveable SetupWizard.kt HelpScreen.kt
+```
+> `var step by rememberSaveable { mutableIntStateOf(0) }`
+> `var query by rememberSaveable { mutableStateOf("") }`
+
+Die Bibliothek war die Ausnahme — und der einzige Bildschirm, für den ein
+Tab-Wechsel den Zustand verliert.
+
+### Der Fix
+
+Drei Zustände auf `rememberSaveable`, plus ein Saver für den Sortiermodus:
+
+```kotlin
+var search by rememberSaveable { mutableStateOf("") }
+var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+var sortMode by rememberSaveable(stateSaver = SortModeSaver) { mutableStateOf(SortMode.NEWEST) }
+```
+
+Der Saver sichert den **Namen**, nicht `ordinal`:
+
+```kotlin
+private val SortModeSaver = Saver<SortMode, String>(
+    save = { it.name },
+    restore = { name -> runCatching { SortMode.valueOf(name) }.getOrNull() }
+)
+```
+
+Ein gespeicherter `ordinal` hinge an der Reihenfolge der Enum-Einträge. Ein
+späteres Umsortieren änderte stillschweigend die Bedeutung des gesicherten
+Werts — die Bibliothek sortierte dann anders als beim letzten Mal, ohne dass
+irgendwo ein Fehler aufträte.
+
+Die Auswahl bekommt einen `listSaver`:
+
+```kotlin
+rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toSet() })) {
+    mutableStateOf(emptySet<Long>())
+}
+```
+
+Bewusst **nicht** gesichert: `showSortMenu`. Ein Menü, das nach der Rückkehr
+unerwartet offen steht, wäre kein wiederhergestellter Zustand, sondern ein
+Überrest. Dasselbe gilt für `showDeleteSelection`, `dbError` und die
+Dialog-Flags — ein Fehlerbildschirm oder ein Bestätigungsdialog soll nach einem
+Tab-Wechsel nicht wieder auftauchen.
+
+### Was der Test festhält
+
+`LibraryStateRestoreTest` (10 `@Test`): Suche, Favoritenfilter und Sortiermodus
+hängen an `rememberSaveable`; `showSortMenu` bleibt bewusst bei `remember`; ein
+Wächter gegen den Rückfall (kein `search`/`favoritesOnly`/`sortMode` an einem
+blossen `remember`); der Saver sichert den Namen und nicht `ordinal`; jeder
+Modus kommt durch save/restore unverändert zurück; ein unbekannter Name ergibt
+`null` statt eines Absturzes; die Auswahl nutzt `rememberSaveable` mit
+`listSaver`; ein gesicherter Satz kommt vollständig und ohne Doppelte zurück;
+und die Navigation verspricht noch, was der Test voraussetzt.
+
+Gegenprobe gegen `origin/main`:
+
+| Prüfung | alt | neu |
+|---|---|---|
+| Zustände an blossem `remember` | `search, favoritesOnly, sortMode, showSortMenu, showDeleteSelection, dbError, …` | `showSortMenu, showDeleteSelection, dbError, …` |
+| davon `search`/`favoritesOnly`/`sortMode` | **3** | **0** |
+| `SortModeSaver` vorhanden | fehlt | vorhanden |
+| `rememberSelectionState` mit `listSaver` | `remember` | `rememberSaveable` |
+
+Die verbleibenden `remember`-Zustände sind Absicht — sie sind flüchtig und
+sollen es bleiben.
+
+Kotlin-Tests: 949 → **959**.
+
+### Grenzen
+
+Der Test prüft Quelltext und die Saver-Logik, nicht das laufende Verhalten der
+Navigation. Ob `restoreState` den Zustand tatsächlich zurückbringt, entscheidet
+Compose zur Laufzeit; es gibt in der Sandbox weder JDK noch Emulator.
+
+Nicht geprüft: ob **andere** Bildschirme dasselbe Problem haben. `BrowserScreen`
+hält seinen Zustand in der `BrowserSession` (bewusst, Kapitel 115),
+`SettingsScreen` ist nicht durchsucht.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

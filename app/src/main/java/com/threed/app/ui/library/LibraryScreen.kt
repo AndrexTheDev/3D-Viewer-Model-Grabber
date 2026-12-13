@@ -54,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
@@ -80,9 +81,41 @@ import java.util.Locale
 @Composable
 fun LibraryScreen(container: AppContainer, onModelClick: (Long) -> Unit) {
     val t = com.threed.app.ui.i18n.strings
-    var search by remember { mutableStateOf("") }
-    var favoritesOnly by remember { mutableStateOf(false) }
-    var sortMode by remember { mutableStateOf(SortMode.NEWEST) }
+    // Kapitel 157: rememberSaveable statt remember.
+    //
+    // Die Navigation verspricht Wiederherstellung:
+    //
+    //     navController.navigate(tab.route) {
+    //         popUpTo(Routes.BROWSER) { saveState = true }
+    //         launchSingleTop = true
+    //         restoreState = true
+    //     }
+    //
+    // `restoreState` stellt den Zustand eines Ziels wieder her — aber nur
+    // das, was Compose sichern kann. Ein `remember` ist es nicht: Es
+    // ueberlebt Neuzusammensetzungen, nicht das Verlassen des Ziels.
+    //
+    // Folge: Wer in der Bibliothek sucht, zu den Einstellungen wechselt und
+    // zurueckkommt, findet eine leere Suche und die Standardsortierung vor.
+    // Ebenso nach dem Oeffnen eines Details. Der Code an der Navigation
+    // sieht so aus, als wuerde er das verhindern; er kann es nicht.
+    //
+    // `SetupWizard` und `HelpScreen` machen es bereits richtig
+    // (rememberSaveable) — die Bibliothek war die Ausnahme.
+    var search by rememberSaveable { mutableStateOf("") }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    // Saver ueber den NAMEN, nicht ueber ordinal: Wird die Reihenfolge der
+    // Eintraege je umgestellt, zeigt ein gespeicherter ordinal auf den
+    // falschen Modus — still und ohne Fehler.
+    // `stateSaver` erwartet einen Saver, der nie `null` liefert: Der Wert
+    // landet direkt im MutableState. Der Saver unten faengt den unbekannten
+    // Namen deshalb mit einem Rueckfall ab, statt `null` zurueckzugeben.
+    var sortMode by rememberSaveable(stateSaver = SortModeSaver) {
+        mutableStateOf(SortMode.NEWEST)
+    }
+    // `showSortMenu` bleibt `remember`: Ein Menue, das nach der Rueckkehr
+    // unerwartet offen steht, waere kein wiederhergestellter Zustand,
+    // sondern ein Ueberrest.
     var showSortMenu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -539,3 +572,20 @@ private fun DatabaseErrorView(
         }
     }
 }
+
+/**
+ * Saver fuer [SortMode] ueber den Namen des Eintrags.
+ *
+ * `rememberSaveable` kann einen Enum nicht von sich aus sichern. Der naheliegende
+ * Weg waere `ordinal` — dann haenge der gespeicherte Wert an der Reihenfolge
+ * der Eintraege, und ein spaeteres Umsortieren aendert stillschweigend die
+ * Bedeutung. Der Name ist stabil.
+ */
+private val SortModeSaver = androidx.compose.runtime.saveable.Saver<SortMode, String>(
+    save = { it.name },
+    // Rueckfall statt `null`: `stateSaver` verlangt einen Wert. Ein
+    // unbekannter Name kann nur aus einer aelteren Version stammen, in der
+    // ein Modus hiess, den es heute nicht mehr gibt — dann ist die
+    // Standardsortierung die richtige Antwort, kein Absturz.
+    restore = { name -> runCatching { SortMode.valueOf(name) }.getOrDefault(SortMode.NEWEST) }
+)
