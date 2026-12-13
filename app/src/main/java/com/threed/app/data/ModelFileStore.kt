@@ -145,17 +145,60 @@ class ModelFileStore(context: Context) {
     fun adoptFile(source: File): File {
         val target = uniqueFile(modelsDir, source.extension.ifBlank { "glb" })
         if (source.renameTo(target)) return target
-        source.inputStream().use { input ->
-            FileOutputStream(target).use { out -> input.copyTo(out, 256 * 1024) }
+        // Kapitel 159: Auch der Kopier-Zweig darf keine halbe Datei
+        // hinterlassen. Die Quelle wird nur nach vollstaendigem Kopieren
+        // geloescht — sie bleibt also nutzbar, wenn das Kopieren scheitert.
+        writeOrDiscard(target) { out ->
+            source.inputStream().use { input -> input.copyTo(out, 256 * 1024) }
         }
         source.delete()
         return target
     }
 
-    /** Schreibt Modell-Bytes in eine Datei und gibt den Pfad zurück. */
+    /**
+     * Schreibt Modell-Bytes in eine Datei und gibt den Pfad zurück.
+     *
+     * Kapitel 159: Bei einem Abbruch bleibt keine halbe Datei liegen.
+     *
+     * Der Befund: `saveModelStream` sicherte sich schon mit
+     * `catch { file.delete() }` — diese Funktion nicht. Dieselbe Klasse, vier
+     * Schreibwege, zwei Verhalten:
+     *
+     * | Funktion | sicherte sich vorher |
+     * |---|---|
+     * | `saveModelStream` | ja |
+     * | `saveModel` | **nein** |
+     * | `saveThumbnail` | **nein** |
+     * | `adoptFile` (Kopier-Zweig) | **nein** |
+     *
+     * Ein `write` kann mitten im Schreiben scheitern — beim vollgelaufenen
+     * Speicher (`ENOSPC`) nach einigen hundert Megabyte. Zurück blieb eine
+     * Datei, die wie ein Modell heisst und keines ist. Sie erscheint in keiner
+     * Liste; der Aufraeumlauf aus Kapitel 155 holt sie erst nach einer Stunde,
+     * und nur wenn ihr Name dem Muster entspricht.
+     */
     fun saveModel(bytes: ByteArray, extension: String = "glb"): File {
         val file = uniqueFile(modelsDir, extension)
-        FileOutputStream(file).use { it.write(bytes) }
+        return writeOrDiscard(file) { out -> out.write(bytes) }
+    }
+
+    /**
+     * Fuehrt [schreiben] aus und loescht [file], wenn es scheitert.
+     *
+     * Eine Stelle fuer alle Schreibwege: Solange jede Funktion ihre eigene
+     * Sicherung trug (oder vergass), war jedes neue Schreibziel eine neue
+     * Gelegenheit, sie zu vergessen.
+     */
+    private fun writeOrDiscard(file: File, schreiben: (FileOutputStream) -> Unit): File {
+        try {
+            FileOutputStream(file).use { out -> schreiben(out) }
+        } catch (e: Exception) {
+            // Der Loeschversuch darf den urspruenglichen Fehler nicht
+            // verdecken: Scheitert er (z. B. weil das Verzeichnis weg ist),
+            // ist die Ausnahme von `write` die interessante.
+            runCatching { file.delete() }
+            throw e
+        }
         return file
     }
 
@@ -172,18 +215,13 @@ class ModelFileStore(context: Context) {
         maxBytes: Long = 0L
     ): File {
         val file = uniqueFile(modelsDir, extension, "_stream")
-        try {
-            FileOutputStream(file).use { out ->
-                // Grenzprüfung liegt in StreamCopy: eigene Ausnahme mit dem
-                // Limit als Grund statt IllegalStateException ("Ursache
-                // unklar" in der Oberfläche).
-                StreamCopy.copy(input, out, maxBytes)
-            }
-        } catch (e: Exception) {
-            file.delete()
-            throw e
+        // Grenzprüfung liegt in StreamCopy: eigene Ausnahme mit dem Limit als
+        // Grund statt IllegalStateException ("Ursache unklar" in der
+        // Oberfläche). Aufgeraeumt wird ueber dieselbe Sicherung wie in allen
+        // anderen Schreibwegen (Kapitel 159).
+        return writeOrDiscard(file) { out ->
+            StreamCopy.copy(input, out, maxBytes)
         }
-        return file
     }
 
     /**
@@ -199,8 +237,7 @@ class ModelFileStore(context: Context) {
 
     fun saveThumbnail(bytes: ByteArray): File {
         val file = uniqueFile(thumbsDir, "png")
-        FileOutputStream(file).use { it.write(bytes) }
-        return file
+        return writeOrDiscard(file) { out -> out.write(bytes) }
     }
 
     fun delete(filePath: String) {
