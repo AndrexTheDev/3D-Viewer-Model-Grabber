@@ -13514,4 +13514,96 @@ Weiterhin offen (aus Kapitel 154): Eine Zeile, deren Datei fehlt, gilt bis zum
 nächsten Aufräumlauf als gespeichert. Das Häkchen zeigt dann auf eine Datei, die
 sich nicht öffnen lässt.
 
+## 156. 38 von 60 Texten standen ungeprüft da
+
+Der Anlass war ein Verdacht: **Zeigt jede Format-Funktion die Werte, die sie
+bekommt?** Ein Satz wie „Speichere 1 von 4 …" hat zwei Parameter; verschluckt
+eine Fassung den zweiten, steht dort „Speichere 1 …" — vollständig aussehend und
+falsch.
+
+### Die Messung
+
+Ein Skript über alle 60 Format-Funktionen aus dem Interface `Strings.kt`, beide
+Sprachdateien, mit Klammerbilanz statt Zeilenmuster (der erste Versuch zog
+Literale aus Folgefunktionen mit und meldete elf Fehlalarme):
+
+| Prüfung | Ergebnis |
+|---|---|
+| Jeder Parameter erscheint im Satz — DE | 0 von 60 abweichend |
+| Jeder Parameter erscheint im Satz — EN | 0 von 60 abweichend |
+| DE und EN nennen dieselben festen Zahlen | 0 von 60 abweichend |
+
+**Der Verdacht war falsch.** Die Texte sind in Ordnung — in beiden Sprachen,
+für alle 60 Funktionen. Dieses Kapitel hat keinen Textfehler gefunden, sondern
+eine Lücke im Schutz.
+
+### Die eigentliche Lücke
+
+| | |
+|---|---|
+| Format-Funktionen im Interface | 60 |
+| von Tests **aufgerufen** | **22** |
+| von keinem Test genannt | **38** |
+
+`StringsParityTest` prüft, dass die Felder gefüllt sind, dass DE und EN sich
+unterscheiden, und ruft eine Stichprobe von zwölf Funktionen auf. Die
+übrigen 48 standen da, ohne dass irgendetwas ihre Ausgabe ansah.
+
+Ein verschluckter Wert hätte den Test bestanden. Der Satz sieht vollständig
+aus — es fehlt nur eine Zahl.
+
+### Der Wächter
+
+Statt 38 einzelne Stichproben zu schreiben (die nächste Funktion hätte wieder
+keine), prüft der Test **alle 60 strukturell** — über den Quelltext, weil die
+Parameternamen zur Laufzeit nicht mehr sichtbar sind:
+
+```kotlin
+val nichtGezeigt = params.filter { p ->
+    !lits.contains("\$$p") && !lits.contains("\${$p}")
+}
+```
+
+Aus dem Interface kommen Name und Parameterliste, aus der Sprachdatei der
+Rumpf (Klammerbilanz bis zur nächsten Member-Deklaration) und daraus die
+String-Literale ohne Kommentare.
+
+Vier Tests: die Zahl der Funktionen (damit der Wächter nicht still weniger
+prüft), die Prüfung für DE, für EN, und der Gleichlauf der festen Zahlen
+zwischen beiden Sprachen. Dazu eine Gegenprobe am Modell, die belegt, dass die
+Prüfung überhaupt greifen kann.
+
+### Was der Wächter gefunden hätte
+
+Die Gegenprobe am echten Quelltext, künstlich verfälscht:
+
+```kotlin
+override fun savingFmt(index: Int, total: Int) = "Speichere $index …"   // total fehlt
+```
+
+| Prüfung | Ergebnis |
+|---|---|
+| alte Stichprobe (`savingFmt(1, 4).contains("1")`) | **grün** — der Satz zeigt ja eine Zahl |
+| neue Prüfung | **rot**: `savingFmt zeigt ['total'] nicht` |
+
+Das ist der Unterschied: Die Stichprobe fragt „kommt *ein* Wert an", der
+Wächter fragt „kommt *jeder* Wert an".
+
+Kotlin-Tests: 944 → **949**.
+
+### Grenzen
+
+Der Test liest Quelltext, keine Laufzeitwerte. Er kann nicht sehen, ob ein Satz
+den Wert an der *richtigen Stelle* zeigt — `"$total von $index"` bestünde. Ob
+der Satz stimmt, entscheidet weiterhin das Lesen.
+
+Für die 38 nie aufgerufenen Funktionen gilt: Der Wächter sagt, dass jeder
+Parameter im Text steht — nicht, dass die Funktion bei einem echten Aufruf
+sinnvollen Text liefert. Eine Funktion, die `index` und `total` vertauscht,
+bliebe unsichtbar.
+
+Die Lücke bei den festen Zahlen ist enger als sie klingt: Verglichen werden nur
+Ziffern in den String-Literalen. Ein deutscher Satz, der „drei" schreibt und ein
+englischer, der „3" schreibt, fiele nicht auf.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
