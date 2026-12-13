@@ -12872,4 +12872,150 @@ verwendet wird — nicht nur `metadata`. Gegen die alte Fassung gerechnet:
 
 ---
 
+## 151. Zwei Zustände, die zusammengehören, waren nicht gekoppelt
+
+`BrowserScreen.kt` ist mit 1035 Zeilen die größte Datei im Projekt. Der
+Verdacht beim Lesen war „das Vorschaubild hängt am falschen Modell". Die
+Messung zeigte etwas anderes — und dann beides.
+
+### Der Aufbau
+
+Die Oberfläche will nach jedem Speichern zwei Dinge tun: eine Meldung zeigen
+und einen Screenshot der WebView als Vorschaubild ablegen. Dafür braucht sie
+zwei Informationen: **dass** gespeichert wurde, und **welches** Modell.
+
+Beides kam aus zwei verschiedenen Quellen:
+
+```kotlin
+// BrowserScreen.kt, vorher
+val savedCount by bridge.savedCount.collectAsState()
+...
+LaunchedEffect(savedCount) {
+    if (savedCount > savedBefore) {
+        savedBefore = savedCount
+        snackbar.showSnackbar(t.sceneSaved)
+        captureThumbnail(webView, container, scope)   // liest die ID selbst
+    }
+    ...
+}
+
+private fun captureThumbnail(webView: WebView, container: AppContainer, scope: ...) {
+    val modelId = container.repository.lastSavedModelId ?: return
+```
+
+Der Zähler wohnte in `JsBridge`, die ID in `ModelRepository`. Zwei Wahrheiten
+über einen Vorgang.
+
+### Befund 1: Ein Speicherweg zählt nicht mit
+
+`grep -rn "countSaved()" app/src/main/java/` liefert nur Treffer in
+`JsBridge.kt` selbst (fünf Stellen). Der Zweig für „Alle speichern"
+(`downloadIfNew`, `BrowserScreen` Z. 573–625) legt Modelle in der Bibliothek
+ab, ruft aber keine dieser Stellen.
+
+Folge: `savedCount` bleibt stehen, `LaunchedEffect(savedCount)` läuft nie,
+`captureThumbnail` wird nie aufgerufen. **Modelle, die über „Alle speichern"
+in die Bibliothek kommen, bekommen kein Vorschaubild** — und es steht nirgends,
+dass eines fehlt. Die Bibliothek zeigt sie mit Platzhalter, ohne Unterschied zu
+Modellen, die nie ein Bild bekommen konnten.
+
+Bemerkenswert: Der KDoc von `countSaved()` beschreibt genau diese Folge, nur
+für den anderen Fall (verlorenes Inkrement bei parallelen Exporten) — „Ein
+Modell ist in der Bibliothek, aber niemand sagt es, und es bekommt kein Bild."
+Der Text war richtig; er galt nur für einen von zwei Wegen.
+
+### Befund 2: Die ID hat keine Lebensdauer
+
+`lastSavedModelId` wird an **jeder** Speicherstelle gesetzt, auch im Zweig
+„Modell ist schon vorhanden" (`ModelRepository` Z. 504) — dort wurde nichts
+geschrieben, nur die vorhandene Zeile zurückgegeben. Genullt wird sie nur beim
+Löschen des passenden Modells (Z. 608).
+
+`captureThumbnail` liest den Wert **erst beim Ausführen des Effekts**, nicht
+beim Speichern. Zwischen beiden liegt ein Coroutine-Sprung. Hat in dieser Zeit
+ein anderer Vorgang gespeichert — ein Szenen-Export etwa —, beschreibt der
+Screenshot das zuletzt gespeicherte Modell, nicht das, dessen Speicherung den
+Effekt ausgelöst hat. Die Zuordnung war zu keinem Zeitpunkt belegt.
+
+### Die Lösung: ein Paar statt zweier Zustände
+
+Der Fehler ist nicht „der Zähler ist falsch" und nicht „die ID ist falsch". Es
+ist die **Trennung**. Solange zwei Felder unabhängig gesetzt werden, kann man
+sie auseinanderlaufen lassen — und genau das tat der Code an zwei Stellen.
+
+Deshalb kein zweiter Zähler und keine zusätzliche Prüfung, sondern ein Wert,
+der beides trägt:
+
+```kotlin
+// ModelRepository.kt
+data class SavedEvent(val count: Long = 0, val modelId: Long? = null)
+
+private val _saved = MutableStateFlow(SavedEvent())
+val saved: StateFlow<SavedEvent> = _saved
+
+fun reportSaved(id: Long) {
+    lastSavedModelId = id
+    _saved.update { SavedEvent(count = it.count + 1, modelId = id) }
+}
+```
+
+Der Zähler lässt sich nicht mehr ohne ID erhöhen — es gibt keinen anderen Weg
+in `_saved`. Beide Speicherstellen (`existing`-Zweig Z. 512, neuer Eintrag
+Z. 565) rufen `reportSaved`; die verstreuten Einzelzuweisungen sind weg.
+
+Die Oberfläche hört auf das Paar und reicht die ID weiter, statt sie lesen zu
+lassen:
+
+```kotlin
+val savedEvent by container.repository.saved.collectAsState()
+LaunchedEffect(savedEvent.count) {
+    if (savedEvent.count > savedBefore) {
+        savedBefore = savedEvent.count
+        snackbar.showSnackbar(t.sceneSaved)
+        captureThumbnail(webView, container, scope, savedEvent.modelId)
+    }
+    ...
+}
+
+private fun captureThumbnail(..., modelId: Long? = container.repository.lastSavedModelId)
+```
+
+Der Parameter behält einen Vorgabewert, damit die Signatur an anderer Stelle
+nicht bricht; die einzige Aufrufstelle reicht jetzt explizit durch.
+
+### Was der Test festhält
+
+`SavedEventTest` (6 `@Test`): Anfangszustand; Zähler und ID wachsen gemeinsam;
+dieselbe ID zweimal ist ein neues Ereignis; `reportSaved` setzt beides im selben
+Rumpf; **beide** Speicherpfade melden (drei Vorkommen: Definition und zwei
+Aufrufe) und `lastSavedModelId` wird nur noch an **einer** Stelle gesetzt; die
+Oberfläche beobachtet `repository.saved` und reicht `savedEvent.modelId` durch.
+
+Gegenprobe gegen `origin/main` (Python-Nachbau derselben Prüfungen):
+
+| Prüfung | alt | neu |
+|---|---|---|
+| `reportSaved` vorhanden | `False` | ja |
+| Vorkommen von `reportSaved(` | 0 (erwartet 3) | 3 |
+| `SavedEvent(count=…, modelId=…)` | `False` | ja |
+| stumme `lastSavedModelId = …` | **2** (`existing.id`, `id`) | 1 (in `reportSaved`) |
+| `modelId: Long?` als Parameter | `False` | ja |
+| Effect hört auf `repository.saved` | `False` | ja |
+| reicht `savedEvent.modelId` durch | `False` | ja |
+| alter `LaunchedEffect(savedCount)` | vorhanden | weg |
+
+Kotlin-Tests: 908 → **914**.
+
+### Grenzen
+
+`JsBridge.savedCount` bleibt bestehen und bleibt ungenau — es kennt den
+Save-All-Weg weiterhin nicht. Die Oberfläche hört nicht mehr darauf, und ein
+bestehender Test (`StateUpdateAtomicityTest`) prüft die Atomarität genau dieses
+Feldes. Ein Rückbau wäre ein eigener Schritt, kein Nebeneffekt dieses Kapitels.
+
+Der Test kann nicht ausführen, was er prüft — es gibt in der Sandbox kein JDK
+und keinen Emulator. Er prüft den Quelltext und die Datenklasse, nicht das
+laufende Verhalten der WebView. Die Zuordnung selbst („der Screenshot zeigt
+dieses Modell") bleibt eine Annahme über die Bildschirmaufnahme.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

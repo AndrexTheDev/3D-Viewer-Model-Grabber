@@ -10,6 +10,10 @@ import com.threed.app.extraction.GltfSiblingLoader
 import com.threed.app.extraction.ModelDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
@@ -501,7 +505,15 @@ class ModelRepository(
         if (existing != null && !replaceExisting) {
             // Neue Datei wieder verwerfen, den vorhandenen Eintrag behalten
             fileStore.delete(file.absolutePath)
-            lastSavedModelId = existing.id
+            // Kapitel 151: Auch der "schon vorhanden"-Zweig meldet ein
+            // Ereignis. Es wurde zwar nichts neu geschrieben, aber fuer den
+            // Nutzer ist es dasselbe Ergebnis — und der Screenshot zeigt
+            // ohnehin die aktuelle Szene.
+            //
+            // Vorher setzte diese Stelle nur `lastSavedModelId`, ohne den
+            // Zaehler zu erhoehen. Der beobachtende Effekt konnte damit eine
+            // ID sehen, die zu keinem Ereignis gehoerte.
+            reportSaved(existing.id)
             return existing
         }
         if (existing != null && replaceExisting) {
@@ -554,7 +566,7 @@ class ModelRepository(
             animationKind = stats.animationStatus.kind.name
         )
         val id = dao.insert(entity)
-        lastSavedModelId = id
+        reportSaved(id)
         return entity.copy(id = id)
     }
 
@@ -588,6 +600,48 @@ class ModelRepository(
             dao.setThumbnail(id, file.absolutePath)
             file
         }
+
+    /**
+     * Das zuletzt gespeicherte Modell — ID **und** Zaehler in einem Wert.
+     *
+     * Kapitel 151. Der Befund: `BrowserScreen` beobachtete `savedCount` aus
+     * der Bruecke und las im selben Effekt `lastSavedModelId` hier. Zwei
+     * getrennte Zustaende, die zusammengehoeren, aber nicht gekoppelt waren.
+     *
+     * Zwei Folgen, beide am Code gemessen:
+     *
+     *  1. **Ein Pfad zaehlt gar nicht mit.** `downloadIfNew` („Alle
+     *     speichern") speichert Modelle, ruft aber `countSaved()` nicht. Der
+     *     beobachtende Effekt laeuft nie — diese Modelle bekommen **kein
+     *     Vorschaubild**, ohne dass es irgendwo steht.
+     *  2. **Die ID kann zu einem anderen Modell gehoeren.** Wer den Zaehler
+     *     erhoeht, liest die ID erst beim Ausfuehren des Effekts. Hat
+     *     inzwischen ein anderer Pfad gespeichert, beschreibt der Screenshot
+     *     das falsche Modell.
+     *
+     * Die Loesung ist kein zweiter Zaehler, sondern ein Paar: Es gibt keinen
+     * Weg, den Zaehler zu erhoehen, ohne die ID zu setzen.
+     */
+    data class SavedEvent(
+        /** Zaehler — jede Speicherung erhoeht ihn, auch dieselbe ID erneut. */
+        val count: Long = 0,
+        /** Das Modell, das zu diesem Zaehlerstand gespeichert wurde. */
+        val modelId: Long? = null
+    )
+
+    private val _saved = MutableStateFlow(SavedEvent())
+    val saved: StateFlow<SavedEvent> = _saved.asStateFlow()
+
+    /**
+     * Meldet ein gespeichertes Modell — Zaehler und ID in einem Schritt.
+     *
+     * Der Zaehler steigt auch bei derselben ID: Ein erneuter Export desselben
+     * Modells ist ein neues Ereignis und bekommt ein neues Bild.
+     */
+    fun reportSaved(id: Long) {
+        lastSavedModelId = id
+        _saved.update { SavedEvent(count = it.count + 1, modelId = id) }
+    }
 
     /** ID des zuletzt gespeicherten Modells (für Thumbnail-Zuordnung). */
     @Volatile
