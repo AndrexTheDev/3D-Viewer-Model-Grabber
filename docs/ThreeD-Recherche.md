@@ -13018,4 +13018,127 @@ und keinen Emulator. Er prüft den Quelltext und die Datenklasse, nicht das
 laufende Verhalten der WebView. Die Zuordnung selbst („der Screenshot zeigt
 dieses Modell") bleibt eine Annahme über die Bildschirmaufnahme.
 
+## 152. Die Mehrfachauswahl kam nie bei der Seite an
+
+Kapitel 120 hat den Datei-Upload überhaupt erst möglich gemacht: Ohne
+`onShowFileChooser` verwirft die WebView jede Dateianfrage („WebView will
+cancel all file requests"). Der Dialog öffnet sich seitdem. Nur: **mehrere
+Dateien auswählen geht nicht.**
+
+### Der Mechanismus
+
+Die Aufrufstelle las das Ergebnis so:
+
+```kotlin
+val uris = android.webkit.WebChromeClient.FileChooserParams
+    .parseResult(result.resultCode, result.data)
+callback.onReceiveValue(uris)
+```
+
+`parseResult` ist eine Bequemlichkeit des Frameworks und liest **genau eine**
+Quelle. Chromiums Implementierung (`AwContentsClient.parseFileChooserResult`)
+ist wörtlich:
+
+```java
+Uri result = intent == null || resultCode != Activity.RESULT_OK ? null : intent.getData();
+Uri[] uris = null;
+if (result != null) { uris = new Uri[1]; uris[0] = result; }
+return uris;
+```
+
+Kein Blick auf `intent.getClipData()`.
+
+Und dort landet eine Mehrfachauswahl: Das System legt die gewählten URIs in
+`ClipData` ab und lässt `getData()` **null** — bei mehr als einer Datei immer,
+bei manchen Dateianbietern auch schon bei einer.
+
+Folge: `parseResult` gibt `null` zurück. `onReceiveValue(null)` bedeutet laut
+API-Doku „abgebrochen". Die Seite sieht einen abgebrochenen Dialog, obwohl der
+Nutzer Dateien ausgewählt und bestätigt hat. Fenster schließt sich, nichts
+passiert — genau der Zustand, den Kapitel 120 behoben hat, eine Ebene tiefer.
+
+Für diese App wiegt das schwer: Ein `.gltf` wird typischerweise **zusammen mit
+seinen Texturen** hochgeladen. Das ist der Mehrfach-Fall.
+
+### Warum Kapitel 120 das nicht bemerkt hat
+
+`UploadPicker.plan` liefert für eine Mehrfachanfrage `OpenMultiple`, und der
+Test dazu ist grün. Nur wertet die Aufrufstelle das Ergebnis gar nicht aus:
+
+```kotlin
+if (entscheidung == UploadPicker.Plan.RejectDirectory) { ... }
+return try { filePicker?.launch(fileChooserParams.createIntent()) ... }
+```
+
+`OpenSingle` und `OpenMultiple` werden nie unterschieden — beide führen zu
+`createIntent()`. Die Entscheidung war also richtig und folgenlos. Gefunden
+wurde der Fehler nicht durch den Test, sondern durch die Frage, wer das
+Ergebnis von `plan` liest.
+
+### Der Fix
+
+Eine eigene, Compose-freie Auflösung statt der Bequemlichkeitsfunktion:
+
+```kotlin
+val auswahl = UploadResult.chosen(
+    hasData = result.resultCode == Activity.RESULT_OK && data?.data != null,
+    dataCount = if (data?.data != null) 1 else 0,
+    clipCount = data?.clipData?.itemCount ?: 0
+)
+val uris: Array<Uri>? = when (auswahl) {
+    is Selection.None -> null
+    is Selection.Many -> {
+        val clip = data?.clipData
+        if (clip != null && clip.itemCount > 0) Array(clip.itemCount) { i -> clip.getItemAt(i).uri }
+        else data?.data?.let { arrayOf(it) }
+    }
+}
+callback.onReceiveValue(uris)
+```
+
+`ClipData` steht vorn: Sie kann auch bei einer Auswahl gefüllt sein und ist dann
+die vollständige Antwort; `data` enthält nur die erste Datei. `null` bleibt
+`null` — der Abbruch muss weiterhin ankommen, sonst wartet die Seite für immer.
+
+Der ungenutzte Parameter `dataCount` ist bewusst nicht entfernt worden: Er
+macht die Signatur symmetrisch zu `clipCount` und hält den Einzel-Fall prüfbar.
+
+### Was der Test festhält
+
+`UploadResultTest` (6 `@Test`): Einzelauswahl über `data`; Mehrfachauswahl aus
+`ClipData` vollständig gezählt; `ClipData` schlägt `data` bei beiden gefüllt;
+Abbruch bleibt Abbruch; der Nachbau der alten Regel liefert 0 statt 3; und ein
+Wächter im Quelltext — `FileChooserParams.parseResult` darf nicht mehr
+vorkommen, `clipData?.itemCount` muss genau einmal ausgewertet werden.
+
+Gegenprobe gegen `origin/main`:
+
+| Prüfung | alt | neu |
+|---|---|---|
+| `FileChooserParams.parseResult`-Aufrufe | 1 | **0** |
+| `clipData?.itemCount` ausgewertet | 0 | 1 |
+| Logik: nur `data` | 1 | 1 (gleich) |
+| Logik: nur `ClipData` | **0** | 3 |
+| Logik: beides gefüllt | **1** | 2 |
+| Logik: Abbruch | 0 | 0 (gleich) |
+
+Die beiden „gleich"-Zeilen sind Absicht: Der Fix darf die Fälle, die vorher
+funktionierten, nicht verändern. Nur der verlorene Fall dreht sich.
+
+Kotlin-Tests: 914 → **920**.
+
+### Grenzen
+
+Das Verhalten von `parseResult` ist aus dem Chromium-Quelltext belegt, nicht in
+diesem Projekt gemessen — es gibt in der Sandbox kein Gerät. `UploadResult` ist
+dafür die testbare Form der Entscheidung; ob der Dateianbieter `ClipData`
+tatsächlich füllt, entscheidet das Gerät.
+
+Nicht behoben: `allowDirectory` wird an der Aufrufstelle hart auf `false`
+gesetzt, obwohl die Seite über `FileChooserParams` einen Verzeichniswunsch
+äußern kann (`MODE_OPEN_FOLDER`). Chromium nutzt dafür
+`ACTION_OPEN_DOCUMENT_TREE`, und `parseResult` erwartet Datei-URIs — der Zweig
+`RejectDirectory` ist also nicht falsch, aber er ist heute **unerreichbar**.
+Das ist ein eigener Befund und ein eigener Schritt.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
