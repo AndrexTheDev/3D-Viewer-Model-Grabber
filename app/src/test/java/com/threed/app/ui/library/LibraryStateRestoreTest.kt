@@ -133,7 +133,9 @@ class LibraryStateRestoreTest {
             "rememberSelectionState muss rememberSaveable benutzen",
             text.contains("rememberSaveable(")
         )
-        assertTrue("Der Satz muss gesichert werden", text.contains("listSaver("))
+        // `listSaver` traegt seit dem Fix explizite Typparameter — der Test
+        // darf nicht am Namen mit Klammer haengen.
+        assertTrue("Der Satz muss gesichert werden", text.contains("listSaver"))
     }
 
     @Test
