@@ -14151,4 +14151,87 @@ Die Grenze von fünf Einträgen in der Fehlerliste bleibt. Sie ist jetzt
 weniger schädlich, weil ein Vorgang nur noch einen Eintrag erzeugt, aber
 mehrere Vorgänge hintereinander überschreiben sich weiterhin.
 
+## 162. Der Satz behauptete einen Verlust, den es nicht gab
+
+### Befund
+
+Kapitel 161 hat die Verluste eines Exports in einer Meldung zusammengefasst.
+Der Rahmen drumherum blieb dabei unangetastet — und er stammte aus einer Zeit,
+in denen es nur einen Verlust gab: Animationen.
+
+```
+Datei gespeichert, aber ohne Animation: $reason
+```
+
+Drei Probleme in einem Satz, und alle drei sind messbar:
+
+**1. „ohne Animation" ist oft falsch.** Der Rahmen gilt für **zehn** Verlustarten.
+Fehlen nur Metadaten, liest der Nutzer:
+
+> Datei gespeichert, aber ohne Animation: Metadaten (extras) fehlen im Export
+> — Quellenangaben und Zusatzangaben gehen verloren
+
+Der Export hat die Animationen mitgenommen. Der Satz sagt das Gegenteil, und
+der Nutzer sucht den Fehler an der falschen Stelle.
+
+**2. „aber" wiegt gegen das Speichern auf.** Bei fehlenden Metadaten ist die
+Datei vollständig — „aber" klingt nach einem größeren Schaden, als es ist.
+
+**3. Bei einem echten Animationsverlust steht der Begriff zweimal:**
+
+> Datei gespeichert, aber ohne Animation: Animationen und Rigging fehlen im Export
+
+Ursache: `reason` ist kein Bruchstück, sondern ein **vollständiger Satz** aus
+`lostText` — „Animationen und Rigging fehlen im Export". Der Rahmen davor
+braucht und darf keine eigene Aussage über den Inhalt treffen.
+
+### Fix
+
+Der Rahmen sagt nur noch, was er weiß: Die Datei ist gespeichert, und es fehlt
+etwas. WAS fehlt, sagt der Grund.
+
+| | DE | EN |
+|---|---|---|
+| alt | `Datei gespeichert, aber ohne Animation: $reason` | `File saved, but without animation: $reason` |
+| neu | `Datei gespeichert. Fehlt im Export: $reason` | `File saved. Missing from the export: $reason` |
+
+Die Trennung ist jetzt sauber: der Rahmen kennt nur „gespeichert" und
+„fehlt etwas", der Grund kennt das Was. Damit kann der Rahmen nicht mehr
+lügen, egal wie viele Verlustarten dazukommen.
+
+### Gegenprobe
+
+Sechs Regeln, gegen den erzeugten Text beider Stände:
+
+| Regel | alt | neu |
+|---|---|---|
+| kein Animationsverlust im Rahmen (nur Metadaten fehlen) | **ROT** | grün |
+| Rahmen wiederholt „Animation" aus dem Grund nicht | **ROT** | grün |
+| kein „aber" im Rahmen | **ROT** | grün |
+| alle zehn Gründe stehen im Satz | grün | grün *(bewusst)* |
+| sagt weiterhin „gespeichert" | grün | grün *(bewusst)* |
+| Rahmen genau einmal bei mehreren Gründen | grün | grün *(bewusst)* |
+
+Die drei „gleich"-Zeilen sind Absicht: Was stimmte, bleibt. Die drei roten
+waren der Befund.
+
+8 neue `@Test` in `SavedWithoutAnimationTextTest`: Sie prüfen den Rahmen
+**allein** (Meldung ohne den Grund), nicht die Trefferzahl im ganzen Satz —
+letztere ist bei zwei Vorkommen noch unauffällig, obwohl genau das der Fehler
+war. Der erste Anlauf des Tests maß die Zahl und war auf beiden Ständen grün;
+erst die Messung des Rahmens trennt die Fälle.
+
+996 Kotlin-Tests (von 989), JS 235/0.
+
+### Grenzen
+
+Eine reine Textänderung — kein Verhalten geändert, keine Kennung angefasst.
+Der Name `bridgeSavedWithoutAnimationFmt` bleibt trotzdem irreführend: Er
+stammt aus der Zeit, in der es nur Animationen gab. Umbennnen wäre ein
+Eingriff in die `Strings`-Schnittstelle (rund 60 Implementierungen und zwei
+Sprachdateien) ohne Verhaltensänderung; das gehört nicht in dieses Kapitel.
+
+Der Satz bleibt lang, wenn mehrere Verluste gemeldet werden (Kapitel 161).
+Das ist dort schon als Grenze notiert und wird hier nicht besser.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

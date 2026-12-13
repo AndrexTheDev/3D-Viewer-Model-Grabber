@@ -531,7 +531,9 @@ object StringsEn : Strings {
             "page and start the export again."
 
     override fun bridgeSavedWithoutAnimationFmt(reason: String) =
-        "File saved, but without animation: $reason"
+        // Kapitel 162: Siehe StringsDe — der alte Satz behauptete einen
+        // Animationsverlust auch bei fehlenden Metadaten.
+        "File saved. Missing from the export: $reason"
     override val bridgeExportBusy = "Too many exports at once — please wait a moment"
     override val bridgeExportNotStarted = "The export could not be started"
     override fun bridgeExportChunkFailedFmt(reason: String) =
