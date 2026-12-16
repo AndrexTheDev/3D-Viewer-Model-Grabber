@@ -11,6 +11,8 @@ import com.threed.app.extraction.ModelDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -74,7 +76,18 @@ class ModelRepository(
         val maxModelSizeMb: Int = 0
     )
 
+    /**
+     * Beobachtet nur Eintraege, deren Modell-Datei noch existiert.
+     *
+     * Die Room-Zeile kann nach einem Dateiverlust bis zum naechsten
+     * `pruneMissingFiles()` noch vorhanden sein. Browser-Haekchen und
+     * Bibliotheksliste duerfen diesen Eintrag in der Zwischenzeit nicht als
+     * gespeichert anzeigen. Die Dateipruefung laeuft auf IO, nicht im UI.
+     * Der Aufraeumlauf entfernt den veralteten Datenbankverweis weiterhin.
+     */
     fun observeModels(): Flow<List<ExtractedModelEntity>> = dao.observeAll()
+        .map { models -> ModelFilePresence.existing(models) }
+        .flowOn(Dispatchers.IO)
 
     suspend fun getModel(id: Long): ExtractedModelEntity? = dao.getById(id)
 
@@ -164,12 +177,11 @@ class ModelRepository(
      * Verglichen wird über [UrlKey], nicht über die rohe URL: Sonst gilt
      * dasselbe Modell mit Cache-Buster als neu. Ältere Einträge wurden mit
      * einer anderen Regel gespeichert; deshalb werden beide Formen geprüft.
+     * Ein Treffer zaehlt nur, wenn seine Modell-Datei noch eine Datei ist;
+     * stale Zeilen werden beim Nachschlagen entfernt.
      */
     suspend fun existsForUrl(url: String): Boolean = withContext(Dispatchers.IO) {
-        if (dao.getByUrl(url) != null) return@withContext true
-        val key = UrlKey.of(url)
-        dao.getByUrl(key) != null ||
-            dao.allOnce().any { UrlKey.of(it.sourceUrl) == key }
+        findExisting(url) != null
     }
 
     /**
@@ -473,10 +485,28 @@ class ModelRepository(
      * hundert Einträgen ist das unmerklich.
      */
     private suspend fun findExisting(url: String): ExtractedModelEntity? {
-        dao.getByUrl(url)?.let { return it }
         val key = UrlKey.of(url)
-        dao.getByUrl(key)?.let { return it }
-        return dao.allOnce().firstOrNull { UrlKey.of(it.sourceUrl) == key }
+        usableExisting(dao.getByUrl(url))?.let { return it }
+        if (key != url) usableExisting(dao.getByUrl(key))?.let { return it }
+
+        // Alt-Eintraege koennen die fruehere URL-Normalisierung verwenden.
+        // Fehlende Dateien dabei entfernen und weitersuchen: Ein veralteter
+        // Treffer darf einen noch gueltigen Dubletten-Eintrag nicht verdecken.
+        for (candidate in dao.allOnce()) {
+            if (UrlKey.of(candidate.sourceUrl) == key) {
+                usableExisting(candidate)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** Veraltete DB-Zeile entfernen, statt sie als erfolgreichen Treffer zu melden. */
+    private suspend fun usableExisting(model: ExtractedModelEntity?): ExtractedModelEntity? {
+        if (model == null) return null
+        if (ModelFilePresence.isPresent(model.filePath)) return model
+        model.thumbnailPath?.let { fileStore.delete(it) }
+        dao.delete(model)
+        return null
     }
 
     private suspend fun insertRecord(
@@ -668,7 +698,7 @@ class ModelRepository(
      * die Bibliothek Einträge zeigt, die sich nicht mehr öffnen lassen.
      */
     suspend fun pruneMissingFiles(): Int = withContext(Dispatchers.IO) {
-        val missing = dao.allOnce().filter { !File(it.filePath).exists() }
+        val missing = dao.allOnce().filter { !ModelFilePresence.isPresent(it.filePath) }
         missing.forEach {
             it.thumbnailPath?.let { t -> fileStore.delete(t) }
             dao.delete(it)

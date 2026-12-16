@@ -14234,4 +14234,81 @@ Sprachdateien) ohne Verhaltensänderung; das gehört nicht in dieses Kapitel.
 Der Satz bleibt lang, wenn mehrere Verluste gemeldet werden (Kapitel 161).
 Das ist dort schon als Grenze notiert und wird hier nicht besser.
 
+## 163. Ein Häkchen zeigte auf eine Datei, die nicht mehr da war
+
+### Befund
+
+Kapitel 154 hatte eine offene Lücke festgehalten: Eine Datenbankzeile, deren
+Modelldatei verschwunden ist, gilt bis `pruneMissingFiles()` weiter als
+„gespeichert". Kapitel 154 hatte die Merkliste (`savedUrls`) korrekt auf
+`observeModels()` umgestellt — aber die Beobachtung lieferte **Datenbankzeilen**,
+nicht Dateien.
+
+Das führt an zwei Stellen zur falschen Aussage:
+
+1. **Browser-Häkchen.** `BrowserScreen` beobachtet `repository.observeModels()`
+   und baut daraus `SavedUrlRule.fromLibrary()`. In `BrowserScreen` läuft kein
+   Aufräumlauf. Eine verwaiste Zeile kann dort also weiter ein Häkchen setzen,
+   obwohl sich das Modell nicht öffnen lässt.
+2. **Erneutes Speichern.** `existsForUrl()` fragte nur Room. `findExisting()`
+   lieferte einen URL-Treffer ungeprüft zurück. `downloadIfNew()` beendet sich
+   dann mit „schon vorhanden" — die fehlende Datei wird nicht nachgeladen.
+   Erst wenn der Nutzer die Bibliothek besucht und `pruneMissingFiles()` die
+   Zeile entfernt, funktioniert der erneute Versuch.
+
+Der Eintrag war nicht „gespeichert"; er war nur **in der Datenbank vermerkt**.
+Diese zwei Wahrheiten waren gleichgesetzt.
+
+### Fix
+
+**Die Beobachtung filtert fehlende Dateien heraus.** `ModelRepository.observeModels()`
+prüft jeden Pfad über `File.isFile` und liefert nur vorhandene Modell-Dateien.
+`flowOn(Dispatchers.IO)` hält die Dateisystemprüfung vom UI-Thread fern. Beide
+Verbraucher — Browser-Häkchen und Bibliotheksliste — bekommen dieselbe
+gefilterte Wahrheit.
+
+**URL-Treffer werden verifiziert.** `existsForUrl()` delegiert an
+`findExisting()`. Jeder Treffer wird über dieselbe Dateipräsenz-Regel geprüft;
+fehlt die Datei, werden Thumbnail und veraltete Zeile entfernt. Die Suche läuft
+weiter, damit ein stale Duplikat keinen weiteren gültigen Treffer verdeckt.
+Wenn keiner der Kandidaten eine Datei hat, meldet `downloadIfNew()` keinen
+falschen Erfolg und kann den Download ausführen.
+
+`pruneMissingFiles()` bleibt zuständig für den umfassenden Aufräumlauf und
+verwaiste Modell-Dateien. Die Beobachtung filtert die Anzeige sofort; der
+gezielte URL-Zugriff repariert den stale Datensatz bei Bedarf.
+
+### Gegenprobe
+
+| Weg | vorher | jetzt |
+|---|---|---|
+| `observeModels()` | Room-Liste ungefiltert | nur Pfade mit `isFile` |
+| Browser-Merksatz | verwaiste Zeile → Häkchen | Flow liefert die Zeile nicht |
+| `existsForUrl()` | DB-Treffer genügt | muss `findExisting()` bestehen |
+| Nachladen gleicher URL | stale Treffer beendet den Weg | stale Zeile entfernt, Suche/Download geht weiter |
+| Dateisystem-I/O | keine Prüfung | `flowOn(Dispatchers.IO)` |
+
+7 neue `@Test` in `ModelFilePresenceTest`: echte Temp-Dateien (vorhanden,
+fehlend, Verzeichnis statt Datei und gemischte Liste) plus Wächter für Flow-
+Filter, IO-Dispatcher und stale-Treffer-Bereinigung. Die DAO-Integration läuft
+nur in CI; lokal steht kein Android-SDK/JDK zur Verfügung. Der Unit-Test kann
+also die Datei-Regel ausführen und die Repository-Verdrahtung schützen, aber
+nicht Room selbst starten.
+
+1003 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Die Flow-Prüfung läuft bei jeder Room-Emission über die aktuelle Liste. Für
+übliche Bibliotheksgrößen ist das eine Metadatenabfrage pro Eintrag; bei sehr
+großen Bibliotheken müsste man das messen. Ein Dateiverlust, der eintritt,
+während ein Flow unverändert bleibt, erzeugt selbst keine Room-Emission —
+beim nächsten Emissionsereignis ist der Eintrag gefiltert, und der nächste
+Aufräumlauf entfernt ihn dauerhaft.
+
+`getModel(id)` liefert weiterhin die Datenbankzeile direkt. Der Detailbildschirm
+prüft die Datei und zeigt bereits `MissingFileNotice`; diese Route ist damit
+ein eigener, schon behandelter Pfad. Dieses Kapitel ändert nicht die
+Lösch-/Export-Semantik und fasst nicht alle Datenbankzugriffe neu.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
