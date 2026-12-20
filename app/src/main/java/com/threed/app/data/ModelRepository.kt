@@ -793,6 +793,15 @@ class ModelRepository(
             fileStore.exportToDownloads(File(model.filePath), name, model.format)
         }
 
-    suspend fun totalSizeBytes(): Long = dao.totalSizeBytes()
-    suspend fun count(): Int = dao.count()
+    /**
+     * Anzahl und belegte Modellbytes aus demselben Room-Snapshot und den
+     * tatsaechlichen Dateien. Rohe DB-Zaehler koennen nach Dateiverlust noch
+     * stale Zeilen enthalten (Kapitel 163).
+     */
+    suspend fun storageTotals(): ModelStorageTotals = withContext(Dispatchers.IO) {
+        ModelStorageTotalsRule.from(dao.allOnce())
+    }
+
+    suspend fun totalSizeBytes(): Long = storageTotals().bytes
+    suspend fun count(): Int = storageTotals().modelCount
 }

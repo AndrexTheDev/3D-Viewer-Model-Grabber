@@ -43,12 +43,11 @@ import kotlinx.coroutines.launch
  * - Über ThreeD (Version, Open-Source-Lizenzen).
  */
 /** „12 · 340.5 MB" — Anzahl und belegter Speicher in einer Zeile. */
-private suspend fun storageSummary(container: AppContainer, locale: java.util.Locale): String =
-    container.repository.count().toString() + " · " +
-        com.threed.app.ui.library.formatSize(
-            container.repository.totalSizeBytes(),
-            locale
-        )
+private suspend fun storageSummary(container: AppContainer, locale: java.util.Locale): String {
+    val totals = container.repository.storageTotals()
+    return totals.modelCount.toString() + " · " +
+        com.threed.app.ui.library.formatSize(totals.bytes, locale)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
