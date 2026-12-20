@@ -94,7 +94,10 @@ class SceneExportStore(
 
         WRITE_ERROR,
 
-        TOO_MANY
+        TOO_MANY,
+
+        /** Eine bereits offene ID darf den Auftrag/Stream nicht ersetzen. */
+        DUPLICATE_ID
     }
 
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -145,6 +148,10 @@ class SceneExportStore(
         // Pruefung und Eintrag liegen jetzt unter einem Lock, das nur fuer
         // diese kurze Strecke gehalten wird — nicht fuer das Schreiben.
         synchronized(beginLock) {
+            if (jobs.containsKey(jobId)) {
+                lastRefusal = Failure.DUPLICATE_ID
+                return null
+            }
             if (jobs.size >= maxParallel) {
                 lastRefusal = Failure.TOO_MANY
                 return null

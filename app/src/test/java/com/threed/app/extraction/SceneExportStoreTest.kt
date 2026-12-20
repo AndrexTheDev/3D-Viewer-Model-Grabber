@@ -67,6 +67,25 @@ class SceneExportStoreTest {
     }
 
     @Test
+    fun `duplicate jobId does not replace an open stream`() {
+        val dir = tmp.newFolder("duplicate-job")
+        val store = SceneExportStore(dir, clock = { 1234L })
+        val first = store.begin("same-id", "threejs", 0, maxParallel = 4)!!
+        assertTrue(store.append("same-id", "first".toByteArray()))
+
+        val duplicate = store.begin("same-id", "babylonjs", 0, maxParallel = 4)
+
+        assertNull("Eine offene ID darf keinen zweiten Stream oeffnen", duplicate)
+        assertEquals(SceneExportStore.Failure.DUPLICATE_ID, store.lastRefusal)
+        assertEquals("Der erste Auftrag muss aktiv bleiben", 1, store.activeCount)
+        assertTrue(store.append("same-id", "-second".toByteArray()))
+        val finished = store.finish("same-id")!!
+        assertEquals("first-second", finished.file.readText())
+        assertEquals(first.file, finished.file)
+        finished.file.delete()
+    }
+
+    @Test
     fun `job limit aborts before writing beyond the limit`() {
         val store = store(jobLimit = 4)
         store.begin("job1", "threejs", 0, maxParallel = 4)
