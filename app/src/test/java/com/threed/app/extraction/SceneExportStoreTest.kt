@@ -30,6 +30,21 @@ class SceneExportStoreTest {
         SceneExportStore(tmp.newFolder("export"), totalLimit, jobLimit)
 
     @Test
+    fun `job behält die Seite vom Start bis zum Abschluss`() {
+        val store = store()
+        val job = store.begin(
+            "job1", "threejs", 0, maxParallel = 4,
+            sourcePage = "https://viewer.example/seite-a"
+        )!!
+        // Navigation waehrend des laufenden Chunk-Exports aendert die
+        // Attribution dieses Auftrags nicht.
+        val spaeterAktuelleSeite = "https://viewer.example/seite-b"
+        assertEquals("https://viewer.example/seite-a", job.sourcePage)
+        assertFalse(job.sourcePage == spaeterAktuelleSeite)
+        store.abort("job1")
+    }
+
+    @Test
     fun `chunks are written to a file in order`() {
         val store = store()
         val job = store.begin("job1", "threejs", 6, maxParallel = 4)

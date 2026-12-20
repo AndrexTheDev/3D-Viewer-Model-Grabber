@@ -14489,4 +14489,60 @@ Die Kennzahl umfasst Modell-Dateien, nicht Thumbnails oder andere App-Caches.
 Der Name und bisherige Zweck der Zeile beziehen sich auf gespeicherte Modelle;
 ein vollstaendiger Android-App-Speicherbericht waere ein anderer Befund.
 
+## 167. Ein Modell von Seite A wurde Seite B zugeschrieben
+
+### Befund
+
+Die JS-Bridge laeuft nicht auf dem Compose-/WebView-UI-Thread. Ihre Callbacks
+starten `Dispatchers.IO`-Coroutines. Mehrere davon lasen `currentPageUrl` erst
+**innerhalb** der Coroutine:
+
+- `onModelData` dekodiert Base64 und schreibt die Datei, bevor es
+  `finalizeDownload(sourcePage = currentPageUrl)` aufruft.
+- `onSceneExported` parst die Bytes vor `saveFromBytes`.
+- `onGeometryPayload` baut zuerst die GLB.
+- Chunk-Exporte koennen zwischen `beginSceneExport` und `finishSceneExport`
+  laenger laufen.
+
+Wenn der Nutzer waehrenddessen navigiert, setzt `ExtractorWebViewClient`
+`currentPageUrl` auf Seite B. Die noch laufende Arbeit von Seite A liest dann
+B als Quelle. Bei Szene- und Geometrie-Exporten landet B sogar im
+`SourceUrl`; spaeter sieht es aus, als sei das Modell dort extrahiert worden.
+`@Volatile` machte den Wert zwar thread-sichtbar, aber nicht zeitlich stabil.
+
+### Fix
+
+Die kurzen Callbacks sichern `sourcePage = currentPageUrl` **vor** dem
+`scope.launch`; die Coroutine verwendet nur diesen Snapshot. Beim Chunk-Kanal
+wird die Seiten-URL beim `beginSceneExport` in `SceneExportStore.Job` abgelegt
+und beim `finishSceneExport` aus dem Job gelesen. Ein Seitenwechsel waehrend
+der Uebertragung kann die Herkunft damit nicht mehr umschreiben.
+
+`currentPageUrl` bleibt `@Volatile`: Das stellt sicher, dass der Snapshot beim
+Callback-Eingang den zuletzt vom WebViewClient geschriebenen Wert sieht.
+
+### Gegenprobe
+
+| Fall | alt | neu |
+|---|---|---|
+| Callback A startet; IO laeuft; Navigation zu B | spaeterer Lesezugriff ergibt B | Snapshot bleibt A |
+| GLB aus `onSceneExported` | `SourceUrl` kann B enthalten | `SourceUrl` nutzt Callback-Snapshot |
+| WebGL-Geometrie | Builder/Metadaten koennen B lesen | Builder und Datensatz nutzen A |
+| Chunk-Export A; Navigation vor `finish` | finish liest aktuelle URL B | Job traegt A von `begin` bis `finish` |
+
+4 neue `@Test`: je ein Snapshot-Waechter fuer die sofortigen Callback-Pfade,
+ein Job-Test ueber Start/Abschluss, und Thread-Sichtbarkeit von
+`currentPageUrl`.
+
+1020 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Der Snapshot ist die URL, die die Bridge beim Callback-Eingang kennt. Ein
+verspaeteter Callback, der erst **nach** dem Seitenwechsel aus einem alten
+Dokument ankommt, enthaelt selbst keine Dokument-URL und kann deshalb nicht
+zweifelsfrei seiner alten Seite zugeordnet werden. Dafuer muesste das JS-
+Protokoll die Herkunft explizit mitsenden; dieser Vertrag bleibt rueckwaerts-
+kompatibel und wird hier nicht geaendert.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

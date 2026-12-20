@@ -174,6 +174,9 @@ class JsBridge(
      */
     @JavascriptInterface
     fun onModelData(url: String, base64: String, mimeType: String, source: String) {
+        // Die Coroutine kann erst nach einer Navigation laufen; Quelle am
+        // Callback-Eingang festhalten, nicht den spaeteren Seitenzustand lesen.
+        val sourcePage = currentPageUrl
         scope.launch(Dispatchers.IO) {
             try {
                 val bytes = Base64.decode(base64, Base64.DEFAULT)
@@ -198,7 +201,7 @@ class JsBridge(
                 val outcome = repository.finalizeDownload(
                     file = staged,
                     url = url,
-                    sourcePage = currentPageUrl,
+                    sourcePage = sourcePage,
                     extractionSource = source,
                     format = verdict.format
                 )
@@ -248,6 +251,9 @@ class JsBridge(
     }
 
     private fun onSceneExported(base64: String, engine: String, jobId: String) {
+        // Der komplette Export wird asynchron verarbeitet. Quelle beim
+        // Callback sichern, sonst kann eine Navigation die Zuordnung aendern.
+        val sourcePage = currentPageUrl
         // Bewusst KEINE Liste der Exporte im Speicher: Hier kam vorher jede
         // Szene als Base64-Zeichenkette in eine StateFlow-Liste, die niemand
         // las. Ein Export mit 40 MB belegt als Base64 ~53 MB String — und er
@@ -271,10 +277,10 @@ class JsBridge(
                     sourceUrl = SourceUrl.build(
                         kind = SourceUrl.SCENE_EXPORT,
                         engine = engine,
-                        pageUrl = currentPageUrl,
+                        pageUrl = sourcePage,
                         sequence = exportSequence.incrementAndGet()
                     ),
-                    sourcePage = currentPageUrl,
+                    sourcePage = sourcePage,
                     format = "glb",
                     extractionSource = "scene-export"
                 )
@@ -334,9 +340,10 @@ class JsBridge(
      */
     @JavascriptInterface
     fun onGeometryPayload(payloadJson: String) {
+        val sourcePage = currentPageUrl
         scope.launch(Dispatchers.IO) {
             try {
-                val result = GlbBuilder.fromHookPayloadDetailed(payloadJson, currentPageUrl)
+                val result = GlbBuilder.fromHookPayloadDetailed(payloadJson, sourcePage)
                 if (result == null) {
                     pushError(BridgeMessages.Kind.WEBGL_BUILD_FAILED)
                     return@launch
@@ -346,10 +353,10 @@ class JsBridge(
                     sourceUrl = SourceUrl.build(
                         kind = SourceUrl.WEBGL_BUFFER,
                         engine = "webgl",
-                        pageUrl = currentPageUrl,
+                        pageUrl = sourcePage,
                         sequence = exportSequence.incrementAndGet()
                     ),
-                    sourcePage = currentPageUrl,
+                    sourcePage = sourcePage,
                     format = "glb",
                     extractionSource = "webgl-buffer"
                 )
@@ -834,6 +841,7 @@ class JsBridge(
 
     @JavascriptInterface
     fun beginSceneExport(jobId: String, engine: String, expectedBytes: Long) {
+        val sourcePage = currentPageUrl
         exportStore.pruneStale(STALE_JOB_MS)
         // Sicherheitsnetz fuer Dateien, deren Auftrag nie wieder auftaucht
         // (Seite verlassen, Prozess neu). Ohne das sammelt sich Speicher im
@@ -842,7 +850,13 @@ class JsBridge(
         // Ein abgebrochener Export laesst seine Erwartung liegen; ohne diese
         // Aufraeumung waechst die Map ueber eine Sitzung hinweg.
         exportExpectations.prune(System.currentTimeMillis())
-        val job = exportStore.begin(jobId, engine, expectedBytes, maxParallelExports)
+        val job = exportStore.begin(
+            jobId,
+            engine,
+            expectedBytes,
+            maxParallelExports,
+            sourcePage = sourcePage
+        )
         if (job == null) {
             when (exportStore.lastRefusal) {
                 SceneExportStore.Failure.TOO_MANY ->
@@ -920,18 +934,18 @@ class JsBridge(
                         SourceUrl.build(
                             kind = SourceUrl.DECODED,
                             engine = job.engine.removePrefix("decoded:"),
-                            pageUrl = currentPageUrl,
+                            pageUrl = job.sourcePage,
                             sequence = exportSequence.incrementAndGet()
                         )
                     } else {
                         SourceUrl.build(
                             kind = SourceUrl.SCENE_EXPORT,
                             engine = job.engine,
-                            pageUrl = currentPageUrl,
+                            pageUrl = job.sourcePage,
                             sequence = exportSequence.incrementAndGet()
                         )
                     },
-                    sourcePage = currentPageUrl,
+                    sourcePage = job.sourcePage,
                     format = "glb",
                     extractionSource = if (isDecoded) "decoded" else "scene-export",
                     name = if (isDecoded) {
