@@ -14648,4 +14648,71 @@ benutzen. `inDir()` bleibt bewusst eine nicht-reservierende Vorschau — wer
 damit spaeter schreibt, muss das Race selbst verhindern. MediaStore fuehrt
 seine eigene Namensvergabe durch.
 
+## 170. Gleichzeitiges Speichern derselben URL legte doppelte Bibliothekseintraege an
+
+### Befund
+
+`ModelRepository.downloadIfNew()` prueft zuerst `findExisting(url)`. Der eigentliche
+Speicherpfad prueft in `insertRecord()` erneut, ob die URL schon vorhanden ist,
+und fuegt danach einen Room-Datensatz ein. Diese zweite Pruefung und
+`dao.insert()` waren nicht synchronisiert.
+
+Zwei parallele Aufrufe koennen daher dieselbe Folge durchlaufen:
+
+1. Aufruf A: `findExisting()` findet nichts.
+2. Aufruf B: `findExisting()` findet ebenfalls nichts.
+3. A und B beenden ihren Download und erreichen `insertRecord()`.
+4. Beide re-pruefen vor dem jeweils anderen Insert oder finden zeitgleich
+   keinen Treffer, weil `extracted_models.sourceUrl` keinen Unique-Index hat.
+5. Room legt zwei Zeilen fuer dieselbe logische URL an, mit zwei Datei-Pfaden.
+
+Das ist nicht nur ein doppelt sichtbarer Eintrag: Jede Datei belegt Speicher,
+und beide Aufrufe meldeten `SaveOutcome.wasNew = true`. Der Sammel-Speicherpfad
+arbeitet zwar sequenziell, aber Bridge-/Netzwerk-Callbacks und weitere
+Repository-Aufrufer koennen unabhaengige Coroutines starten. Die fruehe
+`existsForUrl()`-Abfrage ist ebenfalls nur eine Momentaufnahme und kann den
+Wettlauf nicht ausschliessen.
+
+### Fix
+
+`RecordInsertGate` serialisiert im Repository den entscheidenden
+Check-then-insert-Abschnitt. Nach Erwerb des Gates wird der URL-Treffer erneut
+geprueft; ist er inzwischen vorhanden, wird die neu erzeugte Datei verworfen
+und das vorhandene Modell zurueckgegeben. Nur wenn die zweite Pruefung keinen
+Treffer findet, wird die Room-Zeile eingefuegt. Die kritische Sequenz umfasst
+auch `replaceExisting`, damit konkurrierende Ersetzungen nicht aneinander
+vorbei arbeiten.
+
+`insertRecord()` liefert jetzt intern sowohl das Modell als auch `wasNew`.
+Alle `SaveOutcome`-Pfade uebernehmen dieses Flag, einschliesslich der
+`gltf`-Repack-Pfade. Ein unterlegener paralleler Speicherversuch wird damit
+nicht mehr als neu gemeldet.
+
+### Gegenprobe
+
+- Ein kontrollierter Zwei-Thread-Test haelt den ersten Aufruf im Gate. Der
+  zweite darf seine URL-Pruefung erst nach dem ersten Check+Insert betreten.
+- Zwei URLs mit unterschiedlichen Cache-Bustern normalisieren zum selben
+  Datensatz; die Gegenprobe mit einer anderen Modell-URL wird weiterhin neu
+  eingefuegt.
+- Ein Verdrahtungstest prueft, dass Lookup und `dao.insert()` innerhalb des
+  Repository-Gates liegen und Duplikat-/Neufall ihre `wasNew`-Semantik an die
+  Ergebnisse weiterreichen.
+
+2 neue `@Test` in `RecordInsertGateTest`.
+
+1025 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Das Gate liegt im einzelnen Repository-Objekt. `AppContainer` haelt genau ein
+Repository fuer die laufende App-Sitzung; mehrere getrennte Prozesse oder
+mehrere unabhaengige Repository-Instanzen teilen dieses Gate nicht. Ein
+Room-Unique-Index waere dafuer staerker, ist aber mit der bestehenden
+URL-Normalisierung und historischen Schreibweisen nicht ohne Migration und
+Datenbereinigung sicher einzufuehren. Beide gleichzeitigen Downloads koennen
+weiterhin Netzwerk- und Parsing-Arbeit verrichten; der Fix verhindert die
+Dubletten in Room und raeumt die unterlegene gespeicherte Datei weg, nicht die
+bereits geleistete Uebertragung.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
