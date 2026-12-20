@@ -14434,4 +14434,59 @@ hinterlassen, aber nie absichtlich eine Datenbankreferenz auf eine geloeschte
 Datei erzeugen. Ein Aufraeumlauf fuer den Thumbnail-Cache waere ein eigener
 Schritt.
 
+## 166. Die Speicheranzeige zaehlte Modelle, die die Bibliothek ausblendete
+
+### Befund
+
+Kapitel 163 hat den Browser-Merksatz und die Bibliotheksliste auf vorhandene
+Dateien begrenzt. Eine Datenbankzeile ohne Datei ist dort kein Modell mehr.
+Die Einstellungen benutzten fuer dieselbe Frage aber weiterhin zwei rohe Room-
+Abfragen: `COUNT(*)` und `SUM(sizeBytes)`.
+
+Folge: Wenn eine Modelldatei verschwunden war, aber `pruneMissingFiles()` noch
+nicht gelaufen war, konnte die Bibliothek beispielsweise **4 Modelle** zeigen,
+waehrend Einstellungen **5 · 83 MB** meldeten. Eine Zeile, die auf keine Datei
+mehr zeigte, zaehlte trotzdem als Modell und ihr gespeichertes Groessenfeld
+wurde weiterhin addiert.
+
+Zusaetzlich las `storageSummary()` Anzahl und Bytes in zwei getrennten
+Datenbankaufrufen. Bei einer Speicherung zwischen den Aufrufen konnten die
+beiden Zahlen sogar aus unterschiedlichen Datenstaenden stammen.
+
+### Fix
+
+`ModelRepository.storageTotals()` liest einmal `dao.allOnce()` und berechnet
+aus diesem Snapshot die Kennzahlen. Es zaehlt nur Pfade, fuer die `File.isFile`
+true ist, und summiert die **aktuelle Dateilaenge** statt des beim Speichern
+notierten `sizeBytes`. Die Settings-Anzeige liest beide Werte aus diesem einen
+Ergebnis. Die vorhandenen `count()`- und `totalSizeBytes()`-Aufrufe delegieren
+jetzt ebenfalls an dieselbe Dateiregel.
+
+### Gegenprobe
+
+| Datenbankzeile | Datei | `sizeBytes` notiert | neue Kennzahl |
+|---|---|---:|---:|
+| vorhanden | 7 Byte | 7 | 1 Modell, 7 Byte |
+| vorhanden | fehlt | 900 | nicht gezaehlt |
+| vorhanden | 11 Byte | 500 (alt) | 1 Modell, 11 Byte |
+| vorhanden | Verzeichnis | 500 | nicht gezaehlt |
+
+5 neue `@Test` in `ModelStorageTotalsTest`: Temp-Dateien pruefen fehlende
+Pfade, Verzeichnis statt Datei und echte Dateilaengen; Waechter pruefen den
+Room-Snapshot und dass Settings den kombinierten Repository-Aufruf statt
+zwei separater Kennzahlen benutzen.
+
+1016 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Die Liste der Room-Zeilen ist ein Snapshot, aber die einzelnen Dateien koennen
+waehrend des Summierens verschwinden oder wachsen. Ein Lauf ueber mehrere
+Dateien ist keine atomare Dateisystemtransaktion. Fuer die Anzeige reicht die
+Messung des aktuellen Zustands; beim naechsten Refresh wird erneut gelesen.
+
+Die Kennzahl umfasst Modell-Dateien, nicht Thumbnails oder andere App-Caches.
+Der Name und bisherige Zweck der Zeile beziehen sich auf gespeicherte Modelle;
+ein vollstaendiger Android-App-Speicherbericht waere ein anderer Befund.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
