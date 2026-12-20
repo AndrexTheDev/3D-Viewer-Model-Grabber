@@ -14311,4 +14311,68 @@ prüft die Datei und zeigt bereits `MissingFileNotice`; diese Route ist damit
 ein eigener, schon behandelter Pfad. Dieses Kapitel ändert nicht die
 Lösch-/Export-Semantik und fasst nicht alle Datenbankzugriffe neu.
 
+## 164. Der Zaehler stimmte — die Zwischenereignisse verschwanden
+
+### Befund
+
+Kapitel 151 koppelte Zaehler und Modell-ID in einem `SavedEvent`. Das schloss
+eine echte Race-Condition: Der Zaehler gehoerte nicht mehr zu einer anderen
+ID. Aber `saved` ist ein `StateFlow` — sein Vertrag ist **aktueller Zustand**,
+nicht ein verlustfreies Ereignisprotokoll. Wenn mehrere `reportSaved()`-Aufrufe
+passieren, bevor der UI-Collector weiterlaeuft, darf `StateFlow` Zwischenstaende
+zusammenfassen.
+
+Der alte Zustand enthielt nur `count` und die **letzte** `modelId`. Der UI-Effekt
+verglich `count` mit `savedBefore` und rief `captureThumbnail` genau einmal mit
+dieser letzten ID auf. Sprang der Stand etwa von 4 auf 7, wusste die UI zwar,
+dass drei Modelle gespeichert worden waren — aber nur ID 7 war noch da. Fuer
+IDs 5 und 6 ging die Thumbnail-Zuordnung verloren.
+
+Das ist eine andere Form desselben Fehlers wie Kapitel 151: Die Daten waren
+atomar, aber **nicht vollstaendig**. Zustaende zusammenzufassen ist fuer einen
+aktuellen Wert korrekt; fuer Ereignisse ist es Datenverlust.
+
+### Fix
+
+`SavedEvent` behaelt jetzt neben dem Zaehler eine Liste `pending` mit jedem
+unquittierten `(count, modelId)`-Paar. `reportSaved()` haengt atomar an diese
+Liste an. Die UI sammelt den `StateFlow` direkt und arbeitet alle offenen
+Eintraege nacheinander ab; nach dem Start der Thumbnail-Aufnahme quittiert sie
+die Ereignisnummer. Die atomare Quittierung entfernt nur Eintraege bis zu
+jener Nummer — wenn waehrenddessen neue Speicherungen angehaengt werden,
+bleiben diese offen.
+
+So darf der StateFlow beliebig Zwischenstaende ueberspringen: Sein jeweils
+neuster Zustand enthaelt weiterhin **alle noch nicht bearbeiteten IDs**.
+Beim Verlassen des Browser-Screens bleiben nicht quittierte Eintraege im
+Repository und koennen beim naechsten Aufbau weiterbearbeitet werden.
+
+### Gegenprobe
+
+| Test | Was er absichert |
+|---|---|
+| drei Ereignisse vor dem Lesen des neuesten Zustands | alle drei IDs sind noch in `pending` |
+| Teilquittierung bis Ereignis 1 | IDs 2 und 3 bleiben offen |
+| Anhaengen waehrend Quittierung | neues Ereignis wird nicht entfernt |
+| dieselbe Modell-ID zweimal | zwei Ereignisse mit verschiedenen Nummern |
+| Quelltext-Waechter | UI sammelt `saved`, laeuft `pending` durch und quittiert |
+
+3 neue `@Test` in `SavedEventTest`; die bisherigen sechs wurden auf die
+Warteschlange umgestellt. Gegenprobe per Modell: drei schnelle Anhaenge ergeben
+im neuesten Zustand die Paare `(1,7), (2,12), (3,3)`, nicht nur `(3,3)`.
+
+1006 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Die Warteschlange lebt im Speicher des `ModelRepository`, nicht in Room. Ein
+Prozessabbruch zwischen `reportSaved()` und Quittierung verliert deshalb noch
+ihr offenes Ende; die gespeicherte Modellzeile bleibt aber erhalten, nur das
+optionale Thumbnail fehlt. Ein persistentes Thumbnail-Auftragsjournal waere
+unverhaeltnismaessig fuer eine Vorschau.
+
+`captureThumbnail()` startet das Schreiben weiterhin asynchron und quittiert
+nach dem Start, nicht nach erfolgreichem Dateischreiben. Ein fehlgeschlagenes
+Vorschaubild bleibt optional und wird nicht endlos erneut versucht.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

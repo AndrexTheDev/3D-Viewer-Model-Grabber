@@ -21,6 +21,10 @@ import org.junit.Test
  *     Hatte inzwischen ein anderer Pfad gespeichert, beschrieb der Screenshot
  *     das falsche Modell.
  *
+ * Kapitel 164: Ein Zaehler plus letzte ID reicht bei `StateFlow` nicht fuer
+ * mehrere schnelle Ereignisse — Zwischenstaende koennen zusammengefasst
+ * werden. `pending` bewahrt jedes Paar bis zur UI-Quittierung.
+ *
  * Der Test prueft `ModelRepository.SavedEvent` — reine Daten, kein Geraet.
  */
 class SavedEventTest {
@@ -30,31 +34,63 @@ class SavedEventTest {
         val start = ModelRepository.SavedEvent()
         assertEquals(0L, start.count)
         assertNull(start.modelId)
+        assertTrue(start.pending.isEmpty())
     }
 
     @Test
     fun `jedes Ereignis traegt seine eigene ID`() {
-        // Der Kern: Es gibt keinen Weg, den Zaehler zu erhoehen, ohne die ID
-        // zu setzen. Vorher waren das zwei unabhaengige Zuweisungen.
+        // Zaehler, letzte ID und wartende Ereignisse werden gemeinsam
+        // fortgeschrieben; kein Zwischenstand kann die fruehere ID ersetzen.
         var e = ModelRepository.SavedEvent()
         val ids = listOf(7L, 12L, 3L)
         for (id in ids) {
-            e = ModelRepository.SavedEvent(count = e.count + 1, modelId = id)
+            e = e.append(id)
             assertEquals("Zaehler nach $id", ids.indexOf(id) + 1L, e.count)
-            assertEquals("ID zum Zaehlerstand ${e.count}", id, e.modelId)
+            assertEquals("letzte ID", id, e.modelId)
         }
+        assertEquals(ids, e.pending.map { it.modelId })
+        assertEquals(listOf(1L, 2L, 3L), e.pending.map { it.count })
+    }
+
+    @Test
+    fun `zusammengefasste StateFlow-Staende behalten alle IDs`() {
+        // Ein langsamer Collector kann direkt vom Anfang beim dritten Stand
+        // aufwachen. Die letzte StateFlow-Version muss dann trotzdem alle
+        // unquittierten Ereignisse enthalten, nicht nur die letzte ID.
+        val latest = listOf(7L, 12L, 3L).fold(ModelRepository.SavedEvent()) { state, id ->
+            state.append(id)
+        }
+        assertEquals(3L, latest.count)
+        assertEquals(listOf(7L, 12L, 3L), latest.pending.map { it.modelId })
+    }
+
+    @Test
+    fun `Quittierung entfernt nur bereits verarbeitete Ereignisse`() {
+        val state = listOf(7L, 12L, 3L).fold(ModelRepository.SavedEvent()) { current, id ->
+            current.append(id)
+        }
+        val afterFirst = state.acknowledge(1)
+        assertEquals(listOf(12L, 3L), afterFirst.pending.map { it.modelId })
+        assertEquals(3L, afterFirst.count)
+        assertEquals(3L, afterFirst.modelId)
+    }
+
+    @Test
+    fun `Quittierung verliert kein parallel angehaengtes Ereignis`() {
+        val before = ModelRepository.SavedEvent().append(7).append(12)
+        val concurrent = before.append(3).acknowledge(1)
+        assertEquals(listOf(12L, 3L), concurrent.pending.map { it.modelId })
     }
 
     @Test
     fun `dieselbe ID zweimal ist ein neues Ereignis`() {
         // Ein erneuter Export desselben Modells ist ein neues Ereignis und
-        // bekommt ein neues Bild — der Zaehler unterscheidet Ereignisse,
+        // bekommt ein neues Bild — die Nummer unterscheidet Ereignisse,
         // nicht Modelle.
-        var e = ModelRepository.SavedEvent(count = 0, modelId = null)
-        e = ModelRepository.SavedEvent(count = e.count + 1, modelId = 42L)
-        e = ModelRepository.SavedEvent(count = e.count + 1, modelId = 42L)
+        val e = ModelRepository.SavedEvent().append(42).append(42)
         assertEquals(2L, e.count)
         assertEquals(42L, e.modelId)
+        assertEquals(listOf(1L, 2L), e.pending.map { it.count })
     }
 
     @Test
@@ -90,8 +126,8 @@ class SavedEventTest {
             rumpf.contains("lastSavedModelId = id")
         )
         assertTrue(
-            "reportSaved muss den Zaehler mit der ID gemeinsam setzen",
-            rumpf.contains("SavedEvent(count = it.count + 1, modelId = id)")
+            "reportSaved muss den Zaehler, die ID und die Queue gemeinsam setzen",
+            rumpf.contains("it.append(id)")
         )
     }
 
@@ -148,12 +184,20 @@ class SavedEventTest {
             parameterTeil.contains("modelId: Long?")
         )
         assertTrue(
-            "Der Effect muss das Ereignis beobachten, nicht den Bruecken-Zaehler",
-            text.contains("container.repository.saved.collectAsState()")
+            "Die UI muss jedes gespeicherte Ereignis sammeln",
+            text.contains("container.repository.saved.collect")
         )
         assertTrue(
-            "Der Effect muss die ID aus dem Ereignis weiterreichen",
-            text.contains("savedEvent.modelId")
+            "Die UI muss jede wartende ID einzeln abarbeiten",
+            text.contains("event.pending.forEach") && text.contains("saved.modelId")
+        )
+        assertTrue(
+            "Die UI muss verarbeitete Ereignisse quittieren",
+            text.contains("acknowledgeSaved(saved.count)")
+        )
+        assertTrue(
+            "Die UI muss sammeln statt einen conflated Zwischenstand zu lesen",
+            text.contains("container.repository.saved.collect")
         )
     }
 }

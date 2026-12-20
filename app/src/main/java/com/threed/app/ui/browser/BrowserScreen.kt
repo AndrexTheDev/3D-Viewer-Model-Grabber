@@ -74,6 +74,7 @@ import com.threed.app.extraction.LoginBrowser
 import com.threed.app.extraction.LoginDomains
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
@@ -130,7 +131,6 @@ fun BrowserScreen(container: AppContainer) {
     var busy by remember { mutableStateOf<BusyStatus.State?>(null) }
     var busyElapsed by remember { mutableLongStateOf(0L) }
     var isExtracting by remember { mutableStateOf(false) }
-    var savedBefore by remember { mutableStateOf(0L) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
@@ -757,28 +757,18 @@ fun BrowserScreen(container: AppContainer) {
         }
     }
 
-    // Rueckmeldung: hat der Szene-Export etwas gespeichert?
-    // Kapitel 151: EIN Ereignis statt zweier Zustaende.
-    //
-    // Vorher: `LaunchedEffect(savedCount)` beobachtete den Zaehler der
-    // Bruecke, und `captureThumbnail` las `repository.lastSavedModelId`
-    // selbst. Zwei Quellen, die zusammengehoeren mussten, aber nicht
-    // gekoppelt waren:
-    //
-    //  - „Alle speichern" (`downloadIfNew`) erhoehte `savedCount` nie —
-    //    diese Modelle bekamen kein Vorschaubild, ohne dass es irgendwo stand.
-    //  - Wer den Zaehler erhoehte, konnte eine ID aus einem anderen
-    //    Speichervorgang lesen.
-    //
-    // Jetzt liefert `repository.saved` beides zusammen: Zaehler und ID.
-    val savedEvent by container.repository.saved.collectAsState()
-    LaunchedEffect(savedEvent.count) {
-        if (savedEvent.count > savedBefore) {
-            savedBefore = savedEvent.count
-            snackbar.showSnackbar(t.sceneSaved)
-            captureThumbnail(webView, container, scope, savedEvent.modelId)
-        } else if (savedEvent.count < savedBefore) {
-            savedBefore = savedEvent.count
+    // Rueckmeldung und Vorschaubild fuer jedes gespeicherte Modell.
+    // Kapitel 164: `StateFlow` darf Zwischenstaende zusammenfassen. Ein
+    // Zaehler plus letzte ID reichte daher nicht: Bei drei schnellen
+    // Speicherungen konnte nur die dritte ID am UI ankommen. Die Queue bleibt
+    // bis zur Quittierung im Repository und wird hier nacheinander geleert.
+    LaunchedEffect(container.repository, webView) {
+        container.repository.saved.collect { event ->
+            event.pending.forEach { saved ->
+                snackbar.showSnackbar(t.sceneSaved)
+                captureThumbnail(webView, container, scope, saved.modelId)
+                container.repository.acknowledgeSaved(saved.count)
+            }
         }
     }
 

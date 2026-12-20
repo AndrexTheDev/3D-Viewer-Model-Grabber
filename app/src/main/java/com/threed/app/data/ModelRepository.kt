@@ -655,9 +655,28 @@ class ModelRepository(
     data class SavedEvent(
         /** Zaehler — jede Speicherung erhoeht ihn, auch dieselbe ID erneut. */
         val count: Long = 0,
-        /** Das Modell, das zu diesem Zaehlerstand gespeichert wurde. */
-        val modelId: Long? = null
-    )
+        /** Das Modell des zuletzt gemeldeten Ereignisses. */
+        val modelId: Long? = null,
+        /** Noch nicht quittierte Ereignisse; bewahrt auch uebersprungene Flow-Staende. */
+        val pending: List<SavedRecord> = emptyList()
+    ) {
+        /** Fuegt ein Ereignis hinzu, ohne aeltere unquittierte IDs zu verlieren. */
+        fun append(id: Long): SavedEvent {
+            val next = count + 1
+            return copy(
+                count = next,
+                modelId = id,
+                pending = pending + SavedRecord(next, id)
+            )
+        }
+
+        /** Entfernt nur quittierte Ereignisse; parallel angehaengte bleiben erhalten. */
+        fun acknowledge(through: Long): SavedEvent =
+            copy(pending = pending.filter { it.count > through })
+    }
+
+    /** Ein einzeln adressierbares Speichereignis in der quittierbaren Warteschlange. */
+    data class SavedRecord(val count: Long, val modelId: Long)
 
     private val _saved = MutableStateFlow(SavedEvent())
     val saved: StateFlow<SavedEvent> = _saved.asStateFlow()
@@ -665,12 +684,18 @@ class ModelRepository(
     /**
      * Meldet ein gespeichertes Modell — Zaehler und ID in einem Schritt.
      *
-     * Der Zaehler steigt auch bei derselben ID: Ein erneuter Export desselben
-     * Modells ist ein neues Ereignis und bekommt ein neues Bild.
+     * `StateFlow` darf Zwischenstaende zusammenfassen. Darum bleibt jedes
+     * Ereignis bis zur Quittierung in [SavedEvent.pending]; ein schneller
+     * Sammel-Export verliert so keine Thumbnail-Zuordnung.
      */
     fun reportSaved(id: Long) {
         lastSavedModelId = id
-        _saved.update { SavedEvent(count = it.count + 1, modelId = id) }
+        _saved.update { it.append(id) }
+    }
+
+    /** Quittiert alle Ereignisse bis einschliesslich [through]. */
+    fun acknowledgeSaved(through: Long) {
+        _saved.update { it.acknowledge(through) }
     }
 
     /** ID des zuletzt gespeicherten Modells (für Thumbnail-Zuordnung). */
