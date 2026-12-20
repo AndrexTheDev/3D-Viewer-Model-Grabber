@@ -41,6 +41,8 @@ class SceneExportStore(
         val engine: String,
         val expectedBytes: Long,
         val file: File,
+        /** Seite, die den Export gestartet hat; unveraendert bis finish(). */
+        val sourcePage: String,
         /**
          * Uhr fuer Start- und Schreibmarke.
          *
@@ -124,7 +126,13 @@ class SceneExportStore(
      * Beginnt einen Auftrag.
      * @return der Auftrag oder null, wenn abgelehnt (siehe [lastRefusal])
      */
-    fun begin(jobId: String, engine: String, expectedBytes: Long, maxParallel: Int): Job? {
+    fun begin(
+        jobId: String,
+        engine: String,
+        expectedBytes: Long,
+        maxParallel: Int,
+        sourcePage: String = ""
+    ): Job? {
         if (!dir.exists()) dir.mkdirs()
         // Nie mehr als maxParallel gleichzeitig — jeder Auftrag hält eine
         // Datei offen.
@@ -142,7 +150,7 @@ class SceneExportStore(
                 return null
             }
             val file = File(dir, "export_${clock()}_$jobId.part")
-            val job = Job(jobId, engine, expectedBytes, file, clock)
+            val job = Job(jobId, engine, expectedBytes, file, sourcePage, clock)
             jobs[jobId] = job
             return job
         }
