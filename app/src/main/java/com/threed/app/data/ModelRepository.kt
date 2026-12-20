@@ -42,6 +42,9 @@ class ModelRepository(
     /** Serializes thumbnail replacement against other replacements and deletion. */
     private val thumbnailMutex = Mutex()
 
+    /** Makes the URL check and Room insert one atomic repository operation. */
+    private val recordInsertGate = RecordInsertGate()
+
     /**
      * Fehler beim Nachladen — mit unterscheidbarer Ursache, damit die
      * Oberfläche „zu groß" von „kein Modell" und „Serverfehler" trennen
@@ -125,7 +128,7 @@ class ModelRepository(
             name = name,
             replaceExisting = replaceExisting,
             knownStats = knownStats
-        )
+        ).model
     }
 
     /**
@@ -153,7 +156,7 @@ class ModelRepository(
             format = format,
             extractionSource = extractionSource,
             name = name
-        )
+        ).model
     }
 
     /**
@@ -374,7 +377,7 @@ class ModelRepository(
             val saved = insertRecord(
                 file, url, sourcePage, format, extractionSource, null, replaceExisting
             )
-            SaveOutcome(saved, true)
+            SaveOutcome(saved.model, saved.wasNew)
         }
     }
 
@@ -418,7 +421,7 @@ class ModelRepository(
             val saved = insertRecord(
                 file, url, sourcePage, "gltf", extractionSource, null, replaceExisting
             )
-            return SaveOutcome(saved, true)
+            return SaveOutcome(saved.model, saved.wasNew)
         }
 
         // Fern liegende Verweise sind ladbar; unsichere Pfade nicht. Fehlt
@@ -457,11 +460,8 @@ class ModelRepository(
                     glb, url, sourcePage, "glb", extractionSource, null, replaceExisting
                 )
                 return SaveOutcome(
-                    model = saved,
-                    // Die Bytes kamen nicht aus dem Netz, sondern aus der App
-                    // (hooks.js): Fuer die Bibliothek ist der Eintrag neu,
-                    // auch wenn eine gleichnamige URL schon existierte.
-                    wasNew = true,
+                    model = saved.model,
+                    wasNew = saved.wasNew,
                     packedSiblings = result.embeddedBuffers + result.embeddedImages
                 )
             }
@@ -524,7 +524,7 @@ class ModelRepository(
         name: String?,
         replaceExisting: Boolean = false,
         knownStats: GlbParser.Stats? = null
-    ): ExtractedModelEntity {
+    ): InsertRecordOutcome {
         // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll). Liegt die
         // Auswertung schon vor, wird sie übernommen statt neu gelesen.
         val stats = knownStats ?: if (format == "glb" || ModelDetector.isGlb(readHead(file, 12))) {
@@ -533,81 +533,88 @@ class ModelRepository(
             GlbParser.Stats()
         }
 
-        // Doppelte Einträge vermeiden: dieselbe Datei wurde schon gespeichert.
-        // Ohne diese Prüfung entstehen bei jedem erneuten "Speichern" neue
-        // Einträge, die auf dasselbe Modell zeigen — und die Datei des alten
-        // Eintrags bleibt als Waisen-Datei liegen.
-        val existing = findExisting(sourceUrl)
-        if (existing != null && !replaceExisting) {
-            // Neue Datei wieder verwerfen, den vorhandenen Eintrag behalten
-            fileStore.delete(file.absolutePath)
-            // Kapitel 151: Auch der "schon vorhanden"-Zweig meldet ein
-            // Ereignis. Es wurde zwar nichts neu geschrieben, aber fuer den
-            // Nutzer ist es dasselbe Ergebnis — und der Screenshot zeigt
-            // ohnehin die aktuelle Szene.
-            //
-            // Vorher setzte diese Stelle nur `lastSavedModelId`, ohne den
-            // Zaehler zu erhoehen. Der beobachtende Effekt konnte damit eine
-            // ID sehen, die zu keinem Ereignis gehoerte.
-            reportSaved(existing.id)
-            return existing
-        }
-        if (existing != null && replaceExisting) {
-            thumbnailMutex.withLock {
-                val current = dao.getById(existing.id) ?: existing
-                fileStore.delete(current.filePath)
-                current.thumbnailPath?.let { fileStore.delete(it) }
-                dao.delete(current)
+        // URL-Lookup und Insert bilden eine kritische Sequenz. Ohne das
+        // gemeinsame Gate koennen zwei Coroutines beide "nicht vorhanden"
+        // lesen und danach zwei Room-Zeilen fuer dieselbe URL einfuegen.
+        return recordInsertGate.withLock {
+            // Doppelte Einträge vermeiden: dieselbe Datei wurde schon gespeichert.
+            val existing = findExisting(sourceUrl)
+            if (existing != null && !replaceExisting) {
+                // Neue Datei wieder verwerfen, den vorhandenen Eintrag behalten
+                fileStore.delete(file.absolutePath)
+                // Kapitel 151: Auch der "schon vorhanden"-Zweig meldet ein
+                // Ereignis. Es wurde zwar nichts neu geschrieben, aber fuer den
+                // Nutzer ist es dasselbe Ergebnis — und der Screenshot zeigt
+                // ohnehin die aktuelle Szene.
+                //
+                // Vorher setzte diese Stelle nur `lastSavedModelId`, ohne den
+                // Zaehler zu erhoehen. Der beobachtende Effekt konnte damit eine
+                // ID sehen, die zu keinem Ereignis gehoerte.
+                reportSaved(existing.id)
+                return@withLock InsertRecordOutcome(existing, wasNew = false)
             }
-        }
+            if (existing != null && replaceExisting) {
+                thumbnailMutex.withLock {
+                    val current = dao.getById(existing.id) ?: existing
+                    fileStore.delete(current.filePath)
+                    current.thumbnailPath?.let { fileStore.delete(it) }
+                    dao.delete(current)
+                }
+            }
 
-        val entity = ExtractedModelEntity(
-            name = name ?: ModelDetector.nameFromUrl(sourceUrl),
-            sourceUrl = sourceUrl,
-            sourcePage = sourcePage,
-            format = format,
-            extractionSource = extractionSource,
-            sizeBytes = file.length(),
-            filePath = file.absolutePath,
-            vertexCount = stats.vertexCount,
-            triangleCount = stats.triangleCount,
-            meshCount = stats.meshCount,
-            nodeCount = stats.nodeCount,
-            materialCount = stats.materialCount,
-            textureCount = stats.textureCount,
-            primitiveCount = stats.primitiveCount,
-            pointCount = stats.pointCount,
-            lineCount = stats.lineCount,
-            animationCount = stats.animationCount,
-            // Die Auswertung kennt die Kennungen; die Texte entstehen erst in
-            // der Oberflaeche (Sprache).
-            animationWarnings = stats.animationStatus.warnings
-                .takeIf { it.isNotEmpty() }
-                ?.joinToString(";"),
-            hasSkins = stats.hasSkins,
-            skinCount = stats.skinCount,
-            hasExtras = stats.hasExtras,
-            hasMorphTargets = stats.hasMorphTargets,
-            imageCount = stats.imageCount,
-            cameraCount = stats.cameraCount,
-            hasLights = stats.hasLights,
-            gltfVersion = stats.gltfVersion,
-            compression = stats.compression,
-            generator = stats.generator,
-            copyright = stats.copyright,
-            extensionsUsed = stats.extensionsUsed?.joinToString(","),
-            extensionsRequired = stats.extensionsRequired?.joinToString(","),
-            animationChannelCount = stats.animation.channelCount,
-            animationDurationSeconds = stats.animation.durationSeconds,
-            animationPaths = stats.animation.paths.takeIf { it.isNotEmpty() }?.joinToString(","),
-            jointCount = stats.animation.jointCount,
-            morphTargetCount = stats.animation.morphTargetCount,
-            animationKind = stats.animationStatus.kind.name
-        )
-        val id = dao.insert(entity)
-        reportSaved(id)
-        return entity.copy(id = id)
+            val entity = ExtractedModelEntity(
+                name = name ?: ModelDetector.nameFromUrl(sourceUrl),
+                sourceUrl = sourceUrl,
+                sourcePage = sourcePage,
+                format = format,
+                extractionSource = extractionSource,
+                sizeBytes = file.length(),
+                filePath = file.absolutePath,
+                vertexCount = stats.vertexCount,
+                triangleCount = stats.triangleCount,
+                meshCount = stats.meshCount,
+                nodeCount = stats.nodeCount,
+                materialCount = stats.materialCount,
+                textureCount = stats.textureCount,
+                primitiveCount = stats.primitiveCount,
+                pointCount = stats.pointCount,
+                lineCount = stats.lineCount,
+                animationCount = stats.animationCount,
+                // Die Auswertung kennt die Kennungen; die Texte entstehen erst in
+                // der Oberflaeche (Sprache).
+                animationWarnings = stats.animationStatus.warnings
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString(";"),
+                hasSkins = stats.hasSkins,
+                skinCount = stats.skinCount,
+                hasExtras = stats.hasExtras,
+                hasMorphTargets = stats.hasMorphTargets,
+                imageCount = stats.imageCount,
+                cameraCount = stats.cameraCount,
+                hasLights = stats.hasLights,
+                gltfVersion = stats.gltfVersion,
+                compression = stats.compression,
+                generator = stats.generator,
+                copyright = stats.copyright,
+                extensionsUsed = stats.extensionsUsed?.joinToString(","),
+                extensionsRequired = stats.extensionsRequired?.joinToString(","),
+                animationChannelCount = stats.animation.channelCount,
+                animationDurationSeconds = stats.animation.durationSeconds,
+                animationPaths = stats.animation.paths.takeIf { it.isNotEmpty() }?.joinToString(","),
+                jointCount = stats.animation.jointCount,
+                morphTargetCount = stats.animation.morphTargetCount,
+                animationKind = stats.animationStatus.kind.name
+            )
+            val id = dao.insert(entity)
+            reportSaved(id)
+            InsertRecordOutcome(entity.copy(id = id), wasNew = true)
+        }
     }
+
+    private data class InsertRecordOutcome(
+        val model: ExtractedModelEntity,
+        val wasNew: Boolean
+    )
 
     suspend fun setFavorite(id: Long, favorite: Boolean) =
         withContext(Dispatchers.IO) { dao.setFavorite(id, favorite) }
