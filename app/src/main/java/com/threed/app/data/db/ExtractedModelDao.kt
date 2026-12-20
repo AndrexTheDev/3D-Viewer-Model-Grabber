@@ -32,7 +32,7 @@ interface ExtractedModelDao {
     suspend fun setFavorite(id: Long, favorite: Boolean)
 
     @Query("UPDATE extracted_models SET thumbnailPath = :path WHERE id = :id")
-    suspend fun setThumbnail(id: Long, path: String)
+    suspend fun setThumbnail(id: Long, path: String): Int
 
     @Delete
     suspend fun delete(model: ExtractedModelEntity)

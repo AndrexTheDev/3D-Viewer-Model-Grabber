@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
@@ -36,6 +38,9 @@ class ModelRepository(
      */
     private val limits: () -> Limits = { Limits() }
 ) {
+
+    /** Serializes thumbnail replacement against other replacements and deletion. */
+    private val thumbnailMutex = Mutex()
 
     /**
      * Fehler beim Nachladen — mit unterscheidbarer Ursache, damit die
@@ -501,13 +506,14 @@ class ModelRepository(
     }
 
     /** Veraltete DB-Zeile entfernen, statt sie als erfolgreichen Treffer zu melden. */
-    private suspend fun usableExisting(model: ExtractedModelEntity?): ExtractedModelEntity? {
-        if (model == null) return null
-        if (ModelFilePresence.isPresent(model.filePath)) return model
-        model.thumbnailPath?.let { fileStore.delete(it) }
-        dao.delete(model)
-        return null
-    }
+    private suspend fun usableExisting(model: ExtractedModelEntity?): ExtractedModelEntity? =
+        thumbnailMutex.withLock {
+            if (model == null) return@withLock null
+            if (ModelFilePresence.isPresent(model.filePath)) return@withLock model
+            model.thumbnailPath?.let { fileStore.delete(it) }
+            dao.delete(model)
+            null
+        }
 
     private suspend fun insertRecord(
         file: File,
@@ -547,9 +553,12 @@ class ModelRepository(
             return existing
         }
         if (existing != null && replaceExisting) {
-            fileStore.delete(existing.filePath)
-            existing.thumbnailPath?.let { fileStore.delete(it) }
-            dao.delete(existing)
+            thumbnailMutex.withLock {
+                val current = dao.getById(existing.id) ?: existing
+                fileStore.delete(current.filePath)
+                current.thumbnailPath?.let { fileStore.delete(it) }
+                dao.delete(current)
+            }
         }
 
         val entity = ExtractedModelEntity(
@@ -622,13 +631,33 @@ class ModelRepository(
 
     /**
      * Setzt das Vorschaubild für ein Modell (Screenshot des Viewers
-     * zum Zeitpunkt der Extraktion).
+     * zum Zeitpunkt der Extraktion). Ein vorheriges Bild wird erst nach dem
+     * erfolgreichen Room-Update geloescht.
      */
     suspend fun setThumbnail(id: Long, pngBytes: ByteArray): File =
         withContext(Dispatchers.IO) {
-            val file = fileStore.saveThumbnail(pngBytes)
-            dao.setThumbnail(id, file.absolutePath)
-            file
+            thumbnailMutex.withLock {
+                val existing = dao.getById(id)
+                    ?: throw IllegalStateException("Modell $id existiert nicht mehr")
+                val file = fileStore.saveThumbnail(pngBytes)
+                val updated = dao.setThumbnail(id, file.absolutePath)
+                if (updated != 1) {
+                    // Sicherer Fall: Room bestaetigt, dass keine Zeile auf
+                    // dieses PNG verweist. Bei einer Ausnahme waere dagegen
+                    // unklar, ob SQLite bereits committed hat; dann wird die
+                    // neue Datei bewusst nicht blind geloescht.
+                    fileStore.delete(file.absolutePath)
+                    throw IllegalStateException(
+                        "Modell $id wurde waehrend des Thumbnail-Schreibens entfernt"
+                    )
+                }
+
+                ThumbnailPathRule.previousToDelete(
+                    existing.thumbnailPath,
+                    file.absolutePath
+                )?.let(fileStore::delete)
+                file
+            }
         }
 
     /**
@@ -711,10 +740,15 @@ class ModelRepository(
      * lief das auf dem Main-Thread — bei 30 Modellen eine echte ANR-Gefahr.
      */
     suspend fun delete(model: ExtractedModelEntity) = withContext(Dispatchers.IO) {
-        fileStore.delete(model.filePath)
-        model.thumbnailPath?.let { fileStore.delete(it) }
-        dao.delete(model)
-        if (lastSavedModelId == model.id) lastSavedModelId = null
+        thumbnailMutex.withLock {
+            // Re-read the row: the caller may hold an older thumbnailPath
+            // while setThumbnail has already committed a replacement.
+            val current = dao.getById(model.id) ?: model
+            fileStore.delete(current.filePath)
+            current.thumbnailPath?.let { fileStore.delete(it) }
+            dao.delete(current)
+            if (lastSavedModelId == model.id) lastSavedModelId = null
+        }
     }
 
     /**
@@ -723,21 +757,23 @@ class ModelRepository(
      * die Bibliothek Einträge zeigt, die sich nicht mehr öffnen lassen.
      */
     suspend fun pruneMissingFiles(): Int = withContext(Dispatchers.IO) {
-        val missing = dao.allOnce().filter { !ModelFilePresence.isPresent(it.filePath) }
-        missing.forEach {
-            it.thumbnailPath?.let { t -> fileStore.delete(t) }
-            dao.delete(it)
+        thumbnailMutex.withLock {
+            val missing = dao.allOnce().filter { !ModelFilePresence.isPresent(it.filePath) }
+            missing.forEach {
+                it.thumbnailPath?.let { t -> fileStore.delete(t) }
+                dao.delete(it)
+            }
+            // Kapitel 155: Die zweite Richtung. Bisher fiel hier nur auf, zu
+            // welchem Eintrag keine Datei gehoert — nicht, zu welcher Datei kein
+            // Eintrag. Der Schreibpfad laedt Waisen ein: `saveModel` legt die
+            // Datei an, `insertRecord` folgt gleich darauf; bricht es dazwischen
+            // ab, belegt die Datei Platz, ohne dass sie irgendwo erscheint.
+            // `orphanFiles` ist absichtlich konservativ (Namensmuster plus
+            // Schonfrist) — alles Unklare bleibt liegen.
+            val verbliebene = dao.allOnce().mapTo(HashSet()) { it.filePath }
+            fileStore.deleteOrphans(verbliebene)
+            missing.size
         }
-        // Kapitel 155: Die zweite Richtung. Bisher fiel hier nur auf, zu
-        // welchem Eintrag keine Datei gehoert — nicht, zu welcher Datei kein
-        // Eintrag. Der Schreibpfad laedt Waisen ein: `saveModel` legt die
-        // Datei an, `insertRecord` folgt gleich darauf; bricht es dazwischen
-        // ab, belegt die Datei Platz, ohne dass sie irgendwo erscheint.
-        // `orphanFiles` ist absichtlich konservativ (Namensmuster plus
-        // Schonfrist) — alles Unklare bleibt liegen.
-        val verbliebene = dao.allOnce().mapTo(HashSet()) { it.filePath }
-        fileStore.deleteOrphans(verbliebene)
-        missing.size
     }
 
     /**

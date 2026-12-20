@@ -14375,4 +14375,63 @@ unverhaeltnismaessig fuer eine Vorschau.
 nach dem Start, nicht nach erfolgreichem Dateischreiben. Ein fehlgeschlagenes
 Vorschaubild bleibt optional und wird nicht endlos erneut versucht.
 
+## 165. Ein Thumbnail wurde ersetzt — die Datei blieb liegen
+
+### Befund
+
+Kapitel 164 stellt nach jedem Speichereignis ein Vorschaubild her. `saveThumbnail`
+erzeugt fuer jedes PNG einen eindeutigen Namen im Cache-Verzeichnis `thumbs/`.
+`setThumbnail()` schrieb anschliessend den neuen Pfad in Room — aber loeschte
+den vorherigen nicht.
+
+Die alte Datei wurde unsichtbar: Room kannte nur noch den neuen Pfad.
+`pruneMissingFiles()` loescht Thumbnails nur, wenn der Modell-Datensatz entfernt
+wird; `deleteOrphans()` sucht ausschliesslich im Modellordner, nicht unter
+`cacheDir/thumbs`. Jeder erneute Export desselben Modells liess also ein
+zusaetzliches PNG zurueck. Der normale Aufraeumlauf konnte es nie finden.
+
+### Fix
+
+`setThumbnail()` liest den vorherigen Pfad, schreibt zuerst die neue Datei und
+committet dann den neuen Room-Pfad. **Erst nach bestaetigtem Update** wird das
+alte PNG geloescht. Liefert Room null betroffene Zeilen, wird das neue PNG
+verworfen und der Fehler gemeldet. Bei einer Exception waere unklar, ob SQLite
+bereits committed hat; in diesem Fall wird die neue Datei bewusst nicht blind
+geloescht, damit kein moeglicherweise referenziertes Thumbnail kaputtgeht.
+
+Thumbnail-Austausch, `delete(model)`, stale-Row-Bereinigung,
+`replaceExisting` und `pruneMissingFiles()` teilen eine `Mutex`: Mehrere
+asynchron gestartete Screenshot-Writes koennen sich nicht gegenseitig den Pfad
+oder die Bereinigung ueberschreiben. `delete()` liest unter derselben Sperre
+den aktuellen Datensatz erneut und loescht dessen tatsaechlich referenziertes
+PNG, nicht einen veralteten Pfad aus der Compose-Liste.
+
+`ExtractedModelDao.setThumbnail()` liefert jetzt die Zahl der aktualisierten
+Zeilen, damit ein geloeschtes Modell nicht still ein verwaistes Bild erzeugt.
+
+### Gegenprobe
+
+| Fall | Ergebnis |
+|---|---|
+| vorheriger, anderer Pfad | nach erfolgreichem Commit ausgewaehlt und geloescht |
+| gleicher Pfad | nicht geloescht |
+| null/leer | kein Loeschversuch |
+| DAO meldet 0 Zeilen | neues PNG verworfen, Fehler statt stiller Erfolg |
+| setThumbnail parallel zu delete | gemeinsame Sperre und neu gelesener Room-Pfad |
+
+5 neue `@Test` in `ThumbnailReplacementTest`: Temp-Dateien pruefen, dass nur
+der alte Pfad verschwindet; Waechter pruefen die Commit-Reihenfolge, den
+Room-Rueckgabewert sowie die gemeinsame Sperre.
+
+1011 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Wird der Room-Aufruf mit einer Exception abgebrochen, bevor sein Ergebnis
+bekannt ist, bleibt die neue Datei vorsichtshalber liegen: Das Update koennte
+bereits committed haben. Das seltene Fehlerfenster kann also ein PNG-Waisenkind
+hinterlassen, aber nie absichtlich eine Datenbankreferenz auf eine geloeschte
+Datei erzeugen. Ein Aufraeumlauf fuer den Thumbnail-Cache waere ein eigener
+Schritt.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
