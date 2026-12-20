@@ -245,4 +245,39 @@ class GltfSiblingsTest {
             .toByteArray(Charsets.ISO_8859_1)
         assertTrue(GltfSiblingLoader.isHtmlInsteadOfData(xml, ""))
     }
+
+    @Test
+    fun `groesserer Stream wird direkt an der Grenze verworfen`() {
+        val input = java.io.ByteArrayInputStream(ByteArray(100) { it.toByte() })
+        assertNull(BoundedInputRead.read(input, maxBytes = 5, bufferSize = 3))
+        assertEquals("Es darf hoechstens ein Puffer ueber das Limit gelesen werden", 94, input.available())
+    }
+
+    @Test
+    fun `Stream exakt am Limit bleibt erhalten`() {
+        val expected = byteArrayOf(1, 2, 3, 4, 5)
+        val actual = BoundedInputRead.read(
+            java.io.ByteArrayInputStream(expected),
+            maxBytes = expected.size.toLong(),
+            bufferSize = 3
+        )
+        assertTrue(
+            "Exakte Grenzgroesse muss angenommen werden",
+            actual != null && expected.contentEquals(actual)
+        )
+    }
+
+    @Test
+    fun `fetch benutzt begrenztes Lesen statt readBytes`() {
+        val source = listOf(
+            java.io.File("src/main/java/com/threed/app/extraction/GltfSiblingLoader.kt"),
+            java.io.File("app/src/main/java/com/threed/app/extraction/GltfSiblingLoader.kt")
+        ).first { it.isFile }.readText()
+        val start = source.indexOf("fun fetch(")
+        val end = source.indexOf("/**", start + 10)
+        assertTrue("fetch muss existieren", start >= 0 && end > start)
+        val fetch = source.substring(start, end)
+        assertTrue("Fetch muss den bounded reader benutzen", fetch.contains("BoundedInputRead.read"))
+        assertFalse("Unbegrenztes readBytes darf nicht zurueckkommen", fetch.contains("readBytes()"))
+    }
 }
