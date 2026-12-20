@@ -14814,7 +14814,9 @@ Bedeutung „unbegrenzt".
 - Der konkrete JS-Transport liegt unter 32 MiB; bei einem kleineren
   konfigurierten Limit muss der Repository-Pfad ihn trotzdem ablehnen.
 
-4 neue `@Test` in `ModelSizeLimitTest`.
+4 neue `@Test` in `ModelSizeLimitTest`. Der bestehende
+`FormatValueTest`-Zaehler wurde von 60 auf 61 Format-Funktionen angehoben;
+damit wird die neue lokalisierte Meldung in beiden Sprachen mitgeprueft.
 
 1033 Kotlin-Tests, JS 235/0.
 
