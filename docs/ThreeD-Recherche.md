@@ -14769,4 +14769,62 @@ die Einzeldateigrenze begrenzt diesen Ueberhang auf hoechstens 96 MiB. Die
 Aenderung verhindert unbegrenztes Einlesen und das Laden weiterer Dateien,
 aber sie verspricht keine niedrige absolute Spitzenspeichernutzung.
 
+## 172. Das eingestellte Modellgroessenlimit galt nicht fuer JS-Bytes
+
+### Befund
+
+Die Einstellung `maxModelSizeMb` wird im nativen URL-Download in
+`ModelRepository.download()` angewandt. Der Browser-Hook hat aber einen
+zweiten Weg: `hooks.js` uebertraegt Modellantworten bis 32 MiB direkt als
+Base64 an `JsBridge.onModelData()`. Die Bridge dekodierte diese Bytes,
+stagte sie und rief `finalizeDownload()` auf — ohne die Einstellung zu
+pruefen.
+
+Damit wurde z. B. ein 20-MiB-Modell bei eingestelltem 10-MiB-Limit trotzdem
+auf Platte gespeichert. Nur Dateien oberhalb des JS-Bridge-Limits wurden auf
+`onDetectedModel()` zurueckgestuft und anschliessend nativ nachgeladen, wo das
+Limit dann griff. Das UI nennt die Einstellung allgemein „Maximale
+Modellgroesse" und beschreibt sie als Schutz vor einer einzelnen grossen
+Datei; der Unterschied zwischen den Transportwegen war nicht sichtbar.
+
+### Fix
+
+Die Umrechnung und Grenzpruefung liegen jetzt zentral in `ModelSizeLimit`.
+Der vorhandene Netzwerk-Download nutzt dieselbe Umrechnung. Zusaetzlich
+prueft das Repository die Groesse an den Speichergrenzen:
+
+- `saveFromBytes()` und `stageIncoming()` lehnen grosse Byte-Arrays ab, bevor
+  sie eine Datei anlegen.
+- `saveFromFile()` prueft vor dem Verschieben.
+- `finalizeDownload()` und `insertRecord()` pruefen staged und fertig
+  umgepackte Dateien erneut; wird ein staged/finaler Pfad abgelehnt, wird
+  diese Datei entfernt.
+
+Damit gilt ein eingestelltes Limit unabhaengig davon, ob die Modellbytes ueber
+den JS-Hook, einen nativen URL-Download, einen Szene-Export oder einen
+Datei-Uebernahmeweg kommen. `0` und negative Werte behalten die bestehende
+Bedeutung „unbegrenzt".
+
+### Gegenprobe
+
+- `ModelSizeLimitTest` prueft unbegrenzt, exakt am Limit und ein Byte darueber.
+- Ein Verdrahtungstest sichert die Pruefung vor Byte-Schreiben, vor Datei-
+  Uebernahme, vor dem Parsen/Repacken und die gemeinsame Umrechnung im
+  Netzwerkpfad.
+- Der konkrete JS-Transport liegt unter 32 MiB; bei einem kleineren
+  konfigurierten Limit muss der Repository-Pfad ihn trotzdem ablehnen.
+
+4 neue `@Test` in `ModelSizeLimitTest`.
+
+1033 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Beim JS-Pfad muss Android die begrenzte (maximal 32 MiB) Base64-Nachricht
+zunaechst entgegennehmen und dekodieren, bevor das Repository die Grenze
+pruefen kann. Die Einstellung verhindert hier das Speichern und Staging auf
+Platte, nicht den kurzfristigen Transport-/Dekodierspeicher. Der Callback
+meldet eine Ueberschreitung jetzt als eigenen, lokalisierten
+Modell-Groessenfehler.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

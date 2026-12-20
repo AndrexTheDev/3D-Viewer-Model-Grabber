@@ -64,6 +64,12 @@ class BridgeMessagesTest {
             BridgeMessages.text(BridgeMessages.Kind.EXPORT_TOO_LARGE, "512", StringsDe)
                 .contains("512")
         )
+        val modelDe = BridgeMessages.text(BridgeMessages.Kind.MODEL_TOO_LARGE, "10 MB", StringsDe)
+        val modelEn = BridgeMessages.text(BridgeMessages.Kind.MODEL_TOO_LARGE, "10 MB", StringsEn)
+        assertTrue("Deutsche Modell-Groessenmeldung muss den Grenzwert zeigen", modelDe.contains("10 MB"))
+        assertTrue("Die Meldung muss als Groessenlimit erkennbar sein", modelDe.contains("Größenlimit"))
+        assertTrue("English model size message must include the limit", modelEn.contains("10 MB"))
+        assertTrue("English message must identify the configured size limit", modelEn.contains("size limit"))
         // Kapitel 109: Hier stand zusaetzlich eine Pruefung fuer
         // `Kind.TOO_LARGE`. Sie war der einzige Ort, an dem diese Meldungsart
         // noch vorkam — der Test hielt sie am Leben, obwohl sie niemand
