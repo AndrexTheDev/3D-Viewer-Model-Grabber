@@ -29,21 +29,40 @@ object FreeFileName {
      * @return Datei, deren Name noch nicht belegt ist
      */
     fun inDir(dir: File, displayName: String): File {
-        val punkt = displayName.lastIndexOf('.')
-        // Kein Punkt oder fuehrender Punkt: kein sinnvolles Rumpf/Endung-Paar.
-        // ".hidden" bleibt damit ein Name ohne Endung, statt zu " (1).hidden"
-        // zu werden.
-        val hasExtension = punkt > 0 && punkt < displayName.length - 1
-        val body = if (hasExtension) displayName.substring(0, punkt) else displayName
-        val extension = if (hasExtension) displayName.substring(punkt) else ""
-
-        var kandidat = File(dir, displayName)
         var n = 0
-        while (kandidat.exists()) {
+        while (true) {
+            val candidate = File(dir, numbered(displayName, n))
+            if (!candidate.exists()) return candidate
             n++
-            kandidat = File(dir, "$body ($n)$extension")
         }
-        return kandidat
+    }
+
+    /**
+     * Atomically reserves a free name with `createNewFile()`.
+     *
+     * `inDir()` is a read-only suggestion. A writer that checks `exists()`
+     * and opens later has a race: two concurrent legacy exports can both
+     * choose the same path and overwrite one another. Reservation makes the
+     * name unavailable before the caller starts copying bytes.
+     */
+    fun reserveInDir(dir: File, displayName: String): File {
+        var n = 0
+        while (true) {
+            val candidate = File(dir, numbered(displayName, n))
+            if (candidate.createNewFile()) return candidate
+            n++
+        }
+    }
+
+    private fun numbered(displayName: String, n: Int): String {
+        if (n == 0) return displayName
+        val point = displayName.lastIndexOf('.')
+        // Kein Punkt oder fuehrender Punkt: kein sinnvolles Rumpf/Endung-Paar.
+        // ".hidden" bleibt damit ein Name ohne Endung.
+        val hasExtension = point > 0 && point < displayName.length - 1
+        val body = if (hasExtension) displayName.substring(0, point) else displayName
+        val extension = if (hasExtension) displayName.substring(point) else ""
+        return "$body ($n)$extension"
     }
 
     /**
@@ -53,16 +72,11 @@ object FreeFileName {
      * sagt, ob ein Name vergeben ist.
      */
     fun next(displayName: String, belegt: (String) -> Boolean): String {
-        val punkt = displayName.lastIndexOf('.')
-        val hasExtension = punkt > 0 && punkt < displayName.length - 1
-        val body = if (hasExtension) displayName.substring(0, punkt) else displayName
-        val extension = if (hasExtension) displayName.substring(punkt) else ""
-
-        var name = displayName
         var n = 0
+        var name = numbered(displayName, n)
         while (belegt(name)) {
             n++
-            name = "$body ($n)$extension"
+            name = numbered(displayName, n)
         }
         return name
     }
