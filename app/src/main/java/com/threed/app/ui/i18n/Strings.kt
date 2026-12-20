@@ -397,6 +397,7 @@ interface Strings {
     val bridgeExportNotGlb: String
     val bridgeExportIncomplete: String
     fun bridgeExportTooLargeFmt(limitMb: String): String
+    fun bridgeModelTooLargeFmt(limit: String): String
     val bridgeLoginInBrowser: String
     val bridgeNeedsRealBrowser: String
     val bridgeLoadFailed: String

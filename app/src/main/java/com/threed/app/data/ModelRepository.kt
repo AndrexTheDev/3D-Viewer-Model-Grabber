@@ -84,6 +84,26 @@ class ModelRepository(
         val maxModelSizeMb: Int = 0
     )
 
+    private fun enforceModelSize(actualBytes: Long) {
+        val maximumMb = limits().maxModelSizeMb
+        if (ModelSizeLimit.exceeds(actualBytes, maximumMb)) {
+            throw DownloadException(
+                DownloadException.Reason.TOO_LARGE,
+                "$maximumMb MB"
+            )
+        }
+    }
+
+    /** Deletes a staged file if the current configured limit rejects it. */
+    private fun enforceFileSize(file: File) {
+        try {
+            enforceModelSize(file.length())
+        } catch (e: DownloadException) {
+            fileStore.delete(file.absolutePath)
+            throw e
+        }
+    }
+
     /**
      * Beobachtet nur Eintraege, deren Modell-Datei noch existiert.
      *
@@ -118,6 +138,7 @@ class ModelRepository(
          */
         knownStats: GlbParser.Stats? = null
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
+        enforceModelSize(bytes.size.toLong())
         val file = fileStore.saveModel(bytes, format)
         insertRecord(
             file = file,
@@ -148,6 +169,7 @@ class ModelRepository(
         extractionSource: String,
         name: String? = null
     ): ExtractedModelEntity = withContext(Dispatchers.IO) {
+        enforceModelSize(file.length())
         val moved = fileStore.adoptFile(file)
         insertRecord(
             file = moved,
@@ -252,7 +274,7 @@ class ModelRepository(
                 )
             }
             val format = ModelDetector.formatFromUrl(url)
-            val maxBytes = limits.maxModelSizeMb.toLong() * 1024 * 1024
+            val maxBytes = ModelSizeLimit.maxBytes(limits.maxModelSizeMb)
 
             // Größe vorab prüfen: Wenn der Server sie nennt, wird gar nicht
             // erst übertragen. Behauptet er eine unrealistisch kleine Größe
@@ -341,6 +363,7 @@ class ModelRepository(
      */
     suspend fun stageIncoming(bytes: ByteArray, format: String): File =
         withContext(Dispatchers.IO) {
+            enforceModelSize(bytes.size.toLong())
             fileStore.saveIncoming(bytes, if (format.isBlank()) "gltf" else format)
         }
 
@@ -364,6 +387,7 @@ class ModelRepository(
         replaceExisting: Boolean = false,
         onSiblingsFound: (suspend (Int) -> Unit)? = null
     ): SaveOutcome = withContext(Dispatchers.IO) {
+        enforceFileSize(file)
         if (format == "gltf") {
             repackSiblings(
                 file = file,
@@ -525,6 +549,7 @@ class ModelRepository(
         replaceExisting: Boolean = false,
         knownStats: GlbParser.Stats? = null
     ): InsertRecordOutcome {
+        enforceFileSize(file)
         // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll). Liegt die
         // Auswertung schon vor, wird sie übernommen statt neu gelesen.
         val stats = knownStats ?: if (format == "glb" || ModelDetector.isGlb(readHead(file, 12))) {

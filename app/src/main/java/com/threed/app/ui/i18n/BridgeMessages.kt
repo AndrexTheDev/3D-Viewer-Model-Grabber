@@ -36,6 +36,9 @@ object BridgeMessages {
         /** Exportgroesse ueberschritten. */
         EXPORT_TOO_LARGE,
 
+        /** Eingestelltes Modellgroessenlimit ueberschritten. */
+        MODEL_TOO_LARGE,
+
         /** Seite eines Login-Anbieters wurde im echten Browser geoeffnet. */
         LOGIN_IN_BROWSER,
 
@@ -363,6 +366,7 @@ object BridgeMessages {
             Kind.EXPORT_NOT_GLB -> t.bridgeExportNotGlb
             Kind.EXPORT_INCOMPLETE -> t.bridgeExportIncomplete
             Kind.EXPORT_TOO_LARGE -> t.bridgeExportTooLargeFmt(value)
+            Kind.MODEL_TOO_LARGE -> t.bridgeModelTooLargeFmt(value)
             Kind.LOGIN_IN_BROWSER -> t.bridgeLoginInBrowser
             Kind.NEEDS_REAL_BROWSER -> t.bridgeNeedsRealBrowser
             Kind.PAGE_LOAD_FAILED ->

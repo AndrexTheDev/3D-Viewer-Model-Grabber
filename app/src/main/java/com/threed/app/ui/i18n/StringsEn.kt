@@ -491,6 +491,8 @@ object StringsEn : Strings {
     override val bridgeExportIncomplete = "Scene export incomplete"
     override fun bridgeExportTooLargeFmt(limitMb: String) =
         "Export too large (limit $limitMb MB)"
+    override fun bridgeModelTooLargeFmt(limit: String) =
+        "Model exceeds the configured size limit ($limit)"
     override val bridgeLoginInBrowser =
         "Sign-in was opened in the browser. Come back to ThreeD after logging in " +
             "and reload the page."

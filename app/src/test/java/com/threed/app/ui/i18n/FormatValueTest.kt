@@ -8,13 +8,13 @@ import org.junit.Test
  * Kapitel 156: Jeder Wert muss im Satz ankommen.
  *
  * Der Anlass war ein Verdacht: Zeigt jede Format-Funktion die Werte, die sie
- * bekommt? 60 Funktionen, zwei Sprachen, 120 Sätze — von Hand nicht zu
+ * bekommt? 61 Funktionen, zwei Sprachen, 122 Sätze — von Hand nicht zu
  * übersehen, und `StringsParityTest` prüft es nicht. Er prüft, dass die Felder
  * gefüllt sind, dass DE und EN sich unterscheiden und dass eine Stichprobe von
  * Funktionen Text liefert. Ob `savingFmt(index, total)` auch **beide** Zahlen
  * zeigt, blieb offen.
  *
- * Die Messung ergab: alle 60 Funktionen in beiden Sprachen zeigen jeden Wert.
+ * Die Messung ergab: alle 61 Funktionen in beiden Sprachen zeigen jeden Wert.
  * Der Verdacht war falsch — die Lücke war der fehlende Wächter. Ein Text, der
  * einen Wert verschluckt, wäre bisher erst auf dem Gerät aufgefallen: Der Satz
  * sähe vollständig aus und wäre es nicht („Speichere von 4").
@@ -24,7 +24,7 @@ import org.junit.Test
  * Mein Messskript hatte diesen Fall als Fehlalarm abgetan, weil es nur nach
  * `$format` und `${format}` suchte. Der Wert kommt aber vor, er wird nur
  * weiterverarbeitet. Die Pruefung sucht jetzt `$name` **und** `${name…` — und
- * die Messung, die vorher „0 von 60" meldete, war an dieser Stelle zu
+ * die Messung, die vorher „0 von 61" meldete, war an dieser Stelle zu
  * optimistisch.
  *
  * Deshalb prüft dieser Test nicht eine Stichprobe, sondern jede Funktion:
@@ -105,10 +105,10 @@ class FormatValueTest {
             .joinToString(" ") { it.groupValues[1] }
 
     @Test
-    fun `es gibt 60 Format-Funktionen`() {
+    fun `es gibt 61 Format-Funktionen`() {
         // Der Wächter hängt an der Zahl: Verschwindet eine Funktion, prüft
         // der Test unten weniger, ohne dass es auffällt.
-        assertEquals("Format-Funktionen im Interface", 60, funktionen().size)
+        assertEquals("Format-Funktionen im Interface", 61, funktionen().size)
     }
 
     @Test

@@ -217,10 +217,12 @@ class JsBridge(
                 countSaved()
             } catch (e: ModelRepository.DownloadException) {
                 // Ehrlich benennen, was fehlt, statt "Speichern fehlgeschlagen".
-                if (e.reason == ModelRepository.DownloadException.Reason.MISSING_SIBLINGS) {
-                    pushError(BridgeMessages.Kind.GLTF_MISSING_SIBLINGS, e.detail.joinToString(", "))
-                } else {
-                    pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
+                when (e.reason) {
+                    ModelRepository.DownloadException.Reason.MISSING_SIBLINGS ->
+                        pushError(BridgeMessages.Kind.GLTF_MISSING_SIBLINGS, e.detail.joinToString(", "))
+                    ModelRepository.DownloadException.Reason.TOO_LARGE ->
+                        pushError(BridgeMessages.Kind.MODEL_TOO_LARGE, e.message.orEmpty())
+                    else -> pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
                 }
             } catch (e: Exception) {
                 pushError(BridgeMessages.Kind.SAVE_FAILED, e.message.orEmpty())
