@@ -72,15 +72,10 @@ object GltfSiblingLoader {
                     null
                 } else {
                     val contentType = connection.contentType.orEmpty().lowercase()
-                    connection.inputStream.use { stream ->
-                        val bytes = stream.readBytes()
-                        // Auch ohne Content-Length begrenzen: erst lesen, dann
-                        // pruefen waere schon zu spaet fuer den Speicher.
-                        bytes.takeIf {
-                            it.size.toLong() <= MAX_FILE_BYTES &&
-                                !isHtmlInsteadOfData(it, contentType)
-                        }
-                    }
+                    val bytes = connection.inputStream.use { stream ->
+                        BoundedInputRead.read(stream, MAX_FILE_BYTES)
+                    } ?: return null
+                    bytes.takeIf { !isHtmlInsteadOfData(it, contentType) }
                 }
             }
         } finally {

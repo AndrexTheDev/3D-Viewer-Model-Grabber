@@ -64,8 +64,10 @@ object GltfRepacker {
      */
     fun repack(
         root: JsonObject,
-        readFile: (String) -> ByteArray?
+        readFile: (String) -> ByteArray?,
+        maxTotalBytes: Long = MAX_BUFFER_BYTES
     ): Result {
+        require(maxTotalBytes >= 0) { "maxTotalBytes must not be negative" }
         val bufferObjects = root.arrayOrNull("buffers")?.mapNotNull { it as? JsonObject }
             ?: emptyList()
         val imageObjects = root.arrayOrNull("images")?.mapNotNull { it as? JsonObject }
@@ -94,8 +96,11 @@ object GltfRepacker {
                     ByteArray(0)
                 }
             }
-            bufferBytes += bytes
             total += bytes.size
+            if (total > maxTotalBytes) {
+                return Result.Failed("Zusammen mehr als ${maxTotalBytes / (1024 * 1024)} MB")
+            }
+            bufferBytes += bytes
         }
 
         val imageBytes = LinkedHashMap<Int, ByteArray>()
@@ -106,16 +111,18 @@ object GltfRepacker {
                 return@forEachIndexed
             }
             val bytes = readFile(uri)
-            if (bytes == null) missing += uri else {
-                imageBytes[index] = bytes
+            if (bytes == null) {
+                missing += uri
+            } else {
                 total += bytes.size
+                if (total > maxTotalBytes) {
+                    return Result.Failed("Zusammen mehr als ${maxTotalBytes / (1024 * 1024)} MB")
+                }
+                imageBytes[index] = bytes
             }
         }
 
         if (missing.isNotEmpty()) return Result.MissingFiles(missing.distinct().sorted())
-        if (total > MAX_BUFFER_BYTES) {
-            return Result.Failed("Zusammen mehr als ${MAX_BUFFER_BYTES / (1024 * 1024)} MB")
-        }
 
         // --- 2. Buffer hintereinander legen ---
         val starts = IntArray(bufferObjects.size)

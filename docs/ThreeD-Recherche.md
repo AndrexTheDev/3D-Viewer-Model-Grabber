@@ -14715,4 +14715,58 @@ weiterhin Netzwerk- und Parsing-Arbeit verrichten; der Fix verhindert die
 Dubletten in Room und raeumt die unterlegene gespeicherte Datei weg, nicht die
 bereits geleistete Uebertragung.
 
+## 171. Die glTF-Groessengrenze griff erst nach dem vollstaendigen Einlesen
+
+### Befund
+
+`GltfSiblingLoader.fetch()` akzeptierte eine bekannte `Content-Length` nur,
+wenn sie hoechstens 96 MiB betrug. Bei unbekannter oder zu klein behaupteter
+Laenge wurde der Antwort-Stream jedoch mit `readBytes()` bis zum Ende gelesen;
+erst danach pruefte `takeIf` die Groesse. Ein grosser, chunked oder falsch
+beschrifteter Buffer konnte daher den Heap fuellen und einen OOM ausloesen,
+bevor die vorhandene Grenze ueberhaupt griff.
+
+Zusaetzlich lud `GltfRepacker` alle Buffer und Bilder erst vollstaendig in
+Listen, bevor es die kumulative 96-MiB-Grenze pruefte. Viele einzelne Dateien
+unterhalb der Einzelgrenze konnten sich so zu einer weit groesseren
+Zwischensumme addieren.
+
+### Fix
+
+`BoundedInputRead` kopiert den Stream in begrenzten Chunks und verwirft ihn,
+sobald mehr als das erlaubte Limit gelesen wird. Es konsumiert hoechstens
+**ein Byte ueber** der Grenze, speichert dieses nicht und liest den Rest nicht
+weiter. `GltfSiblingLoader.fetch()` verwendet diese Funktion statt
+`readBytes()`.
+
+`GltfRepacker` prueft nun die laufende Gesamtsumme unmittelbar nach jedem
+Buffer und Bild. Sobald die kumulative Grenze ueberschritten ist, kehrt er
+sofort mit `Result.Failed` zurueck und fordert keine weiteren Geschwisterdateien
+an.
+
+### Gegenprobe
+
+- Ein 100-Byte-Stream mit einem 5-Byte-Limit und 3-Byte-Puffer wird nach nur
+  6 konsumierten Bytes verworfen; die uebrigen 94 Bytes bleiben ungelesen.
+- Ein Stream exakt am Limit bleibt erhalten.
+- Ein Quellwaechter stellt sicher, dass `fetch()` den begrenzten Leser nutzt
+  und kein `readBytes()` zurueckkehrt.
+- Ein Repacker-Test mit drei 4-Byte-Buffer-Dateien und 5-Byte-Gesamtlimit
+  muss nach der zweiten Datei abbrechen; die dritte wird nicht geladen.
+
+4 neue `@Test` in `GltfSiblingsTest` und `GltfRepackerTest`.
+
+1029 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Der Streamleser begrenzt die gespeicherten Bytes pro Datei. Beim Ueberschreiten
+der Einzeldateigrenze wird `null` geliefert; der bestehende Aufrufer ordnet
+das weiterhin als fehlende Geschwisterdatei ein statt als eigene
+„zu gross"-Ursache. Ausserdem kann die kumulative Grenze um die Groesse der
+zuletzt geholten Datei ueberschritten werden, bevor der Repacker abbricht;
+die Einzeldateigrenze begrenzt diesen Ueberhang auf hoechstens 96 MiB. Die
+Aenderung verhindert unbegrenztes Einlesen und das Laden weiterer Dateien,
+aber sie verspricht keine niedrige absolute Spitzenspeichernutzung.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

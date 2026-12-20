@@ -270,6 +270,36 @@ class GltfRepackerTest {
     }
 
     @Test
+    fun `aggregate size limit stops before loading remaining siblings`() {
+        val root = json.parseToJsonElement(
+            """
+                {
+                  "asset": {"version": "2.0"},
+                  "buffers": [
+                    {"uri": "a.bin", "byteLength": 4},
+                    {"uri": "b.bin", "byteLength": 4},
+                    {"uri": "c.bin", "byteLength": 4}
+                  ],
+                  "bufferViews": []
+                }
+            """.trimIndent()
+        ).jsonObject
+        var reads = 0
+
+        val result = GltfRepacker.repack(
+            root = root,
+            readFile = {
+                reads++
+                ByteArray(4)
+            },
+            maxTotalBytes = 5
+        )
+
+        assertTrue("Die kumulative Grenze muss als Fehler enden", result is GltfRepacker.Result.Failed)
+        assertEquals("Nach Ueberschreiten der Grenze keine weiteren Dateien laden", 2, reads)
+    }
+
+    @Test
     fun `empty data uri is rejected`() {
         assertEquals(null, GltfRepacker.decodeDataUri("data:application/octet-stream;base64,")
             ?.takeIf { it.isNotEmpty() })
