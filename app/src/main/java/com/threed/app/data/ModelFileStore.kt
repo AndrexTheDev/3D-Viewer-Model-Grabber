@@ -363,7 +363,7 @@ class ModelFileStore(context: Context) {
         // an. Dieselbe Handlung hatte damit auf zwei Android-Versionen zwei
         // verschiedene Ergebnisse — hier Datenverlust, dort eine zweite
         // Datei.
-        val target = FreeFileName.inDir(dir, displayName)
+        val target = FreeFileName.reserveInDir(dir, displayName)
         return try {
             source.copyTo(target, overwrite = true)
             // Auf API 26–28 gibt es kein IS_PENDING. Ein halb geschriebener

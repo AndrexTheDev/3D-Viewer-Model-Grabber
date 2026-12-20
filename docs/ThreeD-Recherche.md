@@ -14596,4 +14596,56 @@ Die Quellseiten-Attribution verspaeteter Callbacks aus Kapitel 167 bleibt ein
 eigenstaendiger Protokollbefund; dieser Fix loest nur die sichere Zuordnung
 von Chunk-Daten zu einem offenen Job.
 
+## 169. Zwei Legacy-Exporte konnten denselben freien Namen waehlen
+
+### Befund
+
+Auf Android 8/9 waehlt `exportLegacy()` den Zielnamen mit
+`FreeFileName.inDir(dir, displayName)`. Diese Funktion prueft `exists()` und
+gibt einen freien Pfad zurueck. Das Schreiben beginnt erst danach mit
+`copyTo(target, overwrite = true)`.
+
+Zwischen Pruefung und Open liegt ein Race: Zwei Exporte desselben Namens
+koennen beide `chair.glb` als frei sehen. Der zweite `copyTo(overwrite = true)`
+schreibt dann in dieselbe Datei wie der erste. Beide koennen gleiche Laenge
+melden und als Erfolg durchgehen — obwohl am Ende nur ein Inhalt uebrig ist.
+
+Der Detailbildschirm deaktiviert den Exportknopf waehrenddessen nicht; zwei
+schnelle Taps starten zwei Coroutines. Der Legacy-Weg war damit die Stelle,
+wo die bisherige Regel „Namen nicht ueberschreiben" keine atomare Garantie
+hatte. MediaStore (Android 10+) reserviert den Namen selbst und hat dieses
+Dateisystem-Race nicht.
+
+### Fix
+
+`FreeFileName.inDir()` bleibt eine lesende Namensvorschau. Fuer einen echten
+Schreiber gibt es jetzt `reserveInDir()`: Die Funktion probiert die Namen
+`name`, `name (1)`, … und legt den freien Kandidaten atomar mit
+`File.createNewFile()` an. Nur der Aufruf, der die Datei tatsaechlich angelegt
+hat, erhaelt den Pfad. Der Legacy-Export kopiert danach in diese bereits
+reservierte Datei; bei Fehlern oder Laengenabweichung wird sie wie zuvor
+entfernt.
+
+Die Nummerierungsregel ist fuer `inDir`, `reserveInDir` und `next` dieselbe
+private Funktion — Punkt-/Endungsfaelle koennen nicht auseinanderlaufen.
+
+### Gegenprobe
+
+Ein echter Thread-Test startet acht `reserveInDir("parallel.glb")`-Aufrufe
+hinter einer Barriere. Erwartung: acht verschiedene Namen und acht sofort
+existierende Reservierungsdateien. Der alte `exists()`-Pfad hatte keine
+atomare Schreiboperation, die diese Eindeutigkeit garantierte.
+
+2 neue `@Test` in `FreeFileNameTest`: Parallelreservierung und Waechter,
+dass `exportLegacy()` tatsaechlich `reserveInDir()` nutzt.
+
+1023 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Die Reservierung gilt fuer Dateisystem-Schreiber, die `reserveInDir()`
+benutzen. `inDir()` bleibt bewusst eine nicht-reservierende Vorschau — wer
+damit spaeter schreibt, muss das Race selbst verhindern. MediaStore fuehrt
+seine eigene Namensvergabe durch.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*

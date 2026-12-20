@@ -2,6 +2,9 @@ package com.threed.app.data
 
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -108,6 +111,40 @@ class FreeFileNameTest {
             FreeFileName.inDir(dir, "a.glb").name,
             FreeFileName.next("a.glb") { it in belegt }
         )
+    }
+
+    @Test
+    fun `parallele Reservierungen bekommen atomar verschiedene Namen`() {
+        val workers = 8
+        val barrier = CyclicBarrier(workers)
+        val pool = Executors.newFixedThreadPool(workers)
+        try {
+            val futures = (0 until workers).map {
+                pool.submit<String> {
+                    barrier.await(10, TimeUnit.SECONDS)
+                    FreeFileName.reserveInDir(dir, "parallel.glb").name
+                }
+            }
+            val names = futures.map { it.get(10, TimeUnit.SECONDS) }
+            assertEquals("Jeder parallele Export braucht einen eigenen Pfad", workers, names.toSet().size)
+            assertTrue("Jede Reservierung muss die Datei sofort anlegen", names.all { File(dir, it).isFile })
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `Legacy-Export benutzt die atomare Reservierung`() {
+        val candidates = listOf(
+            File("src/main/java/com/threed/app/data/ModelFileStore.kt"),
+            File("app/src/main/java/com/threed/app/data/ModelFileStore.kt")
+        )
+        val source = candidates.first { it.isFile }.readText()
+        val start = source.indexOf("private fun exportLegacy")
+        val end = source.indexOf("fun shareIntent", start)
+        assertTrue("Legacy-Export nicht gefunden", start >= 0 && end > start)
+        val legacy = source.substring(start, end)
+        assertTrue("Der Legacy-Export muss den Zielnamen atomar reservieren", legacy.contains("FreeFileName.reserveInDir"))
     }
 
     @Test
