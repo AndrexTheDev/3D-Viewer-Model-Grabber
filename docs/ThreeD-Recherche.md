@@ -14545,4 +14545,55 @@ zweifelsfrei seiner alten Seite zugeordnet werden. Dafuer muesste das JS-
 Protokoll die Herkunft explizit mitsenden; dieser Vertrag bleibt rueckwaerts-
 kompatibel und wird hier nicht geaendert.
 
+## 168. Dieselbe Export-ID oeffnete denselben Auftrag zweimal
+
+### Befund
+
+`SceneExportStore` speichert laufende Jobs in einer `ConcurrentHashMap`,
+indiziert durch `jobId`. `begin()` schuetze die Parallelgrenze unter einem Lock,
+pruefte aber nicht, ob die ID schon offen war. Ein zweiter Aufruf mit derselben
+ID oeffnete daher eine weitere `FileOutputStream` und setzte anschliessend
+`jobs[jobId] = job` — der alte Eintrag wurde ohne `close()` ueberschrieben.
+
+Danach gingen alle Chunks an den **zweiten** Stream. Die Datei des ersten Jobs
+war nicht mehr ueber die Map erreichbar, sein Stream blieb offen. Wenn beide
+Aufrufe in derselben Millisekunde lagen, hatten beide Streams sogar denselben
+Dateipfad: der zweite Open-Vorgang kuerzte die erste Datei, und der laufende
+Export verlor bereits geschriebene Bytes.
+
+Das ID-Format kommt aus JavaScript (`Date.now()` plus Zufall); eine Kollision
+ist selten, aber der native Store darf dieselbe ID nicht als zweiten Auftrag
+akzeptieren. Die Annahme eines eindeutigen Schluessels war nicht abgesichert.
+
+### Fix
+
+Unter demselben `beginLock` prueft `begin()` jetzt zuerst `jobs.containsKey(jobId)`.
+Bei einer offenen ID wird `Failure.DUPLICATE_ID` gesetzt und `null`
+zurueckgegeben — bevor eine Datei oder ein Stream geoeffnet wird. Der erste
+Auftrag bleibt in der Map und behaelt seine Chunks. Die Bridge meldet den
+Start wie bei anderen Ablehnungen als `EXPORT_NOT_STARTED`.
+
+### Gegenprobe
+
+Ein Test mit festem Clock-Wert startet `same-id`, schreibt `first`, versucht
+dieselbe ID nochmals und schreibt danach `-second`. Der zweite Start muss
+abgelehnt sein; `finish()` liefert genau **`first-second`** aus dem ersten
+Stream. Vorher haette der zweite `FileOutputStream` denselben Pfad gekuerzt
+und der Inhalt waere unvollstaendig gewesen.
+
+1 neuer `@Test` in `SceneExportStoreTest`.
+
+1021 Kotlin-Tests, JS 235/0.
+
+### Grenzen
+
+Es wird kein neues Format oder Timeout eingefuehrt. Eine ID, die nach
+Abschluss/Abbruch erneut verwendet wird, ist wieder frei — nur gleichzeitig
+offene IDs sind eindeutig. Eine absichtlich wiederverwendete ID nach Ende
+kann eine neue Datei beginnen.
+
+Die Quellseiten-Attribution verspaeteter Callbacks aus Kapitel 167 bleibt ein
+eigenstaendiger Protokollbefund; dieser Fix loest nur die sichere Zuordnung
+von Chunk-Daten zu einem offenen Job.
+
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
