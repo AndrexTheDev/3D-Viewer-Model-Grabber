@@ -186,6 +186,33 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `mesh attribute semantics require their defined element types`() {
+        val invalidAttributes = listOf(
+            "NORMAL" to "SCALAR",
+            "TANGENT" to "VEC3",
+            "TEXCOORD_0" to "VEC3",
+            "COLOR_0" to "SCALAR",
+            "JOINTS_0" to "VEC3",
+            "WEIGHTS_0" to "SCALAR",
+            "TEXCOORD_" to "VEC2"
+        )
+        invalidAttributes.forEach { (semantic, type) ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
+                     "bufferViews":[{"buffer":0,"byteLength":16}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                                  {"bufferView":0,"componentType":5126,"count":1,"type":"$type"}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0,"$semantic":1}}]}]}
+                """.trimIndent(),
+                binSize = 16
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `normalized accessor flag must match its component type`() {
         val normalizedFloat = glbBytes(
             """

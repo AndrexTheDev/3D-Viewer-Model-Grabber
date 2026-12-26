@@ -409,10 +409,12 @@ object GlbParser {
                 val positionAccessor = accessors[positionIndex] as? JsonObject ?: return false
                 if (positionAccessor.stringOrNull("type") != "VEC3") return false
                 val vertexCount = positionAccessor.longOrNull("count") ?: return false
-                attributes.values.forEach { reference ->
+                attributes.forEach { (semantic, reference) ->
                     val attributeIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
                     val attributeAccessor = accessors[attributeIndex] as? JsonObject ?: return false
                     if (attributeAccessor.longOrNull("count") != vertexCount) return false
+                    val attributeType = attributeAccessor.stringOrNull("type") ?: return false
+                    if (!attributeTypeFits(semantic, attributeType)) return false
                 }
                 if ("material" in primitive &&
                     referenceIndex(primitive["material"] ?: return false, materials.size) == null
@@ -455,6 +457,23 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    private fun attributeTypeFits(semantic: String, type: String): Boolean = when {
+        semantic == "POSITION" || semantic == "NORMAL" -> type == "VEC3"
+        semantic == "TANGENT" -> type == "VEC4"
+        semantic.startsWith("TEXCOORD_") ->
+            semanticIndexIsNumeric(semantic, "TEXCOORD_") && type == "VEC2"
+        semantic.startsWith("COLOR_") ->
+            semanticIndexIsNumeric(semantic, "COLOR_") && type in setOf("VEC3", "VEC4")
+        semantic.startsWith("JOINTS_") -> semanticIndexIsNumeric(semantic, "JOINTS_") && type == "VEC4"
+        semantic.startsWith("WEIGHTS_") -> semanticIndexIsNumeric(semantic, "WEIGHTS_") && type == "VEC4"
+        else -> true
+    }
+
+    private fun semanticIndexIsNumeric(semantic: String, prefix: String): Boolean {
+        val suffix = semantic.removePrefix(prefix)
+        return suffix.isNotEmpty() && suffix.all { it in '0'..'9' }
     }
 
     /** Checks scene, node, mesh, camera, skin, and inverse-bind-matrix references. */

@@ -3005,6 +3005,18 @@ zulässig ist. Der Parser akzeptiert `normalized: true` nur bei BYTE, UBYTE,
 SHORT und USHORT; der Wert muss ein echtes JSON-Boolean sein. Regressionstests
 weisen FLOAT und einen String-Wert zurück und erhalten den gültigen UBYTE-Fall.
 
+### 32.2.18 Mesh-Attribute brauchen den passenden Elementtyp
+
+Der Parser prüfte, dass Attribut-Accessors existieren und gleich viele Elemente
+haben, nicht aber, ob ihre Typen zur glTF-Semantik passen. Ein `NORMAL` als
+`SCALAR`, ein `TEXCOORD_0` als `VEC3` oder `JOINTS_0` als `VEC3` konnte deshalb
+als analysiert gelten.
+
+Die bekannten Semantiken werden jetzt auf ihre vorgeschriebenen Typen geprüft:
+`POSITION`/`NORMAL` als `VEC3`, `TANGENT`/`JOINTS_n`/`WEIGHTS_n` als `VEC4`,
+`TEXCOORD_n` als `VEC2` und `COLOR_n` als `VEC3` oder `VEC4`. Regressionstests
+decken falsche Typen und einen nichtnumerischen Semantic-Index ab.
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin
