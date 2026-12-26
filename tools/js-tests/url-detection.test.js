@@ -213,3 +213,34 @@ test('Signaturliste waechst nicht unbegrenzt', () => {
   assert.ok(/sentSignatures\s*=\s*Object\.create\(null\)/.test(src),
     'beim Erreichen muss die Liste zurueckgesetzt werden');
 });
+
+test('Dedupe verliert kein Modell mit gleichem Praefix und gleicher Laenge', async () => {
+  const { bridge, calls } = H.createBridge();
+  const first = new Uint8Array(64);
+  const second = new Uint8Array(64);
+  for (let i = 0; i < 24; i++) first[i] = second[i] = i + 1;
+  first[24] = 0x31;
+  second[24] = 0x72;
+  const urlA = 'https://cdn.example.com/a.glb';
+  const urlB = 'https://cdn.example.com/b.glb';
+  const state = H.runScript({
+    script: H.readScript('hooks.js'),
+    bridge,
+    network: {
+      [urlA]: { bytes: first, type: 'model/gltf-binary' },
+      [urlB]: { bytes: second, type: 'model/gltf-binary' }
+    },
+    domOptions: { title: 'Dedupe', readyState: 'complete' },
+    filename: 'hooks.js'
+  });
+
+  await state.sandbox.fetch(urlA);
+  await state.sandbox.fetch(urlB);
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.strictEqual(
+    calls.modelData.length,
+    2,
+    'unterschiedliche Bytes duerfen trotz gemeinsamem 24-Byte-Praefix nicht zusammenfallen'
+  );
+});

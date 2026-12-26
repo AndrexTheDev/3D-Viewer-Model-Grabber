@@ -975,10 +975,14 @@ private suspend fun saveDetectedModel(
         // die ganze Datei gelesen — bei einer 96-MB-GLB der Weg in einen
         // OutOfMemoryError, und zwar nach dem erfolgreichen Download.
         val stats = com.threed.app.extraction.GlbParser.parse(java.io.File(saved.filePath))
-        com.threed.app.extraction.CompressedModelReader.analyze(
-            stats.extensionsUsed ?: emptyList(),
-            stats.extensionsRequired ?: emptyList()
-        )
+        if (!stats.metadataAvailable) {
+            null
+        } else {
+            com.threed.app.extraction.CompressedModelReader.analyze(
+                stats.extensionsUsed ?: emptyList(),
+                stats.extensionsRequired ?: emptyList()
+            )
+        }
     } catch (_: Exception) {
         null
     }

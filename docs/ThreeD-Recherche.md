@@ -2769,6 +2769,178 @@ sind das nach Stunden hunderttausend Einträge, im Speicher des Nutzers.
 Jetzt: `MAX_SIGNATURES = 20000`, und beim Überschreiten wird geleert. Ein
 doppelt übertragenes Modell ist höchstens unnötig, kein Fehler.
 
+### 32.2.1 Inhalts-Signatur darf nicht nur den Header vergleichen
+
+Bei der Nachprüfung der Deduplizierung zeigte ein Verhaltenstest einen
+Datenverlust: `signatureOf()` verwendete Dateigröße plus die ersten 24 Bytes.
+Zwei gleich große GLBs mit gemeinsamem Header, aber unterschiedlichen
+Inhalten ab Byte 24, bekamen deshalb denselben Schlüssel. Das zweite Modell
+wurde als bereits übertragen verworfen und erreichte die Bridge nicht.
+
+Die Signatur berechnet jetzt zwei 32-Bit-Hashes über alle Bytes. Der
+Schlüssel bleibt klein, der Modell-Buffer wird nicht kopiert, und
+Unterschiede an beliebiger Stelle beeinflussen beide Hashläufe. Ein
+Regressionstest stellt sicher, dass zwei gleich große Modelle mit
+identischem 24-Byte-Präfix beide übertragen werden.
+
+### 32.2.2 JSON-Chunk ohne Speichergrenze
+
+`parseHeaderAndJson()` prüfte die GLB-JSON-Länge nur gegen die physische
+Dateilänge und allokierte danach den gesamten Chunk. `maxModelSizeMb` ist
+standardmäßig `0` (unbegrenzt), und ein erlaubtes Modell kann bis zu 2 GB
+haben. Ein sehr großer, ansonsten gültiger JSON-Chunk führte deshalb zu
+einer ebenso großen ByteArray-Allokation, danach zu einem UTF-8-String und
+einem vollständigen `JsonElement`-Baum. Das kann den App-Prozess beim
+Metadatenlesen nach dem Speichern aus dem Speicher laufen lassen.
+
+Beide Parser-Einstiege (Datei und ByteArray) überspringen jetzt
+JSON-Chunks über 8 MiB. Das Modell selbst bleibt gespeichert; lediglich
+seine optionalen Statistiken sind in diesem Fall nicht verfügbar. Diese
+Unterscheidung wird an die Fidelity- und Kompressionsprüfung weitergegeben,
+damit „nicht analysiert“ nicht als „null Inhalte“ ausgegeben wird.
+
+### 32.2.3 GLB-Längenangaben müssen zur Datei passen
+
+Der Parser ignorierte außerdem `length` im 12-Byte-GLB-Header. Der
+ByteArray-Pfad kürzte einen über die verfügbare Datei hinaus deklarierten
+JSON-Chunk auf die vorhandenen Bytes; ein gültiger JSON-Präfix konnte so
+Statistiken liefern, obwohl der Chunk abgeschnitten war. Der Dateipfad
+lehnte diesen Chunk bereits ab, was die beiden Einstiege uneinheitlich
+machte. Beide Pfade prüfen jetzt sowohl die deklarierte Gesamtlänge gegen
+die physische Dateilänge als auch, dass der JSON-Chunk vollständig vorhanden
+ist. Anschließend werden alle weiteren Chunk-Header und -Nutzdaten bis zum
+Dateiende auf vollständige, 4-Byte-ausgerichtete Grenzen geprüft — ohne den
+BIN-Chunk in den Heap zu laden.
+
+Ein Regressionstest prüft übergroße JSON-Chunks, abweichende Gesamtlängen,
+abgeschnittene JSON-Chunks und einen über das Dateiende hinaus deklarierten
+BIN-Chunk über beide Parser-Einstiege. `ModelVerdict` bleibt
+ein schneller Signaturfilter; beim Einfügen in die Bibliothek wird ein GLB
+mit ungültigem Header oder JSON jetzt zusätzlich verworfen. Ein übergroßer,
+strukturell begrenzter JSON-Chunk bleibt als Datei zulässig (`OVERSIZED_JSON`),
+aber ohne Metadatenanalyse.
+
+### 32.2.4 `buffers[0].byteLength` gegen den BIN-Chunk prüfen
+
+Der Parser prüfte bisher weder, ob `buffers[0]` überhaupt in den BIN-Chunk
+passt, noch ob ein fehlender BIN-Chunk mit einer positiven `byteLength`
+vereinbar ist. Damit konnten gültig gerahmte, aber intern widersprüchliche
+GLBs als analysiert gelten und aus den Accessor-Zählern plausible, aber
+nicht ladbare Geometriedaten melden.
+
+Wenn das JSON verfügbar ist und Buffer 0 keinen eigenen `uri` hat, wird
+`byteLength` jetzt gegen den BIN-Chunk geprüft. Der BIN-Chunk darf höchstens
+3 Padding-Bytes länger sein; ein fehlender Chunk ist nur bei einer
+Byte-Länge von null zulässig. Über 8 MiB bleibt die Datei wegen des
+Speicherlimits gespeichert, aber ihre Bufferdeklarationen können nicht
+analysiert werden.
+
+### 32.2.5 `bufferViews` dürfen nicht über ihre Buffer hinausweisen
+
+Ein `bufferView` nennt einen Buffer-Index, einen optionalen Offset und eine
+Länge. Der Parser las diese Felder bisher nicht. Ein View mit Offset 60 und
+Länge 8 innerhalb eines 64-Byte-Buffers konnte deshalb trotz des Überlaufs
+als analysiert gelten. Solche Bereiche führen beim Laden zu ungültigen
+Geometriedaten.
+
+Bei analysierbarem JSON werden Bufferlängen und alle `bufferViews` jetzt
+gegen die deklarierten Längen geprüft; negative Offsets, fehlende Längen und
+ungültige Buffer-Indizes werden abgelehnt. Externe Buffer lassen sich dabei
+gegen ihre deklarierte Länge prüfen, ohne sie herunterzuladen. Über 8 MiB
+bleiben diese inneren JSON-Referenzen aus Speichergründen ungeprüft.
+
+### 32.2.6 Accessors müssen in ihre Views passen
+
+Die Vertex- und Indexstatistiken kamen aus `accessors[].count`, ohne zu
+prüfen, ob der Accessor überhaupt auf eine vorhandene `bufferView` zeigte
+oder ob genug Bytes für seine Elemente vorhanden waren. Ein Accessor für
+zwei `VEC3`-Floats braucht 24 Byte; in einer 16-Byte-View konnte er trotzdem
+als zwei Vertices gezählt werden.
+
+Für Accessors mit `bufferView` prüft der Parser jetzt View-Index,
+Komponententyp, Typ, Count, Offset, optionalen Stride und den daraus
+berechneten Endbereich — einschließlich der Spaltenausrichtung kleiner
+Matrixkomponenten. Accessors ohne Basis-View bleiben nur zulässig, wenn sie `sparse` enthalten.
+Sparse-Accessor-Zählung, Index-/Werte-Views, Index-Komponententyp, Offsets,
+Ausrichtung und gepackte Datenbereiche werden ebenfalls geprüft. Sparse-Indizes
+werden jedoch nicht aus den Binärdaten dekodiert und deshalb nicht auf ihre
+Sortierung oder Werte kleiner als die Accessor-Zählung geprüft.
+
+### 32.2.7 JSON muss gültiges UTF-8 und strikte Syntax haben
+
+Die GLB-JSON-Chunks wurden mit `isLenient = true` gelesen und per normalem
+UTF-8-String-Konstruktor dekodiert. Dadurch konnten nicht standardkonforme
+JSON-Schreibweisen (etwa unquotierte Objektschlüssel) und fehlerhafte
+UTF-8-Sequenzen akzeptiert werden. Der String-Konstruktor ersetzt ungültige
+Bytefolgen durch `U+FFFD`; falls der Ersatz innerhalb eines JSON-Strings lag,
+blieb das Ergebnis syntaktisch parsebar und der Container wurde als gültig
+analysiert.
+
+Der Parser nutzt jetzt strikte JSON-Syntax und einen UTF-8-Decoder, der
+fehlerhafte Bytefolgen zurückweist. Datei- und ByteArray-Einstieg müssen beide
+`INVALID` liefern. Regressionstests decken unquotierte Schlüssel und ein
+ungültiges UTF-8-Byte in einem Generator-String ab.
+
+### 32.2.8 Meshes dürfen keine Accessor-Indizes außerhalb der Tabelle nutzen
+
+Die Accessor-Einträge selbst wurden auf ihre Bytebereiche geprüft, aber die
+Verweise aus `meshes[].primitives[]` wurden nicht mit der Accessor-Tabelle
+abgeglichen. Ein Primitiv konnte etwa `attributes.POSITION: 1` referenzieren,
+obwohl nur Accessor 0 existierte. Der Parser akzeptierte das GLB trotzdem als
+analysiert; seine Zähler ließen dann ungültige oder fehlende Geometrie als
+plausible Metadaten erscheinen.
+
+Attribute, optionale Indizes und Morph-Target-Attribute werden jetzt auf
+nichtnegative, tatsächliche JSON-Zahlen und vorhandene Accessor-Indizes geprüft.
+Numerische Zeichenketten wie `"0"` gelten nicht als Indizes. Dabei wird der Index als
+`Long` verglichen, bevor er in einen Array-Index umgewandelt wird, sodass auch
+Überläufe großer JSON-Zahlen nicht versehentlich auf einen gültigen Eintrag
+zeigen. Regressionstests prüfen alle drei Referenzarten über Datei- und
+ByteArray-Einstieg.
+
+### 32.2.9 Index-Accessors müssen skalare Integerdaten sein
+
+Ein Primitiv konnte einen vorhandenen Accessor als `indices` referenzieren,
+obwohl dieser etwa `VEC2`-Floats statt Indizes enthielt. Die reine
+Bereichsprüfung reichte dafür nicht: Der Accessor war strukturell lesbar,
+aber das Primitiv war nach glTF-Regeln ungültig und die Dreieckszahl wurde
+auf Basis eines falschen Indexformats ermittelt.
+
+Referenzierte Index-Accessors müssen jetzt `SCALAR` mit `UNSIGNED_BYTE`,
+`UNSIGNED_SHORT` oder `UNSIGNED_INT` sein; `normalized: true` ist unzulässig.
+Regressionstests weisen Float- und Vektor-Accessors als Indexdaten zurück.
+
+### 32.2.10 Unbekannte Primitive-Modi dürfen nicht als Dreiecke gelten
+
+`extractStats()` behandelte jeden unbekannten Modus wie den glTF-Standardmodus
+`TRIANGLES`. Ein ungültiger Wert wie `mode: 7` konnte dadurch fälschlich
+Dreiecke und einen analysierten Parserstatus liefern. Der Modus wird jetzt,
+wenn vorhanden, auf die gültigen Enum-Werte 0 bis 6 begrenzt. Ein
+Regressionstest prüft die Ablehnung über beide Parser-Einstiege.
+
+### 32.2.11 Auch ungenutzte BufferViews brauchen gültigen Stride
+
+`byteStride` wurde nur dann geprüft, wenn ein Basis-Accessor die View
+verwendete. Eine unbenutzte View mit `byteStride: 2` blieb daher als
+analysiertes JSON akzeptiert, obwohl glTF nur Strides von 4 bis 252 Byte in
+Vierer-Schritten zulässt. Jede deklarierte View wird jetzt unabhängig von
+Accessor-Verweisen auf diesen Bereich geprüft; ein Test deckt den bislang
+ungeprüften ungenutzten Fall ab.
+
+### 32.2.12 Primitive-Attribute müssen dieselbe Vertexzahl beschreiben
+
+Zwar wurden Referenzen gegen die Accessor-Tabelle geprüft, aber gültige
+Accessors mit unterschiedlichen `count`-Werten konnten gemeinsam in einem
+Primitiv verwendet werden. Auch ein fehlendes `POSITION`-Attribut oder ein
+`POSITION`-Accessor mit falschem Elementtyp blieb möglich. Ein solches
+Primitiv hat keine konsistente Vertexstruktur und kann beim Laden scheitern
+oder Geometrie falsch interpretieren.
+
+Primitives mit vorhandenen Einträgen müssen jetzt `attributes.POSITION`
+referenzieren; dessen Typ muss `VEC3` sein. Alle Vertexattribute sowie
+Morph-Target-Attribute müssen dieselbe Anzahl wie POSITION aufweisen. Datei-
+und ByteArray-Regressionstests decken Accessor-Count-Abweichungen ab.
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin

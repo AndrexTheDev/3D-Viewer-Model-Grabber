@@ -191,10 +191,19 @@
   var sentSignatureCount = 0;
 
   function signatureOf(buffer) {
-    var view = new Uint8Array(buffer, 0, Math.min(24, buffer.byteLength));
-    var s = '' + buffer.byteLength;
-    for (var i = 0; i < view.length; i++) s += ',' + view[i];
-    return s;
+    // Laenge plus die ersten 24 Bytes war keine Inhalts-Signatur: GLBs mit
+    // gleichem Header und gleicher Groesse kollidierten, auch wenn der Rest
+    // verschieden war. Zwei unabhaengige 32-Bit-Hashes ueber den gesamten
+    // Inhalt halten den Schluessel klein, ohne den Modell-Buffer zu kopieren.
+    var view = new Uint8Array(buffer);
+    var hashA = 0x811c9dc5;
+    var hashB = 0x9e3779b9;
+    for (var i = 0; i < view.length; i++) {
+      hashA = Math.imul(hashA ^ view[i], 0x01000193);
+      hashB = Math.imul(hashB ^ view[i], 0x5bd1e995);
+    }
+    return buffer.byteLength + ':' + (hashA >>> 0).toString(16) + ':' +
+      (hashB >>> 0).toString(16);
   }
 
   function sendModelData(url, buffer, mimeType, source) {
