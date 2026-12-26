@@ -3015,7 +3015,9 @@ als analysiert gelten.
 Die bekannten Semantiken werden jetzt auf ihre vorgeschriebenen Typen geprüft:
 `POSITION`/`NORMAL` als `VEC3`, `TANGENT`/`JOINTS_n`/`WEIGHTS_n` als `VEC4`,
 `TEXCOORD_n` als `VEC2` und `COLOR_n` als `VEC3` oder `VEC4`. Regressionstests
-decken falsche Typen und einen nichtnumerischen Semantic-Index ab.
+decken falsche Typen und einen nichtnumerischen Semantic-Index ab. Ergänzend
+müssen Primitive-Index-Accessors `normalized` weglassen oder auf `false` setzen;
+`normalized: true` ist auch bei einem zulässigen Integer-Indextyp ungültig.
 
 ### 32.3 Die Dauer war der Endzeitpunkt
 

@@ -430,16 +430,7 @@ object GlbParser {
                     ) {
                         return false
                     }
-                    if ("normalized" in indicesAccessor) {
-                        val normalized = try {
-                            val value = indicesAccessor["normalized"]?.jsonPrimitive ?: return false
-                            if (value.isString) return false
-                            value.boolean
-                        } catch (_: Exception) {
-                            return false
-                        }
-                        if (normalized) return false
-                    }
+                    if (normalizedFlag(indicesAccessor) != false) return false
                 }
 
                 val targetsElement = primitive["targets"]
@@ -457,6 +448,17 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Returns null for a present normalized value that is not a JSON boolean. */
+    private fun normalizedFlag(accessor: JsonObject): Boolean? {
+        if ("normalized" !in accessor) return false
+        return try {
+            val value = accessor["normalized"]?.jsonPrimitive ?: return null
+            if (value.isString) null else value.boolean
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun attributeTypeFits(semantic: String, type: String): Boolean = when {
@@ -713,20 +715,8 @@ object GlbParser {
         accessors.forEach { element ->
             val accessor = element as? JsonObject ?: return false
             val componentType = accessor.longOrNull("componentType") ?: return false
-            if ("normalized" in accessor) {
-                val normalizedValue = try {
-                    accessor["normalized"]?.jsonPrimitive ?: return false
-                } catch (_: Exception) {
-                    return false
-                }
-                if (normalizedValue.isString) return false
-                val normalized = try {
-                    normalizedValue.boolean
-                } catch (_: Exception) {
-                    return false
-                }
-                if (normalized && componentType !in setOf(5120L, 5121L, 5122L, 5123L)) return false
-            }
+            val normalized = normalizedFlag(accessor) ?: return false
+            if (normalized && componentType !in setOf(5120L, 5121L, 5122L, 5123L)) return false
             val componentSize = when (componentType) {
                 5120L, 5121L -> 1L
                 5122L, 5123L -> 2L

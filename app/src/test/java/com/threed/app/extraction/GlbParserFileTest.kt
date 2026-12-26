@@ -186,6 +186,22 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `primitive indices accessor must not be normalized`() {
+        val bytes = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                 "bufferViews":[{"buffer":0,"byteLength":24}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                              {"bufferView":0,"componentType":5123,"count":3,"type":"SCALAR","normalized":true}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}
+            """.trimIndent(),
+            binSize = 24
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+    }
+
+    @Test
     fun `mesh attribute semantics require their defined element types`() {
         val invalidAttributes = listOf(
             "NORMAL" to "SCALAR",
