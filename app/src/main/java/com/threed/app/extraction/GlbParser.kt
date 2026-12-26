@@ -694,6 +694,20 @@ object GlbParser {
         accessors.forEach { element ->
             val accessor = element as? JsonObject ?: return false
             val componentType = accessor.longOrNull("componentType") ?: return false
+            if ("normalized" in accessor) {
+                val normalizedValue = try {
+                    accessor["normalized"]?.jsonPrimitive ?: return false
+                } catch (_: Exception) {
+                    return false
+                }
+                if (normalizedValue.isString) return false
+                val normalized = try {
+                    normalizedValue.boolean
+                } catch (_: Exception) {
+                    return false
+                }
+                if (normalized && componentType !in setOf(5120L, 5121L, 5122L, 5123L)) return false
+            }
             val componentSize = when (componentType) {
                 5120L, 5121L -> 1L
                 5122L, 5123L -> 2L

@@ -186,6 +186,45 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `normalized accessor flag must match its component type`() {
+        val normalizedFloat = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],
+                 "bufferViews":[{"buffer":0,"byteLength":12}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,
+                               "type":"VEC3","normalized":true}]}
+            """.trimIndent(),
+            binSize = 12
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(normalizedFloat).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(normalizedFloat)).parseStatus)
+
+        val normalizedString = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],
+                 "bufferViews":[{"buffer":0,"byteLength":12}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,
+                               "type":"VEC3","normalized":"false"}]}
+            """.trimIndent(),
+            binSize = 12
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(normalizedString).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(normalizedString)).parseStatus)
+
+        val normalizedUnsignedByte = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],
+                 "bufferViews":[{"buffer":0,"byteLength":3}],
+                 "accessors":[{"bufferView":0,"componentType":5121,"count":1,
+                               "type":"VEC3","normalized":true}]}
+            """.trimIndent(),
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(normalizedUnsignedByte).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(normalizedUnsignedByte)).parseStatus)
+    }
+
+    @Test
     fun `invalid bufferView stride is rejected even when unused`() {
         val invalidStride = glbBytes(
             """

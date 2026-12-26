@@ -2996,6 +2996,15 @@ Daten zeigte, die keine Quelle hatten.
 Alle nachfolgenden Buffer brauchen jetzt eine nichtleere URI. Ein Regressionstest
 weist die fehlende URI zurück und erhält den Fall mit gültigem externem Buffer.
 
+### 32.2.17 `normalized` ist nur für Integer-Accessors gültig
+
+`accessor.normalized` wurde beim Prüfen des Bytebereichs ignoriert. Damit
+konnte zum Beispiel ein FLOAT-Accessor mit `normalized: true` als analysiert
+gelten, obwohl Normalisierung nur für die kleinen Integer-Komponententypen
+zulässig ist. Der Parser akzeptiert `normalized: true` nur bei BYTE, UBYTE,
+SHORT und USHORT; der Wert muss ein echtes JSON-Boolean sein. Regressionstests
+weisen FLOAT und einen String-Wert zurück und erhalten den gültigen UBYTE-Fall.
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin
