@@ -379,7 +379,8 @@ object GlbParser {
         return accessorRangesFit(root, viewObjects) &&
             meshAccessorReferencesFit(root) &&
             animationReferencesFit(root) &&
-            sceneGraphReferencesFit(root)
+            sceneGraphReferencesFit(root) &&
+            textureReferencesFit(root, viewObjects)
     }
 
     /** Checks every accessor index used by mesh attributes, indices, and morph targets. */
@@ -535,6 +536,66 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Checks image, texture, sampler, and core material texture references. */
+    private fun textureReferencesFit(root: JsonObject, views: List<JsonObject>): Boolean {
+        val images = optionalArray(root, "images") ?: return false
+        val textures = optionalArray(root, "textures") ?: return false
+        val samplers = optionalArray(root, "samplers") ?: return false
+        val materials = optionalArray(root, "materials") ?: return false
+
+        images.forEach { imageElement ->
+            val image = imageElement as? JsonObject ?: return false
+            val hasUri = "uri" in image
+            val hasView = "bufferView" in image
+            if (hasUri == hasView) return false
+            if (hasUri && image.stringOrNull("uri") == null) return false
+            if (hasView) {
+                val viewIndex = referenceIndex(image["bufferView"] ?: return false, views.size)
+                    ?: return false
+                if (views.getOrNull(viewIndex) == null || image.stringOrNull("mimeType") == null) return false
+            }
+        }
+
+        textures.forEach { textureElement ->
+            val texture = textureElement as? JsonObject ?: return false
+            if ("source" in texture &&
+                referenceIndex(texture["source"] ?: return false, images.size) == null
+            ) {
+                return false
+            }
+            if ("sampler" in texture &&
+                referenceIndex(texture["sampler"] ?: return false, samplers.size) == null
+            ) {
+                return false
+            }
+        }
+
+        materials.forEach { materialElement ->
+            val material = materialElement as? JsonObject ?: return false
+            if (!textureInfoFits(material, "normalTexture", textures.size) ||
+                !textureInfoFits(material, "occlusionTexture", textures.size) ||
+                !textureInfoFits(material, "emissiveTexture", textures.size)
+            ) {
+                return false
+            }
+            val pbrElement = material["pbrMetallicRoughness"] ?: return@forEach
+            val pbr = pbrElement as? JsonObject ?: return false
+            if (!textureInfoFits(pbr, "baseColorTexture", textures.size) ||
+                !textureInfoFits(pbr, "metallicRoughnessTexture", textures.size)
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun textureInfoFits(owner: JsonObject, key: String, textureCount: Int): Boolean {
+        val element = owner[key] ?: return true
+        val textureInfo = element as? JsonObject ?: return false
+        val index = textureInfo["index"] ?: return false
+        return referenceIndex(index, textureCount) != null
     }
 
     /** Uses Kahn's algorithm so a maliciously deep node chain cannot overflow the call stack. */
@@ -766,7 +827,7 @@ object GlbParser {
 
     private fun JsonObject.stringOrNull(key: String): String? =
         try {
-            this[key]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            this[key]?.jsonPrimitive?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         }

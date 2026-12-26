@@ -244,6 +244,21 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `texture and image references must resolve`() {
+        val invalidReferences = listOf(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"image.png"}],"textures":[{"source":1}]}""",
+            """{"asset":{"version":"2.0"},"images":[{"uri":"image.png"}],"samplers":[{}],"textures":[{"source":0,"sampler":1}]}""",
+            """{"asset":{"version":"2.0"},"images":[{"uri":"image.png"}],"textures":[{"source":0}],"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}]}""",
+            """{"asset":{"version":"2.0"},"images":[{"bufferView":0,"mimeType":"image/png"}]}"""
+        )
+        invalidReferences.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `node scene and skin references must resolve`() {
         val invalidGraphs = listOf(
             """{"asset":{"version":"2.0"},"nodes":[{"mesh":1}],"meshes":[{}]}""",

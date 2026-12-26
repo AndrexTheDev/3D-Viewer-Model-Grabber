@@ -2972,6 +2972,20 @@ FLOAT-MAT4-Accessor mit genau einem Eintrag pro Joint zeigen.
 Regressionstests decken ungültige Mesh-, Szenen- und Joint-Indizes, Zyklen
 und Mehrfach-Eltern ab.
 
+### 32.2.15 Bilder, Texturen und Materialverweise müssen auflösbar sein
+
+Auch die Render-Verweise zwischen `images`, `textures`, `samplers` und den
+Kern-Materialfeldern wurden nicht geprüft. Ein Textureintrag konnte auf ein
+nicht vorhandenes Bild oder einen nicht vorhandenen Sampler zeigen; ein
+Material wiederum auf einen ungültigen Textureindex. Solche GLBs ließen sich
+parsen, konnten ihre Texturen aber nicht laden.
+
+Bilder müssen jetzt genau eine Quelle (`uri` oder `bufferView`) angeben;
+BufferView-Bilder brauchen einen gültigen View-Index und einen MIME-Typ.
+Texture-Quellen, Sampler und die Kern-Texturinfos für PBR, Normalen,
+Occlusion und Emission werden gegen ihre jeweiligen Tabellen geprüft.
+Regressionstests decken ungültige Quell-, Sampler-, Material- und Bild-Views ab.
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin
