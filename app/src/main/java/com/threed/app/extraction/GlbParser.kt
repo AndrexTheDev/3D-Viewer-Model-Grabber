@@ -376,7 +376,9 @@ object GlbParser {
             viewObjects += view
         }
 
-        return accessorRangesFit(root, viewObjects) && meshAccessorReferencesFit(root)
+        return accessorRangesFit(root, viewObjects) &&
+            meshAccessorReferencesFit(root) &&
+            animationReferencesFit(root)
     }
 
     /** Checks every accessor index used by mesh attributes, indices, and morph targets. */
@@ -439,6 +441,43 @@ object GlbParser {
                             if (targetAccessor.longOrNull("count") != vertexCount) return false
                         }
                     }
+                }
+            }
+        }
+        return true
+    }
+
+    /** Ensures animation channels resolve to real samplers, accessors, and node targets. */
+    private fun animationReferencesFit(root: JsonObject): Boolean {
+        val animationsElement = root["animations"] ?: return true
+        val animations = animationsElement as? JsonArray ?: return false
+        val nodes = root["nodes"] as? JsonArray ?: JsonArray(emptyList())
+        val accessors = root["accessors"] as? JsonArray ?: JsonArray(emptyList())
+
+        animations.forEach { animationElement ->
+            val animation = animationElement as? JsonObject ?: return false
+            val channelsElement = animation["channels"] ?: return@forEach
+            val channels = channelsElement as? JsonArray ?: return false
+            val samplers = when (val samplersElement = animation["samplers"]) {
+                null -> emptyList()
+                is JsonArray -> samplersElement
+                else -> return false
+            }
+            channels.forEach { channelElement ->
+                val channel = channelElement as? JsonObject ?: return false
+                val target = channel["target"] as? JsonObject ?: return false
+                if ("node" in target &&
+                    accessorReferenceIndex(target["node"] ?: return false, nodes.size) == null
+                ) {
+                    return false
+                }
+                val samplerIndex = accessorReferenceIndex(channel["sampler"] ?: return false, samplers.size)
+                    ?: return false
+                val sampler = samplers[samplerIndex] as? JsonObject ?: return false
+                if (accessorReferenceIndex(sampler["input"] ?: return false, accessors.size) == null ||
+                    accessorReferenceIndex(sampler["output"] ?: return false, accessors.size) == null
+                ) {
+                    return false
                 }
             }
         }

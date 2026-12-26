@@ -2941,6 +2941,19 @@ referenzieren; dessen Typ muss `VEC3` sein. Alle Vertexattribute sowie
 Morph-Target-Attribute müssen dieselbe Anzahl wie POSITION aufweisen. Datei-
 und ByteArray-Regressionstests decken Accessor-Count-Abweichungen ab.
 
+### 32.2.13 Animationskanäle müssen auf Sampler und Accessors zeigen
+
+`AnimationInfo` zählte einen Kanal bereits als brauchbar, wenn Zielpfad und
+Zielknoten plausibel waren. Die Verknüpfung zum Sampler und dessen Input-/
+Output-Accessors wurde nicht geprüft. Ein Kanal mit `sampler: 1` bei nur einem
+Sampler konnte daher als animiertes Rig gemeldet werden, obwohl der Kanal
+keine abspielbaren Daten referenzierte.
+
+Der GLB-Strukturcheck prüft jetzt für jeden vorhandenen Animationskanal den
+Sampler-Index, dessen Input-/Output-Accessor-Indizes und — falls angegeben —
+den Zielknoten. Tests weisen einen ungültigen Sampler sowie einen fehlenden
+Output-Accessor zurück.
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin

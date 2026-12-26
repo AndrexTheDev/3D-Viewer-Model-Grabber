@@ -243,6 +243,28 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `animation channels must resolve sampler and accessor references`() {
+        val invalidAnimations = listOf(
+            """{"channels":[{"target":{"node":0,"path":"rotation"},"sampler":1}],"samplers":[{"input":0,"output":1}]}""",
+            """{"channels":[{"target":{"node":0,"path":"rotation"},"sampler":0}],"samplers":[{"input":0,"output":2}]}"""
+        )
+        invalidAnimations.forEach { animation ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":20}],
+                     "bufferViews":[{"buffer":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":16}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"SCALAR"},
+                                  {"bufferView":1,"componentType":5126,"count":1,"type":"VEC4"}],
+                     "animations":[$animation]}
+                """.trimIndent(),
+                binSize = 20
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `vertex attribute accessor counts must agree`() {
         val mismatchedCounts = glbBytes(
             """
