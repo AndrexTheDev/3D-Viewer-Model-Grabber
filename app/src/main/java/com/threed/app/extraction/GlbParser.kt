@@ -378,7 +378,8 @@ object GlbParser {
 
         return accessorRangesFit(root, viewObjects) &&
             meshAccessorReferencesFit(root) &&
-            animationReferencesFit(root)
+            animationReferencesFit(root) &&
+            sceneGraphReferencesFit(root)
     }
 
     /** Checks every accessor index used by mesh attributes, indices, and morph targets. */
@@ -387,6 +388,7 @@ object GlbParser {
         val meshes = meshesElement as? JsonArray ?: return false
         val accessors = root["accessors"] as? JsonArray ?: JsonArray(emptyList())
         val accessorCount = accessors.size
+        val materials = optionalArray(root, "materials") ?: return false
 
         meshes.forEach { meshElement ->
             val mesh = meshElement as? JsonObject ?: return false
@@ -408,6 +410,11 @@ object GlbParser {
                     val attributeIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
                     val attributeAccessor = accessors[attributeIndex] as? JsonObject ?: return false
                     if (attributeAccessor.longOrNull("count") != vertexCount) return false
+                }
+                if ("material" in primitive &&
+                    referenceIndex(primitive["material"] ?: return false, materials.size) == null
+                ) {
+                    return false
                 }
                 val indices = primitive["indices"]
                 if (indices != null) {
@@ -446,6 +453,80 @@ object GlbParser {
         }
         return true
     }
+
+    /** Checks scene, node, mesh, camera, skin, and inverse-bind-matrix references. */
+    private fun sceneGraphReferencesFit(root: JsonObject): Boolean {
+        val nodes = optionalArray(root, "nodes") ?: return false
+        val meshes = optionalArray(root, "meshes") ?: return false
+        val skins = optionalArray(root, "skins") ?: return false
+        val cameras = optionalArray(root, "cameras") ?: return false
+        val scenes = optionalArray(root, "scenes") ?: return false
+        val accessors = optionalArray(root, "accessors") ?: return false
+
+        if ("scene" in root &&
+            referenceIndex(root["scene"] ?: return false, scenes.size) == null
+        ) {
+            return false
+        }
+        scenes.forEach { sceneElement ->
+            val scene = sceneElement as? JsonObject ?: return false
+            val sceneNodes = scene["nodes"] ?: return@forEach
+            val references = sceneNodes as? JsonArray ?: return false
+            if (references.any { referenceIndex(it, nodes.size) == null }) return false
+        }
+
+        nodes.forEach { nodeElement ->
+            val node = nodeElement as? JsonObject ?: return false
+            for ((key, count) in listOf(
+                "mesh" to meshes.size,
+                "skin" to skins.size,
+                "camera" to cameras.size
+            )) {
+                val reference = node[key] ?: continue
+                if (referenceIndex(reference, count) == null) return false
+            }
+            val childrenElement = node["children"] ?: return@forEach
+            val children = childrenElement as? JsonArray ?: return false
+            if (children.any { referenceIndex(it, nodes.size) == null }) return false
+        }
+
+        skins.forEach { skinElement ->
+            val skin = skinElement as? JsonObject ?: return false
+            val jointsElement = skin["joints"]
+            val joints = if (jointsElement == null) {
+                emptyList()
+            } else {
+                val array = jointsElement as? JsonArray ?: return false
+                if (array.any { referenceIndex(it, nodes.size) == null }) return false
+                array
+            }
+            if ("skeleton" in skin &&
+                referenceIndex(skin["skeleton"] ?: return false, nodes.size) == null
+            ) {
+                return false
+            }
+            val inverseBindMatrices = skin["inverseBindMatrices"] ?: return@forEach
+            val accessorIndex = referenceIndex(inverseBindMatrices, accessors.size) ?: return false
+            val accessor = accessors[accessorIndex] as? JsonObject ?: return false
+            if (accessor.stringOrNull("type") != "MAT4" ||
+                accessor.longOrNull("componentType") != 5126L ||
+                accessor.longOrNull("count") != joints.size.toLong()
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun optionalArray(root: JsonObject, key: String): JsonArray? =
+        when (val value = root[key]) {
+            null -> JsonArray(emptyList())
+            is JsonArray -> value
+            else -> null
+        }
+
+    private fun referenceIndex(reference: kotlinx.serialization.json.JsonElement, count: Int): Int? =
+        accessorReferenceIndex(reference, count)
 
     /** Ensures animation channels resolve to real samplers, accessors, and node targets. */
     private fun animationReferencesFit(root: JsonObject): Boolean {

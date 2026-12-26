@@ -2954,6 +2954,20 @@ Sampler-Index, dessen Input-/Output-Accessor-Indizes und — falls angegeben —
 den Zielknoten. Tests weisen einen ungültigen Sampler sowie einen fehlenden
 Output-Accessor zurück.
 
+### 32.2.14 Szenen-, Knoten- und Skin-Verweise müssen existieren
+
+Der Parser zählte Knoten, Szenen und Skins, prüfte aber nicht, ob ihre
+Verweise auf vorhandene Einträge zeigten. Ein Knoten mit `mesh: 1` bei nur
+einem Mesh oder eine Szene mit Knotenindex 1 bei nur einem Knoten konnte
+somit als analysiert gespeichert werden. Ungültige Skin-Joints und
+Primitive-Materialindizes waren ebenfalls nicht abgesichert.
+
+Jetzt werden vorhandene Verweise von Szenen, Knoten, Skins und Primitives
+gegen die jeweiligen Tabellen geprüft. Falls `inverseBindMatrices`
+angegeben ist, muss es auf einen FLOAT-MAT4-Accessor mit genau einem Eintrag
+pro Joint zeigen. Regressionstests decken ungültige Mesh-, Szenen- und
+Joint-Indizes ab.
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin

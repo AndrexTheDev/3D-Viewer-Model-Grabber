@@ -215,6 +215,7 @@ class GlbParserFileTest {
             """{"attributes":{"POSITION":1}}""",
             """{"attributes":{"POSITION":"0"}}""",
             """{"attributes":{"POSITION":0},"indices":1}""",
+            """{"attributes":{"POSITION":0},"material":1}""",
             """{"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}"""
         )
         invalidPrimitives.forEach { primitive ->
@@ -240,6 +241,20 @@ class GlbParserFileTest {
         )
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+    }
+
+    @Test
+    fun `node scene and skin references must resolve`() {
+        val invalidGraphs = listOf(
+            """{"asset":{"version":"2.0"},"nodes":[{"mesh":1}],"meshes":[{}]}""",
+            """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[1]}],"nodes":[{}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{}],"skins":[{"joints":[1]}]}"""
+        )
+        invalidGraphs.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test
