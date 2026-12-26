@@ -95,11 +95,11 @@ class AcceptanceTest {
         animationDurationSeconds = duration
     )
 
-    private fun scanGlb(jsonText: String): GlbParser.Stats =
+    private fun scanGlb(jsonText: String, binSize: Int = 0): GlbParser.Stats =
         GlbParser.parse(
             com.threed.app.extraction.GlbBuilder.packGlb(
                 json.parseToJsonElement(jsonText).jsonObject,
-                ByteArray(0)
+                ByteArray(binSize)
             )
         )
 
@@ -301,14 +301,26 @@ class AcceptanceTest {
             {
               "asset": {"version": "2.0"},
               "nodes": [{"name": "Huelle"}, {"name": "Rad"}],
-              "skins": [{"joints": [0, 1], "inverseBindMatrices": 0}],
-              "accessors": [{"count": 2, "max": [1.5], "type": "SCALAR"}],
+              "buffers": [{"byteLength": 168}],
+              "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 8},
+                {"buffer": 0, "byteOffset": 8, "byteLength": 32},
+                {"buffer": 0, "byteOffset": 40, "byteLength": 128}
+              ],
+              "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 2,
+                 "type": "SCALAR", "min": [0.0], "max": [1.5]},
+                {"bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC4"},
+                {"bufferView": 2, "componentType": 5126, "count": 2, "type": "MAT4"}
+              ],
+              "skins": [{"joints": [0, 1], "inverseBindMatrices": 2}],
               "animations": [{
                 "channels": [{"target": {"node": 1, "path": "rotation"}, "sampler": 0}],
-                "samplers": [{"input": 0, "output": 0}]
+                "samplers": [{"input": 0, "output": 1}]
               }]
             }
-            """.trimIndent()
+            """.trimIndent(),
+            binSize = 168
         )
         assertEquals(AnimationStatus.Kind.ANIMATED_RIG, stats.animationStatus.kind)
         assertEquals(2, stats.animation.jointCount)
