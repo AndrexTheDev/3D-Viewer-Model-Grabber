@@ -134,6 +134,29 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `non first GLB buffers must declare an external URI`() {
+        val missingUri = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "buffers":[{"byteLength":4},{"byteLength":4}]}
+            """.trimIndent(),
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUri).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(missingUri)).parseStatus)
+
+        val externalBuffer = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "buffers":[{"byteLength":4},{"uri":"external.bin","byteLength":4}]}
+            """.trimIndent(),
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(externalBuffer).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(externalBuffer)).parseStatus)
+    }
+
+    @Test
     fun `bufferView ranges stay within their declared buffer`() {
         val json = """
             {"asset":{"version":"2.0"},"buffers":[{"byteLength":64}],

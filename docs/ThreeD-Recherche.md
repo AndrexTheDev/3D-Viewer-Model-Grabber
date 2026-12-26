@@ -2986,6 +2986,16 @@ Texture-Quellen, Sampler und die Kern-Texturinfos für PBR, Normalen,
 Occlusion und Emission werden gegen ihre jeweiligen Tabellen geprüft.
 Regressionstests decken ungültige Quell-, Sampler-, Material- und Bild-Views ab.
 
+### 32.2.16 Nur der erste GLB-Buffer darf eingebettet sein
+
+Im GLB darf nur `buffers[0]` ohne `uri` auf den BIN-Chunk verweisen. Weitere
+Buffer müssen eine eigene URI angeben. Der Parser prüfte bisher nur Buffer 0;
+ein zweiter Buffer ohne URI wurde selbst dann akzeptiert, wenn eine View auf
+Daten zeigte, die keine Quelle hatten.
+
+Alle nachfolgenden Buffer brauchen jetzt eine nichtleere URI. Ein Regressionstest
+weist die fehlende URI zurück und erhält den Fall mit gültigem externem Buffer.
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin

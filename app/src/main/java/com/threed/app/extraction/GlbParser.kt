@@ -342,6 +342,8 @@ object GlbParser {
                 } else if (binLength < declaredLength || binLength - declaredLength > 3L) {
                     return false
                 }
+            } else if (buffer.stringOrNull("uri") == null) {
+                return false
             }
             bufferLengths += declaredLength
         }
