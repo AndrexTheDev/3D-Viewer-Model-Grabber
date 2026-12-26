@@ -248,7 +248,10 @@ class GlbParserFileTest {
         val invalidGraphs = listOf(
             """{"asset":{"version":"2.0"},"nodes":[{"mesh":1}],"meshes":[{}]}""",
             """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[1]}],"nodes":[{}]}""",
-            """{"asset":{"version":"2.0"},"nodes":[{}],"skins":[{"joints":[1]}]}"""
+            """{"asset":{"version":"2.0"},"nodes":[{}],"skins":[{"joints":[1]}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[0]}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[2]},{"children":[2]},{}]}""",
+            """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[1]}],"nodes":[{"children":[1]},{}]}"""
         )
         invalidGraphs.forEach { json ->
             val bytes = glbBytes(json, binSize = 0)

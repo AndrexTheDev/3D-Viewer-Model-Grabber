@@ -2963,10 +2963,14 @@ somit als analysiert gespeichert werden. Ungültige Skin-Joints und
 Primitive-Materialindizes waren ebenfalls nicht abgesichert.
 
 Jetzt werden vorhandene Verweise von Szenen, Knoten, Skins und Primitives
-gegen die jeweiligen Tabellen geprüft. Falls `inverseBindMatrices`
-angegeben ist, muss es auf einen FLOAT-MAT4-Accessor mit genau einem Eintrag
-pro Joint zeigen. Regressionstests decken ungültige Mesh-, Szenen- und
-Joint-Indizes ab.
+gegen die jeweiligen Tabellen geprüft. Der Node-Graph muss außerdem ein
+azyklischer Wald ohne mehrfach parentierte Knoten sein; Szenenwurzeln dürfen
+keine Kindknoten sein. Die Zyklenerkennung nutzt einen iterativen
+Topologie-Durchlauf statt Rekursion, damit tiefe Eingaben keinen Stack-Overflow
+auslösen. Falls `inverseBindMatrices` angegeben ist, muss es auf einen
+FLOAT-MAT4-Accessor mit genau einem Eintrag pro Joint zeigen.
+Regressionstests decken ungültige Mesh-, Szenen- und Joint-Indizes, Zyklen
+und Mehrfach-Eltern ab.
 
 ### 32.3 Die Dauer war der Endzeitpunkt
 

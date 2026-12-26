@@ -475,7 +475,9 @@ object GlbParser {
             if (references.any { referenceIndex(it, nodes.size) == null }) return false
         }
 
-        nodes.forEach { nodeElement ->
+        val childrenByNode = Array(nodes.size) { mutableListOf<Int>() }
+        val parentCounts = IntArray(nodes.size)
+        nodes.forEachIndexed { nodeIndex, nodeElement ->
             val node = nodeElement as? JsonObject ?: return false
             for ((key, count) in listOf(
                 "mesh" to meshes.size,
@@ -485,10 +487,27 @@ object GlbParser {
                 val reference = node[key] ?: continue
                 if (referenceIndex(reference, count) == null) return false
             }
-            val childrenElement = node["children"] ?: return@forEach
+            val childrenElement = node["children"] ?: return@forEachIndexed
             val children = childrenElement as? JsonArray ?: return false
-            if (children.any { referenceIndex(it, nodes.size) == null }) return false
+            children.forEach { childReference ->
+                val childIndex = referenceIndex(childReference, nodes.size) ?: return false
+                parentCounts[childIndex]++
+                if (parentCounts[childIndex] > 1) return false
+                childrenByNode[nodeIndex] += childIndex
+            }
         }
+
+        scenes.forEach { sceneElement ->
+            val sceneNodes = (sceneElement as? JsonObject)?.get("nodes") as? JsonArray ?: return@forEach
+            if (sceneNodes.any { root ->
+                    val index = referenceIndex(root, nodes.size) ?: return false
+                    parentCounts[index] != 0
+                }
+            ) {
+                return false
+            }
+        }
+        if (!nodeHierarchyIsAcyclic(childrenByNode, parentCounts)) return false
 
         skins.forEach { skinElement ->
             val skin = skinElement as? JsonObject ?: return false
@@ -516,6 +535,28 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Uses Kahn's algorithm so a maliciously deep node chain cannot overflow the call stack. */
+    private fun nodeHierarchyIsAcyclic(
+        childrenByNode: Array<MutableList<Int>>,
+        parentCounts: IntArray
+    ): Boolean {
+        val remainingParents = parentCounts.copyOf()
+        val ready = java.util.ArrayDeque<Int>()
+        remainingParents.indices.forEach { index ->
+            if (remainingParents[index] == 0) ready.addLast(index)
+        }
+        var visited = 0
+        while (ready.isNotEmpty()) {
+            val node = ready.removeFirst()
+            visited++
+            childrenByNode[node].forEach { child ->
+                remainingParents[child]--
+                if (remainingParents[child] == 0) ready.addLast(child)
+            }
+        }
+        return visited == childrenByNode.size
     }
 
     private fun optionalArray(root: JsonObject, key: String): JsonArray? =
