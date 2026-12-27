@@ -425,7 +425,7 @@ object GlbParser {
 
         return accessorRangesFit(root, viewObjects, readBinRange) &&
             meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
-            animationReferencesFit(root, viewObjects) &&
+            animationReferencesFit(root, viewObjects, readBinRange) &&
             sceneGraphReferencesFit(root) &&
             textureReferencesFit(root, viewObjects)
     }
@@ -688,7 +688,11 @@ object GlbParser {
         }
     }
 
-    private fun animationInputAccessorFits(accessor: JsonObject, views: List<JsonObject>): Boolean {
+    private fun animationInputAccessorFits(
+        accessor: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
         if (accessor.stringOrNull("type") != "SCALAR" ||
             accessor.longOrNull("componentType") != 5126L ||
             normalizedFlag(accessor) != false ||
@@ -696,7 +700,65 @@ object GlbParser {
         ) {
             return false
         }
-        return animationAccessorViewFits(accessor, views)
+        return animationAccessorViewFits(accessor, views) &&
+            animationInputValuesFit(accessor, views, readBinRange)
+    }
+
+    /** Checks dense BIN-backed timestamps without loading an unbounded accessor at once. */
+    private fun animationInputValuesFit(
+        accessor: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        // External buffers and sparse accessors are structurally checked elsewhere, but are
+        // not decoded here. Dense data in the GLB BIN chunk can be verified exactly.
+        if ("sparse" in accessor || "bufferView" !in accessor) return true
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+            ?: return false
+        val view = views[viewIndex]
+        if (view.longOrNull("buffer") != 0L) return true
+        val count = accessor.longOrNull("count") ?: return false
+        val viewOffset = view.longOrNull("byteOffset") ?: 0L
+        val accessorOffset = accessor.longOrNull("byteOffset") ?: 0L
+        val start = try {
+            Math.addExact(viewOffset, accessorOffset)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        var previous = Float.NEGATIVE_INFINITY
+        var actualMinimum = Float.POSITIVE_INFINITY
+        var actualMaximum = Float.NEGATIVE_INFINITY
+        var processed = 0L
+        val entriesPerChunk = 16 * 1024L
+        while (processed < count) {
+            val entries = minOf(entriesPerChunk, count - processed)
+            val byteCount = (entries * 4L).toInt()
+            val offset = try {
+                Math.addExact(start, Math.multiplyExact(processed, 4L))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val bytes = readBinRange(offset, byteCount) ?: return false
+            if (bytes.size != byteCount) return false
+            val values = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) {
+                val value = values.float
+                if (!value.isFinite() || value < 0f || value <= previous) return false
+                previous = value
+                actualMinimum = minOf(actualMinimum, value)
+                actualMaximum = maxOf(actualMaximum, value)
+            }
+            processed += entries
+        }
+        val minPrimitive = (accessor["min"] as? JsonArray)?.singleOrNull()
+            as? kotlinx.serialization.json.JsonPrimitive ?: return false
+        val maxPrimitive = (accessor["max"] as? JsonArray)?.singleOrNull()
+            as? kotlinx.serialization.json.JsonPrimitive ?: return false
+        val declaredMinimum = minPrimitive.content.toFloatOrNull()?.takeIf { it.isFinite() }
+            ?: return false
+        val declaredMaximum = maxPrimitive.content.toFloatOrNull()?.takeIf { it.isFinite() }
+            ?: return false
+        return declaredMinimum == actualMinimum && declaredMaximum == actualMaximum
     }
 
     /** glTF animation sampler input/output views are tightly packed with no GPU target hint. */
@@ -960,7 +1022,11 @@ object GlbParser {
         accessorReferenceIndex(reference, count)
 
     /** Ensures animation channels resolve to real samplers, accessors, and node targets. */
-    private fun animationReferencesFit(root: JsonObject, views: List<JsonObject>): Boolean {
+    private fun animationReferencesFit(
+        root: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
         val animationsElement = root["animations"] ?: return true
         val animations = animationsElement as? JsonArray ?: return false
         val nodes = root["nodes"] as? JsonArray ?: JsonArray(emptyList())
@@ -996,7 +1062,7 @@ object GlbParser {
                 ) ?: return false
                 val inputAccessor = accessors[inputIndex] as? JsonObject ?: return false
                 val outputAccessor = accessors[outputIndex] as? JsonObject ?: return false
-                if (!animationInputAccessorFits(inputAccessor, views) ||
+                if (!animationInputAccessorFits(inputAccessor, views, readBinRange) ||
                     !animationAccessorViewFits(outputAccessor, views)
                 ) {
                     return false

@@ -15264,10 +15264,12 @@ vom Animationsziel abhaengt.
 ### Gegenprobe und Grenze
 
 `GlbParserFileTest` prueft korrekte Inputs sowie falschen Typ, falschen
-Komponententyp, fehlende und ungueltige Bounds, `byteStride` und `target` ueber
-beide Parser-Einstiege. Die Datei-Pruefung kontrolliert hier die Metadaten und
-Storage-Regeln; sie dekodiert die Zeitstempelwerte nicht und bestaetigt daher
-nicht deren strenge Monotonie oder Uebereinstimmung mit den Bounds.
+Komponententyp, fehlende und ungueltige Bounds, `byteStride`, `target`,
+negative, nicht-endliche, doppelte und absteigende Zeitstempel sowie eine
+Abweichung zwischen Daten und Bounds. Dense Zeitstempel aus dem GLB-BIN-Chunk
+werden blockweise gelesen; beide Parser-Einstiege werden geprueft. Externe und
+Sparse-Accessor-Zeitstempel werden strukturell, aber nicht wertweise
+validiert.
 
 Quelle: KhronosGroup/glTF 2.0, Abschnitte „Animation Samplers — Input
 Accessor“ und „Output Accessor“:

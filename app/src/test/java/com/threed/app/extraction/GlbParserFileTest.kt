@@ -610,7 +610,11 @@ class GlbParserFileTest {
 
     @Test
     fun `animation sampler inputs enforce glTF accessor rules`() {
-        fun animationGlb(inputAccessor: String, inputViewProperties: String = ""): ByteArray {
+        fun animationGlb(
+            inputAccessor: String,
+            inputViewProperties: String = "",
+            timestamps: List<Float> = listOf(0f, 1f)
+        ): ByteArray {
             val json = """
                 {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":40}],
                  "bufferViews":[{"buffer":0,"byteLength":16$inputViewProperties},
@@ -620,7 +624,12 @@ class GlbParserFileTest {
                  "animations":[{"samplers":[{"input":0,"output":1}],
                    "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]}
             """.trimIndent()
-            return glbBytes(json, binSize = 40)
+            val bytes = glbBytes(json, binSize = 40)
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            val binData = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            binData.position(20 + jsonLength + 8)
+            timestamps.forEach { binData.putFloat(it) }
+            return bytes
         }
 
         val validInput = "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]"
@@ -635,7 +644,14 @@ class GlbParserFileTest {
             "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[-1],\"max\":[1]",
             "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[1],\"max\":[0]"
         )
-        val invalidGlbs = invalidInputs.map { animationGlb("{$it}") } + listOf(
+        val invalidTimestampGlbs = listOf(
+            listOf(0f, 0f),
+            listOf(1f, 0f),
+            listOf(-1f, 0f),
+            listOf(Float.NaN, 1f),
+            listOf(0f, 2f)
+        ).map { timestamps -> animationGlb("{$validInput}", timestamps = timestamps) }
+        val invalidGlbs = invalidInputs.map { animationGlb("{$it}") } + invalidTimestampGlbs + listOf(
             animationGlb("{$validInput}", inputViewProperties = ",\"byteStride\":4"),
             animationGlb("{$validInput}", inputViewProperties = ",\"target\":34962")
         )
