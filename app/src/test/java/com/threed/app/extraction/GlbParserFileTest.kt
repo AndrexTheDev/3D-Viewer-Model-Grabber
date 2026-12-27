@@ -1,5 +1,11 @@
 package com.threed.app.extraction
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,14 +30,19 @@ class GlbParserFileTest {
     @get:Rule
     val temp = TemporaryFolder()
 
-    private fun glbBytes(jsonText: String, binSize: Int): ByteArray {
+    private fun glbBytes(
+        jsonText: String,
+        binSize: Int,
+        addPositionBounds: Boolean = true
+    ): ByteArray {
         val hasBuffers = jsonText.contains("\"buffers\"")
         val jsonWithBuffer = if (binSize > 0 && !hasBuffers) {
             jsonText.replaceFirst("{", "{\"buffers\":[{\"byteLength\":$binSize}],")
         } else {
             jsonText
         }
-        val jsonBytes = jsonWithBuffer.toByteArray(Charsets.UTF_8)
+        val fixtureJson = if (addPositionBounds) withPositionBounds(jsonWithBuffer) else jsonWithBuffer
+        val jsonBytes = fixtureJson.toByteArray(Charsets.UTF_8)
         val jsonPadded = ((jsonBytes.size + 3) / 4) * 4
         val hasBin = binSize > 0
         val total = 12 + 8 + jsonPadded + if (hasBin) 8 + binSize else 0
@@ -49,6 +60,36 @@ class GlbParserFileTest {
             repeat(binSize) { buffer.put(0) }
         }
         return buffer.array()
+    }
+
+    /** Keep synthetic POSITION fixtures valid unless a test opts out explicitly. */
+    private fun withPositionBounds(jsonText: String): String = try {
+        val root = Json.parseToJsonElement(jsonText).jsonObject
+        val accessors = root["accessors"] as? JsonArray ?: return jsonText
+        val meshes = root["meshes"] as? JsonArray ?: return jsonText
+        val positionIndices = mutableSetOf<Int>()
+        meshes.forEach { meshElement ->
+            val primitives = (meshElement as? JsonObject)?.get("primitives") as? JsonArray
+                ?: return@forEach
+            primitives.forEach primitiveLoop@ { primitiveElement ->
+                val attributes = (primitiveElement as? JsonObject)?.get("attributes") as? JsonObject
+                    ?: return@primitiveLoop
+                val position = attributes["POSITION"] as? JsonPrimitive ?: return@primitiveLoop
+                position.intOrNull?.let(positionIndices::add)
+            }
+        }
+        if (positionIndices.isEmpty()) return jsonText
+        val updatedAccessors = JsonArray(accessors.mapIndexed { index, element ->
+            if (index !in positionIndices) return@mapIndexed element
+            val accessor = element as? JsonObject ?: return@mapIndexed element
+            JsonObject(accessor.toMutableMap().apply {
+                if ("min" !in this) put("min", JsonArray(listOf(JsonPrimitive(0), JsonPrimitive(0), JsonPrimitive(0))))
+                if ("max" !in this) put("max", JsonArray(listOf(JsonPrimitive(0), JsonPrimitive(0), JsonPrimitive(0))))
+            })
+        })
+        JsonObject(root.toMutableMap().apply { put("accessors", updatedAccessors) }).toString()
+    } catch (_: Exception) {
+        jsonText
     }
 
     private fun sparseAccessorGlb(
@@ -568,6 +609,59 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `animation sampler inputs enforce glTF accessor rules`() {
+        fun animationGlb(
+            inputAccessor: String,
+            inputViewProperties: String = "",
+            timestamps: List<Float> = listOf(0f, 1f)
+        ): ByteArray {
+            val json = """
+                {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":40}],
+                 "bufferViews":[{"buffer":0,"byteLength":16$inputViewProperties},
+                                {"buffer":0,"byteOffset":16,"byteLength":24}],
+                 "accessors":[$inputAccessor,
+                              {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}],
+                 "animations":[{"samplers":[{"input":0,"output":1}],
+                   "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]}
+            """.trimIndent()
+            val bytes = glbBytes(json, binSize = 40)
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            val binData = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            binData.position(20 + jsonLength + 8)
+            timestamps.forEach { binData.putFloat(it) }
+            return bytes
+        }
+
+        val validInput = "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]"
+        val valid = animationGlb("{$validInput}")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        val invalidInputs = listOf(
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"VEC2\",\"min\":[0,0],\"max\":[1,1]",
+            "\"bufferView\":0,\"componentType\":5123,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]",
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"",
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[-1],\"max\":[1]",
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[1],\"max\":[0]"
+        )
+        val invalidTimestampGlbs = listOf(
+            listOf(0f, 0f),
+            listOf(1f, 0f),
+            listOf(-1f, 0f),
+            listOf(Float.NaN, 1f),
+            listOf(0f, 2f)
+        ).map { timestamps -> animationGlb("{$validInput}", timestamps = timestamps) }
+        val invalidGlbs = invalidInputs.map { animationGlb("{$it}") } + invalidTimestampGlbs + listOf(
+            animationGlb("{$validInput}", inputViewProperties = ",\"byteStride\":4"),
+            animationGlb("{$validInput}", inputViewProperties = ",\"target\":34962")
+        )
+        invalidGlbs.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `vertex attribute accessor counts must agree`() {
         val mismatchedCounts = glbBytes(
             """
@@ -734,6 +828,34 @@ class GlbParserFileTest {
         }
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validElementTarget).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validElementTarget)).parseStatus)
+    }
+
+    @Test
+    fun `POSITION accessors require finite ordered three component bounds`() {
+        val badBounds = listOf(
+            "",
+            "\"min\":[0,0],\"max\":[0,0,0]",
+            "\"min\":[0,\"0\",0],\"max\":[0,0,0]",
+            "\"min\":[1,0,0],\"max\":[0,0,0]",
+            "\"min\":[0,0,0],\"max\":[0,0,1e999]"
+        )
+        badBounds.forEach { bounds ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"${if (bounds.isNotEmpty()) ",$bounds" else ""}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}""",
+                binSize = 12,
+                addPositionBounds = false
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}""",
+            binSize = 12,
+            addPositionBounds = false
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
     }
 
     @Test
