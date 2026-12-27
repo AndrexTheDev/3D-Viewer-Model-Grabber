@@ -451,6 +451,7 @@ object GlbParser {
                     if (mode !in 0L..6L) return false
                 }
                 val attributes = primitive["attributes"] as? JsonObject ?: return false
+                if (!indexedAttributesHaveNoGaps(attributes.keys)) return false
                 val positionIndex = accessorReferenceIndex(attributes["POSITION"] ?: return false, accessorCount)
                     ?: return false
                 val positionAccessor = accessors[positionIndex] as? JsonObject ?: return false
@@ -460,8 +461,9 @@ object GlbParser {
                     val attributeIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
                     val attributeAccessor = accessors[attributeIndex] as? JsonObject ?: return false
                     if (attributeAccessor.longOrNull("count") != vertexCount) return false
-                    val attributeType = attributeAccessor.stringOrNull("type") ?: return false
-                    if (!attributeTypeFits(semantic, attributeType)) return false
+                    if (!attributeAccessorFits(semantic, attributeAccessor, meshQuantizationRequired)) {
+                        return false
+                    }
                 }
                 if ("material" in primitive &&
                     referenceIndex(primitive["material"] ?: return false, materials.size) == null
@@ -626,7 +628,7 @@ object GlbParser {
             }
         }
         return meshQuantizationRequired &&
-            semanticIndexIsNumeric(semantic, "TEXCOORD_") &&
+            semanticIndex(semantic, "TEXCOORD_") != null &&
             type == "VEC2" && componentType in setOf(5120L, 5122L) && !normalized
     }
 
@@ -651,21 +653,69 @@ object GlbParser {
         }
     }
 
-    private fun attributeTypeFits(semantic: String, type: String): Boolean = when {
-        semantic == "POSITION" || semantic == "NORMAL" -> type == "VEC3"
-        semantic == "TANGENT" -> type == "VEC4"
-        semantic.startsWith("TEXCOORD_") ->
-            semanticIndexIsNumeric(semantic, "TEXCOORD_") && type == "VEC2"
-        semantic.startsWith("COLOR_") ->
-            semanticIndexIsNumeric(semantic, "COLOR_") && type in setOf("VEC3", "VEC4")
-        semantic.startsWith("JOINTS_") -> semanticIndexIsNumeric(semantic, "JOINTS_") && type == "VEC4"
-        semantic.startsWith("WEIGHTS_") -> semanticIndexIsNumeric(semantic, "WEIGHTS_") && type == "VEC4"
-        else -> true
+    private fun attributeAccessorFits(
+        semantic: String,
+        accessor: JsonObject,
+        meshQuantizationRequired: Boolean
+    ): Boolean {
+        val type = accessor.stringOrNull("type") ?: return false
+        val componentType = accessor.longOrNull("componentType") ?: return false
+        val normalized = normalizedFlag(accessor) ?: return false
+        val isFloat = componentType == 5126L
+        val isUnsignedByte = componentType == 5121L
+        val isUnsignedShort = componentType == 5123L
+        val isSignedByte = componentType == 5120L
+        val isSignedShort = componentType == 5122L
+
+        return when {
+            semantic == "POSITION" -> type == "VEC3" &&
+                ((!normalized && isFloat) || (meshQuantizationRequired &&
+                    (isSignedByte || isUnsignedByte || isSignedShort || isUnsignedShort)))
+            semantic == "NORMAL" -> type == "VEC3" &&
+                ((!normalized && isFloat) || (meshQuantizationRequired && normalized &&
+                    (isSignedByte || isSignedShort)))
+            semantic == "TANGENT" -> type == "VEC4" &&
+                ((!normalized && isFloat) || (meshQuantizationRequired && normalized &&
+                    (isSignedByte || isSignedShort)))
+            semantic.startsWith("TEXCOORD_") -> semanticIndex(semantic, "TEXCOORD_") != null &&
+                type == "VEC2" &&
+                ((!normalized && isFloat) || (normalized && (isUnsignedByte || isUnsignedShort)) ||
+                    (meshQuantizationRequired &&
+                        (isSignedByte || isUnsignedByte || isSignedShort || isUnsignedShort)))
+            semantic.startsWith("COLOR_") -> semanticIndex(semantic, "COLOR_") != null &&
+                type in setOf("VEC3", "VEC4") &&
+                ((!normalized && isFloat) || (normalized && (isUnsignedByte || isUnsignedShort)))
+            semantic.startsWith("JOINTS_") -> semanticIndex(semantic, "JOINTS_") != null &&
+                type == "VEC4" && !normalized && (isUnsignedByte || isUnsignedShort)
+            semantic.startsWith("WEIGHTS_") -> semanticIndex(semantic, "WEIGHTS_") != null &&
+                type == "VEC4" &&
+                ((!normalized && isFloat) || (normalized && (isUnsignedByte || isUnsignedShort)))
+            else -> true
+        }
     }
 
-    private fun semanticIndexIsNumeric(semantic: String, prefix: String): Boolean {
+    private fun indexedAttributesHaveNoGaps(semantics: Set<String>): Boolean {
+        val prefixes = listOf("TEXCOORD_", "COLOR_", "JOINTS_", "WEIGHTS_")
+        val indicesByPrefix = mutableMapOf<String, MutableSet<Int>>()
+        semantics.forEach { semantic ->
+            val prefix = prefixes.firstOrNull { semantic.startsWith(it) } ?: return@forEach
+            val index = semanticIndex(semantic, prefix) ?: return false
+            indicesByPrefix.getOrPut(prefix) { mutableSetOf() }.add(index)
+        }
+        if (indicesByPrefix["JOINTS_"].orEmpty() != indicesByPrefix["WEIGHTS_"].orEmpty()) {
+            return false
+        }
+        return indicesByPrefix.values.all { indices ->
+            indices.sorted().withIndex().all { (expected, actual) -> expected == actual }
+        }
+    }
+
+    private fun semanticIndex(semantic: String, prefix: String): Int? {
+        if (!semantic.startsWith(prefix)) return null
         val suffix = semantic.removePrefix(prefix)
-        return suffix.isNotEmpty() && suffix.all { it in '0'..'9' }
+        if (suffix.isEmpty() || suffix.length > 9 || suffix.any { it !in '0'..'9' }) return null
+        if (suffix.length > 1 && suffix.startsWith('0')) return null
+        return suffix.toIntOrNull()
     }
 
     /** Checks scene, node, mesh, camera, skin, and inverse-bind-matrix references. */
