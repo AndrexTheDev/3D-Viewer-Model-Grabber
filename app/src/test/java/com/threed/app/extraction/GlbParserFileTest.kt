@@ -932,7 +932,7 @@ class GlbParserFileTest {
         )
         badBounds.forEach { bounds ->
             val bytes = glbBytes(
-                """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"${if (bounds.isNotEmpty()) ",$bounds" else ""}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}""",
+                """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"${if (bounds.isNotEmpty()) ",$bounds" else ""}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}""",
                 binSize = 12,
                 addPositionBounds = false
             )
@@ -941,7 +941,7 @@ class GlbParserFileTest {
         }
 
         val valid = glbBytes(
-            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}""",
             binSize = 12,
             addPositionBounds = false
         )
