@@ -51,6 +51,33 @@ class GlbParserFileTest {
         return buffer.array()
     }
 
+    private fun sparseAccessorGlb(componentType: Int, indices: ByteArray): ByteArray {
+        val componentSize = when (componentType) {
+            5121 -> 1
+            5123 -> 2
+            5125 -> 4
+            else -> error("unsupported sparse index component type")
+        }
+        require(indices.size % componentSize == 0)
+        val sparseCount = indices.size / componentSize
+        val valuesOffset = (indices.size + 3) / 4 * 4
+        val valuesLength = sparseCount * 12 // VEC3 FLOAT values
+        val binSize = valuesOffset + valuesLength
+        val json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":$binSize}],
+             "bufferViews":[{"buffer":0,"byteLength":${indices.size}},
+                            {"buffer":0,"byteOffset":$valuesOffset,"byteLength":$valuesLength}],
+             "accessors":[{"componentType":5126,"count":5,"type":"VEC3",
+               "sparse":{"count":$sparseCount,
+                 "indices":{"bufferView":0,"componentType":$componentType},
+                 "values":{"bufferView":1}}}]}
+        """.trimIndent()
+        val bytes = glbBytes(json, binSize)
+        val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        indices.copyInto(bytes, 20 + jsonLength + 8)
+        return bytes
+    }
+
     private var counter = 0
 
     /** Jeder Aufruf eine eigene Datei — newFile lehnt doppelte Namen ab. */
@@ -467,6 +494,36 @@ class GlbParserFileTest {
             binSize = 16
         )
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(outOfRangeValues).parseStatus)
+    }
+
+    @Test
+    fun `BIN-backed sparse indices must be strictly increasing and in range`() {
+        val invalidIndices = listOf(
+            5121 to byteArrayOf(2, 1),
+            5121 to byteArrayOf(1, 1),
+            5121 to byteArrayOf(5, 0),
+            5123 to byteArrayOf(0, 0, 5, 0),
+            5125 to byteArrayOf(0, 0, 0, 0, -1, -1, -1, -1)
+        )
+        invalidIndices.forEach { (componentType, data) ->
+            val bytes = sparseAccessorGlb(componentType, data)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `BIN-backed sparse indices decode unsigned component widths`() {
+        val validIndices = listOf(
+            5121 to byteArrayOf(0, 2),
+            5123 to byteArrayOf(0, 0, 2, 0),
+            5125 to byteArrayOf(0, 0, 0, 0, 2, 0, 0, 0)
+        )
+        validIndices.forEach { (componentType, data) ->
+            val bytes = sparseAccessorGlb(componentType, data)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test

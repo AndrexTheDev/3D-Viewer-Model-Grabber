@@ -2862,9 +2862,11 @@ Komponententyp, Typ, Count, Offset, optionalen Stride und den daraus
 berechneten Endbereich — einschließlich der Spaltenausrichtung kleiner
 Matrixkomponenten. Accessors ohne Basis-View bleiben nur zulässig, wenn sie `sparse` enthalten.
 Sparse-Accessor-Zählung, Index-/Werte-Views, Index-Komponententyp, Offsets,
-Ausrichtung und gepackte Datenbereiche werden ebenfalls geprüft. Sparse-Indizes
-werden jedoch nicht aus den Binärdaten dekodiert und deshalb nicht auf ihre
-Sortierung oder Werte kleiner als die Accessor-Zählung geprüft.
+Ausrichtung und gepackte Datenbereiche werden ebenfalls geprüft. BIN-basierte
+Sparse-Indizes werden zusätzlich in begrenzten Blöcken dekodiert und müssen
+streng aufsteigend sowie kleiner als die Accessor-Zählung sein. Daten aus
+externen Buffer-URIs werden nicht geladen; deren Indexwerte können deshalb
+nicht auf diese beiden Bedingungen geprüft werden.
 
 ### 32.2.7 JSON muss gültiges UTF-8 und strikte Syntax haben
 
@@ -3018,6 +3020,22 @@ Die bekannten Semantiken werden jetzt auf ihre vorgeschriebenen Typen geprüft:
 decken falsche Typen und einen nichtnumerischen Semantic-Index ab. Ergänzend
 müssen Primitive-Index-Accessors `normalized` weglassen oder auf `false` setzen;
 `normalized: true` ist auch bei einem zulässigen Integer-Indextyp ungültig.
+
+### 32.2.19 Sparse-Accessor-Indizes müssen sortiert und im Bereich sein
+
+Der Parser prüfte bisher nur Sparse-Count sowie die Grenzen und Ausrichtung
+der Index- und Wertebereiche. Die tatsächlichen Indexwerte in einer BIN-View
+wurden nicht dekodiert. Damit konnten wiederholte oder absteigende Sparse-
+Indizes sowie Werte außerhalb des Accessors als gültig gelten.
+
+Für Sparse-Indizes, die in `buffers[0]` und damit im GLB-BIN-Chunk liegen,
+werden die erlaubten UBYTE-, USHORT- und UINT-Werte jetzt blockweise gelesen.
+Sie müssen streng aufsteigend und kleiner als `accessor.count` sein. Die
+Blockgröße ist begrenzt, sodass die Prüfung nicht die gesamte Sparse-Liste in
+den Heap laden muss. Externe URI-Buffer werden nicht heruntergeladen; bei ihnen
+bleiben die Indexwerte ungeprüft, während Referenzen und Bytebereiche weiterhin
+validiert werden. Regressionstests prüfen Reihenfolge, Grenzen und alle drei
+Integerbreiten über beide Parser-Einstiege.
 
 ### 32.3 Die Dauer war der Endzeitpunkt
 

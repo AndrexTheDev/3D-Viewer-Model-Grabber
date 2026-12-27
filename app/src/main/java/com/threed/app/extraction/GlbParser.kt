@@ -210,7 +210,25 @@ object GlbParser {
                 val root = json.parseToJsonElement(
                     decodeJson(jsonBytes, 0, jsonBytes.size)
                 ).jsonObject
-                if (!buffersAndViewsFit(root, trailing.binLength)) return Stats()
+                val readBinRange: (Long, Int) -> ByteArray? = { offset, length ->
+                    val binDataOffset = trailing.binDataOffset
+                    val binLength = trailing.binLength
+                    if (binDataOffset == null || binLength == null || offset < 0L || length < 0 ||
+                        offset > binLength - length.toLong()
+                    ) {
+                        null
+                    } else {
+                        try {
+                            val data = ByteArray(length)
+                            raf.seek(binDataOffset + offset)
+                            raf.readFully(data)
+                            data
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+                if (!buffersAndViewsFit(root, trailing.binLength, readBinRange)) return Stats()
                 extractStats(root)
             } catch (_: Exception) {
                 Stats()
@@ -245,7 +263,22 @@ object GlbParser {
             val root = json.parseToJsonElement(
                 decodeJson(bytes, jsonStart, jsonEnd - jsonStart)
             ).jsonObject
-            if (!buffersAndViewsFit(root, trailing.binLength)) return Stats()
+            val readBinRange: (Long, Int) -> ByteArray? = { offset, length ->
+                val binDataOffset = trailing.binDataOffset
+                val binLength = trailing.binLength
+                if (binDataOffset == null || binLength == null || offset < 0L ||
+                    offset > binLength - length.toLong() ||
+                    binDataOffset + offset > bytes.size.toLong() - length.toLong()
+                ) {
+                    null
+                } else {
+                    bytes.copyOfRange(
+                        (binDataOffset + offset).toInt(),
+                        (binDataOffset + offset + length).toInt()
+                    )
+                }
+            }
+            if (!buffersAndViewsFit(root, trailing.binLength, readBinRange)) return Stats()
             extractStats(root)
         } catch (_: Exception) {
             Stats()
@@ -262,7 +295,8 @@ object GlbParser {
 
     private data class TrailingChunks(
         val valid: Boolean,
-        val binLength: Long?
+        val binLength: Long?,
+        val binDataOffset: Long? = null
     )
 
     /** Verifies all trailing chunk boundaries without reading their payloads. */
@@ -273,6 +307,7 @@ object GlbParser {
     ): TrailingChunks {
         var offset = start
         var binLength: Long? = null
+        var binDataOffset: Long? = null
         val chunkHeader = ByteArray(8)
         while (offset < end) {
             val headerSize = chunkHeader.size.toLong()
@@ -289,16 +324,18 @@ object GlbParser {
             if (chunkType == CHUNK_TYPE_BIN) {
                 if (binLength != null || offset != start) return TrailingChunks(false, null)
                 binLength = chunkLength
+                binDataOffset = offset + headerSize
             }
             offset += headerSize + chunkLength
         }
-        return TrailingChunks(offset == end, binLength)
+        return TrailingChunks(offset == end, binLength, binDataOffset)
     }
 
     /** ByteArray counterpart to [scanTrailingChunks]. */
     private fun scanTrailingChunks(buffer: ByteBuffer, start: Int, end: Int): TrailingChunks {
         var offset = start
         var binLength: Long? = null
+        var binDataOffset: Long? = null
         while (offset < end) {
             if (end - offset < 8) return TrailingChunks(false, null)
             val chunkLength = Integer.toUnsignedLong(buffer.getInt(offset))
@@ -310,14 +347,19 @@ object GlbParser {
             if (chunkType == CHUNK_TYPE_BIN) {
                 if (binLength != null || offset != start) return TrailingChunks(false, null)
                 binLength = chunkLength
+                binDataOffset = offset.toLong() + 8L
             }
             offset = (offset.toLong() + 8L + chunkLength).toInt()
         }
-        return TrailingChunks(offset == end, binLength)
+        return TrailingChunks(offset == end, binLength, binDataOffset)
     }
 
     /** Checks declared buffer lengths and every bufferView range without loading payloads. */
-    private fun buffersAndViewsFit(root: JsonObject, binLength: Long?): Boolean {
+    private fun buffersAndViewsFit(
+        root: JsonObject,
+        binLength: Long?,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
         val buffersElement = root["buffers"]
         val buffers = when (buffersElement) {
             null -> {
@@ -378,7 +420,7 @@ object GlbParser {
             viewObjects += view
         }
 
-        return accessorRangesFit(root, viewObjects) &&
+        return accessorRangesFit(root, viewObjects, readBinRange) &&
             meshAccessorReferencesFit(root) &&
             animationReferencesFit(root) &&
             sceneGraphReferencesFit(root) &&
@@ -709,7 +751,11 @@ object GlbParser {
         return index.toInt()
     }
 
-    private fun accessorRangesFit(root: JsonObject, views: List<JsonObject>): Boolean {
+    private fun accessorRangesFit(
+        root: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
         val accessorsElement = root["accessors"] ?: return true
         val accessors = accessorsElement as? JsonArray ?: return false
         accessors.forEach { element ->
@@ -739,8 +785,14 @@ object GlbParser {
             }
 
             val sparse = accessor["sparse"]
-            if (sparse != null && !sparseRangesFit(sparse as? JsonObject ?: return false, views,
-                    count, componentSize, elementSize)
+            if (sparse != null && !sparseRangesFit(
+                    sparse as? JsonObject ?: return false,
+                    views,
+                    count,
+                    componentSize,
+                    elementSize,
+                    readBinRange
+                )
             ) {
                 return false
             }
@@ -781,7 +833,8 @@ object GlbParser {
         views: List<JsonObject>,
         accessorCount: Long,
         componentSize: Long,
-        elementSize: Long
+        elementSize: Long,
+        readBinRange: (Long, Int) -> ByteArray?
     ): Boolean {
         val sparseCount = sparse.longOrNull("count") ?: return false
         if (sparseCount <= 0L || sparseCount > accessorCount) return false
@@ -809,8 +862,74 @@ object GlbParser {
         } else {
             0L
         }
-        return packedRangeFits(indicesView, indicesOffset, sparseCount, indicesComponentSize) &&
-            packedRangeFits(valuesView, valuesOffset, sparseCount, elementSize, componentSize)
+        if (!packedRangeFits(indicesView, indicesOffset, sparseCount, indicesComponentSize) ||
+            !packedRangeFits(valuesView, valuesOffset, sparseCount, elementSize, componentSize)
+        ) {
+            return false
+        }
+
+        // External buffers cannot be inspected without fetching their URI. For BIN-backed
+        // sparse indices, enforce glTF's strictly increasing, in-accessor index values.
+        if (indicesView.longOrNull("buffer") == 0L) {
+            val viewOffset = indicesView.longOrNull("byteOffset") ?: 0L
+            val absoluteOffset = try {
+                Math.addExact(viewOffset, indicesOffset)
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            if (!sparseIndexValuesFit(
+                    absoluteOffset,
+                    sparseCount,
+                    indicesComponentSize,
+                    accessorCount,
+                    readBinRange
+                )
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun sparseIndexValuesFit(
+        offset: Long,
+        count: Long,
+        componentSize: Long,
+        accessorCount: Long,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val componentType = when (componentSize) {
+            1L -> 5121L
+            2L -> 5123L
+            4L -> 5125L
+            else -> return false
+        }
+        val entriesPerChunk = (64 * 1024L / componentSize).coerceAtLeast(1L)
+        var processed = 0L
+        var previous = -1L
+        while (processed < count) {
+            val entries = minOf(entriesPerChunk, count - processed)
+            val byteCount = (entries * componentSize).toInt()
+            val byteOffset = try {
+                Math.addExact(offset, Math.multiplyExact(processed, componentSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val data = readBinRange(byteOffset, byteCount) ?: return false
+            if (data.size != byteCount) return false
+            val values = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) {
+                val value = when (componentType) {
+                    5121L -> values.get().toLong() and 0xffL
+                    5123L -> values.short.toLong() and 0xffffL
+                    else -> values.int.toLong() and 0xffff_ffffL
+                }
+                if (value >= accessorCount || value <= previous) return false
+                previous = value
+            }
+            processed += entries
+        }
+        return true
     }
 
     private fun packedRangeFits(
