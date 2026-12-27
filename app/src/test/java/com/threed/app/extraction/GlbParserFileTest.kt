@@ -609,6 +609,43 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `animation sampler inputs enforce glTF accessor rules`() {
+        fun animationGlb(inputAccessor: String, inputViewProperties: String = ""): ByteArray {
+            val json = """
+                {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":40}],
+                 "bufferViews":[{"buffer":0,"byteLength":16$inputViewProperties},
+                                {"buffer":0,"byteOffset":16,"byteLength":24}],
+                 "accessors":[$inputAccessor,
+                              {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}],
+                 "animations":[{"samplers":[{"input":0,"output":1}],
+                   "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}]}
+            """.trimIndent()
+            return glbBytes(json, binSize = 40)
+        }
+
+        val validInput = "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]"
+        val valid = animationGlb("{$validInput}")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        val invalidInputs = listOf(
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"VEC2\",\"min\":[0,0],\"max\":[1,1]",
+            "\"bufferView\":0,\"componentType\":5123,\"count\":2,\"type\":\"SCALAR\",\"min\":[0],\"max\":[1]",
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\"",
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[-1],\"max\":[1]",
+            "\"bufferView\":0,\"componentType\":5126,\"count\":2,\"type\":\"SCALAR\",\"min\":[1],\"max\":[0]"
+        )
+        val invalidGlbs = invalidInputs.map { animationGlb("{$it}") } + listOf(
+            animationGlb("{$validInput}", inputViewProperties = ",\"byteStride\":4"),
+            animationGlb("{$validInput}", inputViewProperties = ",\"target\":34962")
+        )
+        invalidGlbs.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `vertex attribute accessor counts must agree`() {
         val mismatchedCounts = glbBytes(
             """

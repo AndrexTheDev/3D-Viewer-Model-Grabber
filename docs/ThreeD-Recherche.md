@@ -15239,3 +15239,39 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1063 Kotlin-Tests, JS
 236/236.
+
+## 175. Animations-Sampler brauchen einen passenden Zeit-Accessor
+
+### Befund
+
+Die Animationspruefung loeste bisher nur `input`- und `output`-Referenzen
+auf. Dadurch konnte eine Animation als analysiert gelten, obwohl ihr
+Zeit-Accessor nicht `SCALAR`/FLOAT war, seine erforderlichen einwertigen
+`min`-/`max`-Bounds fehlten oder er als Stride-/GPU-Target-View deklariert
+war. GLTF-Renderer erwarten fuer Sampler-Inputs Zeitstempel in diesem
+festgelegten Format; unpassende Eingaben koennen eine Animation unbrauchbar
+machen.
+
+### Fix
+
+Fuer verwendete Sampler verlangt der Parser jetzt einen SCALAR-FLOAT-
+Input-Accessor mit endlichen, geordneten einwertigen Bounds und einem nicht-
+negativen Minimum. Der direkt verwendete Input-BufferView darf weder
+`byteStride` noch `target` definieren. Dieselbe Storage-Regel wird auf den
+Output-Accessor angewandt; dessen Typ bleibt an dieser Stelle offen, weil er
+vom Animationsziel abhaengt.
+
+### Gegenprobe und Grenze
+
+`GlbParserFileTest` prueft korrekte Inputs sowie falschen Typ, falschen
+Komponententyp, fehlende und ungueltige Bounds, `byteStride` und `target` ueber
+beide Parser-Einstiege. Die Datei-Pruefung kontrolliert hier die Metadaten und
+Storage-Regeln; sie dekodiert die Zeitstempelwerte nicht und bestaetigt daher
+nicht deren strenge Monotonie oder Uebereinstimmung mit den Bounds.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Animation Samplers — Input
+Accessor“ und „Output Accessor“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1064 Kotlin-Tests, JS
+236/236.

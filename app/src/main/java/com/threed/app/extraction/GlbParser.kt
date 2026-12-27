@@ -425,7 +425,7 @@ object GlbParser {
 
         return accessorRangesFit(root, viewObjects, readBinRange) &&
             meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
-            animationReferencesFit(root) &&
+            animationReferencesFit(root, viewObjects) &&
             sceneGraphReferencesFit(root) &&
             textureReferencesFit(root, viewObjects)
     }
@@ -459,7 +459,7 @@ object GlbParser {
                     ?: return false
                 val positionAccessor = accessors[positionIndex] as? JsonObject ?: return false
                 if (positionAccessor.stringOrNull("type") != "VEC3" ||
-                    !positionBoundsFit(positionAccessor)
+                    !accessorBoundsFit(positionAccessor, componentCount = 3)
                 ) return false
                 val vertexCount = positionAccessor.longOrNull("count") ?: return false
                 attributes.forEach { (semantic, reference) ->
@@ -662,12 +662,16 @@ object GlbParser {
             }
         } == true
 
-    /** POSITION accessors must declare three finite, ordered component bounds. */
-    private fun positionBoundsFit(accessor: JsonObject): Boolean {
+    /** Required accessor bounds must be finite, component-wise ordered numeric arrays. */
+    private fun accessorBoundsFit(
+        accessor: JsonObject,
+        componentCount: Int,
+        minimumMustBeNonNegative: Boolean = false
+    ): Boolean {
         val minimum = accessor["min"] as? JsonArray ?: return false
         val maximum = accessor["max"] as? JsonArray ?: return false
-        if (minimum.size != 3 || maximum.size != 3) return false
-        return (0..2).all { component ->
+        if (minimum.size != componentCount || maximum.size != componentCount) return false
+        return (0 until componentCount).all { component ->
             val minValue = (minimum[component] as? kotlinx.serialization.json.JsonPrimitive)
                 ?.takeUnless { it.isString }
                 ?.content
@@ -680,8 +684,28 @@ object GlbParser {
                 ?.toDoubleOrNull()
                 ?.takeIf { it.isFinite() }
                 ?: return@all false
-            minValue <= maxValue
+            minValue <= maxValue && (!minimumMustBeNonNegative || minValue >= 0.0)
         }
+    }
+
+    private fun animationInputAccessorFits(accessor: JsonObject, views: List<JsonObject>): Boolean {
+        if (accessor.stringOrNull("type") != "SCALAR" ||
+            accessor.longOrNull("componentType") != 5126L ||
+            normalizedFlag(accessor) != false ||
+            !accessorBoundsFit(accessor, componentCount = 1, minimumMustBeNonNegative = true)
+        ) {
+            return false
+        }
+        return animationAccessorViewFits(accessor, views)
+    }
+
+    /** glTF animation sampler input/output views are tightly packed with no GPU target hint. */
+    private fun animationAccessorViewFits(accessor: JsonObject, views: List<JsonObject>): Boolean {
+        if ("bufferView" !in accessor) return true
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+            ?: return false
+        val view = views[viewIndex]
+        return "byteStride" !in view && "target" !in view
     }
 
     /** Returns null for a present normalized value that is not a JSON boolean. */
@@ -936,7 +960,7 @@ object GlbParser {
         accessorReferenceIndex(reference, count)
 
     /** Ensures animation channels resolve to real samplers, accessors, and node targets. */
-    private fun animationReferencesFit(root: JsonObject): Boolean {
+    private fun animationReferencesFit(root: JsonObject, views: List<JsonObject>): Boolean {
         val animationsElement = root["animations"] ?: return true
         val animations = animationsElement as? JsonArray ?: return false
         val nodes = root["nodes"] as? JsonArray ?: JsonArray(emptyList())
@@ -962,8 +986,18 @@ object GlbParser {
                 val samplerIndex = accessorReferenceIndex(channel["sampler"] ?: return false, samplers.size)
                     ?: return false
                 val sampler = samplers[samplerIndex] as? JsonObject ?: return false
-                if (accessorReferenceIndex(sampler["input"] ?: return false, accessors.size) == null ||
-                    accessorReferenceIndex(sampler["output"] ?: return false, accessors.size) == null
+                val inputIndex = accessorReferenceIndex(
+                    sampler["input"] ?: return false,
+                    accessors.size
+                ) ?: return false
+                val outputIndex = accessorReferenceIndex(
+                    sampler["output"] ?: return false,
+                    accessors.size
+                ) ?: return false
+                val inputAccessor = accessors[inputIndex] as? JsonObject ?: return false
+                val outputAccessor = accessors[outputIndex] as? JsonObject ?: return false
+                if (!animationInputAccessorFits(inputAccessor, views) ||
+                    !animationAccessorViewFits(outputAccessor, views)
                 ) {
                     return false
                 }
