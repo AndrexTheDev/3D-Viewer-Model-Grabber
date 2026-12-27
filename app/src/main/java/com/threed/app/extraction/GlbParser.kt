@@ -421,14 +421,18 @@ object GlbParser {
         }
 
         return accessorRangesFit(root, viewObjects, readBinRange) &&
-            meshAccessorReferencesFit(root) &&
+            meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
             animationReferencesFit(root) &&
             sceneGraphReferencesFit(root) &&
             textureReferencesFit(root, viewObjects)
     }
 
     /** Checks every accessor index used by mesh attributes, indices, and morph targets. */
-    private fun meshAccessorReferencesFit(root: JsonObject): Boolean {
+    private fun meshAccessorReferencesFit(
+        root: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
         val meshesElement = root["meshes"] ?: return true
         val meshes = meshesElement as? JsonArray ?: return false
         val accessors = root["accessors"] as? JsonArray ?: JsonArray(emptyList())
@@ -474,6 +478,20 @@ object GlbParser {
                         return false
                     }
                     if (normalizedFlag(indicesAccessor) != false) return false
+                    if (!indexAccessorValuesFit(indicesAccessor, views, vertexCount, readBinRange)) {
+                        return false
+                    }
+                    if ("bufferView" in indicesAccessor) {
+                        val viewIndex = referencedViewIndex(
+                            indicesAccessor.longOrNull("bufferView"),
+                            views.size
+                        ) ?: return false
+                        val indexView = views[viewIndex]
+                        if ("byteStride" in indexView) return false
+                        if ("target" in indexView && indexView.longOrNull("target") != 34963L) {
+                            return false
+                        }
+                    }
                 }
 
                 val targetsElement = primitive["targets"]
@@ -493,6 +511,99 @@ object GlbParser {
                     }
                 }
             }
+        }
+        return true
+    }
+
+    /** Checks available BIN-backed index streams without loading an unbounded buffer at once. */
+    private fun indexAccessorValuesFit(
+        accessor: JsonObject,
+        views: List<JsonObject>,
+        vertexCount: Long,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val componentType = accessor.longOrNull("componentType") ?: return false
+        val componentSize = when (componentType) {
+            5121L -> 1L
+            5123L -> 2L
+            5125L -> 4L
+            else -> return false
+        }
+        val count = accessor.longOrNull("count") ?: return false
+        if ("bufferView" in accessor) {
+            val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+                ?: return false
+            val view = views[viewIndex]
+            if (view.longOrNull("buffer") == 0L) {
+                val viewOffset = view.longOrNull("byteOffset") ?: 0L
+                val accessorOffset = accessor.longOrNull("byteOffset") ?: 0L
+                val offset = try {
+                    Math.addExact(viewOffset, accessorOffset)
+                } catch (_: ArithmeticException) {
+                    return false
+                }
+                if (!unsignedIndexValuesFit(offset, count, componentSize, vertexCount, readBinRange)) {
+                    return false
+                }
+            }
+        }
+
+        val sparse = accessor["sparse"] as? JsonObject ?: return "sparse" !in accessor
+        val sparseCount = sparse.longOrNull("count") ?: return false
+        val values = sparse["values"] as? JsonObject ?: return false
+        val valuesViewIndex = referencedViewIndex(values.longOrNull("bufferView"), views.size)
+            ?: return false
+        val valuesView = views[valuesViewIndex]
+        if (valuesView.longOrNull("buffer") == 0L) {
+            val viewOffset = valuesView.longOrNull("byteOffset") ?: 0L
+            val valuesOffset = values.longOrNull("byteOffset") ?: 0L
+            val offset = try {
+                Math.addExact(viewOffset, valuesOffset)
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            if (!unsignedIndexValuesFit(offset, sparseCount, componentSize, vertexCount, readBinRange)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun unsignedIndexValuesFit(
+        offset: Long,
+        count: Long,
+        componentSize: Long,
+        vertexCount: Long,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val maximumValue = when (componentSize) {
+            1L -> 0xffL
+            2L -> 0xffffL
+            4L -> 0xffff_ffffL
+            else -> return false
+        }
+        val entriesPerChunk = (64 * 1024L / componentSize).coerceAtLeast(1L)
+        var processed = 0L
+        while (processed < count) {
+            val entries = minOf(entriesPerChunk, count - processed)
+            val byteCount = (entries * componentSize).toInt()
+            val byteOffset = try {
+                Math.addExact(offset, Math.multiplyExact(processed, componentSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val data = readBinRange(byteOffset, byteCount) ?: return false
+            if (data.size != byteCount) return false
+            val values = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) {
+                val value = when (componentSize) {
+                    1L -> values.get().toLong() and 0xffL
+                    2L -> values.short.toLong() and 0xffffL
+                    else -> values.int.toLong() and 0xffff_ffffL
+                }
+                if (value == maximumValue || value >= vertexCount) return false
+            }
+            processed += entries
         }
         return true
     }

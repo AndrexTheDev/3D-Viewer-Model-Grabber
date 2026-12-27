@@ -78,6 +78,45 @@ class GlbParserFileTest {
         return bytes
     }
 
+    private fun indexedPrimitiveGlb(
+        indexBytes: ByteArray,
+        componentType: Int = 5121,
+        byteStride: Int? = null,
+        target: Int? = null
+    ): ByteArray {
+        val componentSize = when (componentType) {
+            5121 -> 1
+            5123 -> 2
+            5125 -> 4
+            else -> error("unsupported index component type")
+        }
+        require(indexBytes.isNotEmpty() && indexBytes.size % componentSize == 0)
+        val count = indexBytes.size / componentSize
+        val stride = byteStride ?: componentSize
+        val indexViewLength = (count - 1) * stride + componentSize
+        val declaredBufferLength = 36 + indexViewLength
+        val binSize = (declaredBufferLength + 3) / 4 * 4
+        val strideJson = byteStride?.let { ",\"byteStride\":$it" } ?: ""
+        val targetJson = target?.let { ",\"target\":$it" } ?: ""
+        val json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":$declaredBufferLength}],
+             "bufferViews":[{"buffer":0,"byteLength":36},
+                            {"buffer":0,"byteOffset":36,"byteLength":$indexViewLength$strideJson$targetJson}],
+             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                          {"bufferView":1,"componentType":$componentType,"count":$count,"type":"SCALAR"}],
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}
+        """.trimIndent()
+        val bytes = glbBytes(json, binSize)
+        val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        val binOffset = 20 + jsonLength + 8 + 36
+        for (index in 0 until count) {
+            val sourceOffset = index * componentSize
+            val targetOffset = binOffset + index * stride
+            indexBytes.copyInto(bytes, targetOffset, sourceOffset, sourceOffset + componentSize)
+        }
+        return bytes
+    }
+
     private var counter = 0
 
     /** Jeder Aufruf eine eigene Datei — newFile lehnt doppelte Namen ab. */
@@ -554,6 +593,48 @@ class GlbParserFileTest {
             assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
             assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
         }
+    }
+
+    @Test
+    fun `BIN-backed primitive indices reference vertices and exclude restart sentinels`() {
+        val validIndices = listOf(
+            5121 to byteArrayOf(0, 2, 1),
+            5123 to byteArrayOf(0, 0, 2, 0, 1, 0),
+            5125 to byteArrayOf(0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0)
+        )
+        validIndices.forEach { (componentType, data) ->
+            val bytes = indexedPrimitiveGlb(data, componentType)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidIndices = listOf(
+            5121 to byteArrayOf(0, 3, 1),
+            5121 to byteArrayOf(0, -1, 1),
+            5123 to byteArrayOf(0, 0, 3, 0, 1, 0),
+            5123 to byteArrayOf(0, 0, -1, -1, 1, 0),
+            5125 to byteArrayOf(0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0),
+            5125 to byteArrayOf(0, 0, 0, 0, -1, -1, -1, -1, 1, 0, 0, 0)
+        )
+        invalidIndices.forEach { (componentType, data) ->
+            val bytes = indexedPrimitiveGlb(data, componentType)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `primitive index views cannot have stride or vertex array targets`() {
+        val strided = indexedPrimitiveGlb(byteArrayOf(0, 1, 2), byteStride = 4)
+        val wrongTarget = indexedPrimitiveGlb(byteArrayOf(0, 1, 2), target = 34962)
+        val validElementTarget = indexedPrimitiveGlb(byteArrayOf(0, 1, 2), target = 34963)
+
+        listOf(strided, wrongTarget).forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validElementTarget).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validElementTarget)).parseStatus)
     }
 
     @Test
