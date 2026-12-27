@@ -480,10 +480,17 @@ object GlbParser {
                     val targets = targetsElement as? JsonArray ?: return false
                     targets.forEach { targetElement ->
                         val target = targetElement as? JsonObject ?: return false
-                        target.values.forEach { reference ->
+                        target.forEach { (semantic, reference) ->
+                            if (semantic != "POSITION" && semantic != "NORMAL" && semantic != "TANGENT") {
+                                return false
+                            }
                             val targetIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
                             val targetAccessor = accessors[targetIndex] as? JsonObject ?: return false
-                            if (targetAccessor.longOrNull("count") != vertexCount) return false
+                            if (targetAccessor.longOrNull("count") != vertexCount ||
+                                targetAccessor.stringOrNull("type") != "VEC3"
+                            ) {
+                                return false
+                            }
                         }
                     }
                 }

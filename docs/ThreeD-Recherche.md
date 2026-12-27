@@ -2547,7 +2547,7 @@ Ehrlich benannt, nicht behoben, weil nicht behebbar:
 |---|---|
 | `ShaderMaterial` | Der Exporter kennt nur Standard- und Basis-Materialien und schreibt für eigene Shader **nichts**. Erkennbar ist es (Warnung im Exporter), gemeldet wird es über `MATERIALS_ONLY`. |
 | PlayCanvas-Animationen | Keine `AnimationClip`s. Eine Umrechnung wäre Raten — der Verlust wird gemeldet. |
-| Morph-Targets außer Position/Normal | glTF 2.0 kennt nur diese beiden als Morph-Attribute; Tangent-Morphs haben kein Ziel. |
+| Morph-Targets außer Position/Normal | glTF 2.0 unterstützt zusätzlich Tangent-Morph-Targets; der verwendete PlayCanvas-Exportpfad überträgt sie hier nicht. |
 | Rect/Spot-Lichter ohne Zielknoten | `Light direction may be lost` — der Exporter warnt selbst. |
 
 Die Regel bleibt: **Was nicht mitgenommen werden kann, wird gemeldet, nicht
@@ -2941,7 +2941,9 @@ oder Geometrie falsch interpretieren.
 Primitives mit vorhandenen Einträgen müssen jetzt `attributes.POSITION`
 referenzieren; dessen Typ muss `VEC3` sein. Alle Vertexattribute sowie
 Morph-Target-Attribute müssen dieselbe Anzahl wie POSITION aufweisen. Datei-
-und ByteArray-Regressionstests decken Accessor-Count-Abweichungen ab.
+und ByteArray-Regressionstests decken Accessor-Count-Abweichungen ab. Morph-
+Target-Attribute müssen außerdem `POSITION`, `NORMAL` oder `TANGENT` mit
+Elementtyp `VEC3` sein.
 
 ### 32.2.13 Animationskanäle müssen auf Sampler und Accessors zeigen
 
@@ -3036,6 +3038,17 @@ den Heap laden muss. Externe URI-Buffer werden nicht heruntergeladen; bei ihnen
 bleiben die Indexwerte ungeprüft, während Referenzen und Bytebereiche weiterhin
 validiert werden. Regressionstests prüfen Reihenfolge, Grenzen und alle drei
 Integerbreiten über beide Parser-Einstiege.
+
+### 32.2.20 Morph-Target-Semantiken und Elementtypen einschränken
+
+Die Accessor-Prüfung stellte bei Morph-Targets bisher nur sicher, dass die
+Referenzen existieren und dieselbe Elementzahl wie `POSITION` haben. Dadurch
+waren fachfremde Semantiken wie `TEXCOORD_0` sowie `NORMAL`- oder
+`TANGENT`-Accessors mit `VEC4` als Morph-Delta möglich. Der Parser akzeptiert
+jetzt nur `POSITION`, `NORMAL` und `TANGENT` und verlangt für alle drei
+Morph-Target-Accessors `VEC3` — auch für Tangenten, deren Morph-Delta nur die
+XYZ-Komponenten enthält. Regressionstests prüfen erlaubte Semantiken, eine
+unzulässige UV-Semantik und einen falschen Elementtyp über beide Parserpfade.
 
 ### 32.3 Die Dauer war der Endzeitpunkt
 

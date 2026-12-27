@@ -446,6 +446,43 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `morph targets accept only three component position normal and tangent data`() {
+        listOf("POSITION", "NORMAL", "TANGENT").forEach { semantic ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                     "bufferViews":[{"buffer":0,"byteLength":24}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                                  {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"$semantic":1}]}]}]}
+                """.trimIndent(),
+                binSize = 24
+            )
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidTargets = listOf(
+            """{"TEXCOORD_0":1}""" to "VEC2",
+            """{"NORMAL":1}""" to "VEC4"
+        )
+        invalidTargets.forEach { (target, type) ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                     "bufferViews":[{"buffer":0,"byteLength":24}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                                  {"bufferView":0,"componentType":5126,"count":1,"type":"$type"}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[$target]}]}]}
+                """.trimIndent(),
+                binSize = 24
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `primitive indices require unsigned scalar accessors`() {
         val invalidIndexAccessors = listOf(
             """{"bufferView":1,"componentType":5126,"count":3,"type":"SCALAR"}""",
