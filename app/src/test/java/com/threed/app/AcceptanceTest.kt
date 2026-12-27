@@ -26,6 +26,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * Endbenutzer-Abnahme: ganze Ablaeufe statt einzelner Funktionen.
@@ -95,13 +97,23 @@ class AcceptanceTest {
         animationDurationSeconds = duration
     )
 
-    private fun scanGlb(jsonText: String, binSize: Int = 0): GlbParser.Stats =
-        GlbParser.parse(
-            com.threed.app.extraction.GlbBuilder.packGlb(
-                json.parseToJsonElement(jsonText).jsonObject,
-                ByteArray(binSize)
-            )
+    private fun scanGlb(
+        jsonText: String,
+        binSize: Int = 0,
+        animationTimestamps: Pair<Float, Float>? = null
+    ): GlbParser.Stats {
+        val bytes = com.threed.app.extraction.GlbBuilder.packGlb(
+            json.parseToJsonElement(jsonText).jsonObject,
+            ByteArray(binSize)
         )
+        animationTimestamps?.let { (first, second) ->
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val jsonLength = buffer.getInt(12)
+            buffer.position(20 + jsonLength + 8)
+            buffer.putFloat(first).putFloat(second)
+        }
+        return GlbParser.parse(bytes)
+    }
 
     // =====================================================================
     // Ablauf 1: Seite oeffnen, Modelle erkennen, speichern
@@ -320,7 +332,8 @@ class AcceptanceTest {
               }]
             }
             """.trimIndent(),
-            binSize = 168
+            binSize = 168,
+            animationTimestamps = 0f to 1.5f
         )
         assertEquals(AnimationStatus.Kind.ANIMATED_RIG, stats.animationStatus.kind)
         assertEquals(2, stats.animation.jointCount)
