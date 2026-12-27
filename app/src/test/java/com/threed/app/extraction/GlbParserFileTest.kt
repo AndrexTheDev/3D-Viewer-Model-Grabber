@@ -33,7 +33,8 @@ class GlbParserFileTest {
     private fun glbBytes(
         jsonText: String,
         binSize: Int,
-        addPositionBounds: Boolean = true
+        addPositionBounds: Boolean = true,
+        addAssetVersion: Boolean = true
     ): ByteArray {
         val hasBuffers = jsonText.contains("\"buffers\"")
         val jsonWithBuffer = if (binSize > 0 && !hasBuffers) {
@@ -41,7 +42,8 @@ class GlbParserFileTest {
         } else {
             jsonText
         }
-        val fixtureJson = if (addPositionBounds) withPositionBounds(jsonWithBuffer) else jsonWithBuffer
+        val withAsset = if (addAssetVersion) withAssetVersion(jsonWithBuffer) else jsonWithBuffer
+        val fixtureJson = if (addPositionBounds) withPositionBounds(withAsset) else withAsset
         val jsonBytes = fixtureJson.toByteArray(Charsets.UTF_8)
         val jsonPadded = ((jsonBytes.size + 3) / 4) * 4
         val hasBin = binSize > 0
@@ -60,6 +62,26 @@ class GlbParserFileTest {
             repeat(binSize) { buffer.put(0) }
         }
         return buffer.array()
+    }
+
+    /** Keep synthetic glTF fixtures valid unless a test opts out explicitly. */
+    private fun withAssetVersion(jsonText: String): String = try {
+        val root = Json.parseToJsonElement(jsonText).jsonObject
+        if ("asset" in root) {
+            val asset = root["asset"] as? JsonObject ?: return jsonText
+            if ("version" in asset) return jsonText
+            JsonObject(root.toMutableMap().apply {
+                put("asset", JsonObject(asset.toMutableMap().apply {
+                    put("version", JsonPrimitive("2.0"))
+                }))
+            }).toString()
+        } else {
+            JsonObject(root.toMutableMap().apply {
+                put("asset", JsonObject(mapOf("version" to JsonPrimitive("2.0"))))
+            }).toString()
+        }
+    } catch (_: Exception) {
+        jsonText
     }
 
     /** Keep synthetic POSITION fixtures valid unless a test opts out explicitly. */
@@ -333,6 +355,35 @@ class GlbParserFileTest {
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(atBoundary).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(atBoundary)).parseStatus)
+    }
+
+    @Test
+    fun `glTF asset versions are required well formed and consistently ordered`() {
+        val valid = glbBytes(
+            """{"asset":{"version":"2.10","minVersion":"2.0"}}""",
+            binSize = 0,
+            addAssetVersion = false
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        val invalidJson = listOf(
+            """{"meshes":[]}""",
+            """{"asset":"2.0"}""",
+            """{"asset":{}}""",
+            """{"asset":{"version":2.0}}""",
+            """{"asset":{"version":"02.0"}}""",
+            """{"asset":{"version":"2.00"}}""",
+            """{"asset":{"version":"2.0.1"}}""",
+            """{"asset":{"version":"2.0","minVersion":"2.00"}}""",
+            """{"asset":{"version":"2.0","minVersion":"2.1"}}""",
+            """{"asset":{"version":"2.0","minVersion":2.0}}"""
+        )
+        invalidJson.forEach { jsonText ->
+            val bytes = glbBytes(jsonText, binSize = 0, addAssetVersion = false)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test

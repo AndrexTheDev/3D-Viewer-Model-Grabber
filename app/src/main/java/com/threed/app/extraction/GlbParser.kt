@@ -228,7 +228,9 @@ object GlbParser {
                         }
                     }
                 }
-                if (!buffersAndViewsFit(root, trailing.binLength, readBinRange)) return Stats()
+                if (!assetVersionFits(root) ||
+                    !buffersAndViewsFit(root, trailing.binLength, readBinRange)
+                ) return Stats()
                 extractStats(root)
             } catch (_: Exception) {
                 Stats()
@@ -278,7 +280,9 @@ object GlbParser {
                     )
                 }
             }
-            if (!buffersAndViewsFit(root, trailing.binLength, readBinRange)) return Stats()
+            if (!assetVersionFits(root) ||
+                !buffersAndViewsFit(root, trailing.binLength, readBinRange)
+            ) return Stats()
             extractStats(root)
         } catch (_: Exception) {
             Stats()
@@ -352,6 +356,28 @@ object GlbParser {
             offset = (offset.toLong() + 8L + chunkLength).toInt()
         }
         return TrailingChunks(offset == end, binLength, binDataOffset)
+    }
+
+    /** glTF version string syntax: two decimal components without leading zeroes. */
+    private val assetVersionPattern = Regex("(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})")
+
+    /** Validates the required glTF asset/version fields and the minVersion ordering. */
+    private fun assetVersionFits(root: JsonObject): Boolean {
+        val asset = root["asset"] as? JsonObject ?: return false
+        val version = asset.stringOrNull("version") ?: return false
+        val versionParts = parseAssetVersion(version) ?: return false
+        if ("minVersion" !in asset) return true
+        val minVersion = asset.stringOrNull("minVersion") ?: return false
+        val minParts = parseAssetVersion(minVersion) ?: return false
+        return minParts.first < versionParts.first ||
+            (minParts.first == versionParts.first && minParts.second <= versionParts.second)
+    }
+
+    private fun parseAssetVersion(value: String): Pair<Long, Long>? {
+        val match = assetVersionPattern.matchEntire(value) ?: return null
+        val major = match.groupValues[1].toLongOrNull() ?: return null
+        val minor = match.groupValues[2].toLongOrNull() ?: return null
+        return major to minor
     }
 
     /** Checks declared buffer lengths and every bufferView range without loading payloads. */
