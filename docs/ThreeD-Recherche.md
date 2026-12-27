@@ -15205,3 +15205,37 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1062 Kotlin-Tests, JS
 236/236.
+
+## 174. POSITION-Accessors brauchen endliche Komponenten-Grenzen
+
+### Befund
+
+Die Mesh-Pruefung stellte fuer `POSITION` den Typ `VEC3` und passende
+Accessor-Verweise sicher. Sie verlangte aber keine `min`- und `max`-Arrays.
+Laut glTF 2.0 muessen POSITION-Accessors beide Bounds definieren; beide
+Arrays muessen je einen Wert pro Komponente enthalten. Ohne sie konnte ein
+strukturell unvollstaendiges Mesh trotzdem als `ANALYZED` gelten.
+
+### Fix
+
+Der Parser verlangt jetzt je drei numerische, endliche und komponentenweise
+geordnete Min-/Max-Werte fuer den POSITION-Accessor. Fehlende Felder, falsche
+Arraylaengen, Strings, nicht-endliche Werte und `min > max` fuehren zum Status
+`INVALID`. Die synthetischen Test-GLBs ergaenzen fuer nicht einschlaegige
+Tests realistische Null-Bounds; die Regressionstests koennen diese
+Fixture-Ergaenzung gezielt abschalten.
+
+### Gegenprobe und Grenze
+
+`GlbParserFileTest` prueft fehlende, falsch dimensionierte, nichtnumerische,
+nicht-endliche und umgekehrte Bounds sowie einen gueltigen Fall ueber beide
+Parser-Einstiege. Der Parser prueft hier die Struktur und Ordnung der Bounds,
+nicht deren exakte Uebereinstimmung mit jedem aus den Vertexdaten gelesenen
+Wert.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Accessor Bounds“ und „Vertex
+Attributes“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1063 Kotlin-Tests, JS
+236/236.

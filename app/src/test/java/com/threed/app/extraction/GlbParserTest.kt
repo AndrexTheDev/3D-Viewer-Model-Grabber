@@ -70,7 +70,7 @@ class GlbParserTest {
             { "buffer": 0, "byteOffset": 288, "byteLength": 72 }
           ],
           "accessors": [
-            { "bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3" },
+            { "bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] },
             { "bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR" }
           ],
           "materials": [{ "name": "mat" }],
@@ -230,7 +230,7 @@ class GlbParserTest {
               "buffers": [{ "byteLength": 360 }],
               "bufferViews": [{ "buffer": 0, "byteLength": 360 }],
               "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
-              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 30, "type": "VEC3" }] }
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 30, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] }] }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
         assertEquals(30L, stats.vertexCount)
@@ -268,7 +268,7 @@ class GlbParserTest {
                 "attributes": { "POSITION": 0 },
                 "mode": 0
               }] }],
-              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 1000, "type": "VEC3" }]
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 1000, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] }]
             }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
@@ -289,7 +289,7 @@ class GlbParserTest {
                 "attributes": { "POSITION": 0 },
                 "mode": 1
               }] }],
-              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 10, "type": "VEC3" }]
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 10, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] }]
             }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))

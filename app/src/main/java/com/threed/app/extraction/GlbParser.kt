@@ -458,7 +458,9 @@ object GlbParser {
                 val positionIndex = accessorReferenceIndex(attributes["POSITION"] ?: return false, accessorCount)
                     ?: return false
                 val positionAccessor = accessors[positionIndex] as? JsonObject ?: return false
-                if (positionAccessor.stringOrNull("type") != "VEC3") return false
+                if (positionAccessor.stringOrNull("type") != "VEC3" ||
+                    !positionBoundsFit(positionAccessor)
+                ) return false
                 val vertexCount = positionAccessor.longOrNull("count") ?: return false
                 attributes.forEach { (semantic, reference) ->
                     val attributeIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
@@ -659,6 +661,28 @@ object GlbParser {
                 false
             }
         } == true
+
+    /** POSITION accessors must declare three finite, ordered component bounds. */
+    private fun positionBoundsFit(accessor: JsonObject): Boolean {
+        val minimum = accessor["min"] as? JsonArray ?: return false
+        val maximum = accessor["max"] as? JsonArray ?: return false
+        if (minimum.size != 3 || maximum.size != 3) return false
+        return (0..2).all { component ->
+            val minValue = (minimum[component] as? kotlinx.serialization.json.JsonPrimitive)
+                ?.takeUnless { it.isString }
+                ?.content
+                ?.toDoubleOrNull()
+                ?.takeIf { it.isFinite() }
+                ?: return@all false
+            val maxValue = (maximum[component] as? kotlinx.serialization.json.JsonPrimitive)
+                ?.takeUnless { it.isString }
+                ?.content
+                ?.toDoubleOrNull()
+                ?.takeIf { it.isFinite() }
+                ?: return@all false
+            minValue <= maxValue
+        }
+    }
 
     /** Returns null for a present normalized value that is not a JSON boolean. */
     private fun normalizedFlag(accessor: JsonObject): Boolean? {
