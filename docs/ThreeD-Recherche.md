@@ -15329,3 +15329,28 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1066 Kotlin-Tests, JS
 236/236.
+
+## 178. Skin-Joints muessen vorhanden und eindeutig sein
+
+### Befund
+
+Die Scene-Graph-Pruefung behandelte ein fehlendes `skin.joints` wie eine
+leere Liste und akzeptierte auch doppelte Node-Indizes. Laut Khronos glTF 2.0
+ist `joints` erforderlich, die Joint-Indizes muessen eindeutig sein. Zusaetzlich
+verlangt die Spezifikation fuer `inverseBindMatrices` mindestens so viele
+Matrizen wie Joint-Eintraege; der Parser forderte bisher stattdessen eine
+exakte Anzahl und wies damit gueltige Dateien mit zusaetzlichen Matrizen ab.
+
+### Fix und Regressionstest
+
+`joints` muss nun als nichtleeres Array mit gueltigen, eindeutigen Node-
+Referenzen vorliegen. Die Anzahl von `inverseBindMatrices` darf groesser, aber
+nicht kleiner als die Joint-Anzahl sein. Tests decken fehlende/leere und
+wiederholte Joints, zu wenige Matrizen sowie einen gueltigen Fall mit
+zusaetzlichen Matrizen ueber beide Parser-Einstiege ab.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Skins“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#skins
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1067 Kotlin-Tests, JS
+236/236.

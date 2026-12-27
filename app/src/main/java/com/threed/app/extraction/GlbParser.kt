@@ -943,14 +943,10 @@ object GlbParser {
 
         skins.forEach { skinElement ->
             val skin = skinElement as? JsonObject ?: return false
-            val jointsElement = skin["joints"]
-            val joints = if (jointsElement == null) {
-                emptyList()
-            } else {
-                val array = jointsElement as? JsonArray ?: return false
-                if (array.any { referenceIndex(it, nodes.size) == null }) return false
-                array
-            }
+            val joints = skin["joints"] as? JsonArray ?: return false
+            if (joints.isEmpty()) return false
+            val jointIndices = joints.map { referenceIndex(it, nodes.size) ?: return false }
+            if (jointIndices.toSet().size != jointIndices.size) return false
             if ("skeleton" in skin &&
                 referenceIndex(skin["skeleton"] ?: return false, nodes.size) == null
             ) {
@@ -961,7 +957,7 @@ object GlbParser {
             val accessor = accessors[accessorIndex] as? JsonObject ?: return false
             if (accessor.stringOrNull("type") != "MAT4" ||
                 accessor.longOrNull("componentType") != 5126L ||
-                accessor.longOrNull("count") != joints.size.toLong()
+                (accessor.longOrNull("count") ?: return false) < joints.size.toLong()
             ) {
                 return false
             }
