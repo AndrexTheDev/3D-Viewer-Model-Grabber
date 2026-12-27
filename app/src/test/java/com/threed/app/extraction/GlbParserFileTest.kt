@@ -358,6 +358,38 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `skins require unique joints and enough inverse bind matrices`() {
+        val extraMatrices = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":128}],
+                 "bufferViews":[{"buffer":0,"byteLength":128}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"MAT4"}],
+                 "skins":[{"joints":[0],"inverseBindMatrices":0}]}
+            """.trimIndent(),
+            binSize = 128
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(extraMatrices).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extraMatrices)).parseStatus)
+
+        val invalidSkins = listOf(
+            """{"asset":{"version":"2.0"},"nodes":[{}],"skins":[{}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{}],"skins":[{"joints":[]}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{},{}],"skins":[{"joints":[0,0]}]}""",
+            """
+                {"asset":{"version":"2.0"},"nodes":[{},{}],"buffers":[{"byteLength":64}],
+                 "bufferViews":[{"buffer":0,"byteLength":64}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"MAT4"}],
+                 "skins":[{"joints":[0,1],"inverseBindMatrices":0}]}
+            """.trimIndent()
+        )
+        invalidSkins.forEach { jsonText ->
+            val bytes = glbBytes(jsonText, binSize = if ("\"buffers\"" in jsonText) 64 else 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `glTF asset versions are required well formed and consistently ordered`() {
         val valid = glbBytes(
             """{"asset":{"version":"2.10","minVersion":"2.0"}}""",
