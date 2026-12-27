@@ -628,7 +628,7 @@ object GlbParser {
             }
         }
         return meshQuantizationRequired &&
-            semanticIndexIsNumeric(semantic, "TEXCOORD_") &&
+            semanticIndex(semantic, "TEXCOORD_") != null &&
             type == "VEC2" && componentType in setOf(5120L, 5122L) && !normalized
     }
 
