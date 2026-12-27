@@ -434,6 +434,7 @@ object GlbParser {
         val accessors = root["accessors"] as? JsonArray ?: JsonArray(emptyList())
         val accessorCount = accessors.size
         val materials = optionalArray(root, "materials") ?: return false
+        val meshQuantizationRequired = extensionIsRequired(root, "KHR_mesh_quantization")
 
         meshes.forEach { meshElement ->
             val mesh = meshElement as? JsonObject ?: return false
@@ -481,13 +482,10 @@ object GlbParser {
                     targets.forEach { targetElement ->
                         val target = targetElement as? JsonObject ?: return false
                         target.forEach { (semantic, reference) ->
-                            if (semantic != "POSITION" && semantic != "NORMAL" && semantic != "TANGENT") {
-                                return false
-                            }
                             val targetIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
                             val targetAccessor = accessors[targetIndex] as? JsonObject ?: return false
                             if (targetAccessor.longOrNull("count") != vertexCount ||
-                                targetAccessor.stringOrNull("type") != "VEC3"
+                                !morphTargetAttributeFits(semantic, targetAccessor, meshQuantizationRequired)
                             ) {
                                 return false
                             }
@@ -498,6 +496,38 @@ object GlbParser {
         }
         return true
     }
+
+    private fun morphTargetAttributeFits(
+        semantic: String,
+        accessor: JsonObject,
+        meshQuantizationRequired: Boolean
+    ): Boolean {
+        val type = accessor.stringOrNull("type") ?: return false
+        val componentType = accessor.longOrNull("componentType") ?: return false
+        val normalized = normalizedFlag(accessor) ?: return false
+        if (semantic == "POSITION" || semantic == "NORMAL" || semantic == "TANGENT") {
+            if (type != "VEC3") return false
+            if (componentType == 5126L) return !normalized
+            if (!meshQuantizationRequired) return false
+            return when (semantic) {
+                "POSITION" -> componentType in setOf(5120L, 5122L)
+                else -> componentType in setOf(5120L, 5122L) && normalized
+            }
+        }
+        return meshQuantizationRequired &&
+            semanticIndexIsNumeric(semantic, "TEXCOORD_") &&
+            type == "VEC2" && componentType in setOf(5120L, 5122L) && !normalized
+    }
+
+    private fun extensionIsRequired(root: JsonObject, extension: String): Boolean =
+        (root["extensionsRequired"] as? JsonArray)?.any { element ->
+            try {
+                val primitive = element.jsonPrimitive
+                primitive.isString && primitive.content == extension
+            } catch (_: Exception) {
+                false
+            }
+        } == true
 
     /** Returns null for a present normalized value that is not a JSON boolean. */
     private fun normalizedFlag(accessor: JsonObject): Boolean? {

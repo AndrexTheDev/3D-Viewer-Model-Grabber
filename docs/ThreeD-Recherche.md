@@ -3045,10 +3045,18 @@ Die Accessor-Prüfung stellte bei Morph-Targets bisher nur sicher, dass die
 Referenzen existieren und dieselbe Elementzahl wie `POSITION` haben. Dadurch
 waren fachfremde Semantiken wie `TEXCOORD_0` sowie `NORMAL`- oder
 `TANGENT`-Accessors mit `VEC4` als Morph-Delta möglich. Der Parser akzeptiert
-jetzt nur `POSITION`, `NORMAL` und `TANGENT` und verlangt für alle drei
-Morph-Target-Accessors `VEC3` — auch für Tangenten, deren Morph-Delta nur die
-XYZ-Komponenten enthält. Regressionstests prüfen erlaubte Semantiken, eine
-unzulässige UV-Semantik und einen falschen Elementtyp über beide Parserpfade.
+jetzt nur `POSITION`, `NORMAL` und `TANGENT` mit `VEC3`; für `TANGENT` enthält das
+Morph-Delta nur die XYZ-Komponenten. Dabei darf die optionale Erweiterung
+`KHR_mesh_quantization` nicht versehentlich zu einer Regression führen: Sie
+fügt Morph-Targets `TEXCOORD_n` als `VEC2` mit BYTE/SHORT-Komponenten hinzu.
+Der Parser akzeptiert diese nur, wenn die Erweiterung in
+`extensionsRequired` steht, und prüft die dort erlaubten Komponenten- und
+`normalized`-Regeln auch für quantisierte Positionen, Normalen und Tangenten.
+Regressionstests prüfen Core-Semantiken, gültige quantisierte UV-/Normalen-
+Deltas, eine UV-Semantik ohne erforderliche Erweiterung sowie falsche Typen.
+
+Quelle: KhronosGroup/glTF, `KHR_mesh_quantization`-Spezifikation —
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_mesh_quantization/README.md
 
 ### 32.3 Die Dauer war der Endzeitpunkt
 
