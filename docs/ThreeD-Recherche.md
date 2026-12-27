@@ -3079,6 +3079,33 @@ Quelle: KhronosGroup/glTF 2.0, Abschnitte „Vertex Attributes“ und „Topolog
 and Connectivity“ —
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
 
+### 32.2.22 Mesh-Attribute brauchen semantisch passende Komponententypen
+
+Bisher wurden bei Mesh-Attributen nur Accessor-Elementtypen geprüft. So
+konnten beispielsweise FLOAT-`JOINTS_0`, nicht normalisierte UBYTE-
+`TEXCOORD_0` oder signierte Integer-`COLOR_0` ohne passende Erweiterung als
+gültig gelten. Die Indexsyntax wurde ebenfalls nur auf Ziffern geprüft;
+führende Nullen, mehr als neun Stellen und Lücken zwischen Indizes blieben
+möglich.
+
+Der Parser validiert jetzt für bekannte Core-Semantiken auch Komponententyp
+und `normalized`: etwa FLOAT für POSITION/NORMAL/TANGENT, UBYTE/USHORT für
+JOINTS sowie die normalisierten Core-Formate für COLOR, TEXCOORD und WEIGHTS.
+Die zusätzlich von `KHR_mesh_quantization` erlaubten Formen werden nur bei
+required Extension akzeptiert. Indizes müssen kanonisch von 0 bis höchstens
+999999999 geschrieben sein; vorhandene Indizes derselben Semantic-Familie
+müssen lückenlos bei 0 beginnen. `JOINTS_n` und `WEIGHTS_n` müssen für jeden
+Index außerdem gemeinsam vorhanden sein.
+
+Regressionstests decken ungültige Core-Formate, gültige normalisierte Daten,
+quantisierte Normalen/UVs, führende Nullen, überlange Indizes, fehlende
+Skinning-Partner, Lücken und lückenlose Mehrfach-UVs ab.
+
+Quellen: KhronosGroup/glTF 2.0, Abschnitt „Vertex Attributes“ —
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+und KhronosGroup/glTF, `KHR_mesh_quantization` —
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_mesh_quantization/README.md
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin

@@ -295,6 +295,96 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `mesh attributes enforce semantic component formats and canonical indexes`() {
+        fun makeGlb(
+            attributeEntries: String,
+            attributeAccessor: String,
+            quantizationRequired: Boolean = false,
+            byteStride: Int? = null,
+            additionalAccessors: String = ""
+        ): ByteArray {
+            val extensions = if (quantizationRequired) {
+                "\"extensionsUsed\":[\"KHR_mesh_quantization\"]," +
+                    "\"extensionsRequired\":[\"KHR_mesh_quantization\"],"
+            } else {
+                ""
+            }
+            val stride = byteStride?.let { ",\"byteStride\":$it" } ?: ""
+            val json = """
+                {"asset":{"version":"2.0"},$extensions"buffers":[{"byteLength":24}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":12$stride}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                              $attributeAccessor$additionalAccessors],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0,$attributeEntries}}]}]}
+            """.trimIndent()
+            return glbBytes(json, binSize = 24)
+        }
+
+        val invalidAttributes = listOf(
+            "\"JOINTS_0\":1" to "\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC4\"",
+            "\"WEIGHTS_0\":1" to "\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\"",
+            "\"JOINTS_0\":1" to "\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\"",
+            "\"WEIGHTS_0\":1" to "\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\",\"normalized\":true",
+            "\"TEXCOORD_0\":1" to "\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC2\"",
+            "\"COLOR_0\":1" to "\"bufferView\":1,\"componentType\":5120,\"count\":1,\"type\":\"VEC4\",\"normalized\":true",
+            "\"NORMAL\":1" to "\"bufferView\":1,\"componentType\":5122,\"count\":1,\"type\":\"VEC3\",\"normalized\":true",
+            "\"TEXCOORD_01\":1" to "\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\"",
+            "\"COLOR_1000000000\":1" to "\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC4\"",
+            "\"TEXCOORD_1\":1" to "\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\""
+        )
+        invalidAttributes.forEach { (attribute, accessorFields) ->
+            val bytes = makeGlb(attribute, "{$accessorFields}")
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val validCoreAttributes = listOf(
+            "\"TEXCOORD_0\":1" to "\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC2\",\"normalized\":true",
+            "\"COLOR_0\":1" to "\"bufferView\":1,\"componentType\":5123,\"count\":1,\"type\":\"VEC4\",\"normalized\":true"
+        )
+        validCoreAttributes.forEach { (attribute, accessorFields) ->
+            val bytes = makeGlb(attribute, "{$accessorFields}")
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val validSkinAttributes = makeGlb(
+            "\"JOINTS_0\":1,\"WEIGHTS_0\":2",
+            "{\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\"}",
+            additionalAccessors = ",{\"bufferView\":1,\"componentType\":5123,\"count\":1,\"type\":\"VEC4\",\"normalized\":true}"
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validSkinAttributes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validSkinAttributes)).parseStatus)
+
+        val quantizedNormal = makeGlb(
+            "\"NORMAL\":1",
+            "{\"bufferView\":1,\"componentType\":5120,\"count\":1,\"type\":\"VEC3\",\"normalized\":true}",
+            quantizationRequired = true,
+            byteStride = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(quantizedNormal).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(quantizedNormal)).parseStatus)
+
+        val quantizedTexcoord = makeGlb(
+            "\"TEXCOORD_0\":1",
+            "{\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC2\"}",
+            quantizationRequired = true,
+            byteStride = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(quantizedTexcoord).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(quantizedTexcoord)).parseStatus)
+
+        val contiguousTexcoords = makeGlb(
+            "\"TEXCOORD_0\":1,\"TEXCOORD_1\":2",
+            "{\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\"}",
+            additionalAccessors = ",{\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\"}"
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(contiguousTexcoords).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(contiguousTexcoords)).parseStatus)
+    }
+
+    @Test
     fun `normalized accessor flag must match its component type`() {
         val normalizedFloat = glbBytes(
             """
