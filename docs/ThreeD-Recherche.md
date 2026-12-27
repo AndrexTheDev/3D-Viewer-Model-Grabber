@@ -15303,3 +15303,29 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1065 Kotlin-Tests, JS
 236/236.
+
+## 177. Das glTF-Asset braucht eine gueltige Versionsdeklaration
+
+### Befund
+
+Der GLB-Header beschreibt die Version des Containers, nicht die Version des
+glTF-Assets. Der Parser pruefte den Container auf GLB 2, akzeptierte aber
+JSON ohne `asset`/`asset.version`, nicht-stringfoermige oder syntaktisch
+ungueltige Versionswerte. Auch eine `minVersion`, die groesser als `version`
+war, wurde nicht erkannt. Solche Dokumente sind laut Khronos-Spezifikation
+kein gueltiges glTF-Asset.
+
+### Fix und Regressionstest
+
+Beide Parser-Einstiege verlangen jetzt ein `asset`-Objekt und `version` im
+Format zweier Dezimal-Komponenten ohne fuehrende Nullen. Eine vorhandene
+`minVersion` muss dasselbe Format haben und kleiner oder gleich `version`
+sein. Tests pruefen gueltige mehrstellige Minor-Versionen und fehlende,
+falsch typisierte, fehlerhaft formatierte oder widerspruechliche Werte ueber
+ByteArray- und Datei-Parser.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Asset“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#asset
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1066 Kotlin-Tests, JS
+236/236.
