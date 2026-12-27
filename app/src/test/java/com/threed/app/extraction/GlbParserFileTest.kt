@@ -467,9 +467,9 @@ class GlbParserFileTest {
                 {"asset":{"version":"2.0"},
                  "extensionsUsed":["KHR_mesh_quantization"],
                  "extensionsRequired":["KHR_mesh_quantization"],
-                 "buffers":[{"byteLength":14}],
+                 "buffers":[{"byteLength":16}],
                  "bufferViews":[{"buffer":0,"byteLength":12},
-                                {"buffer":0,"byteOffset":12,"byteLength":2}],
+                                {"buffer":0,"byteOffset":12,"byteLength":4}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
                               {"bufferView":1,"componentType":5122,"count":1,"type":"VEC2"}],
                  "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"TEXCOORD_0":1}]}]}]}
