@@ -15277,3 +15277,29 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1064 Kotlin-Tests, JS
 236/236.
+
+## 176. Primitive muessen zur Topologie passende Vertexzahlen haben
+
+### Befund
+
+Der Parser akzeptierte einen Primitive-Modus im gueltigen Wertebereich,
+pruefte aber nicht, ob die Anzahl der verwendeten Vertices zu dieser Topologie
+passt. Die glTF-Spezifikation verlangt beispielsweise mindestens zwei
+Vertices fuer Linien, mindestens drei fuer Dreiecke und bei `LINES` bzw.
+`TRIANGLES` eine Anzahl, die durch zwei bzw. drei teilbar ist. Ein solcher
+Primitive konnte trotz unvollstaendiger Linien- oder Dreiecksdaten als
+`ANALYZED` erscheinen.
+
+### Fix und Regressionstest
+
+Der Parser prueft jetzt die Zahl der nicht indizierten Attribut-Vertices bzw.
+der Eintraege im Index-Accessor gegen den Modus. Der ausgelassene Modus wird
+wie in glTF als `TRIANGLES` behandelt. Abgedeckt sind gueltige und ungueltige
+Mindestzahlen/Gruppierungen fuer alle sieben Modi, indizierte und nicht
+indizierte Primitive sowie der ausgelassene Standardmodus.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Topology and Connectivity“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#topology-and-connectivity
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1065 Kotlin-Tests, JS
+236/236.

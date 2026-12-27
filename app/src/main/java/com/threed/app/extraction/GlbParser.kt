@@ -477,9 +477,11 @@ object GlbParser {
                     return false
                 }
                 val indices = primitive["indices"]
+                var primitiveVertexCount = vertexCount
                 if (indices != null) {
                     val indicesAccessorIndex = accessorReferenceIndex(indices, accessorCount) ?: return false
                     val indicesAccessor = accessors[indicesAccessorIndex] as? JsonObject ?: return false
+                    primitiveVertexCount = indicesAccessor.longOrNull("count") ?: return false
                     if (indicesAccessor.stringOrNull("type") != "SCALAR" ||
                         indicesAccessor.longOrNull("componentType") !in setOf(5121L, 5123L, 5125L)
                     ) {
@@ -501,6 +503,8 @@ object GlbParser {
                         }
                     }
                 }
+                val mode = primitive.longOrNull("mode") ?: 4L
+                if (!primitiveTopologyFits(mode, primitiveVertexCount)) return false
 
                 val targetsElement = primitive["targets"]
                 if (targetsElement != null) {
@@ -522,6 +526,16 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Enforces the minimum and grouping rules for each glTF primitive topology. */
+    private fun primitiveTopologyFits(mode: Long, vertexCount: Long): Boolean = when (mode) {
+        0L -> vertexCount >= 1L // POINTS
+        1L, 2L -> vertexCount >= 2L // LINE_STRIP, LINE_LOOP
+        3L -> vertexCount >= 2L && vertexCount % 2L == 0L // LINES
+        4L -> vertexCount >= 3L && vertexCount % 3L == 0L // TRIANGLES
+        5L, 6L -> vertexCount >= 3L // TRIANGLE_STRIP, TRIANGLE_FAN
+        else -> false
     }
 
     /** A direct vertex-attribute bufferView may only carry the ARRAY_BUFFER target. */

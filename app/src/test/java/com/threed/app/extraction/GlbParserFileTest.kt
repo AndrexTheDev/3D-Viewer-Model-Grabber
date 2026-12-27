@@ -87,7 +87,28 @@ class GlbParserFileTest {
                 if ("max" !in this) put("max", JsonArray(listOf(JsonPrimitive(0), JsonPrimitive(0), JsonPrimitive(0))))
             })
         })
-        JsonObject(root.toMutableMap().apply { put("accessors", updatedAccessors) }).toString()
+        val boundedRoot = JsonObject(root.toMutableMap().apply { put("accessors", updatedAccessors) })
+        val normalizedMeshes = JsonArray(meshes.map { meshElement ->
+            val mesh = meshElement as? JsonObject ?: return@map meshElement
+            val primitives = mesh["primitives"] as? JsonArray ?: return@map meshElement
+            val normalizedPrimitives = JsonArray(primitives.map { primitiveElement ->
+                val primitive = primitiveElement as? JsonObject ?: return@map primitiveElement
+                if ("mode" in primitive) return@map primitiveElement
+                val attributes = primitive["attributes"] as? JsonObject
+                val countAccessorIndex = (primitive["indices"] as? JsonPrimitive)?.intOrNull
+                    ?: (attributes?.get("POSITION") as? JsonPrimitive)?.intOrNull
+                    ?: return@map primitiveElement
+                val accessor = updatedAccessors.getOrNull(countAccessorIndex) as? JsonObject
+                    ?: return@map primitiveElement
+                val count = (accessor["count"] as? JsonPrimitive)?.intOrNull
+                    ?: return@map primitiveElement
+                if (count >= 3 && count % 3 == 0) primitiveElement else {
+                    JsonObject(primitive.toMutableMap().apply { put("mode", JsonPrimitive(0)) })
+                }
+            })
+            JsonObject(mesh.toMutableMap().apply { put("primitives", normalizedPrimitives) })
+        })
+        return JsonObject(boundedRoot.toMutableMap().apply { put("meshes", normalizedMeshes) }).toString()
     } catch (_: Exception) {
         jsonText
     }
@@ -131,7 +152,8 @@ class GlbParserFileTest {
         componentType: Int = 5121,
         byteStride: Int? = null,
         target: Int? = null,
-        positionTarget: Int? = null
+        positionTarget: Int? = null,
+        mode: Int? = null
     ): ByteArray {
         val componentSize = when (componentType) {
             5121 -> 1
@@ -148,13 +170,14 @@ class GlbParserFileTest {
         val strideJson = byteStride?.let { ",\"byteStride\":$it" } ?: ""
         val targetJson = target?.let { ",\"target\":$it" } ?: ""
         val positionTargetJson = positionTarget?.let { ",\"target\":$it" } ?: ""
+        val modeJson = mode?.let { ",\"mode\":$it" } ?: ""
         val json = """
             {"asset":{"version":"2.0"},"buffers":[{"byteLength":$declaredBufferLength}],
              "bufferViews":[{"buffer":0,"byteLength":36$positionTargetJson},
                             {"buffer":0,"byteOffset":36,"byteLength":$indexViewLength$strideJson$targetJson}],
              "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
                           {"bufferView":1,"componentType":$componentType,"count":$count,"type":"SCALAR"}],
-             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0}$modeJson,"indices":1}]}]}
         """.trimIndent()
         val bytes = glbBytes(json, binSize)
         val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
@@ -165,6 +188,17 @@ class GlbParserFileTest {
             indexBytes.copyInto(bytes, targetOffset, sourceOffset, sourceOffset + componentSize)
         }
         return bytes
+    }
+
+    private fun unindexedPrimitiveGlb(vertexCount: Int, mode: Int): ByteArray {
+        val byteLength = vertexCount * 12
+        val json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":$byteLength}],
+             "bufferViews":[{"buffer":0,"byteLength":$byteLength}],
+             "accessors":[{"bufferView":0,"componentType":5126,"count":$vertexCount,"type":"VEC3"}],
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":$mode}]}]}
+        """.trimIndent()
+        return glbBytes(json, binSize = byteLength)
     }
 
     private var counter = 0
@@ -299,6 +333,63 @@ class GlbParserFileTest {
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(atBoundary).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(atBoundary)).parseStatus)
+    }
+
+    @Test
+    fun `primitive topology enforces vertex minimums and group sizes`() {
+        val validCounts = listOf(
+            0 to listOf(1),
+            1 to listOf(2),
+            2 to listOf(2),
+            3 to listOf(2, 4),
+            4 to listOf(3, 6),
+            5 to listOf(3),
+            6 to listOf(3)
+        )
+        validCounts.forEach { (mode, counts) ->
+            counts.forEach { count ->
+                val nonIndexed = unindexedPrimitiveGlb(count, mode)
+                assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(nonIndexed).parseStatus)
+                assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(nonIndexed)).parseStatus)
+
+                val indices = indexedPrimitiveGlb(ByteArray(count), mode = mode)
+                assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(indices).parseStatus)
+                assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(indices)).parseStatus)
+            }
+        }
+
+        val invalidCounts = listOf(
+            1 to listOf(1),
+            2 to listOf(1),
+            3 to listOf(1, 3),
+            4 to listOf(1, 2, 4),
+            5 to listOf(1, 2),
+            6 to listOf(1, 2)
+        )
+        invalidCounts.forEach { (mode, counts) ->
+            counts.forEach { count ->
+                val nonIndexed = unindexedPrimitiveGlb(count, mode)
+                assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(nonIndexed).parseStatus)
+                assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(nonIndexed)).parseStatus)
+
+                val indices = indexedPrimitiveGlb(ByteArray(count), mode = mode)
+                assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(indices).parseStatus)
+                assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(indices)).parseStatus)
+            }
+        }
+
+        // An omitted mode is TRIANGLES, not POINTS.
+        val defaultMode = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+               "bufferViews":[{"buffer":0,"byteLength":24}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"VEC3",
+                             "min":[0,0,0],"max":[0,0,0]}],
+               "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}""",
+            binSize = 24,
+            addPositionBounds = false
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(defaultMode).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(defaultMode)).parseStatus)
     }
 
     @Test
@@ -841,7 +932,7 @@ class GlbParserFileTest {
         )
         badBounds.forEach { bounds ->
             val bytes = glbBytes(
-                """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"${if (bounds.isNotEmpty()) ",$bounds" else ""}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}""",
+                """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"${if (bounds.isNotEmpty()) ",$bounds" else ""}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}""",
                 binSize = 12,
                 addPositionBounds = false
             )
@@ -850,7 +941,7 @@ class GlbParserFileTest {
         }
 
         val valid = glbBytes(
-            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}""",
             binSize = 12,
             addPositionBounds = false
         )
