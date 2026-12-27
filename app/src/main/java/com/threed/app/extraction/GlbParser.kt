@@ -452,7 +452,7 @@ object GlbParser {
         return accessorRangesFit(root, viewObjects, readBinRange) &&
             meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
             animationReferencesFit(root, viewObjects, readBinRange) &&
-            sceneGraphReferencesFit(root) &&
+            sceneGraphReferencesFit(root, viewObjects) &&
             textureReferencesFit(root, viewObjects)
     }
 
@@ -887,7 +887,7 @@ object GlbParser {
     }
 
     /** Checks scene, node, mesh, camera, skin, and inverse-bind-matrix references. */
-    private fun sceneGraphReferencesFit(root: JsonObject): Boolean {
+    private fun sceneGraphReferencesFit(root: JsonObject, views: List<JsonObject>): Boolean {
         val nodes = optionalArray(root, "nodes") ?: return false
         val meshes = optionalArray(root, "meshes") ?: return false
         val skins = optionalArray(root, "skins") ?: return false
@@ -960,6 +960,12 @@ object GlbParser {
                 (accessor.longOrNull("count") ?: return false) < joints.size.toLong()
             ) {
                 return false
+            }
+            if ("bufferView" in accessor) {
+                val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+                    ?: return false
+                val view = views[viewIndex]
+                if ("byteStride" in view || "target" in view) return false
             }
         }
         return true

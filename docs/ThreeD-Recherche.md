@@ -15354,3 +15354,25 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1067 Kotlin-Tests, JS
 236/236.
+
+## 179. Inverse-Bind-Matrix-Views duerfen keinen GPU-Hint tragen
+
+### Befund
+
+Der Parser pruefte fuer `inverseBindMatrices` Accessor-Typ, Komponententyp und
+Anzahl, aber nicht die Storage-Regel des direkt verwendeten `bufferView`.
+glTF verlangt fuer diese Views ausdruecklich, dass `byteStride` und `target`
+nicht gesetzt sind. Somit konnten gestreifte oder als GPU-Vertex-/Index-Views
+markierte Inverse-Bind-Matrizen als gueltig gelten.
+
+### Fix und Regressionstest
+
+Die Scene-Graph-Pruefung kontrolliert jetzt auch den direkt verwendeten View
+und weist beide unerlaubten Felder ab. Regressionstests bestaetigen die
+Zurueckweisung von `byteStride` und `target` ueber beide Parser-Einstiege.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Skins“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#skins
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1068 Kotlin-Tests, JS
+236/236.

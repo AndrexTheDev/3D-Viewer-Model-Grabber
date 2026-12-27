@@ -358,6 +358,27 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `inverse bind matrix views cannot define stride or GPU target`() {
+        val invalidProperties = listOf(
+            "\"byteStride\":64",
+            "\"target\":34962"
+        )
+        invalidProperties.forEach { property ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":64}],
+                     "bufferViews":[{"buffer":0,"byteLength":64,$property}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"MAT4"}],
+                     "skins":[{"joints":[0],"inverseBindMatrices":0}]}
+                """.trimIndent(),
+                binSize = 64
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `skins require unique joints and enough inverse bind matrices`() {
         val extraMatrices = glbBytes(
             """
