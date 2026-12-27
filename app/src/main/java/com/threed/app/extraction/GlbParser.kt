@@ -398,6 +398,9 @@ object GlbParser {
         val viewObjects = ArrayList<JsonObject>(views.size)
         views.forEach { element ->
             val view = element as? JsonObject ?: return false
+            if ("target" in view && view.longOrNull("target") !in setOf(34962L, 34963L)) {
+                return false
+            }
             if ("byteStride" in view) {
                 val stride = view.longOrNull("byteStride") ?: return false
                 if (stride !in 4L..252L || stride % 4L != 0L) return false
@@ -461,6 +464,7 @@ object GlbParser {
                     val attributeIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
                     val attributeAccessor = accessors[attributeIndex] as? JsonObject ?: return false
                     if (attributeAccessor.longOrNull("count") != vertexCount) return false
+                    if (!accessorTargetFits(attributeAccessor, views, 34962L)) return false
                     if (!attributeAccessorFits(semantic, attributeAccessor, meshQuantizationRequired)) {
                         return false
                     }
@@ -505,6 +509,7 @@ object GlbParser {
                             val targetIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
                             val targetAccessor = accessors[targetIndex] as? JsonObject ?: return false
                             if (targetAccessor.longOrNull("count") != vertexCount ||
+                                !accessorTargetFits(targetAccessor, views, 34962L) ||
                                 !morphTargetAttributeFits(semantic, targetAccessor, meshQuantizationRequired)
                             ) {
                                 return false
@@ -515,6 +520,19 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** A direct vertex-attribute bufferView may only carry the ARRAY_BUFFER target. */
+    private fun accessorTargetFits(
+        accessor: JsonObject,
+        views: List<JsonObject>,
+        expectedTarget: Long
+    ): Boolean {
+        if ("bufferView" !in accessor) return true
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+            ?: return false
+        val view = views[viewIndex]
+        return "target" !in view || view.longOrNull("target") == expectedTarget
     }
 
     /** Checks available BIN-backed index streams without loading an unbounded buffer at once. */
@@ -1042,7 +1060,9 @@ object GlbParser {
         val valuesViewIndex = referencedViewIndex(values.longOrNull("bufferView"), views.size) ?: return false
         val indicesView = views[indicesViewIndex]
         val valuesView = views[valuesViewIndex]
-        if ("byteStride" in indicesView || "byteStride" in valuesView) return false
+        if ("byteStride" in indicesView || "byteStride" in valuesView ||
+            "target" in indicesView || "target" in valuesView
+        ) return false
 
         val indicesComponentSize = when (indices.longOrNull("componentType")) {
             5121L -> 1L

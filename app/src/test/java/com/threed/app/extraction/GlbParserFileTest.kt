@@ -51,7 +51,12 @@ class GlbParserFileTest {
         return buffer.array()
     }
 
-    private fun sparseAccessorGlb(componentType: Int, indices: ByteArray): ByteArray {
+    private fun sparseAccessorGlb(
+        componentType: Int,
+        indices: ByteArray,
+        indicesTarget: Int? = null,
+        valuesTarget: Int? = null
+    ): ByteArray {
         val componentSize = when (componentType) {
             5121 -> 1
             5123 -> 2
@@ -63,10 +68,12 @@ class GlbParserFileTest {
         val valuesOffset = (indices.size + 3) / 4 * 4
         val valuesLength = sparseCount * 12 // VEC3 FLOAT values
         val binSize = valuesOffset + valuesLength
+        val indicesTargetJson = indicesTarget?.let { ",\"target\":$it" } ?: ""
+        val valuesTargetJson = valuesTarget?.let { ",\"target\":$it" } ?: ""
         val json = """
             {"asset":{"version":"2.0"},"buffers":[{"byteLength":$binSize}],
-             "bufferViews":[{"buffer":0,"byteLength":${indices.size}},
-                            {"buffer":0,"byteOffset":$valuesOffset,"byteLength":$valuesLength}],
+             "bufferViews":[{"buffer":0,"byteLength":${indices.size}$indicesTargetJson},
+                            {"buffer":0,"byteOffset":$valuesOffset,"byteLength":$valuesLength$valuesTargetJson}],
              "accessors":[{"componentType":5126,"count":5,"type":"VEC3",
                "sparse":{"count":$sparseCount,
                  "indices":{"bufferView":0,"componentType":$componentType},
@@ -82,7 +89,8 @@ class GlbParserFileTest {
         indexBytes: ByteArray,
         componentType: Int = 5121,
         byteStride: Int? = null,
-        target: Int? = null
+        target: Int? = null,
+        positionTarget: Int? = null
     ): ByteArray {
         val componentSize = when (componentType) {
             5121 -> 1
@@ -98,9 +106,10 @@ class GlbParserFileTest {
         val binSize = (declaredBufferLength + 3) / 4 * 4
         val strideJson = byteStride?.let { ",\"byteStride\":$it" } ?: ""
         val targetJson = target?.let { ",\"target\":$it" } ?: ""
+        val positionTargetJson = positionTarget?.let { ",\"target\":$it" } ?: ""
         val json = """
             {"asset":{"version":"2.0"},"buffers":[{"byteLength":$declaredBufferLength}],
-             "bufferViews":[{"buffer":0,"byteLength":36},
+             "bufferViews":[{"buffer":0,"byteLength":36$positionTargetJson},
                             {"buffer":0,"byteOffset":36,"byteLength":$indexViewLength$strideJson$targetJson}],
              "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
                           {"bufferView":1,"componentType":$componentType,"count":$count,"type":"SCALAR"}],
@@ -725,6 +734,44 @@ class GlbParserFileTest {
         }
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validElementTarget).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validElementTarget)).parseStatus)
+    }
+
+    @Test
+    fun `buffer view targets match glTF values and accessor roles`() {
+        val invalidTarget = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],"bufferViews":[{"buffer":0,"byteLength":4,"target":12345}]}""",
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalidTarget).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalidTarget)).parseStatus)
+
+        val wrongVertexTarget = indexedPrimitiveGlb(
+            byteArrayOf(0, 1, 2),
+            positionTarget = 34963
+        )
+        val validVertexTarget = indexedPrimitiveGlb(
+            byteArrayOf(0, 1, 2),
+            positionTarget = 34962
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(wrongVertexTarget).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(wrongVertexTarget)).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validVertexTarget).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validVertexTarget)).parseStatus)
+
+        val wrongSparseIndexTarget = sparseAccessorGlb(
+            componentType = 5121,
+            indices = byteArrayOf(0),
+            indicesTarget = 34962
+        )
+        val wrongSparseValueTarget = sparseAccessorGlb(
+            componentType = 5121,
+            indices = byteArrayOf(0),
+            valuesTarget = 34962
+        )
+        listOf(wrongSparseIndexTarget, wrongSparseValueTarget).forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test

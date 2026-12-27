@@ -15167,3 +15167,41 @@ meldet eine Ueberschreitung jetzt als eigenen, lokalisierten
 Modell-Groessenfehler.
 
 *ThreeD — 3D-Modelle aus Online-Viewern extrahieren. Nur freie Komponenten.*
+
+## 173. Buffer-View-Targets muessen zur Nutzung passen
+
+### Befund
+
+Der GLB-Parser pruefte den `target`-Wert nur bei direkten Primitive-Indizes.
+Andere Views mit beliebigen Enum-Werten wurden akzeptiert; ein BufferView,
+der Mesh-Attribute speichert, konnte sogar als `ELEMENT_ARRAY_BUFFER`
+markiert sein. Bei Sparse-Accessors fehlte eine weitere Regel: Deren Index-
+und Werte-Views duerfen `target` gar nicht definieren.
+
+Damit konnte die Analyse strukturell ungueltige glTF-Dateien als erfolgreich
+analysiert melden. Renderer koennen anhand dieses Hinweises unterschiedliche
+GPU-Pufferpfade waehlen; widerspruechliche Werte koennen dazu fuehren, dass
+Geometrie falsch verarbeitet oder verworfen wird.
+
+### Fix
+
+- Jeder definierte `bufferView.target` muss einer der beiden glTF-Werte
+  `34962` (ARRAY_BUFFER) oder `34963` (ELEMENT_ARRAY_BUFFER) sein.
+- Ein direkt von einem Vertex-Attribut oder Morph-Attribut verwendeter
+  BufferView darf nur `34962` oder keinen `target` haben.
+- Sparse-Index- und Sparse-Werte-Views duerfen `target` nicht definieren.
+- Die bereits vorhandene Regel fuer Primitive-Indizes bleibt bestehen:
+  dort ist nur `34963` oder kein `target` zulaessig.
+
+### Gegenprobe
+
+`GlbParserFileTest` prueft gueltige und ungueltige Targets sowie falsche
+Rollen-Zuordnungen bei Vertex- und Sparse-Views. Jeder Fall wird sowohl ueber
+den ByteArray- als auch den Datei-Parser geprueft.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Sparse Accessor Indices“, „Sparse
+Accessor Values“, „Vertex Attributes“ und „Topology and Connectivity“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1062 Kotlin-Tests, JS
+236/236.
