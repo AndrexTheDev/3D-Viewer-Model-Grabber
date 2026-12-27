@@ -3058,6 +3058,27 @@ Deltas, eine UV-Semantik ohne erforderliche Erweiterung sowie falsche Typen.
 Quelle: KhronosGroup/glTF, `KHR_mesh_quantization`-Spezifikation —
 https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_mesh_quantization/README.md
 
+### 32.2.21 Primitive-Indizes müssen gültige Vertexreferenzen sein
+
+Die Prüfung verlangte bereits einen nicht normalisierten `SCALAR`-Accessor
+mit UBYTE, USHORT oder UINT. Sie las aber die Indexwerte selbst nicht. Damit
+konnten Werte außerhalb der Vertex-Accessors oder der jeweilige Maximalwert
+des Index-Komponententyps als gültiges Modell erscheinen. Außerdem sind für
+direkte Primitive-Index-Views `byteStride` unzulässig; ein vorhandenes `target`
+muss `ELEMENT_ARRAY_BUFFER` sein.
+
+Indexwerte aus dem GLB-BIN-Chunk werden jetzt blockweise dekodiert. Jeder Wert
+muss kleiner als `POSITION.count` und ungleich dem maximalen UBYTE-, USHORT-
+oder UINT-Wert sein. Direkte Index-Views dürfen keinen Stride haben; ihr
+`target` darf fehlen oder `34963` sein. Externe URI-Buffer werden nicht
+heruntergeladen, daher bleiben deren Indexwerte ungeprüft; Referenzen und
+Bytebereiche werden weiterhin geprüft. Tests decken alle drei Integerbreiten,
+Ungültigwerte, Stride und Target über beide Parser-Einstiege ab.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Vertex Attributes“ und „Topology
+and Connectivity“ —
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
 ### 32.3 Die Dauer war der Endzeitpunkt
 
 ```kotlin
