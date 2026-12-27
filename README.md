@@ -176,7 +176,7 @@ Room 2.8.5, SceneView 4.79.0, KSP 2.3.15.
 
 ## Tests
 
-1064 Unit-Tests laufen ohne Emulator in der CI, dazu 236 JS-Tests der
+1065 Unit-Tests laufen ohne Emulator in der CI, dazu 236 JS-Tests der
 Extraktions-Skripte (`node tools/js-tests/run.js`, ohne Abhängigkeiten).
 
 Dazu kommen zwei Ebenen, die nicht in der Testzahl stecken:
