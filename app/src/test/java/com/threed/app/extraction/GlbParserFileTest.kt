@@ -1,6 +1,7 @@
 package com.threed.app.extraction
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -13,10 +14,10 @@ import java.nio.ByteOrder
  * Parser ueber den Dateipfad statt ueber ein ByteArray.
  *
  * Der Unterschied ist nicht kosmetisch: Vorher las `parse(file)` die
- * komplette Datei ein, um an den JSON-Chunk zu kommen. Bei einer 96-MB-GLB
- * (Obergrenze des Downloads) sind das 96 MB Heap fuer einen Chunk, der
- * typischerweise wenige Kilobyte gross ist — der Weg in einen
- * OutOfMemoryError direkt nach dem erfolgreichen Download.
+ * komplette Datei ein, um an den JSON-Chunk zu kommen. Schon bei einer
+ * 96-MB-GLB sind das 96 MB Heap fuer einen Chunk, der typischerweise wenige
+ * Kilobyte gross ist — der Weg in einen OutOfMemoryError direkt nach dem
+ * erfolgreichen Download.
  */
 class GlbParserFileTest {
 
@@ -24,9 +25,16 @@ class GlbParserFileTest {
     val temp = TemporaryFolder()
 
     private fun glbBytes(jsonText: String, binSize: Int): ByteArray {
-        val jsonBytes = jsonText.toByteArray(Charsets.UTF_8)
+        val hasBuffers = jsonText.contains("\"buffers\"")
+        val jsonWithBuffer = if (binSize > 0 && !hasBuffers) {
+            jsonText.replaceFirst("{", "{\"buffers\":[{\"byteLength\":$binSize}],")
+        } else {
+            jsonText
+        }
+        val jsonBytes = jsonWithBuffer.toByteArray(Charsets.UTF_8)
         val jsonPadded = ((jsonBytes.size + 3) / 4) * 4
-        val total = 12 + 8 + jsonPadded + 8 + binSize
+        val hasBin = binSize > 0
+        val total = 12 + 8 + jsonPadded + if (hasBin) 8 + binSize else 0
         val buffer = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(0x46546C67)
         buffer.putInt(2)
@@ -35,10 +43,39 @@ class GlbParserFileTest {
         buffer.putInt(0x4E4F534A)
         buffer.put(jsonBytes)
         repeat(jsonPadded - jsonBytes.size) { buffer.put(' '.code.toByte()) }
-        buffer.putInt(binSize)
-        buffer.putInt(0x004E4942)
-        repeat(binSize) { buffer.put(0) }
+        if (hasBin) {
+            buffer.putInt(binSize)
+            buffer.putInt(0x004E4942)
+            repeat(binSize) { buffer.put(0) }
+        }
         return buffer.array()
+    }
+
+    private fun sparseAccessorGlb(componentType: Int, indices: ByteArray): ByteArray {
+        val componentSize = when (componentType) {
+            5121 -> 1
+            5123 -> 2
+            5125 -> 4
+            else -> error("unsupported sparse index component type")
+        }
+        require(indices.size % componentSize == 0)
+        val sparseCount = indices.size / componentSize
+        val valuesOffset = (indices.size + 3) / 4 * 4
+        val valuesLength = sparseCount * 12 // VEC3 FLOAT values
+        val binSize = valuesOffset + valuesLength
+        val json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":$binSize}],
+             "bufferViews":[{"buffer":0,"byteLength":${indices.size}},
+                            {"buffer":0,"byteOffset":$valuesOffset,"byteLength":$valuesLength}],
+             "accessors":[{"componentType":5126,"count":5,"type":"VEC3",
+               "sparse":{"count":$sparseCount,
+                 "indices":{"bufferView":0,"componentType":$componentType},
+                 "values":{"bufferView":1}}}]}
+        """.trimIndent()
+        val bytes = glbBytes(json, binSize)
+        val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        indices.copyInto(bytes, 20 + jsonLength + 8)
+        return bytes
     }
 
     private var counter = 0
@@ -51,6 +88,7 @@ class GlbParserFileTest {
     fun `parses metadata from file`() {
         val json = """{"asset":{"version":"2.0","generator":"Test"},"meshes":[{},{}],"nodes":[{}]}"""
         val stats = GlbParser.parse(write(glbBytes(json, binSize = 64)))
+        assertTrue(stats.metadataAvailable)
         assertEquals(2, stats.meshCount)
         assertEquals(1, stats.nodeCount)
         assertEquals("Test", stats.generator)
@@ -65,6 +103,584 @@ class GlbParserFileTest {
         val large = GlbParser.parse(write(glbBytes(json, binSize = 4 * 1024 * 1024)))
         assertEquals(small.meshCount, large.meshCount)
         assertEquals(small.generator, large.generator)
+    }
+
+    @Test
+    fun `JSON chunks above the analysis limit are skipped by both entry points`() {
+        // Ein grosser, aber valider JSON-Chunk darf beim Parsen nicht als
+        // ByteArray, String und vollstaendiger JsonElement-Baum im Heap landen.
+        val json = """{"asset":{"version":"2.0","generator":"large"}}"""
+            .toByteArray(Charsets.UTF_8)
+        val jsonLength = 8 * 1024 * 1024 + 4
+        val totalLength = 20 + jsonLength
+        val bytes = ByteArray(totalLength) { ' '.code.toByte() }
+        val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        header.putInt(0x46546C67)
+        header.putInt(2)
+        header.putInt(totalLength)
+        header.putInt(jsonLength)
+        header.putInt(0x4E4F534A)
+        System.arraycopy(json, 0, bytes, 20, json.size)
+
+        assertTrue(
+            "ByteArray-Parser muss grosse JSON-Chunks ueberspringen",
+            GlbParser.parse(bytes).isEmpty
+        )
+        assertFalse(GlbParser.parse(bytes).metadataAvailable)
+        val fileStats = GlbParser.parse(write(bytes))
+        assertTrue("Datei-Parser muss grosse JSON-Chunks ueberspringen", fileStats.isEmpty)
+        assertFalse(fileStats.metadataAvailable)
+        assertEquals(GlbParser.ParseStatus.OVERSIZED_JSON, fileStats.parseStatus)
+    }
+
+    @Test
+    fun `embedded buffer length must fit the padded BIN chunk`() {
+        val json = """{"asset":{"version":"2.0"},"buffers":[{"byteLength":68}]}"""
+        val malformed = glbBytes(json, binSize = 64)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(malformed).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(malformed)).parseStatus)
+
+        val missingBin = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingBin).parseStatus)
+        val unreferencedBin = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[]}""",
+            binSize = 64
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(unreferencedBin).parseStatus)
+
+        // GLB darf den BIN-Chunk mit bis zu drei Padding-Bytes auffuellen.
+        val padded = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":61}]}""",
+            binSize = 64
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(padded).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(padded)).parseStatus)
+    }
+
+    @Test
+    fun `non first GLB buffers must declare an external URI`() {
+        val missingUri = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "buffers":[{"byteLength":4},{"byteLength":4}]}
+            """.trimIndent(),
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUri).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(missingUri)).parseStatus)
+
+        val externalBuffer = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "buffers":[{"byteLength":4},{"uri":"external.bin","byteLength":4}]}
+            """.trimIndent(),
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(externalBuffer).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(externalBuffer)).parseStatus)
+    }
+
+    @Test
+    fun `bufferView ranges stay within their declared buffer`() {
+        val json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":64}],
+             "bufferViews":[{"buffer":0,"byteOffset":60,"byteLength":8}]}
+        """.trimIndent()
+        val outOfRange = glbBytes(json, binSize = 64)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(outOfRange).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(outOfRange)).parseStatus)
+        val invalidIndex = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":64}],
+                 "bufferViews":[{"buffer":1,"byteOffset":0,"byteLength":8}]}
+            """.trimIndent(),
+            binSize = 64
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalidIndex).parseStatus)
+
+        val atBoundary = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":64}],
+                 "bufferViews":[{"buffer":0,"byteOffset":56,"byteLength":8}]}
+            """.trimIndent(),
+            binSize = 64
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(atBoundary).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(atBoundary)).parseStatus)
+    }
+
+    @Test
+    fun `primitive indices accessor must not be normalized`() {
+        val bytes = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                 "bufferViews":[{"buffer":0,"byteLength":24}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                              {"bufferView":0,"componentType":5123,"count":3,"type":"SCALAR","normalized":true}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}
+            """.trimIndent(),
+            binSize = 24
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+    }
+
+    @Test
+    fun `mesh attribute semantics require their defined element types`() {
+        val invalidAttributes = listOf(
+            "NORMAL" to "SCALAR",
+            "TANGENT" to "VEC3",
+            "TEXCOORD_0" to "VEC3",
+            "COLOR_0" to "SCALAR",
+            "JOINTS_0" to "VEC3",
+            "WEIGHTS_0" to "SCALAR",
+            "TEXCOORD_" to "VEC2"
+        )
+        invalidAttributes.forEach { (semantic, type) ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
+                     "bufferViews":[{"buffer":0,"byteLength":16}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                                  {"bufferView":0,"componentType":5126,"count":1,"type":"$type"}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0,"$semantic":1}}]}]}
+                """.trimIndent(),
+                binSize = 16
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `normalized accessor flag must match its component type`() {
+        val normalizedFloat = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],
+                 "bufferViews":[{"buffer":0,"byteLength":12}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,
+                               "type":"VEC3","normalized":true}]}
+            """.trimIndent(),
+            binSize = 12
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(normalizedFloat).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(normalizedFloat)).parseStatus)
+
+        val normalizedString = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],
+                 "bufferViews":[{"buffer":0,"byteLength":12}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,
+                               "type":"VEC3","normalized":"false"}]}
+            """.trimIndent(),
+            binSize = 12
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(normalizedString).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(normalizedString)).parseStatus)
+
+        val normalizedUnsignedByte = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],
+                 "bufferViews":[{"buffer":0,"byteLength":3}],
+                 "accessors":[{"bufferView":0,"componentType":5121,"count":1,
+                               "type":"VEC3","normalized":true}]}
+            """.trimIndent(),
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(normalizedUnsignedByte).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(normalizedUnsignedByte)).parseStatus)
+    }
+
+    @Test
+    fun `invalid bufferView stride is rejected even when unused`() {
+        val invalidStride = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":8}],
+                 "bufferViews":[{"buffer":0,"byteLength":8,"byteStride":2}]}
+            """.trimIndent(),
+            binSize = 8
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalidStride).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalidStride)).parseStatus)
+    }
+
+    @Test
+    fun `accessor data must fit its bufferView`() {
+        val outOfRange = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
+                 "bufferViews":[{"buffer":0,"byteLength":16}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"VEC3"}]}
+            """.trimIndent(),
+            binSize = 16
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(outOfRange).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(outOfRange)).parseStatus)
+
+        val exactFit = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                 "bufferViews":[{"buffer":0,"byteLength":24}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"VEC3"}]}
+            """.trimIndent(),
+            binSize = 24
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(exactFit).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(exactFit)).parseStatus)
+
+        val missingView = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],
+                 "accessors":[{"componentType":5126,"count":1,"type":"VEC3"}]}
+            """.trimIndent(),
+            binSize = 12
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingView).parseStatus)
+    }
+
+    @Test
+    fun `mesh accessor references must resolve to declared accessors`() {
+        val invalidPrimitives = listOf(
+            """{"attributes":{"POSITION":1}}""",
+            """{"attributes":{"POSITION":"0"}}""",
+            """{"attributes":{"POSITION":0},"indices":1}""",
+            """{"attributes":{"POSITION":0},"material":1}""",
+            """{"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}"""
+        )
+        invalidPrimitives.forEach { primitive ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":12}],
+                     "bufferViews":[{"buffer":0,"byteLength":12}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+                     "meshes":[{"primitives":[$primitive]}]}
+                """.trimIndent(),
+                binSize = 12
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `primitive mode outside the glTF enum is rejected`() {
+        val bytes = glbBytes(
+            """{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"mode":7}]}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+    }
+
+    @Test
+    fun `texture and image references must resolve`() {
+        val invalidReferences = listOf(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"image.png"}],"textures":[{"source":1}]}""",
+            """{"asset":{"version":"2.0"},"images":[{"uri":"image.png"}],"samplers":[{}],"textures":[{"source":0,"sampler":1}]}""",
+            """{"asset":{"version":"2.0"},"images":[{"uri":"image.png"}],"textures":[{"source":0}],"materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}]}""",
+            """{"asset":{"version":"2.0"},"images":[{"bufferView":0,"mimeType":"image/png"}]}"""
+        )
+        invalidReferences.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `node scene and skin references must resolve`() {
+        val invalidGraphs = listOf(
+            """{"asset":{"version":"2.0"},"nodes":[{"mesh":1}],"meshes":[{}]}""",
+            """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[1]}],"nodes":[{}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{}],"skins":[{"joints":[1]}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[0]}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[2]},{"children":[2]},{}]}""",
+            """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[1]}],"nodes":[{"children":[1]},{}]}"""
+        )
+        invalidGraphs.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `animation channels must resolve sampler and accessor references`() {
+        val invalidAnimations = listOf(
+            """{"channels":[{"target":{"node":0,"path":"rotation"},"sampler":1}],"samplers":[{"input":0,"output":1}]}""",
+            """{"channels":[{"target":{"node":0,"path":"rotation"},"sampler":0}],"samplers":[{"input":0,"output":2}]}"""
+        )
+        invalidAnimations.forEach { animation ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":20}],
+                     "bufferViews":[{"buffer":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":16}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"SCALAR"},
+                                  {"bufferView":1,"componentType":5126,"count":1,"type":"VEC4"}],
+                     "animations":[$animation]}
+                """.trimIndent(),
+                binSize = 20
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `vertex attribute accessor counts must agree`() {
+        val mismatchedCounts = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                 "bufferViews":[{"buffer":0,"byteLength":24}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                              {"bufferView":0,"componentType":5126,"count":2,"type":"VEC3"}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}]}
+            """.trimIndent(),
+            binSize = 24
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(mismatchedCounts).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(mismatchedCounts)).parseStatus)
+    }
+
+    @Test
+    fun `morph targets require valid core or quantization extension attributes`() {
+        listOf("POSITION", "NORMAL", "TANGENT").forEach { semantic ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                     "bufferViews":[{"buffer":0,"byteLength":24}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                                  {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"$semantic":1}]}]}]}
+                """.trimIndent(),
+                binSize = 24
+            )
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val quantizedTexcoordTarget = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_mesh_quantization"],
+                 "extensionsRequired":["KHR_mesh_quantization"],
+                 "buffers":[{"byteLength":16}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":4}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                              {"bufferView":1,"componentType":5122,"count":1,"type":"VEC2"}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"TEXCOORD_0":1}]}]}]}
+            """.trimIndent(),
+            binSize = 16
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(quantizedTexcoordTarget).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(quantizedTexcoordTarget)).parseStatus)
+
+        val quantizedNormalTarget = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_mesh_quantization"],
+                 "extensionsRequired":["KHR_mesh_quantization"],
+                 "buffers":[{"byteLength":16}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":4,"byteStride":4}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                              {"bufferView":1,"componentType":5120,"count":1,"type":"VEC3","normalized":true}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"NORMAL":1}]}]}]}
+            """.trimIndent(),
+            binSize = 16
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(quantizedNormalTarget).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(quantizedNormalTarget)).parseStatus)
+
+        val invalidUnsignedQuantizedPosition = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_mesh_quantization"],
+                 "extensionsRequired":["KHR_mesh_quantization"],
+                 "buffers":[{"byteLength":16}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":4,"byteStride":4}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                              {"bufferView":1,"componentType":5121,"count":1,"type":"VEC3","normalized":true}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":1}]}]}]}
+            """.trimIndent(),
+            binSize = 16
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalidUnsignedQuantizedPosition).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalidUnsignedQuantizedPosition)).parseStatus)
+
+        val invalidTargets = listOf(
+            """{"TEXCOORD_0":1}""" to "VEC2",
+            """{"NORMAL":1}""" to "VEC4"
+        )
+        invalidTargets.forEach { (target, type) ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                     "bufferViews":[{"buffer":0,"byteLength":24}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                                  {"bufferView":0,"componentType":5126,"count":1,"type":"$type"}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[$target]}]}]}
+                """.trimIndent(),
+                binSize = 24
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `primitive indices require unsigned scalar accessors`() {
+        val invalidIndexAccessors = listOf(
+            """{"bufferView":1,"componentType":5126,"count":3,"type":"SCALAR"}""",
+            """{"bufferView":1,"componentType":5123,"count":3,"type":"VEC2"}"""
+        )
+        invalidIndexAccessors.forEach { accessor ->
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                     "bufferViews":[{"buffer":0,"byteLength":12},
+                                    {"buffer":0,"byteOffset":12,"byteLength":12}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                                  $accessor],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}
+                """.trimIndent(),
+                binSize = 24
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `sparse accessor references are bounded too`() {
+        val valid = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
+                 "bufferViews":[{"buffer":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":12}],
+                 "accessors":[{"componentType":5126,"count":3,"type":"VEC3",
+                   "sparse":{"count":1,"indices":{"bufferView":0,"componentType":5121},
+                             "values":{"bufferView":1}}}]}
+            """.trimIndent(),
+            binSize = 16
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        val outOfRangeValues = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
+                 "bufferViews":[{"buffer":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":8}],
+                 "accessors":[{"componentType":5126,"count":3,"type":"VEC3",
+                   "sparse":{"count":1,"indices":{"bufferView":0,"componentType":5121},
+                             "values":{"bufferView":1}}}]}
+            """.trimIndent(),
+            binSize = 16
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(outOfRangeValues).parseStatus)
+    }
+
+    @Test
+    fun `BIN-backed sparse indices must be strictly increasing and in range`() {
+        val invalidIndices = listOf(
+            5121 to byteArrayOf(2, 1),
+            5121 to byteArrayOf(1, 1),
+            5121 to byteArrayOf(5, 0),
+            5123 to byteArrayOf(0, 0, 5, 0),
+            5125 to byteArrayOf(0, 0, 0, 0, -1, -1, -1, -1)
+        )
+        invalidIndices.forEach { (componentType, data) ->
+            val bytes = sparseAccessorGlb(componentType, data)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `BIN-backed sparse indices decode unsigned component widths`() {
+        val validIndices = listOf(
+            5121 to byteArrayOf(0, 2),
+            5123 to byteArrayOf(0, 0, 2, 0),
+            5125 to byteArrayOf(0, 0, 0, 0, 2, 0, 0, 0)
+        )
+        validIndices.forEach { (componentType, data) ->
+            val bytes = sparseAccessorGlb(componentType, data)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `truncated BIN chunk is rejected by both entry points`() {
+        val bytes = glbBytes("""{"asset":{"version":"2.0"},"meshes":[{}]}""", 64)
+        val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        val binHeaderOffset = 20 + jsonLength
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(binHeaderOffset, 68)
+
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+    }
+
+    @Test
+    fun `header-only GLB is rejected as an invalid container`() {
+        val bytes = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x46546C67)
+            .putInt(2)
+            .putInt(12)
+            .array()
+
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+    }
+
+    @Test
+    fun `declared total length must match the physical file`() {
+        val original = glbBytes("""{"asset":{"version":"2.0"},"meshes":[{}]}""", 8)
+        for (declaredLength in listOf(original.size - 4, original.size + 4)) {
+            val malformed = original.copyOf()
+            ByteBuffer.wrap(malformed).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(8, declaredLength)
+
+            assertFalse(GlbParser.parse(malformed).metadataAvailable)
+            assertFalse(GlbParser.parse(write(malformed)).metadataAvailable)
+        }
+    }
+
+    @Test
+    fun `truncated JSON chunk is rejected even when its prefix is valid JSON`() {
+        val bytes = glbBytes("""{"asset":{"version":"2.0"},"meshes":[{}]}""", 0)
+        val declaredChunkLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            .getInt(12)
+        ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(12, declaredChunkLength + 4)
+
+        assertFalse(GlbParser.parse(bytes).metadataAvailable)
+        assertFalse(GlbParser.parse(write(bytes)).metadataAvailable)
+    }
+
+    @Test
+    fun `JSON syntax and UTF-8 must be strict in both parser entry points`() {
+        val lenientJson = glbBytes(
+            """{"asset":{version:"2.0"},"meshes":[{}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(lenientJson).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(lenientJson)).parseStatus)
+
+        val invalidUtf8 = glbBytes(
+            """{"asset":{"version":"2.0","generator":"X"},"meshes":[{}]}""",
+            binSize = 0
+        )
+        val generatorByte = invalidUtf8.indexOf('X'.code.toByte())
+        assertTrue("Test-GLB muss den Generator-Text enthalten", generatorByte >= 20)
+        invalidUtf8[generatorByte] = 0xFF.toByte()
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalidUtf8).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalidUtf8)).parseStatus)
     }
 
     @Test

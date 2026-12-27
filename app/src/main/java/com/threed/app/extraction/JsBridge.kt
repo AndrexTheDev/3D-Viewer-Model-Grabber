@@ -218,6 +218,8 @@ class JsBridge(
             } catch (e: ModelRepository.DownloadException) {
                 // Ehrlich benennen, was fehlt, statt "Speichern fehlgeschlagen".
                 when (e.reason) {
+                    ModelRepository.DownloadException.Reason.NOT_A_MODEL ->
+                        pushError(BridgeMessages.Kind.NOT_A_MODEL)
                     ModelRepository.DownloadException.Reason.MISSING_SIBLINGS ->
                         pushError(BridgeMessages.Kind.GLTF_MISSING_SIBLINGS, e.detail.joinToString(", "))
                     ModelRepository.DownloadException.Reason.TOO_LARGE ->
@@ -720,6 +722,9 @@ class JsBridge(
      */
     private fun reportFidelity(jobId: String, stats: GlbParser.Stats) {
         val expected = exportExpectations.take(jobId) ?: return
+        // Nicht analysierbare GLBs (z. B. mit zu grossem JSON-Chunk) duerfen
+        // nicht als Export mit null Animationen/Materialien bewertet werden.
+        if (!stats.metadataAvailable) return
         val outcome = ExportFidelity.check(
             expected = expected,
             actual = ExportFidelity.Actual(

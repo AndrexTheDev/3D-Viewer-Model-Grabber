@@ -12,12 +12,14 @@ import kotlinx.serialization.json.long
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 
 /**
  * Reiner Kotlin-GLB-Parser (keine Android-Abhängigkeit, unit-testbar).
- * Liest Header + JSON-Chunk und extrahiert Metadaten/Statistiken:
- * Vertex-/Triangle-Zahl, Meshes, Nodes, Materialien, Texturen,
- * Animationen, Skins, Morph Targets, Kompression, asset-Info.
+ * Liest Header + JSON-Chunk, prüft Chunkgrenzen und extrahiert
+ * Metadaten/Statistiken: Vertex-/Triangle-Zahl, Meshes, Nodes, Materialien,
+ * Texturen, Animationen, Skins, Morph Targets, Kompression, asset-Info.
  *
  * GLB-Layout (glTF 2.0):
  *  Header (12 B): magic "glTF" (0x46546C67), version, length
@@ -28,10 +30,26 @@ object GlbParser {
 
     private const val GLB_MAGIC = 0x46546C67
     private const val CHUNK_TYPE_JSON = 0x4E4F534A
+    private const val CHUNK_TYPE_BIN = 0x004E4942
 
-    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    // JsonElement + decoded String need several times the raw chunk size.
+    // A model-size setting of 0 means unlimited, so a valid but enormous
+    // JSON chunk must not be allowed to exhaust the app heap during analysis.
+    private const val MAX_JSON_CHUNK_BYTES = 8 * 1024 * 1024
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = false }
+
+    enum class ParseStatus {
+        /** Header, JSON-chunk bounds or JSON content are malformed. */
+        INVALID,
+        /** JSON was parsed and statistics are available (including zero counts). */
+        ANALYZED,
+        /** Header and JSON-chunk bounds are valid, but JSON exceeds the analysis limit. */
+        OVERSIZED_JSON
+    }
 
     data class Stats(
+        val parseStatus: ParseStatus = ParseStatus.INVALID,
         val vertexCount: Long? = null,
         val triangleCount: Long? = null,
         /** Anzahl der Primitive ueber alle Meshes (ein Mesh kann mehrere haben). */
@@ -131,21 +149,24 @@ object GlbParser {
          * "leer" heisst hier "der Parser hat nichts erkannt". Ein Modell mit
          * Punkten oder Linien ist das Gegenteil.
          */
+        /** True only when the JSON was parsed successfully; false is not a zero count. */
+        val metadataAvailable: Boolean
+            get() = parseStatus == ParseStatus.ANALYZED
+
         val isEmpty: Boolean
             get() = meshCount == null && nodeCount == null &&
                 pointCount == null && lineCount == null
     }
 
     /**
-     * Liest nur, was der Parser braucht: 12 Byte Header, 8 Byte
-     * Chunk-Kopf, dann den JSON-Chunk.
+     * Liest Header und JSON-Chunk gezielt von der Platte und prueft die
+     * Grenzen nachfolgender Chunks, ohne deren Nutzdaten einzulesen.
      *
      * Vorher stand hier `parse(file.readBytes())` — das lud die ganze
-     * Datei in den Heap. Eine 96-MB-GLB (die Obergrenze des Downloads)
-     * belegt als ByteArray rund 96 MB, und der JSON-Chunk ist davon
-     * typischerweise nur ein Bruchteil. Auf einem Geraet mit wenig
-     * Speicher war das der Weg in einen OutOfMemoryError, direkt nach
-     * dem erfolgreichen Download.
+     * Datei in den Heap. Schon eine 96-MB-GLB belegt als ByteArray rund
+     * 96 MB, und der JSON-Chunk ist davon typischerweise nur ein Bruchteil.
+     * Auf einem Geraet mit wenig Speicher war das der Weg in einen
+     * OutOfMemoryError, direkt nach dem erfolgreichen Download.
      */
     fun parse(file: File): Stats = try {
         parseHeaderAndJson(file)
@@ -162,6 +183,7 @@ object GlbParser {
             val headerBuffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
             if (headerBuffer.getInt(0) != GLB_MAGIC) return Stats()
             if (headerBuffer.getInt(4) != 2) return Stats()
+            if (Integer.toUnsignedLong(headerBuffer.getInt(8)) != file.length()) return Stats()
 
             val chunkHeader = ByteArray(8)
             raf.readFully(chunkHeader)
@@ -173,14 +195,40 @@ object GlbParser {
             // Der Chunk darf nicht über das Dateiende hinausreichen —
             // sonst lesen wir Muell aus einem abgebrochenen Download.
             val available = (file.length() - 20).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            if (jsonChunkLength > available) return Stats()
+            if (jsonChunkLength > available || jsonChunkLength % 4 != 0) return Stats()
+            val jsonChunkEnd = 20L + jsonChunkLength
+            val trailing = scanTrailingChunks(raf, jsonChunkEnd, file.length())
+            if (!trailing.valid) return Stats()
+            if (jsonChunkLength > MAX_JSON_CHUNK_BYTES) {
+                return Stats(parseStatus = ParseStatus.OVERSIZED_JSON)
+            }
 
             val jsonBytes = ByteArray(jsonChunkLength)
+            raf.seek(20L)
             raf.readFully(jsonBytes)
             return try {
                 val root = json.parseToJsonElement(
-                    String(jsonBytes, Charsets.UTF_8)
+                    decodeJson(jsonBytes, 0, jsonBytes.size)
                 ).jsonObject
+                val readBinRange: (Long, Int) -> ByteArray? = { offset, length ->
+                    val binDataOffset = trailing.binDataOffset
+                    val binLength = trailing.binLength
+                    if (binDataOffset == null || binLength == null || offset < 0L || length < 0 ||
+                        offset > binLength - length.toLong()
+                    ) {
+                        null
+                    } else {
+                        try {
+                            val data = ByteArray(length)
+                            raf.seek(binDataOffset + offset)
+                            raf.readFully(data)
+                            data
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+                if (!buffersAndViewsFit(root, trailing.binLength, readBinRange)) return Stats()
                 extractStats(root)
             } catch (_: Exception) {
                 Stats()
@@ -195,23 +243,764 @@ object GlbParser {
         if (buffer.getInt(0) != GLB_MAGIC) return Stats()
         val version = buffer.getInt(4)
         if (version != 2) return Stats()
+        if (Integer.toUnsignedLong(buffer.getInt(8)) != bytes.size.toLong()) return Stats()
 
         val jsonChunkLength = buffer.getInt(12)
         if (buffer.getInt(16) != CHUNK_TYPE_JSON) return Stats()
         if (jsonChunkLength <= 0) return Stats()
 
         val jsonStart = 20
-        val jsonEnd = minOf(jsonStart + jsonChunkLength, bytes.size)
-        if (jsonEnd <= jsonStart) return Stats()
+        if (jsonChunkLength > bytes.size - jsonStart || jsonChunkLength % 4 != 0) return Stats()
+        val jsonChunkEnd = jsonStart + jsonChunkLength
+        val trailing = scanTrailingChunks(buffer, jsonChunkEnd, bytes.size)
+        if (!trailing.valid) return Stats()
+        if (jsonChunkLength > MAX_JSON_CHUNK_BYTES) {
+            return Stats(parseStatus = ParseStatus.OVERSIZED_JSON)
+        }
+        val jsonEnd = jsonStart + jsonChunkLength
 
         return try {
             val root = json.parseToJsonElement(
-                String(bytes, jsonStart, jsonEnd - jsonStart, Charsets.UTF_8)
+                decodeJson(bytes, jsonStart, jsonEnd - jsonStart)
             ).jsonObject
+            val readBinRange: (Long, Int) -> ByteArray? = { offset, length ->
+                val binDataOffset = trailing.binDataOffset
+                val binLength = trailing.binLength
+                if (binDataOffset == null || binLength == null || offset < 0L ||
+                    offset > binLength - length.toLong() ||
+                    binDataOffset + offset > bytes.size.toLong() - length.toLong()
+                ) {
+                    null
+                } else {
+                    bytes.copyOfRange(
+                        (binDataOffset + offset).toInt(),
+                        (binDataOffset + offset + length).toInt()
+                    )
+                }
+            }
+            if (!buffersAndViewsFit(root, trailing.binLength, readBinRange)) return Stats()
             extractStats(root)
         } catch (_: Exception) {
             Stats()
         }
+    }
+
+    /** Decodes GLB JSON as strict UTF-8; malformed sequences must not become replacement characters. */
+    private fun decodeJson(bytes: ByteArray, offset: Int, length: Int): String =
+        StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes, offset, length))
+            .toString()
+
+    private data class TrailingChunks(
+        val valid: Boolean,
+        val binLength: Long?,
+        val binDataOffset: Long? = null
+    )
+
+    /** Verifies all trailing chunk boundaries without reading their payloads. */
+    private fun scanTrailingChunks(
+        raf: java.io.RandomAccessFile,
+        start: Long,
+        end: Long
+    ): TrailingChunks {
+        var offset = start
+        var binLength: Long? = null
+        var binDataOffset: Long? = null
+        val chunkHeader = ByteArray(8)
+        while (offset < end) {
+            val headerSize = chunkHeader.size.toLong()
+            if (end - offset < headerSize) return TrailingChunks(false, null)
+            raf.seek(offset)
+            raf.readFully(chunkHeader)
+            val header = ByteBuffer.wrap(chunkHeader).order(ByteOrder.LITTLE_ENDIAN)
+            val chunkLength = Integer.toUnsignedLong(header.getInt(0))
+            val chunkType = header.getInt(4)
+            if (chunkLength % 4L != 0L || chunkType == CHUNK_TYPE_JSON) {
+                return TrailingChunks(false, null)
+            }
+            if (chunkLength > end - offset - headerSize) return TrailingChunks(false, null)
+            if (chunkType == CHUNK_TYPE_BIN) {
+                if (binLength != null || offset != start) return TrailingChunks(false, null)
+                binLength = chunkLength
+                binDataOffset = offset + headerSize
+            }
+            offset += headerSize + chunkLength
+        }
+        return TrailingChunks(offset == end, binLength, binDataOffset)
+    }
+
+    /** ByteArray counterpart to [scanTrailingChunks]. */
+    private fun scanTrailingChunks(buffer: ByteBuffer, start: Int, end: Int): TrailingChunks {
+        var offset = start
+        var binLength: Long? = null
+        var binDataOffset: Long? = null
+        while (offset < end) {
+            if (end - offset < 8) return TrailingChunks(false, null)
+            val chunkLength = Integer.toUnsignedLong(buffer.getInt(offset))
+            val chunkType = buffer.getInt(offset + 4)
+            if (chunkLength % 4L != 0L || chunkType == CHUNK_TYPE_JSON) {
+                return TrailingChunks(false, null)
+            }
+            if (chunkLength > (end - offset - 8).toLong()) return TrailingChunks(false, null)
+            if (chunkType == CHUNK_TYPE_BIN) {
+                if (binLength != null || offset != start) return TrailingChunks(false, null)
+                binLength = chunkLength
+                binDataOffset = offset.toLong() + 8L
+            }
+            offset = (offset.toLong() + 8L + chunkLength).toInt()
+        }
+        return TrailingChunks(offset == end, binLength, binDataOffset)
+    }
+
+    /** Checks declared buffer lengths and every bufferView range without loading payloads. */
+    private fun buffersAndViewsFit(
+        root: JsonObject,
+        binLength: Long?,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val buffersElement = root["buffers"]
+        val buffers = when (buffersElement) {
+            null -> {
+                if (binLength != null) return false
+                emptyList()
+            }
+            is JsonArray -> buffersElement
+            else -> return false
+        }
+
+        if (buffers.isEmpty() && binLength != null) return false
+
+        val bufferLengths = ArrayList<Long>(buffers.size)
+        buffers.forEachIndexed { index, element ->
+            val buffer = element as? JsonObject ?: return false
+            val declaredLength = buffer.longOrNull("byteLength") ?: return false
+            if (declaredLength < 0L) return false
+            if (index == 0) {
+                if ("uri" in buffer) return false
+                if (binLength == null) {
+                    if (declaredLength != 0L) return false
+                } else if (binLength < declaredLength || binLength - declaredLength > 3L) {
+                    return false
+                }
+            } else if (buffer.stringOrNull("uri") == null) {
+                return false
+            }
+            bufferLengths += declaredLength
+        }
+
+        val views = when (val viewsElement = root["bufferViews"]) {
+            null -> emptyList()
+            is JsonArray -> viewsElement
+            else -> return false
+        }
+        val viewObjects = ArrayList<JsonObject>(views.size)
+        views.forEach { element ->
+            val view = element as? JsonObject ?: return false
+            if ("byteStride" in view) {
+                val stride = view.longOrNull("byteStride") ?: return false
+                if (stride !in 4L..252L || stride % 4L != 0L) return false
+            }
+            val bufferIndexLong = view.longOrNull("buffer") ?: return false
+            if (bufferIndexLong < 0L || bufferIndexLong >= bufferLengths.size.toLong()) return false
+            val bufferIndex = bufferIndexLong.toInt()
+            val byteOffset = if ("byteOffset" in view) {
+                view.longOrNull("byteOffset") ?: return false
+            } else {
+                0L
+            }
+            val byteLength = view.longOrNull("byteLength") ?: return false
+            val bufferLength = bufferLengths[bufferIndex]
+            if (byteOffset < 0L || byteLength <= 0L || byteOffset > bufferLength ||
+                byteLength > bufferLength - byteOffset
+            ) {
+                return false
+            }
+            viewObjects += view
+        }
+
+        return accessorRangesFit(root, viewObjects, readBinRange) &&
+            meshAccessorReferencesFit(root) &&
+            animationReferencesFit(root) &&
+            sceneGraphReferencesFit(root) &&
+            textureReferencesFit(root, viewObjects)
+    }
+
+    /** Checks every accessor index used by mesh attributes, indices, and morph targets. */
+    private fun meshAccessorReferencesFit(root: JsonObject): Boolean {
+        val meshesElement = root["meshes"] ?: return true
+        val meshes = meshesElement as? JsonArray ?: return false
+        val accessors = root["accessors"] as? JsonArray ?: JsonArray(emptyList())
+        val accessorCount = accessors.size
+        val materials = optionalArray(root, "materials") ?: return false
+        val meshQuantizationRequired = extensionIsRequired(root, "KHR_mesh_quantization")
+
+        meshes.forEach { meshElement ->
+            val mesh = meshElement as? JsonObject ?: return false
+            val primitivesElement = mesh["primitives"] ?: return@forEach
+            val primitives = primitivesElement as? JsonArray ?: return false
+            primitives.forEach { primitiveElement ->
+                val primitive = primitiveElement as? JsonObject ?: return false
+                if ("mode" in primitive) {
+                    val mode = primitive.longOrNull("mode") ?: return false
+                    if (mode !in 0L..6L) return false
+                }
+                val attributes = primitive["attributes"] as? JsonObject ?: return false
+                val positionIndex = accessorReferenceIndex(attributes["POSITION"] ?: return false, accessorCount)
+                    ?: return false
+                val positionAccessor = accessors[positionIndex] as? JsonObject ?: return false
+                if (positionAccessor.stringOrNull("type") != "VEC3") return false
+                val vertexCount = positionAccessor.longOrNull("count") ?: return false
+                attributes.forEach { (semantic, reference) ->
+                    val attributeIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
+                    val attributeAccessor = accessors[attributeIndex] as? JsonObject ?: return false
+                    if (attributeAccessor.longOrNull("count") != vertexCount) return false
+                    val attributeType = attributeAccessor.stringOrNull("type") ?: return false
+                    if (!attributeTypeFits(semantic, attributeType)) return false
+                }
+                if ("material" in primitive &&
+                    referenceIndex(primitive["material"] ?: return false, materials.size) == null
+                ) {
+                    return false
+                }
+                val indices = primitive["indices"]
+                if (indices != null) {
+                    val indicesAccessorIndex = accessorReferenceIndex(indices, accessorCount) ?: return false
+                    val indicesAccessor = accessors[indicesAccessorIndex] as? JsonObject ?: return false
+                    if (indicesAccessor.stringOrNull("type") != "SCALAR" ||
+                        indicesAccessor.longOrNull("componentType") !in setOf(5121L, 5123L, 5125L)
+                    ) {
+                        return false
+                    }
+                    if (normalizedFlag(indicesAccessor) != false) return false
+                }
+
+                val targetsElement = primitive["targets"]
+                if (targetsElement != null) {
+                    val targets = targetsElement as? JsonArray ?: return false
+                    targets.forEach { targetElement ->
+                        val target = targetElement as? JsonObject ?: return false
+                        target.forEach { (semantic, reference) ->
+                            val targetIndex = accessorReferenceIndex(reference, accessorCount) ?: return false
+                            val targetAccessor = accessors[targetIndex] as? JsonObject ?: return false
+                            if (targetAccessor.longOrNull("count") != vertexCount ||
+                                !morphTargetAttributeFits(semantic, targetAccessor, meshQuantizationRequired)
+                            ) {
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    private fun morphTargetAttributeFits(
+        semantic: String,
+        accessor: JsonObject,
+        meshQuantizationRequired: Boolean
+    ): Boolean {
+        val type = accessor.stringOrNull("type") ?: return false
+        val componentType = accessor.longOrNull("componentType") ?: return false
+        val normalized = normalizedFlag(accessor) ?: return false
+        if (semantic == "POSITION" || semantic == "NORMAL" || semantic == "TANGENT") {
+            if (type != "VEC3") return false
+            if (componentType == 5126L) return !normalized
+            if (!meshQuantizationRequired) return false
+            return when (semantic) {
+                "POSITION" -> componentType in setOf(5120L, 5122L)
+                else -> componentType in setOf(5120L, 5122L) && normalized
+            }
+        }
+        return meshQuantizationRequired &&
+            semanticIndexIsNumeric(semantic, "TEXCOORD_") &&
+            type == "VEC2" && componentType in setOf(5120L, 5122L) && !normalized
+    }
+
+    private fun extensionIsRequired(root: JsonObject, extension: String): Boolean =
+        (root["extensionsRequired"] as? JsonArray)?.any { element ->
+            try {
+                val primitive = element.jsonPrimitive
+                primitive.isString && primitive.content == extension
+            } catch (_: Exception) {
+                false
+            }
+        } == true
+
+    /** Returns null for a present normalized value that is not a JSON boolean. */
+    private fun normalizedFlag(accessor: JsonObject): Boolean? {
+        if ("normalized" !in accessor) return false
+        return try {
+            val value = accessor["normalized"]?.jsonPrimitive ?: return null
+            if (value.isString) null else value.boolean
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun attributeTypeFits(semantic: String, type: String): Boolean = when {
+        semantic == "POSITION" || semantic == "NORMAL" -> type == "VEC3"
+        semantic == "TANGENT" -> type == "VEC4"
+        semantic.startsWith("TEXCOORD_") ->
+            semanticIndexIsNumeric(semantic, "TEXCOORD_") && type == "VEC2"
+        semantic.startsWith("COLOR_") ->
+            semanticIndexIsNumeric(semantic, "COLOR_") && type in setOf("VEC3", "VEC4")
+        semantic.startsWith("JOINTS_") -> semanticIndexIsNumeric(semantic, "JOINTS_") && type == "VEC4"
+        semantic.startsWith("WEIGHTS_") -> semanticIndexIsNumeric(semantic, "WEIGHTS_") && type == "VEC4"
+        else -> true
+    }
+
+    private fun semanticIndexIsNumeric(semantic: String, prefix: String): Boolean {
+        val suffix = semantic.removePrefix(prefix)
+        return suffix.isNotEmpty() && suffix.all { it in '0'..'9' }
+    }
+
+    /** Checks scene, node, mesh, camera, skin, and inverse-bind-matrix references. */
+    private fun sceneGraphReferencesFit(root: JsonObject): Boolean {
+        val nodes = optionalArray(root, "nodes") ?: return false
+        val meshes = optionalArray(root, "meshes") ?: return false
+        val skins = optionalArray(root, "skins") ?: return false
+        val cameras = optionalArray(root, "cameras") ?: return false
+        val scenes = optionalArray(root, "scenes") ?: return false
+        val accessors = optionalArray(root, "accessors") ?: return false
+
+        if ("scene" in root &&
+            referenceIndex(root["scene"] ?: return false, scenes.size) == null
+        ) {
+            return false
+        }
+        scenes.forEach { sceneElement ->
+            val scene = sceneElement as? JsonObject ?: return false
+            val sceneNodes = scene["nodes"] ?: return@forEach
+            val references = sceneNodes as? JsonArray ?: return false
+            if (references.any { referenceIndex(it, nodes.size) == null }) return false
+        }
+
+        val childrenByNode = Array(nodes.size) { mutableListOf<Int>() }
+        val parentCounts = IntArray(nodes.size)
+        nodes.forEachIndexed { nodeIndex, nodeElement ->
+            val node = nodeElement as? JsonObject ?: return false
+            for ((key, count) in listOf(
+                "mesh" to meshes.size,
+                "skin" to skins.size,
+                "camera" to cameras.size
+            )) {
+                val reference = node[key] ?: continue
+                if (referenceIndex(reference, count) == null) return false
+            }
+            val childrenElement = node["children"] ?: return@forEachIndexed
+            val children = childrenElement as? JsonArray ?: return false
+            children.forEach { childReference ->
+                val childIndex = referenceIndex(childReference, nodes.size) ?: return false
+                parentCounts[childIndex]++
+                if (parentCounts[childIndex] > 1) return false
+                childrenByNode[nodeIndex] += childIndex
+            }
+        }
+
+        scenes.forEach { sceneElement ->
+            val sceneNodes = (sceneElement as? JsonObject)?.get("nodes") as? JsonArray ?: return@forEach
+            if (sceneNodes.any { root ->
+                    val index = referenceIndex(root, nodes.size) ?: return false
+                    parentCounts[index] != 0
+                }
+            ) {
+                return false
+            }
+        }
+        if (!nodeHierarchyIsAcyclic(childrenByNode, parentCounts)) return false
+
+        skins.forEach { skinElement ->
+            val skin = skinElement as? JsonObject ?: return false
+            val jointsElement = skin["joints"]
+            val joints = if (jointsElement == null) {
+                emptyList()
+            } else {
+                val array = jointsElement as? JsonArray ?: return false
+                if (array.any { referenceIndex(it, nodes.size) == null }) return false
+                array
+            }
+            if ("skeleton" in skin &&
+                referenceIndex(skin["skeleton"] ?: return false, nodes.size) == null
+            ) {
+                return false
+            }
+            val inverseBindMatrices = skin["inverseBindMatrices"] ?: return@forEach
+            val accessorIndex = referenceIndex(inverseBindMatrices, accessors.size) ?: return false
+            val accessor = accessors[accessorIndex] as? JsonObject ?: return false
+            if (accessor.stringOrNull("type") != "MAT4" ||
+                accessor.longOrNull("componentType") != 5126L ||
+                accessor.longOrNull("count") != joints.size.toLong()
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** Checks image, texture, sampler, and core material texture references. */
+    private fun textureReferencesFit(root: JsonObject, views: List<JsonObject>): Boolean {
+        val images = optionalArray(root, "images") ?: return false
+        val textures = optionalArray(root, "textures") ?: return false
+        val samplers = optionalArray(root, "samplers") ?: return false
+        val materials = optionalArray(root, "materials") ?: return false
+
+        images.forEach { imageElement ->
+            val image = imageElement as? JsonObject ?: return false
+            val hasUri = "uri" in image
+            val hasView = "bufferView" in image
+            if (hasUri == hasView) return false
+            if (hasUri && image.stringOrNull("uri") == null) return false
+            if (hasView) {
+                val viewIndex = referenceIndex(image["bufferView"] ?: return false, views.size)
+                    ?: return false
+                if (views.getOrNull(viewIndex) == null || image.stringOrNull("mimeType") == null) return false
+            }
+        }
+
+        textures.forEach { textureElement ->
+            val texture = textureElement as? JsonObject ?: return false
+            if ("source" in texture &&
+                referenceIndex(texture["source"] ?: return false, images.size) == null
+            ) {
+                return false
+            }
+            if ("sampler" in texture &&
+                referenceIndex(texture["sampler"] ?: return false, samplers.size) == null
+            ) {
+                return false
+            }
+        }
+
+        materials.forEach { materialElement ->
+            val material = materialElement as? JsonObject ?: return false
+            if (!textureInfoFits(material, "normalTexture", textures.size) ||
+                !textureInfoFits(material, "occlusionTexture", textures.size) ||
+                !textureInfoFits(material, "emissiveTexture", textures.size)
+            ) {
+                return false
+            }
+            val pbrElement = material["pbrMetallicRoughness"] ?: return@forEach
+            val pbr = pbrElement as? JsonObject ?: return false
+            if (!textureInfoFits(pbr, "baseColorTexture", textures.size) ||
+                !textureInfoFits(pbr, "metallicRoughnessTexture", textures.size)
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun textureInfoFits(owner: JsonObject, key: String, textureCount: Int): Boolean {
+        val element = owner[key] ?: return true
+        val textureInfo = element as? JsonObject ?: return false
+        val index = textureInfo["index"] ?: return false
+        return referenceIndex(index, textureCount) != null
+    }
+
+    /** Uses Kahn's algorithm so a maliciously deep node chain cannot overflow the call stack. */
+    private fun nodeHierarchyIsAcyclic(
+        childrenByNode: Array<MutableList<Int>>,
+        parentCounts: IntArray
+    ): Boolean {
+        val remainingParents = parentCounts.copyOf()
+        val ready = java.util.ArrayDeque<Int>()
+        remainingParents.indices.forEach { index ->
+            if (remainingParents[index] == 0) ready.addLast(index)
+        }
+        var visited = 0
+        while (ready.isNotEmpty()) {
+            val node = ready.removeFirst()
+            visited++
+            childrenByNode[node].forEach { child ->
+                remainingParents[child]--
+                if (remainingParents[child] == 0) ready.addLast(child)
+            }
+        }
+        return visited == childrenByNode.size
+    }
+
+    private fun optionalArray(root: JsonObject, key: String): JsonArray? =
+        when (val value = root[key]) {
+            null -> JsonArray(emptyList())
+            is JsonArray -> value
+            else -> null
+        }
+
+    private fun referenceIndex(reference: kotlinx.serialization.json.JsonElement, count: Int): Int? =
+        accessorReferenceIndex(reference, count)
+
+    /** Ensures animation channels resolve to real samplers, accessors, and node targets. */
+    private fun animationReferencesFit(root: JsonObject): Boolean {
+        val animationsElement = root["animations"] ?: return true
+        val animations = animationsElement as? JsonArray ?: return false
+        val nodes = root["nodes"] as? JsonArray ?: JsonArray(emptyList())
+        val accessors = root["accessors"] as? JsonArray ?: JsonArray(emptyList())
+
+        animations.forEach { animationElement ->
+            val animation = animationElement as? JsonObject ?: return false
+            val channelsElement = animation["channels"] ?: return@forEach
+            val channels = channelsElement as? JsonArray ?: return false
+            val samplers = when (val samplersElement = animation["samplers"]) {
+                null -> emptyList()
+                is JsonArray -> samplersElement
+                else -> return false
+            }
+            channels.forEach { channelElement ->
+                val channel = channelElement as? JsonObject ?: return false
+                val target = channel["target"] as? JsonObject ?: return false
+                if ("node" in target &&
+                    accessorReferenceIndex(target["node"] ?: return false, nodes.size) == null
+                ) {
+                    return false
+                }
+                val samplerIndex = accessorReferenceIndex(channel["sampler"] ?: return false, samplers.size)
+                    ?: return false
+                val sampler = samplers[samplerIndex] as? JsonObject ?: return false
+                if (accessorReferenceIndex(sampler["input"] ?: return false, accessors.size) == null ||
+                    accessorReferenceIndex(sampler["output"] ?: return false, accessors.size) == null
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private fun accessorReferenceIndex(
+        reference: kotlinx.serialization.json.JsonElement,
+        count: Int
+    ): Int? {
+        val primitive = try {
+            reference.jsonPrimitive
+        } catch (_: Exception) {
+            return null
+        }
+        if (primitive.isString) return null
+        val index = try {
+            primitive.long
+        } catch (_: Exception) {
+            return null
+        }
+        if (index < 0L || index >= count.toLong()) return null
+        return index.toInt()
+    }
+
+    private fun accessorRangesFit(
+        root: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val accessorsElement = root["accessors"] ?: return true
+        val accessors = accessorsElement as? JsonArray ?: return false
+        accessors.forEach { element ->
+            val accessor = element as? JsonObject ?: return false
+            val componentType = accessor.longOrNull("componentType") ?: return false
+            val normalized = normalizedFlag(accessor) ?: return false
+            if (normalized && componentType !in setOf(5120L, 5121L, 5122L, 5123L)) return false
+            val componentSize = when (componentType) {
+                5120L, 5121L -> 1L
+                5122L, 5123L -> 2L
+                5125L, 5126L -> 4L
+                else -> return false
+            }
+            val type = accessor.stringOrNull("type") ?: return false
+            val elementSize = accessorElementSize(type, componentSize) ?: return false
+            val count = accessor.longOrNull("count") ?: return false
+            if (count <= 0L) return false
+
+            if ("bufferView" in accessor) {
+                val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+                    ?: return false
+                if (!accessorRangeFits(accessor, views[viewIndex], count, componentSize, elementSize)) {
+                    return false
+                }
+            } else if (accessor["sparse"] !is JsonObject) {
+                return false
+            }
+
+            val sparse = accessor["sparse"]
+            if (sparse != null && !sparseRangesFit(
+                    sparse as? JsonObject ?: return false,
+                    views,
+                    count,
+                    componentSize,
+                    elementSize,
+                    readBinRange
+                )
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun accessorRangeFits(
+        accessor: JsonObject,
+        view: JsonObject,
+        count: Long,
+        componentSize: Long,
+        elementSize: Long
+    ): Boolean {
+        val accessorOffset = if ("byteOffset" in accessor) {
+            accessor.longOrNull("byteOffset") ?: return false
+        } else {
+            0L
+        }
+        val viewOffset = if ("byteOffset" in view) view.longOrNull("byteOffset") ?: return false else 0L
+        val hasByteStride = "byteStride" in view
+        val byteStride = if (hasByteStride) view.longOrNull("byteStride") ?: return false else elementSize
+        if (accessorOffset < 0L || accessorOffset % componentSize != 0L ||
+            (viewOffset % componentSize + accessorOffset % componentSize) % componentSize != 0L ||
+            byteStride < elementSize ||
+            (hasByteStride && (byteStride % 4L != 0L || byteStride !in 4L..252L))
+        ) {
+            return false
+        }
+        val viewLength = view.longOrNull("byteLength") ?: return false
+        if (accessorOffset > viewLength || elementSize > viewLength - accessorOffset) return false
+        val bytesAfterFirstElement = viewLength - accessorOffset - elementSize
+        return count - 1L <= bytesAfterFirstElement / byteStride
+    }
+
+    private fun sparseRangesFit(
+        sparse: JsonObject,
+        views: List<JsonObject>,
+        accessorCount: Long,
+        componentSize: Long,
+        elementSize: Long,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val sparseCount = sparse.longOrNull("count") ?: return false
+        if (sparseCount <= 0L || sparseCount > accessorCount) return false
+        val indices = sparse["indices"] as? JsonObject ?: return false
+        val values = sparse["values"] as? JsonObject ?: return false
+        val indicesViewIndex = referencedViewIndex(indices.longOrNull("bufferView"), views.size) ?: return false
+        val valuesViewIndex = referencedViewIndex(values.longOrNull("bufferView"), views.size) ?: return false
+        val indicesView = views[indicesViewIndex]
+        val valuesView = views[valuesViewIndex]
+        if ("byteStride" in indicesView || "byteStride" in valuesView) return false
+
+        val indicesComponentSize = when (indices.longOrNull("componentType")) {
+            5121L -> 1L
+            5123L -> 2L
+            5125L -> 4L
+            else -> return false
+        }
+        val indicesOffset = if ("byteOffset" in indices) {
+            indices.longOrNull("byteOffset") ?: return false
+        } else {
+            0L
+        }
+        val valuesOffset = if ("byteOffset" in values) {
+            values.longOrNull("byteOffset") ?: return false
+        } else {
+            0L
+        }
+        if (!packedRangeFits(indicesView, indicesOffset, sparseCount, indicesComponentSize) ||
+            !packedRangeFits(valuesView, valuesOffset, sparseCount, elementSize, componentSize)
+        ) {
+            return false
+        }
+
+        // External buffers cannot be inspected without fetching their URI. For BIN-backed
+        // sparse indices, enforce glTF's strictly increasing, in-accessor index values.
+        if (indicesView.longOrNull("buffer") == 0L) {
+            val viewOffset = indicesView.longOrNull("byteOffset") ?: 0L
+            val absoluteOffset = try {
+                Math.addExact(viewOffset, indicesOffset)
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            if (!sparseIndexValuesFit(
+                    absoluteOffset,
+                    sparseCount,
+                    indicesComponentSize,
+                    accessorCount,
+                    readBinRange
+                )
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun sparseIndexValuesFit(
+        offset: Long,
+        count: Long,
+        componentSize: Long,
+        accessorCount: Long,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val componentType = when (componentSize) {
+            1L -> 5121L
+            2L -> 5123L
+            4L -> 5125L
+            else -> return false
+        }
+        val entriesPerChunk = (64 * 1024L / componentSize).coerceAtLeast(1L)
+        var processed = 0L
+        var previous = -1L
+        while (processed < count) {
+            val entries = minOf(entriesPerChunk, count - processed)
+            val byteCount = (entries * componentSize).toInt()
+            val byteOffset = try {
+                Math.addExact(offset, Math.multiplyExact(processed, componentSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val data = readBinRange(byteOffset, byteCount) ?: return false
+            if (data.size != byteCount) return false
+            val values = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) {
+                val value = when (componentType) {
+                    5121L -> values.get().toLong() and 0xffL
+                    5123L -> values.short.toLong() and 0xffffL
+                    else -> values.int.toLong() and 0xffff_ffffL
+                }
+                if (value >= accessorCount || value <= previous) return false
+                previous = value
+            }
+            processed += entries
+        }
+        return true
+    }
+
+    private fun packedRangeFits(
+        view: JsonObject,
+        byteOffset: Long,
+        count: Long,
+        elementSize: Long,
+        alignment: Long = elementSize
+    ): Boolean {
+        if (byteOffset < 0L || byteOffset % alignment != 0L || "byteStride" in view) return false
+        val viewOffset = if ("byteOffset" in view) view.longOrNull("byteOffset") ?: return false else 0L
+        if ((viewOffset % alignment + byteOffset % alignment) % alignment != 0L) return false
+        val viewLength = view.longOrNull("byteLength") ?: return false
+        if (byteOffset > viewLength) return false
+        return count <= (viewLength - byteOffset) / elementSize
+    }
+
+    private fun referencedViewIndex(index: Long?, size: Int): Int? {
+        if (index == null || index < 0L || index >= size.toLong()) return null
+        return index.toInt()
+    }
+
+    private fun accessorElementSize(type: String, componentSize: Long): Long? = when (type) {
+        "SCALAR" -> componentSize
+        "VEC2" -> componentSize * 2L
+        "VEC3" -> componentSize * 3L
+        "VEC4" -> componentSize * 4L
+        "MAT2", "MAT3", "MAT4" -> {
+            val dimension = type.last().digitToInt()
+            val columnSize = componentSize * dimension
+            val alignedColumnSize = (columnSize + 3L) / 4L * 4L
+            alignedColumnSize * dimension
+        }
+        else -> null
     }
 
     private fun JsonObject.arrayOrNull(key: String): JsonArray? =
@@ -219,14 +1008,14 @@ object GlbParser {
 
     private fun JsonObject.stringOrNull(key: String): String? =
         try {
-            this[key]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+            this[key]?.jsonPrimitive?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         }
 
     private fun JsonObject.longOrNull(key: String): Long? =
         try {
-            this[key]?.jsonPrimitive?.long
+            this[key]?.jsonPrimitive?.takeUnless { it.isString }?.long
         } catch (_: Exception) {
             null
         }
@@ -374,6 +1163,7 @@ object GlbParser {
         val animationInfo = AnimationInfo.analyze(root)
 
         return Stats(
+            parseStatus = ParseStatus.ANALYZED,
             vertexCount = vertices.takeIf { it > 0 },
             triangleCount = triangles.takeIf { it > 0 },
             primitiveCount = primitiveTotal.takeIf { it > 0 },

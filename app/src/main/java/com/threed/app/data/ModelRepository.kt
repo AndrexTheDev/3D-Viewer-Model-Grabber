@@ -552,10 +552,18 @@ class ModelRepository(
         enforceFileSize(file)
         // Metadaten aus dem GLB parsen (nur bei GLB sinnvoll). Liegt die
         // Auswertung schon vor, wird sie übernommen statt neu gelesen.
-        val stats = knownStats ?: if (format == "glb" || ModelDetector.isGlb(readHead(file, 12))) {
+        val isGlb = format == "glb" || ModelDetector.isGlb(readHead(file, 12))
+        val stats = knownStats ?: if (isGlb) {
             GlbParser.parse(file)
         } else {
             GlbParser.Stats()
+        }
+        if (isGlb && stats.parseStatus == GlbParser.ParseStatus.INVALID) {
+            fileStore.delete(file.absolutePath)
+            throw DownloadException(
+                DownloadException.Reason.NOT_A_MODEL,
+                "Ungültige GLB-Datei"
+            )
         }
 
         // URL-Lookup und Insert bilden eine kritische Sequenz. Ohne das

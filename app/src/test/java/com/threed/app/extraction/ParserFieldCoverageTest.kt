@@ -33,6 +33,8 @@ class ParserFieldCoverageTest {
      * Wer hier etwas eintraegt, muss den Grund nennen.
      */
     private val allowedGaps = mapOf(
+        // Parser-Ausführungsstatus steuert Annahme/Metadaten, ist keine Modellstatistik.
+        "parseStatus" to "wird vor dem Speichern ausgewertet, nicht als Modellfeld persistiert",
         // Wird zu cameraCount/hasCameras verdichtet; die Zahl ist die Aussage.
         "hasCameras" to "wird als cameraCount angezeigt",
         // Sammelobjekte, deren Inhalt in Einzelfeldern steckt.

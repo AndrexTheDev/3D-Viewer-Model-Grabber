@@ -1,6 +1,10 @@
 package com.threed.app.extraction
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,9 +20,20 @@ import java.nio.ByteOrder
 class GlbParserTest {
 
     private fun glb(jsonText: String, withBin: Boolean = true): ByteArray {
-        val jsonBytes = jsonText.toByteArray(Charsets.UTF_8)
+        val hasBuffers = jsonText.contains("\"buffers\"")
+        val jsonWithBuffer = if (withBin && !hasBuffers) {
+            jsonText.replaceFirst("{", "{\"buffers\":[{\"byteLength\":16}],")
+        } else {
+            jsonText
+        }
+        val jsonBytes = jsonWithBuffer.toByteArray(Charsets.UTF_8)
         val jsonPadded = ((jsonBytes.size + 3) / 4) * 4
-        val binSize = if (withBin) 16 else 0
+        val declaredBinSize = runCatching {
+            Json.parseToJsonElement(jsonWithBuffer).jsonObject["buffers"]
+                ?.jsonArray?.firstOrNull()?.jsonObject?.get("byteLength")
+                ?.jsonPrimitive?.intOrNull
+        }.getOrNull()
+        val binSize = if (withBin) declaredBinSize ?: 16 else 0
         val total = 12 + 8 + jsonPadded + if (withBin) 8 + binSize else 0
 
         val buffer = ByteBuffer.allocate(total).order(ByteOrder.LITTLE_ENDIAN)
@@ -49,9 +64,14 @@ class GlbParserTest {
               "targets": [{ "POSITION": 0 }]
             }]
           }],
+          "buffers": [{ "byteLength": 360 }],
+          "bufferViews": [
+            { "buffer": 0, "byteOffset": 0, "byteLength": 288 },
+            { "buffer": 0, "byteOffset": 288, "byteLength": 72 }
+          ],
           "accessors": [
-            { "componentType": 5126, "count": 24, "type": "VEC3" },
-            { "componentType": 5123, "count": 36, "type": "SCALAR" }
+            { "bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3" },
+            { "bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR" }
           ],
           "materials": [{ "name": "mat" }],
           "textures": [{ "source": 0 }],
@@ -207,8 +227,10 @@ class GlbParserTest {
     fun `nicht-indizierte Meshes werden korrekt gezaehlt`() {
         val json = """
             { "asset": { "version": "2.0" },
+              "buffers": [{ "byteLength": 360 }],
+              "bufferViews": [{ "buffer": 0, "byteLength": 360 }],
               "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
-              "accessors": [{ "componentType": 5126, "count": 30, "type": "VEC3" }] }
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 30, "type": "VEC3" }] }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
         assertEquals(30L, stats.vertexCount)
@@ -240,11 +262,13 @@ class GlbParserTest {
             {
               "asset": { "version": "2.0" },
               "nodes": [{ "mesh": 0 }],
+              "buffers": [{ "byteLength": 12000 }],
+              "bufferViews": [{ "buffer": 0, "byteLength": 12000 }],
               "meshes": [{ "primitives": [{
                 "attributes": { "POSITION": 0 },
                 "mode": 0
               }] }],
-              "accessors": [{ "componentType": 5126, "count": 1000, "type": "VEC3" }]
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 1000, "type": "VEC3" }]
             }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
@@ -259,11 +283,13 @@ class GlbParserTest {
             {
               "asset": { "version": "2.0" },
               "nodes": [{ "mesh": 0 }],
+              "buffers": [{ "byteLength": 120 }],
+              "bufferViews": [{ "buffer": 0, "byteLength": 120 }],
               "meshes": [{ "primitives": [{
                 "attributes": { "POSITION": 0 },
                 "mode": 1
               }] }],
-              "accessors": [{ "componentType": 5126, "count": 10, "type": "VEC3" }]
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 10, "type": "VEC3" }]
             }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
@@ -313,7 +339,8 @@ class GlbParserTest {
 
     @Test
     fun `GLB ohne BIN-Chunk wird geparst`() {
-        val stats = GlbParser.parse(glb(minimalJson, withBin = false))
+        val noBufferJson = """{"asset":{"version":"2.0"},"meshes":[{}]}"""
+        val stats = GlbParser.parse(glb(noBufferJson, withBin = false))
         assertEquals(1, stats.meshCount)
     }
 
