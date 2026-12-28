@@ -936,6 +936,40 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `KHR texture basisu source must reference an image`() {
+        val invalidTextures = listOf(
+            """{"extensions":{"KHR_texture_basisu":true}}""",
+            """{"extensions":{"KHR_texture_basisu":{}}}""",
+            """{"extensions":{"KHR_texture_basisu":{"source":"0"}}}""",
+            """{"extensions":{"KHR_texture_basisu":{"source":1}}}""",
+            """{"extensions":[]}"""
+        )
+        invalidTextures.forEach { texture ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"images":[{"uri":"texture.ktx2"}],"textures":[$texture]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val extensionOnly = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"texture.ktx2"}],"textures":[
+               {"extensions":{"KHR_texture_basisu":{"source":0}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(extensionOnly).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extensionOnly)).parseStatus)
+
+        val fallback = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"fallback.png"},{"uri":"texture.ktx2"}],"textures":[
+               {"source":0,"extensions":{"KHR_texture_basisu":{"source":1}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(fallback).parseStatus)
+    }
+
+    @Test
     fun `sampler filter and wrapping values must be JSON integers`() {
         val invalidSamplers = listOf(
             """{"magFilter":"9729"}""",

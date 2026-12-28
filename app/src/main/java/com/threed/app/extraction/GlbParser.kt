@@ -1437,6 +1437,15 @@ object GlbParser {
             ) {
                 return false
             }
+            if ("extensions" in texture) {
+                val extensions = texture["extensions"] as? JsonObject ?: return false
+                if ("KHR_texture_basisu" in extensions) {
+                    val basisu = extensions["KHR_texture_basisu"] as? JsonObject ?: return false
+                    if (referenceIndex(basisu["source"] ?: return false, images.size) == null) {
+                        return false
+                    }
+                }
+            }
         }
 
         materials.forEach { materialElement ->

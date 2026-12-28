@@ -15692,3 +15692,26 @@ Quelle: KhronosGroup, `KHR_texture_transform` (inkl. Schema):
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform
 
 1 neuer `@Test`; insgesamt 1085 Kotlin-Tests, JS 236/236.
+
+## KHR_texture_basisu-Quelle im Texture-Extension-Objekt
+
+Der Abgleich der Khronos-Erweiterung `KHR_texture_basisu` ergab eine Luecke in
+der Referenzpruefung: der Core-`texture.source` und `sampler` wurden bereits
+auf vorhandene Indizes geprueft, aber der alternative Bildindex unter
+`texture.extensions.KHR_texture_basisu.source` blieb unkontrolliert. Die
+Erweiterung erlaubt KTX-v2-Bilder und kann mit einem Core-Quellbild als
+Fallback oder ohne dieses Core-Fallback verwendet werden.
+
+Der Parser validiert jetzt, falls `KHR_texture_basisu` angegeben ist, dessen
+Objektform sowie den erforderlichen `source`-Index gegen die Image-Liste. Auch
+der allgemeine `texture.extensions`-Wert muss ein Objekt sein. Damit bleiben
+sowohl Extension-only-Texturen als auch Texturen mit PNG/JPEG-Fallback gueltig;
+fehlende, falsch typisierte und ausserhalb der Image-Liste liegende Quellen
+werden abgelehnt. Der Inhalt der KTX-Datei selbst (KTX-Header, DFD, KTX-Metadaten)
+wird nicht geparst und ist weiterhin ausserhalb dieser JSON-Referenzvalidierung.
+
+Quelle: KhronosGroup/glTF `KHR_texture_basisu` README und Schema
+`texture.KHR_texture_basisu.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_basisu
+
+1 neuer `@Test`; insgesamt 1086 Kotlin-Tests.
