@@ -1198,7 +1198,9 @@ object GlbParser {
                             path,
                             interpolation,
                             inputCount,
-                            weightCount
+                            weightCount,
+                            views,
+                            readBinRange
                         )
                     ) {
                         return false
@@ -1214,7 +1216,9 @@ object GlbParser {
         path: String,
         interpolation: String,
         inputCount: Long,
-        weightCount: Long
+        weightCount: Long,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
     ): Boolean {
         val type = accessor.stringOrNull("type") ?: return false
         val componentType = accessor.longOrNull("componentType") ?: return false
@@ -1236,7 +1240,87 @@ object GlbParser {
         } catch (_: ArithmeticException) {
             return false
         }
-        return accessor.longOrNull("count") == expectedCount
+        return accessor.longOrNull("count") == expectedCount &&
+            animationOutputValuesFit(accessor, path, interpolation, views, readBinRange)
+    }
+
+    /** Checks finite BIN-backed animation values and unit rotation keyframes in bounded chunks. */
+    private fun animationOutputValuesFit(
+        accessor: JsonObject,
+        path: String,
+        interpolation: String,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        // External resources and sparse replacement streams are structurally checked, but are
+        // intentionally not decoded here; dense GLB BIN-backed output can be checked exactly.
+        if ("sparse" in accessor || "bufferView" !in accessor) return true
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
+        val view = views[viewIndex]
+        if (view.longOrNull("buffer") != 0L) return true
+        val componentType = accessor.longOrNull("componentType") ?: return false
+        val componentSize = when (componentType) {
+            5120L, 5121L -> 1L
+            5122L, 5123L -> 2L
+            5126L -> 4L
+            else -> return false
+        }
+        val componentCount = when (accessor.stringOrNull("type")) {
+            "SCALAR" -> 1
+            "VEC2" -> 2
+            "VEC3" -> 3
+            "VEC4" -> 4
+            else -> return false
+        }
+        val elementSize = componentSize * componentCount
+        val count = accessor.longOrNull("count") ?: return false
+        val viewOffset = view.longOrNull("byteOffset") ?: 0L
+        val accessorOffset = accessor.longOrNull("byteOffset") ?: 0L
+        val start = try {
+            Math.addExact(viewOffset, accessorOffset)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        val entriesPerChunk = (64 * 1024L / elementSize).coerceAtLeast(1L)
+        val rotationTolerance = when (componentType) {
+            5120L, 5121L -> 1e-2
+            5122L, 5123L -> 1e-4
+            else -> 1e-5
+        }
+        var processed = 0L
+        while (processed < count) {
+            val entries = minOf(entriesPerChunk, count - processed)
+            val byteCount = (entries * elementSize).toInt()
+            val offset = try {
+                Math.addExact(start, Math.multiplyExact(processed, elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val data = readBinRange(offset, byteCount) ?: return false
+            if (data.size != byteCount) return false
+            val values = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) { localIndex ->
+                val globalIndex = processed + localIndex
+                val components = DoubleArray(componentCount) {
+                    when (componentType) {
+                        5126L -> values.float.toDouble()
+                        5120L -> (values.get().toInt() / 127.0).coerceAtLeast(-1.0)
+                        5121L -> (values.get().toInt() and 0xff) / 255.0
+                        5122L -> (values.short.toInt() / 32767.0).coerceAtLeast(-1.0)
+                        else -> (values.short.toInt() and 0xffff) / 65535.0
+                    }
+                }
+                if (componentType == 5126L && components.any { !it.isFinite() }) return false
+                val isRotationValue = path == "rotation" &&
+                    (interpolation != "CUBICSPLINE" || globalIndex % 3L == 1L)
+                if (isRotationValue) {
+                    val length = sqrt(components.sumOf { it * it })
+                    if (!length.isFinite() || abs(length - 1.0) > rotationTolerance) return false
+                }
+            }
+            processed += entries
+        }
+        return true
     }
 
     private fun animationMorphTargetCount(node: JsonObject, meshes: JsonArray): Long? {

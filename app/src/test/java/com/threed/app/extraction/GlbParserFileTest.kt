@@ -858,7 +858,9 @@ class GlbParserFileTest {
             outputAccessor: String,
             interpolation: String? = null,
             node: String = "{}",
-            inputCount: Int = 2
+            inputCount: Int = 2,
+            rotationUnit: Boolean = true,
+            finiteOutput: Boolean = true
         ): ByteArray {
             val interpolationJson = interpolation?.let { ",\"interpolation\":\"$it\"" } ?: ""
             val inputMaximum = if (inputCount == 1) 0 else 1
@@ -874,9 +876,32 @@ class GlbParserFileTest {
             val bytes = glbBytes(json, binSize = 96)
             val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
-                position(20 + jsonLength + 8)
+                val binStart = 20 + jsonLength + 8
+                position(binStart)
                 putFloat(0f)
                 if (inputCount > 1) putFloat(1f)
+                if (path == "rotation") {
+                    val componentType = Regex("\\\"componentType\\\":(\\d+)")
+                        .find(outputAccessor)!!.groupValues[1].toInt()
+                    val outputCount = Regex("\\\"count\\\":(\\d+)")
+                        .find(outputAccessor)!!.groupValues[1].toInt()
+                    position(binStart + 8)
+                    repeat(outputCount) {
+                        when (componentType) {
+                            5126 -> {
+                                putFloat(0f); putFloat(0f); putFloat(0f)
+                                putFloat(if (rotationUnit) 1f else 0f)
+                            }
+                            5121 -> {
+                                put(0.toByte()); put(0.toByte()); put(0.toByte())
+                                put((if (rotationUnit) 0xff else 0).toByte())
+                            }
+                        }
+                    }
+                } else if (!finiteOutput) {
+                    position(binStart + 8)
+                    putFloat(Float.NaN)
+                }
             }
             return bytes
         }
@@ -898,6 +923,8 @@ class GlbParserFileTest {
             animationGlb("translation", "\"componentType\":5121,\"normalized\":true,\"count\":2,\"type\":\"VEC3\""),
             animationGlb("rotation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC3\""),
             animationGlb("rotation", "\"componentType\":5121,\"count\":2,\"type\":\"VEC4\""),
+            animationGlb("rotation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"", rotationUnit = false),
+            animationGlb("translation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"", finiteOutput = false),
             animationGlb("translation", "\"componentType\":5126,\"count\":6,\"type\":\"VEC3\"", "CUBIC"),
             animationGlb("translation", "\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"", "CUBICSPLINE", inputCount = 1),
             animationGlb("translation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"", "CUBICSPLINE", "{\"matrix\":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}")

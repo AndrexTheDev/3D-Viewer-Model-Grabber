@@ -15448,10 +15448,13 @@ werden fuer Translation, Rotation, Skalierung und Gewichte gegen glTF-Regeln
 geprueft, ebenso die exakte Output-Elementzahl unter Beruecksichtigung von
 Keyframe-Anzahl, Morph-Target-Anzahl und CUBICSPLINE. Matrix-Nodes duerfen
 keine TRS-Kanaele erhalten; doppelte Node-/Pfad-Ziele innerhalb derselben
-Animation werden abgelehnt. Regressionen pruefen gueltige Float- und
-normalisierte Quaternion-Outputs, falsche Formen/Kodierungen, Elementzahlen,
-Interpolationsmodi, ein zu kurzes CUBICSPLINE sowie Matrix-Ziele ueber beide
-Parser-Einstiege.
+Animation werden abgelehnt. Dichte Output-Werte aus dem GLB-BIN werden
+blockweise auf endliche Floatwerte und Rotationsquaternionen auf Einheitslaenge
+geprueft. Externe Buffer und Sparse-Outputdaten werden strukturell geprueft,
+aber nicht dekodiert. Regressionen pruefen gueltige Float- und normalisierte
+Quaternion-Outputs, NaN, nicht-einheitliche Quaternionen, falsche
+Formen/Kodierungen, Elementzahlen, Interpolationsmodi, ein zu kurzes
+CUBICSPLINE sowie Matrix-Ziele ueber beide Parser-Einstiege.
 
 Quelle: KhronosGroup/glTF 2.0, Abschnitte „Animation Samplers“ und „Animation
 Channels“:
