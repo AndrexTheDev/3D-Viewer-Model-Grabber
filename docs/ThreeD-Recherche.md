@@ -15399,3 +15399,32 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1069 Kotlin-Tests, JS
 236/236.
+
+## 181. Node-Transformationen muessen einen gueltigen TRS- oder Matrixpfad nehmen
+
+### Befund
+
+Node-Transformationsfelder wurden bisher komplett ignoriert. Damit konnte ein
+Node gleichzeitig `matrix` und TRS-Felder enthalten, fehlerhaft dimensionierte
+oder nicht-endliche Werte verwenden und eine nicht normierte Rotation
+mitbringen. Auch affine Matrix-Anforderungen wie die letzte Zeile `(0,0,0,1)`
+und die Zerlegbarkeit ohne Scherung wurden nicht geprueft. Die Spezifikation
+verlangt genau einen Transformationspfad, eine Einheitsquaternion sowie eine
+in TRS zerlegbare Matrix.
+
+### Fix und Regressionstest
+
+Der Parser validiert nun die gegenseitige Ausschliesslichkeit von `matrix` und
+TRS, Komponentenzahlen und endliche Werte. Rotationen muessen innerhalb einer
+Toleranz von `1e-5` Einheitslaenge haben. Matrizen muessen 16 endliche Werte,
+eine affine letzte Zeile, drei nichtleere Achsen und einen normalisierten
+3x3-Determinanten mit Betrag nahe eins aufweisen. Tests pruefen gueltige TRS,
+Identitaets- und negative-Skalierungs-Matrizen sowie Konflikte, falsche
+Dimensionen, Nullquaternion, Perspektive und Scherung ueber beide Parser-
+Einstiege.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Transformations“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#transformations
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1070 Kotlin-Tests, JS
+236/236.

@@ -782,6 +782,37 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `node transforms enforce TRS shape quaternion and matrix rules`() {
+        val validNodes = listOf(
+            "{}",
+            """{"translation":[1,2,3],"rotation":[0,0,0,1],"scale":[1,1,1]}""",
+            """{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,3,4,5,1]}""",
+            """{"matrix":[-1,0,0,0,0,2,0,0,0,0,3,0,0,0,0,1]}"""
+        )
+        validNodes.forEach { node ->
+            val bytes = glbBytes("""{"asset":{"version":"2.0"},"nodes":[$node]}""", binSize = 0)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidNodes = listOf(
+            """{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],"translation":[0,0,0]}""",
+            """{"translation":[0,0]}""",
+            """{"scale":[1,"1",1]}""",
+            """{"rotation":[0,0,0,0]}""",
+            """{"rotation":[0,0,0,1,0]}""",
+            """{"matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0]}""",
+            """{"matrix":[1,0,0,1,0,1,0,0,0,0,1,0,0,0,0,1]}""",
+            """{"matrix":[1,0,0,0,0.5,1,0,0,0,0,1,0,0,0,0,1]}"""
+        )
+        invalidNodes.forEach { node ->
+            val bytes = glbBytes("""{"asset":{"version":"2.0"},"nodes":[$node]}""", binSize = 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `scene roots are unique within each scene but reusable across scenes`() {
         val duplicateRoots = glbBytes(
             """{"asset":{"version":"2.0"},"nodes":[{}],"scenes":[{"nodes":[0,0]}]}""",

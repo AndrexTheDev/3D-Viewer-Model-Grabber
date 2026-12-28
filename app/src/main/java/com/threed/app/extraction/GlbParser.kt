@@ -2,7 +2,9 @@ package com.threed.app.extraction
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -14,6 +16,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Reiner Kotlin-GLB-Parser (keine Android-Abhängigkeit, unit-testbar).
@@ -912,6 +916,7 @@ object GlbParser {
         val parentCounts = IntArray(nodes.size)
         nodes.forEachIndexed { nodeIndex, nodeElement ->
             val node = nodeElement as? JsonObject ?: return false
+            if (!nodeTransformFits(node)) return false
             for ((key, count) in listOf(
                 "mesh" to meshes.size,
                 "skin" to skins.size,
@@ -970,6 +975,55 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Enforces mutually exclusive node transforms and finite, correctly shaped TRS values. */
+    private fun nodeTransformFits(node: JsonObject): Boolean {
+        val trsKeys = listOf("translation", "rotation", "scale")
+        if ("matrix" in node) {
+            if (trsKeys.any { it in node }) return false
+            val matrix = finiteComponents(node["matrix"], 16) ?: return false
+            val tolerance = 1e-5
+            if (abs(matrix[3]) > tolerance || abs(matrix[7]) > tolerance ||
+                abs(matrix[11]) > tolerance || abs(matrix[15] - 1.0) > tolerance
+            ) {
+                return false
+            }
+            val x = doubleArrayOf(matrix[0], matrix[1], matrix[2])
+            val y = doubleArrayOf(matrix[4], matrix[5], matrix[6])
+            val z = doubleArrayOf(matrix[8], matrix[9], matrix[10])
+            val xLength = sqrt(x.sumOf { it * it })
+            val yLength = sqrt(y.sumOf { it * it })
+            val zLength = sqrt(z.sumOf { it * it })
+            if (xLength == 0.0 || yLength == 0.0 || zLength == 0.0) return false
+            val a = x.map { it / xLength }
+            val b = y.map { it / yLength }
+            val c = z.map { it / zLength }
+            val determinant =
+                a[0] * (b[1] * c[2] - b[2] * c[1]) -
+                    b[0] * (a[1] * c[2] - a[2] * c[1]) +
+                    c[0] * (a[1] * b[2] - a[2] * b[1])
+            return abs(abs(determinant) - 1.0) <= tolerance
+        }
+
+        if ("translation" in node && finiteComponents(node["translation"], 3) == null) return false
+        if ("scale" in node && finiteComponents(node["scale"], 3) == null) return false
+        if ("rotation" in node) {
+            val rotation = finiteComponents(node["rotation"], 4) ?: return false
+            val length = sqrt(rotation.sumOf { it * it })
+            if (!length.isFinite() || abs(length - 1.0) > 1e-5) return false
+        }
+        return true
+    }
+
+    private fun finiteComponents(element: JsonElement?, expectedCount: Int): DoubleArray? {
+        val array = element as? JsonArray ?: return null
+        if (array.size != expectedCount) return null
+        return array.map { value ->
+            val primitive = value as? JsonPrimitive ?: return null
+            if (primitive.isString) return null
+            primitive.content.toDoubleOrNull()?.takeIf { it.isFinite() } ?: return null
+        }.toDoubleArray()
     }
 
     /** Checks image, texture, sampler, and core material texture references. */
