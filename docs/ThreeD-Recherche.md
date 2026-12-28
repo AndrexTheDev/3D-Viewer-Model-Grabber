@@ -15450,15 +15450,19 @@ Keyframe-Anzahl, Morph-Target-Anzahl und CUBICSPLINE. Matrix-Nodes duerfen
 keine TRS-Kanaele erhalten; doppelte Node-/Pfad-Ziele innerhalb derselben
 Animation werden abgelehnt. Dichte Output-Werte aus dem GLB-BIN werden
 blockweise auf endliche Floatwerte und Rotationsquaternionen auf Einheitslaenge
-geprueft. Externe Buffer und Sparse-Outputdaten werden strukturell geprueft,
-aber nicht dekodiert. Regressionen pruefen gueltige Float- und normalisierte
-Quaternion-Outputs, NaN, nicht-einheitliche Quaternionen, falsche
-Formen/Kodierungen, Elementzahlen, Interpolationsmodi, ein zu kurzes
+geprueft. Bei Sparse-Accessors werden die in BIN liegenden Indizes und
+Ersatzwerte zusammen mit den nicht ersetzten Basiswerten ausgewertet; dadurch
+werden ueberschriebene ungueltige Basiswerte nicht faelschlich abgelehnt.
+Externe Buffer sowie Sparse-Streams mit externen Index- oder Werte-Views
+bleiben strukturell geprueft, aber wertweise ungeprueft. Regressionen pruefen
+gueltige Float- und normalisierte Quaternion-Outputs, NaN, nicht-einheitliche
+Quaternionen, Sparse-Overrides ueber ungueltige Basisdaten, implizite Nullwerte,
+falsche Formen/Kodierungen, Elementzahlen, Interpolationsmodi, ein zu kurzes
 CUBICSPLINE sowie Matrix-Ziele ueber beide Parser-Einstiege.
 
 Quelle: KhronosGroup/glTF 2.0, Abschnitte „Animation Samplers“ und „Animation
 Channels“:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#312-animations
 
-2 neue `@Test` in `GlbParserFileTest`; insgesamt 1072 Kotlin-Tests, JS
+3 neue `@Test` in `GlbParserFileTest`; insgesamt 1073 Kotlin-Tests, JS
 236/236.

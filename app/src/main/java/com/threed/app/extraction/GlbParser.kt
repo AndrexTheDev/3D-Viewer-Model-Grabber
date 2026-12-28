@@ -1244,7 +1244,7 @@ object GlbParser {
             animationOutputValuesFit(accessor, path, interpolation, views, readBinRange)
     }
 
-    /** Checks finite BIN-backed animation values and unit rotation keyframes in bounded chunks. */
+    /** Checks effective animation values from GLB BIN data without materializing large accessors. */
     private fun animationOutputValuesFit(
         accessor: JsonObject,
         path: String,
@@ -1252,12 +1252,6 @@ object GlbParser {
         views: List<JsonObject>,
         readBinRange: (Long, Int) -> ByteArray?
     ): Boolean {
-        // External resources and sparse replacement streams are structurally checked, but are
-        // intentionally not decoded here; dense GLB BIN-backed output can be checked exactly.
-        if ("sparse" in accessor || "bufferView" !in accessor) return true
-        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
-        val view = views[viewIndex]
-        if (view.longOrNull("buffer") != 0L) return true
         val componentType = accessor.longOrNull("componentType") ?: return false
         val componentSize = when (componentType) {
             5120L, 5121L -> 1L
@@ -1274,51 +1268,234 @@ object GlbParser {
         }
         val elementSize = componentSize * componentCount
         val count = accessor.longOrNull("count") ?: return false
+        if ("sparse" in accessor) {
+            return animationSparseOutputValuesFit(
+                accessor,
+                path,
+                interpolation,
+                componentType,
+                componentCount,
+                elementSize,
+                count,
+                views,
+                readBinRange
+            )
+        }
+        return animationOutputBaseRangeFits(
+            accessor,
+            path,
+            interpolation,
+            componentType,
+            componentCount,
+            elementSize,
+            0L,
+            count,
+            emptySet(),
+            views,
+            readBinRange
+        )
+    }
+
+    /** Applies sparse replacements while validating only the effective accessor values. */
+    private fun animationSparseOutputValuesFit(
+        accessor: JsonObject,
+        path: String,
+        interpolation: String,
+        componentType: Long,
+        componentCount: Int,
+        elementSize: Long,
+        accessorCount: Long,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val sparse = accessor["sparse"] as? JsonObject ?: return false
+        val sparseCount = sparse.longOrNull("count") ?: return false
+        val indices = sparse["indices"] as? JsonObject ?: return false
+        val values = sparse["values"] as? JsonObject ?: return false
+        val indexViewIndex = referencedViewIndex(indices.longOrNull("bufferView"), views.size) ?: return false
+        val valuesViewIndex = referencedViewIndex(values.longOrNull("bufferView"), views.size) ?: return false
+        val indexView = views[indexViewIndex]
+        val valuesView = views[valuesViewIndex]
+        // If the replacement positions are external, we cannot know which base values survive.
+        if (indexView.longOrNull("buffer") != 0L || valuesView.longOrNull("buffer") != 0L) return true
+
+        val indexSize = when (indices.longOrNull("componentType")) {
+            5121L -> 1L
+            5123L -> 2L
+            5125L -> 4L
+            else -> return false
+        }
+        val indexOffset = try {
+            Math.addExact(indexView.longOrNull("byteOffset") ?: 0L, indices.longOrNull("byteOffset") ?: 0L)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        val valuesOffset = try {
+            Math.addExact(valuesView.longOrNull("byteOffset") ?: 0L, values.longOrNull("byteOffset") ?: 0L)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        val maxEntriesByBytes = (64 * 1024L / maxOf(indexSize, elementSize)).coerceAtLeast(1L)
+        var processed = 0L
+        var previous = -1L
+        var baseCursor = 0L
+        while (processed < sparseCount) {
+            val entries = minOf(maxEntriesByBytes, sparseCount - processed)
+            val indexByteCount = (entries * indexSize).toInt()
+            val valuesByteCount = (entries * elementSize).toInt()
+            val indicesStart = try {
+                Math.addExact(indexOffset, Math.multiplyExact(processed, indexSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val replacementsStart = try {
+                Math.addExact(valuesOffset, Math.multiplyExact(processed, elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val indexBytes = readBinRange(indicesStart, indexByteCount) ?: return false
+            val replacementBytes = readBinRange(replacementsStart, valuesByteCount) ?: return false
+            if (indexBytes.size != indexByteCount || replacementBytes.size != valuesByteCount) return false
+
+            val decodedIndices = LongArray(entries.toInt())
+            val indexBuffer = ByteBuffer.wrap(indexBytes).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) { localIndex ->
+                val index = when (indexSize) {
+                    1L -> indexBuffer.get().toLong() and 0xffL
+                    2L -> indexBuffer.short.toLong() and 0xffffL
+                    else -> indexBuffer.int.toLong() and 0xffff_ffffL
+                }
+                if (index <= previous || index >= accessorCount) return false
+                previous = index
+                decodedIndices[localIndex] = index
+            }
+            val replacedIndices = decodedIndices.toHashSet()
+            val baseEnd = decodedIndices.last() + 1L
+            if (!animationOutputBaseRangeFits(
+                    accessor, path, interpolation, componentType, componentCount,
+                    elementSize, baseCursor, baseEnd, replacedIndices, views, readBinRange
+                )
+            ) {
+                return false
+            }
+
+            val replacementBuffer = ByteBuffer.wrap(replacementBytes).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) { localIndex ->
+                replacementBuffer.position((localIndex * elementSize).toInt())
+                if (!animationOutputElementFits(
+                        replacementBuffer,
+                        componentType,
+                        componentCount,
+                        path,
+                        interpolation,
+                        decodedIndices[localIndex]
+                    )
+                ) {
+                    return false
+                }
+            }
+            baseCursor = baseEnd
+            processed += entries
+        }
+        return animationOutputBaseRangeFits(
+            accessor, path, interpolation, componentType, componentCount,
+            elementSize, baseCursor, accessorCount, emptySet(), views, readBinRange
+        )
+    }
+
+    /** Checks an accessor interval, omitting base values replaced by sparse data. */
+    private fun animationOutputBaseRangeFits(
+        accessor: JsonObject,
+        path: String,
+        interpolation: String,
+        componentType: Long,
+        componentCount: Int,
+        elementSize: Long,
+        rangeStart: Long,
+        rangeEnd: Long,
+        skippedIndices: Set<Long>,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        if (rangeStart >= rangeEnd) return true
+        if ("bufferView" !in accessor) {
+            if (path != "rotation") return true // implicit zero values are finite
+            var globalIndex = rangeStart
+            while (globalIndex < rangeEnd) {
+                val isRotationValue = interpolation != "CUBICSPLINE" || globalIndex % 3L == 1L
+                if (isRotationValue && globalIndex !in skippedIndices) return false
+                globalIndex++
+            }
+            return true
+        }
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
+        val view = views[viewIndex]
+        if (view.longOrNull("buffer") != 0L) return true
         val viewOffset = view.longOrNull("byteOffset") ?: 0L
         val accessorOffset = accessor.longOrNull("byteOffset") ?: 0L
         val start = try {
-            Math.addExact(viewOffset, accessorOffset)
+            Math.addExact(Math.addExact(viewOffset, accessorOffset), Math.multiplyExact(rangeStart, elementSize))
         } catch (_: ArithmeticException) {
             return false
         }
         val entriesPerChunk = (64 * 1024L / elementSize).coerceAtLeast(1L)
-        val rotationTolerance = when (componentType) {
-            5120L, 5121L -> 1e-2
-            5122L, 5123L -> 1e-4
-            else -> 1e-5
-        }
-        var processed = 0L
-        while (processed < count) {
-            val entries = minOf(entriesPerChunk, count - processed)
+        var processed = rangeStart
+        while (processed < rangeEnd) {
+            val entries = minOf(entriesPerChunk, rangeEnd - processed)
             val byteCount = (entries * elementSize).toInt()
-            val offset = try {
-                Math.addExact(start, Math.multiplyExact(processed, elementSize))
+            val byteOffset = try {
+                Math.addExact(start, Math.multiplyExact(processed - rangeStart, elementSize))
             } catch (_: ArithmeticException) {
                 return false
             }
-            val data = readBinRange(offset, byteCount) ?: return false
+            val data = readBinRange(byteOffset, byteCount) ?: return false
             if (data.size != byteCount) return false
-            val values = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
+            val buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN)
             repeat(entries.toInt()) { localIndex ->
                 val globalIndex = processed + localIndex
-                val components = DoubleArray(componentCount) {
-                    when (componentType) {
-                        5126L -> values.float.toDouble()
-                        5120L -> (values.get().toInt() / 127.0).coerceAtLeast(-1.0)
-                        5121L -> (values.get().toInt() and 0xff) / 255.0
-                        5122L -> (values.short.toInt() / 32767.0).coerceAtLeast(-1.0)
-                        else -> (values.short.toInt() and 0xffff) / 65535.0
+                if (globalIndex !in skippedIndices) {
+                    buffer.position((localIndex * elementSize).toInt())
+                    if (!animationOutputElementFits(
+                            buffer, componentType, componentCount, path, interpolation, globalIndex
+                        )
+                    ) {
+                        return false
                     }
-                }
-                if (componentType == 5126L && components.any { !it.isFinite() }) return false
-                val isRotationValue = path == "rotation" &&
-                    (interpolation != "CUBICSPLINE" || globalIndex % 3L == 1L)
-                if (isRotationValue) {
-                    val length = sqrt(components.sumOf { it * it })
-                    if (!length.isFinite() || abs(length - 1.0) > rotationTolerance) return false
                 }
             }
             processed += entries
+        }
+        return true
+    }
+
+    private fun animationOutputElementFits(
+        values: ByteBuffer,
+        componentType: Long,
+        componentCount: Int,
+        path: String,
+        interpolation: String,
+        globalIndex: Long
+    ): Boolean {
+        val components = DoubleArray(componentCount) {
+            when (componentType) {
+                5126L -> values.float.toDouble()
+                5120L -> (values.get().toInt() / 127.0).coerceAtLeast(-1.0)
+                5121L -> (values.get().toInt() and 0xff) / 255.0
+                5122L -> (values.short.toInt() / 32767.0).coerceAtLeast(-1.0)
+                else -> (values.short.toInt() and 0xffff) / 65535.0
+            }
+        }
+        if (componentType == 5126L && components.any { !it.isFinite() }) return false
+        val isRotationValue = path == "rotation" &&
+            (interpolation != "CUBICSPLINE" || globalIndex % 3L == 1L)
+        if (isRotationValue) {
+            val length = sqrt(components.sumOf { it * it })
+            val tolerance = when (componentType) {
+                5120L, 5121L -> 1e-2
+                5122L, 5123L -> 1e-4
+                else -> 1e-5
+            }
+            if (!length.isFinite() || abs(length - 1.0) > tolerance) return false
         }
         return true
     }

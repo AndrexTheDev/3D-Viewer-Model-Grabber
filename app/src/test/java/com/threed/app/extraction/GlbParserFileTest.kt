@@ -972,6 +972,74 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `sparse animation outputs validate effective values after replacements`() {
+        fun sparseRotationGlb(
+            indices: List<Int>,
+            quaternionW: List<Float>,
+            includeBase: Boolean
+        ): ByteArray {
+            require(indices.isNotEmpty() && indices.size == quaternionW.size)
+            val baseOffset = 8
+            val baseLength = if (includeBase) 32 else 0
+            val indicesOffset = baseOffset + baseLength
+            val valuesOffset = (indicesOffset + indices.size + 3) / 4 * 4
+            val valuesLength = quaternionW.size * 16
+            val binSize = valuesOffset + valuesLength
+            val indexViewIndex = if (includeBase) 2 else 1
+            val valuesViewIndex = indexViewIndex + 1
+            val baseView = if (includeBase) """,{"buffer":0,"byteOffset":$baseOffset,"byteLength":$baseLength}""" else ""
+            val baseAccessorField = if (includeBase) "\"bufferView\":1," else ""
+            val json = """
+                {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":$binSize}],
+                 "bufferViews":[{"buffer":0,"byteLength":8}$baseView,
+                                {"buffer":0,"byteOffset":$indicesOffset,"byteLength":${indices.size}},
+                                {"buffer":0,"byteOffset":$valuesOffset,"byteLength":$valuesLength}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+                              {$baseAccessorField"componentType":5126,"count":2,"type":"VEC4",
+                               "sparse":{"count":${indices.size},
+                                 "indices":{"bufferView":$indexViewIndex,"componentType":5121},
+                                 "values":{"bufferView":$valuesViewIndex}}}],
+                 "animations":[{"samplers":[{"input":0,"output":1}],
+                   "channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]}]}
+            """.trimIndent()
+            val bytes = glbBytes(json, binSize)
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            val binStart = 20 + jsonLength + 8
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(binStart)
+                putFloat(0f).putFloat(1f)
+                position(binStart + indicesOffset)
+                indices.forEach { put(it.toByte()) }
+                position(binStart + valuesOffset)
+                quaternionW.forEach { w -> putFloat(0f).putFloat(0f).putFloat(0f).putFloat(w) }
+            }
+            return bytes
+        }
+
+        val validReplacementOverInvalidBase = sparseRotationGlb(
+            indices = listOf(0, 1), quaternionW = listOf(1f, 1f), includeBase = true
+        )
+        val validReplacementOverImplicitZeros = sparseRotationGlb(
+            indices = listOf(0, 1), quaternionW = listOf(1f, 1f), includeBase = false
+        )
+        listOf(validReplacementOverInvalidBase, validReplacementOverImplicitZeros).forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidOutputs = listOf(
+            sparseRotationGlb(indices = listOf(0), quaternionW = listOf(1f), includeBase = false),
+            sparseRotationGlb(indices = listOf(0, 1), quaternionW = listOf(0f, 1f), includeBase = false),
+            sparseRotationGlb(indices = listOf(0, 1), quaternionW = listOf(Float.NaN, 1f), includeBase = false),
+            sparseRotationGlb(indices = listOf(0), quaternionW = listOf(1f), includeBase = true)
+        )
+        invalidOutputs.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `animation sampler inputs enforce glTF accessor rules`() {
         fun animationGlb(
             inputAccessor: String,
