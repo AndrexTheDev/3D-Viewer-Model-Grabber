@@ -15691,4 +15691,4 @@ Fall, in dem der Override ein fehlendes Core-UV-Set ersetzt.
 Quelle: KhronosGroup, `KHR_texture_transform` (inkl. Schema):
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform
 
-2 neue `@Test`; insgesamt 1086 Kotlin-Tests, JS 236/236.
+1 neuer `@Test`; insgesamt 1085 Kotlin-Tests, JS 236/236.
