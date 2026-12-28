@@ -867,6 +867,34 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `sampler filter and wrapping values must be JSON integers`() {
+        val invalidSamplers = listOf(
+            """{"magFilter":"9729"}""",
+            """{"magFilter":9729.5}""",
+            """{"minFilter":true}""",
+            """{"wrapS":"10497"}""",
+            """{"wrapT":10497.25}"""
+        )
+        invalidSamplers.forEach { sampler ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"samplers":[$sampler]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"samplers":[
+               {"magFilter":9729,"minFilter":9987,"wrapS":10497,"wrapT":33071},
+               {"wrapS":123456}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
     fun `texture info coordinate and scalar parameters follow glTF constraints`() {
         val invalidTextureInfos = listOf(
             """{"normalTexture":{"index":0,"texCoord":-1}}""",

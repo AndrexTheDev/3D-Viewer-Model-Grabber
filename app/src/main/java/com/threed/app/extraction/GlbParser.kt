@@ -1396,6 +1396,13 @@ object GlbParser {
         val samplers = optionalArray(root, "samplers") ?: return false
         val materials = optionalArray(root, "materials") ?: return false
 
+        samplers.forEach { samplerElement ->
+            val sampler = samplerElement as? JsonObject ?: return false
+            for (key in listOf("magFilter", "minFilter", "wrapS", "wrapT")) {
+                if (key in sampler && sampler.longOrNull(key) == null) return false
+            }
+        }
+
         images.forEach { imageElement ->
             val image = imageElement as? JsonObject ?: return false
             val hasUri = "uri" in image

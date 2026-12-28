@@ -15613,3 +15613,21 @@ und `material.occlusionTextureInfo.schema.json`:
 https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
 
 3 neue `@Test`; insgesamt 1081 Kotlin-Tests, JS 236/236.
+
+## Sampler-Felder muessen Integerwerte sein
+
+Der Parser kontrollierte bisher, ob ein Texture-Sampler auf einen vorhandenen
+Sampler verweist, validierte aber die Felder `magFilter`, `minFilter`, `wrapS`
+und `wrapT` nicht. Die glTF-Schemas definieren diese Werte als Integer; ihre
+`anyOf`-Definition erlaubt auch benutzerdefinierte Integerwerte. Daher werden
+jetzt Typ und Ganzzahligkeit geprueft, ohne die Felder auf die bekannten
+OpenGL-Konstanten zu beschraenken.
+
+Regressionen lehnen Strings, Dezimalzahlen und Boolesche Werte ab, akzeptieren
+Standardwerte und einen benutzerdefinierten Integer. Beide GLB-Parser-Einstiege
+sind abgedeckt.
+
+Quelle: KhronosGroup/glTF 2.0, `sampler.schema.json`:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/sampler.schema.json
+
+1 neuer `@Test`; insgesamt 1082 Kotlin-Tests, JS 236/236.
