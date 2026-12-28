@@ -1471,7 +1471,7 @@ object GlbParser {
 
         materials.forEach { materialElement ->
             val material = materialElement as? JsonObject ?: return false
-            if (!materialCoreValuesFit(material) || !materialExtensionsFit(material)) return false
+            if (!materialCoreValuesFit(material) || !materialExtensionsFit(material, textures.size)) return false
             if (!textureInfoFits(material, "normalTexture", textures.size) ||
                 !textureInfoFits(material, "occlusionTexture", textures.size) ||
                 !textureInfoFits(material, "emissiveTexture", textures.size)
@@ -1490,7 +1490,7 @@ object GlbParser {
     }
 
     /** Validates scalar fields and schema constraints for audited material extensions. */
-    private fun materialExtensionsFit(material: JsonObject): Boolean {
+    private fun materialExtensionsFit(material: JsonObject, textureCount: Int): Boolean {
         val extensions = if ("extensions" in material) {
             material["extensions"] as? JsonObject ?: return false
         } else {
@@ -1513,6 +1513,43 @@ object GlbParser {
                 val ior = finiteNumber(iorExtension["ior"]) ?: return false
                 if (ior != 0.0 && ior < 1.0) return false
             }
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
+        if ("KHR_materials_transmission" in extensions) {
+            val transmission = extensions["KHR_materials_transmission"] as? JsonObject ?: return false
+            if ("transmissionFactor" in transmission) {
+                val factor = finiteNumber(transmission["transmissionFactor"]) ?: return false
+                if (factor !in 0.0..1.0) return false
+            }
+            if (!textureInfoFits(transmission, "transmissionTexture", textureCount)) return false
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
+        if ("KHR_materials_volume" in extensions) {
+            val volume = extensions["KHR_materials_volume"] as? JsonObject ?: return false
+            if ("thicknessFactor" in volume) {
+                val thickness = finiteNumber(volume["thicknessFactor"]) ?: return false
+                if (thickness < 0.0) return false
+            }
+            if ("attenuationDistance" in volume) {
+                val distance = finiteNumber(volume["attenuationDistance"]) ?: return false
+                if (distance <= 0.0) return false
+            }
+            if ("attenuationColor" in volume &&
+                !numberArrayInRange(volume["attenuationColor"], expectedSize = 3, minimum = 0.0, maximum = 1.0)
+            ) {
+                return false
+            }
+            if (!textureInfoFits(volume, "thicknessTexture", textureCount)) return false
             if ("KHR_materials_unlit" in extensions ||
                 "KHR_materials_pbrSpecularGlossiness" in extensions
             ) {
@@ -1657,6 +1694,14 @@ object GlbParser {
             (!collect(pbr, "baseColorTexture") || !collect(pbr, "metallicRoughnessTexture"))
         ) {
             return null
+        }
+        val extensions = material["extensions"]?.let { it as? JsonObject ?: return null }
+        for ((extensionName, textureKey) in listOf(
+            "KHR_materials_transmission" to "transmissionTexture",
+            "KHR_materials_volume" to "thicknessTexture"
+        )) {
+            val extension = extensions?.get(extensionName)?.let { it as? JsonObject ?: return null }
+            if (extension != null && !collect(extension, textureKey)) return null
         }
         return coordinates
     }

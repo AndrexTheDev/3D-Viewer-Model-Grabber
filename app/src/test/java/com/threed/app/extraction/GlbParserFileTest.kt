@@ -984,6 +984,76 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `transmission and volume extensions validate values and texture references`() {
+        fun materialGlb(extensions: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_transmission","KHR_materials_volume"],
+               "images":[{"uri":"texture.png"}],"textures":[{"source":0}],"materials":[{"extensions":$extensions}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensions = listOf(
+            """{"KHR_materials_transmission":true}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":"0.5"}}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":-0.01}}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":1.01}}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":1e10000}}""",
+            """{"KHR_materials_transmission":{"transmissionTexture":[]}}""",
+            """{"KHR_materials_transmission":{"transmissionTexture":{"index":1}}}""",
+            """{"KHR_materials_volume":false}""",
+            """{"KHR_materials_volume":{"thicknessFactor":"1"}}""",
+            """{"KHR_materials_volume":{"thicknessFactor":-1}}""",
+            """{"KHR_materials_volume":{"thicknessFactor":1e10000}}""",
+            """{"KHR_materials_volume":{"attenuationDistance":0}}""",
+            """{"KHR_materials_volume":{"attenuationDistance":-1}}""",
+            """{"KHR_materials_volume":{"attenuationDistance":"2"}}""",
+            """{"KHR_materials_volume":{"attenuationColor":[1,1]}}""",
+            """{"KHR_materials_volume":{"attenuationColor":[0,1,1.01]}}""",
+            """{"KHR_materials_volume":{"attenuationColor":[0,"x",1]}}""",
+            """{"KHR_materials_volume":{"thicknessTexture":{"index":1}}}""",
+            """{"KHR_materials_volume":{},"KHR_materials_unlit":{}}""",
+            """{"KHR_materials_volume":{},"KHR_materials_pbrSpecularGlossiness":{}}""",
+            """{"KHR_materials_transmission":{},"KHR_materials_unlit":{}}""",
+            """{"KHR_materials_transmission":{},"KHR_materials_pbrSpecularGlossiness":{}}"""
+        )
+        invalidExtensions.forEach { extensions ->
+            val invalid = materialGlb(extensions)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        val valid = materialGlb(
+            """{"KHR_materials_transmission":{"transmissionFactor":1,"transmissionTexture":{"index":0}},
+               "KHR_materials_volume":{"thicknessFactor":1e100,"thicknessTexture":{"index":0},
+                 "attenuationDistance":0.0001,"attenuationColor":[0,0.5,1]}}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        fun meshGlb(attributes: String): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_transmission"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"texture.png"}],"textures":[{"source":0}],
+                 "materials":[{"extensions":{"KHR_materials_transmission":{"transmissionTexture":{"index":0,"texCoord":1}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        val presentUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(presentUv)).parseStatus)
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

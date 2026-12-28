@@ -15764,3 +15764,30 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materi
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior
 
 1 neuer `@Test`; insgesamt 1088 Kotlin-Tests.
+
+## Material-Extensions: transmission und volume
+
+Der Khronos-Abgleich fuer `KHR_materials_transmission` bestaetigt
+`transmissionFactor` im geschlossenen Intervall [0,1]. `transmissionTexture`
+ist ein `textureInfo`-Objekt. `KHR_materials_volume` erlaubt ein nicht-negatives
+`thicknessFactor`, ein strikt positives `attenuationDistance`, ein dreiteiliges
+`attenuationColor` im Bereich [0,1] sowie `thicknessTexture` als `textureInfo`.
+Beide Erweiterungen schliessen `KHR_materials_unlit` und
+`KHR_materials_pbrSpecularGlossiness` aus. Die Volume-Erweiterung setzt in ihrer
+Beschreibung eine durchlaessige Oberflaeche voraus, schreibt aber nicht
+`KHR_materials_transmission` als einzig moegliche Abhaengigkeit vor; daher wird
+keine solche starre Abhaengigkeit erzwungen.
+
+Der Parser validiert die Zahlenfelder und Extension-Objekte, prueft beide
+Texture-Info-Referenzen gegen die Texturliste und nimmt deren UV-Set in die
+`TEXCOORD_n`-Pflicht jedes verwendenden Primitives auf. Tests decken falsche
+Typen, Werte ausserhalb der Grenzen, falsche Referenzen, Extension-Konflikte
+sowie fehlende/vorhandene UV-Attribute ab. Keine nicht spezifizierten
+Obergrenzen werden hinzugefuegt.
+
+Quellen: KhronosGroup `KHR_materials_transmission` und `KHR_materials_volume`
+READMEs und Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_transmission
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_volume
+
+1 neuer `@Test`; insgesamt 1089 Kotlin-Tests.
