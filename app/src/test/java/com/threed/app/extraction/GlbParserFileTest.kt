@@ -954,7 +954,8 @@ class GlbParserFileTest {
         }
 
         val extensionOnly = glbBytes(
-            """{"asset":{"version":"2.0"},"images":[{"uri":"texture.ktx2"}],"textures":[
+            """{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],
+               "extensionsRequired":["KHR_texture_basisu"],"images":[{"uri":"texture.ktx2"}],"textures":[
                {"extensions":{"KHR_texture_basisu":{"source":0}}}]}""",
             binSize = 0
         )
@@ -962,7 +963,8 @@ class GlbParserFileTest {
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extensionOnly)).parseStatus)
 
         val fallback = glbBytes(
-            """{"asset":{"version":"2.0"},"images":[{"uri":"fallback.png"},{"uri":"texture.ktx2"}],"textures":[
+            """{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],
+               "images":[{"uri":"fallback.png"},{"uri":"texture.ktx2"}],"textures":[
                {"source":0,"extensions":{"KHR_texture_basisu":{"source":1}}}]}""",
             binSize = 0
         )

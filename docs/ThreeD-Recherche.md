@@ -15700,7 +15700,9 @@ der Referenzpruefung: der Core-`texture.source` und `sampler` wurden bereits
 auf vorhandene Indizes geprueft, aber der alternative Bildindex unter
 `texture.extensions.KHR_texture_basisu.source` blieb unkontrolliert. Die
 Erweiterung erlaubt KTX-v2-Bilder und kann mit einem Core-Quellbild als
-Fallback oder ohne dieses Core-Fallback verwendet werden.
+Fallback oder ohne dieses Core-Fallback verwendet werden. Ohne Core-Fallback muss
+die Erweiterung laut Spezifikation sowohl in `extensionsUsed` als auch in
+`extensionsRequired` deklariert sein.
 
 Der Parser validiert jetzt, falls `KHR_texture_basisu` angegeben ist, dessen
 Objektform sowie den erforderlichen `source`-Index gegen die Image-Liste. Auch
