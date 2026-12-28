@@ -15598,7 +15598,10 @@ ist `0`), und dass jedes Primitive mit diesem Material das passende
 zwischen 0 und 1 liegen; `normalTexture.scale` muss eine endliche Zahl sein.
 
 Der Parser prueft jetzt diese Werte und loest die von Core-Materialtexturen
-benoetigten UV-Sets gegen die Attribute jedes Primitive auf. Regressionen
+benoetigten UV-Sets gegen die Attribute jedes Primitive auf. Der interne
+`GlbBuilder` bindet ein eingebettetes Bild nur dann als Materialtextur ein,
+wenn auch UV-Daten vorliegen; andernfalls liess er zuvor eine ungültige
+Materialreferenz entstehen. Regressionen
 pruefen fehlende und vorhandene UV-Sets, den Default `TEXCOORD_0`, negative
 oder nicht-ganzzahlige Indizes, nicht-endliche Normal-Scale-Werte und
 Occlusion-Staerken ausserhalb des erlaubten Bereichs. ByteArray- und Dateipfad
@@ -15609,4 +15612,4 @@ Quelle: KhronosGroup/glTF 2.0, Material Texture Info und Schema-Dateien
 und `material.occlusionTextureInfo.schema.json`:
 https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
 
-2 neue `@Test`; insgesamt 1080 Kotlin-Tests, JS 236/236.
+3 neue `@Test`; insgesamt 1081 Kotlin-Tests, JS 236/236.

@@ -236,6 +236,16 @@ class GlbBuilderTest {
         assertEquals(1, GlbParser.parse(glb).imageCount)
     }
 
+    @Test
+    fun `Textur ohne UV-Daten wird nicht als Materialtextur ausgegeben`() {
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0, 0, 0, 0)
+        val geometry = quad().copy(uvs = null, imageBytes = png, imageMimeType = "image/png")
+        val stats = GlbParser.parse(GlbBuilder.build(geometry))
+        assertEquals(GlbParser.ParseStatus.ANALYZED, stats.parseStatus)
+        assertEquals(0, stats.textureCount)
+        assertEquals(0, stats.imageCount)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun `unbrauchbare Geometrie wird abgelehnt`() {
         GlbBuilder.build(GlbBuilder.Geometry(positions = floatArrayOf(0f, 0f)))
@@ -277,6 +287,7 @@ class GlbBuilderTest {
             .encodeToString(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0, 0, 0, 0))
         val payload = """
             { "v":1, "positions":[0,0,0, 1,0,0, 0,1,0],
+              "uvs":[0,0, 1,0, 0,1],
               "imageBase64":"$pngBase64", "imageMime":"image/png" }
         """.trimIndent()
         val stats = GlbParser.parse(GlbBuilder.fromHookPayload(payload, "https://x")!!)
