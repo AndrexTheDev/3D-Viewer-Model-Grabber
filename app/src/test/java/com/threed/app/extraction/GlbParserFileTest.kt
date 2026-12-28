@@ -867,6 +867,43 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `material factors and modes follow the core schema`() {
+        val invalidMaterials = listOf(
+            """{"alphaMode":1}""",
+            """{"doubleSided":"true"}""",
+            """{"alphaCutoff":-0.1}""",
+            """{"alphaCutoff":1e10000}""",
+            """{"emissiveFactor":[0,0]}""",
+            """{"emissiveFactor":[0,-0.1,1]}""",
+            """{"emissiveFactor":[0,0,1.01]}""",
+            """{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1]}}""",
+            """{"pbrMetallicRoughness":{"baseColorFactor":[1,-0.1,1,1]}}""",
+            """{"pbrMetallicRoughness":{"metallicFactor":1.01}}""",
+            """{"pbrMetallicRoughness":{"roughnessFactor":-0.1}}""",
+            """{"pbrMetallicRoughness":[]}"""
+        )
+        invalidMaterials.forEach { material ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"materials":[$material]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[
+               {"alphaMode":"CUSTOM","alphaCutoff":1.5,"doubleSided":true,
+                "emissiveFactor":[0,0.5,1],
+                "pbrMetallicRoughness":{"baseColorFactor":[0,0.5,1,1],
+                  "metallicFactor":0,"roughnessFactor":1}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
     fun `sampler filter and wrapping values must be JSON integers`() {
         val invalidSamplers = listOf(
             """{"magFilter":"9729"}""",

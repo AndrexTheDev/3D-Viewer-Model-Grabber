@@ -15631,3 +15631,26 @@ Quelle: KhronosGroup/glTF 2.0, `sampler.schema.json`:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/sampler.schema.json
 
 1 neuer `@Test`; insgesamt 1082 Kotlin-Tests, JS 236/236.
+
+## Material-Faktoren und Core-Feldtypen
+
+Die Material-Referenzpruefung deckte bislang nur Texturen ab. Der Abgleich mit
+`material.schema.json` und `material.pbrMetallicRoughness.schema.json` ergab
+weitere Muss-Regeln: `emissiveFactor` ist ein dreiteiliges Array im Bereich
+[0,1], `baseColorFactor` hat vier Werte in [0,1], Metallic- und Roughness-
+Faktoren liegen ebenfalls in [0,1]. `alphaCutoff` muss endlich und nicht
+negativ sein; `doubleSided` muss boolean sein. `alphaMode` wird als String
+gelesen und bleibt offen fuer benutzerdefinierte Werte, wie es das Schema
+zulaesst.
+
+Der Parser validiert nun diese Formen, Typen und Wertebereiche. Die Tests
+decken falsche Arraylaengen, negative bzw. zu grosse Faktoren, nicht-endliche
+Werte und falsche Feldtypen ab. Gueltige Randwerte, ein `alphaCutoff` groesser
+als 1 und ein benutzerdefinierter Alpha-Modus bleiben erlaubt. ByteArray- und
+Dateipfad-Parsing werden jeweils geprueft.
+
+Quelle: KhronosGroup/glTF 2.0, `material.schema.json` und
+`material.pbrMetallicRoughness.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
+
+1 neuer `@Test`; insgesamt 1083 Kotlin-Tests, JS 236/236.

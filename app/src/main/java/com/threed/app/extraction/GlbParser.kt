@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -1432,6 +1433,7 @@ object GlbParser {
 
         materials.forEach { materialElement ->
             val material = materialElement as? JsonObject ?: return false
+            if (!materialCoreValuesFit(material)) return false
             if (!textureInfoFits(material, "normalTexture", textures.size) ||
                 !textureInfoFits(material, "occlusionTexture", textures.size) ||
                 !textureInfoFits(material, "emissiveTexture", textures.size)
@@ -1447,6 +1449,57 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Validates the core material schema's factors, ranges, and scalar types. */
+    private fun materialCoreValuesFit(material: JsonObject): Boolean {
+        if ("alphaMode" in material) {
+            val alphaMode = material["alphaMode"] as? JsonPrimitive ?: return false
+            if (!alphaMode.isString) return false
+        }
+        if ("doubleSided" in material &&
+            (material["doubleSided"] as? JsonPrimitive)?.booleanOrNull == null
+        ) {
+            return false
+        }
+        if ("alphaCutoff" in material) {
+            val cutoff = finiteNumber(material["alphaCutoff"]) ?: return false
+            if (cutoff < 0.0) return false
+        }
+        if ("emissiveFactor" in material &&
+            !numberArrayInRange(material["emissiveFactor"], expectedSize = 3, minimum = 0.0, maximum = 1.0)
+        ) {
+            return false
+        }
+
+        val pbr = material["pbrMetallicRoughness"]?.let { it as? JsonObject ?: return false }
+            ?: return true
+        if ("baseColorFactor" in pbr &&
+            !numberArrayInRange(pbr["baseColorFactor"], expectedSize = 4, minimum = 0.0, maximum = 1.0)
+        ) {
+            return false
+        }
+        for (key in listOf("metallicFactor", "roughnessFactor")) {
+            if (key in pbr) {
+                val factor = finiteNumber(pbr[key]) ?: return false
+                if (factor !in 0.0..1.0) return false
+            }
+        }
+        return true
+    }
+
+    private fun numberArrayInRange(
+        element: JsonElement?,
+        expectedSize: Int,
+        minimum: Double,
+        maximum: Double
+    ): Boolean {
+        val values = element as? JsonArray ?: return false
+        if (values.size != expectedSize) return false
+        return values.all { value ->
+            val number = finiteNumber(value) ?: return@all false
+            number in minimum..maximum
+        }
     }
 
     private fun textureInfoFits(owner: JsonObject, key: String, textureCount: Int): Boolean {
