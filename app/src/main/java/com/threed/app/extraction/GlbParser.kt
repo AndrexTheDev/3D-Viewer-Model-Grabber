@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import java.io.File
+import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
@@ -1409,7 +1410,14 @@ object GlbParser {
             val hasUri = "uri" in image
             val hasView = "bufferView" in image
             if (hasUri == hasView) return false
-            if (hasUri && image.stringOrNull("uri") == null) return false
+            if (hasUri) {
+                val uri = image["uri"] as? JsonPrimitive ?: return false
+                if (!uri.isString || uri.content.isBlank() || !iriReferenceFits(uri.content)) return false
+            }
+            if ("mimeType" in image) {
+                val mimeType = image["mimeType"] as? JsonPrimitive ?: return false
+                if (!mimeType.isString || mimeType.content.isBlank()) return false
+            }
             if (hasView) {
                 val viewIndex = referenceIndex(image["bufferView"] ?: return false, views.size)
                     ?: return false
@@ -1449,6 +1457,14 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Checks an image URI using Java's URI parser, including relative and data references. */
+    private fun iriReferenceFits(value: String): Boolean = try {
+        URI(value)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     /** Validates the core material schema's factors, ranges, and scalar types. */

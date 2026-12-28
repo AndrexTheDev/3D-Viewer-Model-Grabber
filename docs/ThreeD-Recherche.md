@@ -15654,3 +15654,22 @@ Quelle: KhronosGroup/glTF 2.0, `material.schema.json` und
 https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
 
 1 neuer `@Test`; insgesamt 1083 Kotlin-Tests, JS 236/236.
+
+## Image-URIs und optionale MIME-Typen
+
+Der Abgleich mit `image.schema.json` bestaetigt: `uri` und `bufferView` sind
+ausschliesslich alternative Bildquellen; bei `bufferView` ist `mimeType`
+erforderlich. Der Parser pruefte bereits diese Exklusivitaet und die MIME-
+Pflicht, aber behandelte eine URI nur als nicht-leeren String. Ausserdem wurde
+ein falsch typisiertes, optionales `mimeType` bei URI-Bildern ignoriert.
+
+Image-URIs werden jetzt syntaktisch als URI-Referenzen geprueft; relative
+Referenzen und `data:`-URIs bleiben zulaessig. Wenn `mimeType` angegeben ist,
+muss es ein nicht-leerer String sein. Tests decken ungueltige Zeichen und
+Prozent-Escapes, falsche Typen sowie gueltige relative und `data:`-Referenzen
+ab — ueber ByteArray- und Dateipfad-Parsing.
+
+Quelle: KhronosGroup/glTF 2.0, `image.schema.json`:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/image.schema.json
+
+1 neuer `@Test`; insgesamt 1084 Kotlin-Tests, JS 236/236.

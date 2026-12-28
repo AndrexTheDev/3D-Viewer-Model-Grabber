@@ -992,6 +992,34 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `image URIs and optional MIME types must be well formed strings`() {
+        val invalidImages = listOf(
+            """{"uri":7}""",
+            """{"uri":"textures/image name.png"}""",
+            """{"uri":"textures/%GG.png"}""",
+            """{"uri":"textures/image.png","mimeType":false}""",
+            """{"uri":"textures/image.png","mimeType":" "}"""
+        )
+        invalidImages.forEach { image ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"images":[$image]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[
+               {"uri":"../textures/base%20color.png"},
+               {"uri":"data:image/png;base64,AAAA","mimeType":"image/png"}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
     fun `buffer views cannot mix data kinds and byte stride is vertex-only`() {
         val interleavedAttributes = glbBytes(
             """{"asset":{"version":"2.0"},"buffers":[{"byteLength":72}],
