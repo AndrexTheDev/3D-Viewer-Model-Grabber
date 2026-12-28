@@ -904,6 +904,38 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `KHR texture transform fields follow its extension schema`() {
+        val invalidTextureInfos = listOf(
+            """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0,"x"]}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"scale":[1,1,1]}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"rotation":"0"}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"rotation":1e10000}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"texCoord":-1}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"texCoord":1.5}}}""",
+            """{"index":0,"extensions":[]}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":[]}}"""
+        )
+        invalidTextureInfos.forEach { textureInfo ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"textures":[{}],"materials":[{"emissiveTexture":$textureInfo}]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"textures":[{}],"materials":[
+               {"emissiveTexture":{"index":0,"extensions":{"KHR_texture_transform":
+                 {"offset":[-3.5,10],"scale":[0,-2],"rotation":-100,"texCoord":9}}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
     fun `sampler filter and wrapping values must be JSON integers`() {
         val invalidSamplers = listOf(
             """{"magFilter":"9729"}""",
@@ -962,22 +994,31 @@ class GlbParserFileTest {
 
     @Test
     fun `material textures require their selected TEXCOORD attributes`() {
-        fun meshGlb(attributes: String, texCoord: String = "1"): ByteArray = glbBytes(
-            """
-                {"asset":{"version":"2.0"},"buffers":[{"byteLength":28}],
-                 "bufferViews":[{"buffer":0,"byteLength":12},
-                                {"buffer":0,"byteOffset":12,"byteLength":8},
-                                {"buffer":0,"byteOffset":20,"byteLength":8}],
-                 "accessors":[
-                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
-                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
-                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
-                 "textures":[{}],
-                 "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":$texCoord}}}],
-                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
-            """.trimIndent(),
-            binSize = 28
-        )
+        fun meshGlb(
+            attributes: String,
+            texCoord: String = "1",
+            transformTexCoord: String? = null
+        ): ByteArray {
+            val transform = transformTexCoord?.let {
+                ",\"extensions\":{\"KHR_texture_transform\":{\"texCoord\":$it}}"
+            }.orEmpty()
+            return glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":28}],
+                     "bufferViews":[{"buffer":0,"byteLength":12},
+                                    {"buffer":0,"byteOffset":12,"byteLength":8},
+                                    {"buffer":0,"byteOffset":20,"byteLength":8}],
+                     "accessors":[
+                       {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                       {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                       {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                     "textures":[{}],
+                     "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":$texCoord$transform}}}],
+                     "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+                """.trimIndent(),
+                binSize = 28
+            )
+        }
 
         val missingTexCoord = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingTexCoord).parseStatus)
@@ -989,6 +1030,14 @@ class GlbParserFileTest {
 
         val defaultTexCoord0 = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", texCoord = "0")
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(defaultTexCoord0).parseStatus)
+
+        val extensionOverridesCore = meshGlb(
+            """{"POSITION":0,"TEXCOORD_0":1}""",
+            texCoord = "1",
+            transformTexCoord = "0"
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(extensionOverridesCore).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extensionOverridesCore)).parseStatus)
     }
 
     @Test

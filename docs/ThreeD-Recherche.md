@@ -15673,3 +15673,22 @@ Quelle: KhronosGroup/glTF 2.0, `image.schema.json`:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/image.schema.json
 
 1 neuer `@Test`; insgesamt 1084 Kotlin-Tests, JS 236/236.
+
+## KHR_texture_transform: Schema und UV-Override
+
+Die Erweiterungs-Spezifikation erlaubt `offset` und `scale` als VEC2-artige
+Zahlenfelder, `rotation` als Zahl und `texCoord` als nichtnegative Ganzzahl.
+Die Transformationswerte haben keine Wertebereichsbeschraenkung. Der optionale
+`texCoord`-Wert der Erweiterung ueberschreibt den Core-Wert der Texture-Info.
+
+Der Parser validiert jetzt die Erweiterungsobjekte, Vektorlaengen, endlichen
+Zahlenwerte und den Override-Index. Bei der Materialpruefung wird fuer das
+erforderliche `TEXCOORD_n` der Override verwendet; ohne ihn gilt der Core-Wert
+mit Default `0`. Unbekannte Texture-Info-Erweiterungen bleiben tolerant.
+Regressionen pruefen fehlerhafte und gueltige Erweiterungsfelder sowie den
+Fall, in dem der Override ein fehlendes Core-UV-Set ersetzt.
+
+Quelle: KhronosGroup, `KHR_texture_transform` (inkl. Schema):
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform
+
+2 neue `@Test`; insgesamt 1086 Kotlin-Tests, JS 236/236.

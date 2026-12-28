@@ -1522,11 +1522,7 @@ object GlbParser {
         val textureInfo = element as? JsonObject ?: return false
         val index = textureInfo["index"] ?: return false
         if (referenceIndex(index, textureCount) == null) return false
-        if ("texCoord" in textureInfo &&
-            (textureInfo.longOrNull("texCoord") ?: return false) < 0L
-        ) {
-            return false
-        }
+        if (textureInfoTexCoord(textureInfo) == null) return false
         if (key == "normalTexture" && "scale" in textureInfo &&
             finiteNumber(textureInfo["scale"]) == null
         ) {
@@ -1537,6 +1533,40 @@ object GlbParser {
             if (strength !in 0.0..1.0) return false
         }
         return true
+    }
+
+    /** Validates KHR_texture_transform and returns its effective TEXCOORD set. */
+    private fun textureInfoTexCoord(textureInfo: JsonObject): Long? {
+        val baseTexCoord = if ("texCoord" in textureInfo) {
+            textureInfo.longOrNull("texCoord")?.takeIf { it >= 0L } ?: return null
+        } else {
+            0L
+        }
+        val extensions = if ("extensions" in textureInfo) {
+            textureInfo["extensions"] as? JsonObject ?: return null
+        } else {
+            null
+        }
+        val transform = (if (extensions != null && "KHR_texture_transform" in extensions) {
+            extensions["KHR_texture_transform"] as? JsonObject ?: return null
+        } else {
+            null
+        }) ?: return baseTexCoord
+
+        if ("offset" in transform && !finiteNumberArray(transform["offset"], expectedSize = 2)) return null
+        if ("scale" in transform && !finiteNumberArray(transform["scale"], expectedSize = 2)) return null
+        if ("rotation" in transform && finiteNumber(transform["rotation"]) == null) return null
+        return if ("texCoord" in transform) {
+            transform.longOrNull("texCoord")?.takeIf { it >= 0L }
+        } else {
+            baseTexCoord
+        }
+    }
+
+    private fun finiteNumberArray(element: JsonElement?, expectedSize: Int): Boolean {
+        val values = element as? JsonArray ?: return false
+        if (values.size != expectedSize) return false
+        return values.all { finiteNumber(it) != null }
     }
 
     private fun finiteNumber(element: JsonElement?): Double? {
@@ -1551,11 +1581,7 @@ object GlbParser {
         fun collect(owner: JsonObject, key: String): Boolean {
             val element = owner[key] ?: return true
             val info = element as? JsonObject ?: return false
-            val texCoord = if ("texCoord" in info) {
-                info.longOrNull("texCoord")?.takeIf { it >= 0L } ?: return false
-            } else {
-                0L
-            }
+            val texCoord = textureInfoTexCoord(info) ?: return false
             coordinates += texCoord
             return true
         }
