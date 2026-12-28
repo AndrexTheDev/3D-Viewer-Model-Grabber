@@ -887,8 +887,8 @@ class GlbParserFileTest {
                 """{"asset":{"version":"2.0"},"materials":[$material]}""",
                 binSize = 0
             )
-            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
-            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+            assertEquals("Expected invalid material: $material", GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals("Expected invalid material file: $material", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
         }
 
         val valid = glbBytes(
