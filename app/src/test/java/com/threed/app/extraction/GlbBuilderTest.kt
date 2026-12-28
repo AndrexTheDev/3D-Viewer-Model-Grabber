@@ -242,8 +242,8 @@ class GlbBuilderTest {
         val geometry = quad().copy(uvs = null, imageBytes = png, imageMimeType = "image/png")
         val stats = GlbParser.parse(GlbBuilder.build(geometry))
         assertEquals(GlbParser.ParseStatus.ANALYZED, stats.parseStatus)
-        assertEquals(0, stats.textureCount)
-        assertEquals(0, stats.imageCount)
+        assertNull(stats.textureCount)
+        assertNull(stats.imageCount)
     }
 
     @Test(expected = IllegalArgumentException::class)
