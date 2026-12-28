@@ -1457,10 +1457,9 @@ object GlbParser {
             val alphaMode = material["alphaMode"] as? JsonPrimitive ?: return false
             if (!alphaMode.isString) return false
         }
-        if ("doubleSided" in material &&
-            (material["doubleSided"] as? JsonPrimitive)?.booleanOrNull == null
-        ) {
-            return false
+        if ("doubleSided" in material) {
+            val doubleSided = material["doubleSided"] as? JsonPrimitive ?: return false
+            if (doubleSided.isString || doubleSided.booleanOrNull == null) return false
         }
         if ("alphaCutoff" in material) {
             val cutoff = finiteNumber(material["alphaCutoff"]) ?: return false
