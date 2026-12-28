@@ -561,8 +561,8 @@ object GlbParser {
     /** Enforces the minimum and grouping rules for each glTF primitive topology. */
     private fun primitiveTopologyFits(mode: Long, vertexCount: Long): Boolean = when (mode) {
         0L -> vertexCount >= 1L // POINTS
-        1L, 2L -> vertexCount >= 2L // LINE_STRIP, LINE_LOOP
-        3L -> vertexCount >= 2L && vertexCount % 2L == 0L // LINES
+        1L -> vertexCount >= 2L && vertexCount % 2L == 0L // LINES
+        2L, 3L -> vertexCount >= 2L // LINE_LOOP, LINE_STRIP
         4L -> vertexCount >= 3L && vertexCount % 3L == 0L // TRIANGLES
         5L, 6L -> vertexCount >= 3L // TRIANGLE_STRIP, TRIANGLE_FAN
         else -> false

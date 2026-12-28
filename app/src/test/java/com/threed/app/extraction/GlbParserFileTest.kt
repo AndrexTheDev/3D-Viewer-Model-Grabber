@@ -443,9 +443,9 @@ class GlbParserFileTest {
     fun `primitive topology enforces vertex minimums and group sizes`() {
         val validCounts = listOf(
             0 to listOf(1),
-            1 to listOf(2),
-            2 to listOf(2),
-            3 to listOf(2, 4),
+            1 to listOf(2, 4),
+            2 to listOf(2, 3),
+            3 to listOf(2, 3, 4),
             4 to listOf(3, 6),
             5 to listOf(3),
             6 to listOf(3)
@@ -463,9 +463,9 @@ class GlbParserFileTest {
         }
 
         val invalidCounts = listOf(
-            1 to listOf(1),
+            1 to listOf(1, 3),
             2 to listOf(1),
-            3 to listOf(1, 3),
+            3 to listOf(1),
             4 to listOf(1, 2, 4),
             5 to listOf(1, 2),
             6 to listOf(1, 2)

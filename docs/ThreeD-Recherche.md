@@ -15490,3 +15490,26 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/animatio
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1074 Kotlin-Tests, JS
 236/236.
+
+## 184. Topologie-Modi muessen ihre richtigen Gruppierungsregeln verwenden
+
+### Befund
+
+Die Primitive-Modi in glTF sind `0 POINTS`, `1 LINES`, `2 LINE_LOOP`, `3
+LINE_STRIP`, `4 TRIANGLES`, `5 TRIANGLE_STRIP` und `6 TRIANGLE_FAN`. Die
+Pruefung hatte die Mindestzahl und gerade Anzahl fuer `LINES` irrtuemlich auf
+Modus 3 (`LINE_STRIP`) gelegt. Dadurch wurden ungerade Line-Strips abgelehnt
+und ungerade Indexzahlen fuer Linienpaare durchgelassen.
+
+### Fix und Regressionstest
+
+Modus 1 verlangt jetzt mindestens zwei Vertices und eine gerade Anzahl;
+`LINE_LOOP` und `LINE_STRIP` verlangen mindestens zwei Vertices ohne
+Paritaetsbedingung. Die Topologie-Regression prueft zusaetzlich ungerade
+Gueltigzaehler fuer Loop/Strip, gerade Gueltigzaehler fuer `LINES` und eine
+ungerade ungueltige `LINES`-Anzahl, jeweils mit und ohne Index-Accessor.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Topology and Connectivity“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#meshes-topology
+
+Keine neuen Testmethoden; insgesamt 1074 Kotlin-Tests, JS 236/236.
