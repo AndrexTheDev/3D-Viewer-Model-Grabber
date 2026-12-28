@@ -64,12 +64,13 @@ class GlbParserTest {
               "targets": [{ "POSITION": 0 }]
             }]
           }],
-          "buffers": [{ "byteLength": 376 }],
+          "buffers": [{ "byteLength": 380 }],
           "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 288 },
+            { "buffer": 0, "byteOffset": 0, "byteLength": 288, "byteStride": 12 },
             { "buffer": 0, "byteOffset": 288, "byteLength": 72 },
             { "buffer": 0, "byteOffset": 360, "byteLength": 4 },
-            { "buffer": 0, "byteOffset": 364, "byteLength": 12 }
+            { "buffer": 0, "byteOffset": 364, "byteLength": 12 },
+            { "buffer": 0, "byteOffset": 376, "byteLength": 4 }
           ],
           "accessors": [
             { "bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] },
@@ -79,7 +80,7 @@ class GlbParserTest {
           ],
           "materials": [{ "name": "mat" }],
           "textures": [{ "source": 0 }],
-          "images": [{ "bufferView": 0, "mimeType": "image/png" }],
+          "images": [{ "bufferView": 4, "mimeType": "image/png" }],
           "samplers": [{}],
           "animations": [{
             "channels": [{ "sampler": 0, "target": { "node": 0, "path": "translation" } }],

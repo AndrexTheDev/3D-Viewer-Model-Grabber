@@ -15540,3 +15540,32 @@ Quelle: KhronosGroup/glTF 2.0, Abschnitte „Sparse Accessor Usage“ und
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#sparse-accessors
 
 1 neuer `@Test`; insgesamt 1075 Kotlin-Tests, JS 236/236.
+
+## 186. Buffer-Views duerfen keine verschiedenen Datentypen vermischen
+
+### Befund
+
+Die glTF-Spezifikation untersagt, eine Buffer-View fuer mehrere Datenarten zu
+verwenden. Insbesondere duerfen Views fuer Vertex-Indizes, Vertex-Attribute
+und inverse Bind-Matrizen nicht mit einer anderen Art geteilt werden; eine
+Bild-View darf nicht zugleich von einem Accessor referenziert werden. Der
+Parser pruefte bisher einzelne `target`- und `byteStride`-Werte, aber nicht
+solche Konflikte zwischen Verwendungen. Ausserdem fehlte die Vorgabe, dass
+mehrere Vertex-Attribute in derselben View einen `byteStride` benoetigen und
+dass dieser die View-Laenge nicht ueberschreiten darf.
+
+### Fix und Regressionstest
+
+Der Parser ordnet Accessor- und Bildverwendungen einer Buffer-View zu und
+lehnt gemischte Arten ab. `byteStride` ist nur fuer reine Vertex-Attribut-Views
+zulaessig; mehrfach verwendete Attribut-Views muessen ihn setzen, und sein Wert
+darf die View-Laenge nicht ueberschreiten. Tests decken ein erlaubtes
+interleaved Layout sowie Index/Attribut-Mischung, Accessor/Bild-Sharing,
+`target`/`byteStride` auf Bildern, fehlenden Stride bei mehreren Attributen und
+einen Stride groesser als die View ab.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Buffer Views“ und
+„Accessing Data from Buffer Views“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#buffer-views-overview
+
+1 neuer `@Test`; insgesamt 1076 Kotlin-Tests, JS 236/236.

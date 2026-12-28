@@ -792,6 +792,52 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `buffer views cannot mix data kinds and byte stride is vertex-only`() {
+        val interleavedAttributes = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":72}],
+               "bufferViews":[{"buffer":0,"byteLength":72,"byteStride":24,"target":34962}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                            {"bufferView":0,"byteOffset":12,"componentType":5126,"count":3,"type":"VEC3"}],
+               "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}]}""",
+            binSize = 72
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(interleavedAttributes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(interleavedAttributes)).parseStatus)
+
+        val invalidCases = listOf(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":36}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                            {"bufferView":0,"componentType":5121,"count":3,"type":"SCALAR"}],
+               "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+               "images":[{"bufferView":0,"mimeType":"image/png"}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12,"target":34962}],
+               "images":[{"bufferView":0,"mimeType":"image/png"}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12,"byteStride":4}],
+               "images":[{"bufferView":0,"mimeType":"image/png"}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":24,"target":34962}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                            {"bufferView":0,"byteOffset":12,"componentType":5126,"count":1,"type":"VEC3"}],
+               "meshes":[{"primitives":[{"mode":0,"attributes":{"POSITION":0,"NORMAL":1}}]}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12,"byteStride":16}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+               "meshes":[{"primitives":[{"mode":0,"attributes":{"POSITION":0}}]}]}"""
+        )
+        invalidCases.forEach { json ->
+            val bytes = glbBytes(json, binSize = 48)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `node scene and skin references must resolve`() {
         val invalidGraphs = listOf(
             """{"asset":{"version":"2.0"},"nodes":[{"mesh":1}],"meshes":[{}]}""",
@@ -1159,7 +1205,7 @@ class GlbParserFileTest {
             val bytes = glbBytes(
                 """
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
-                     "bufferViews":[{"buffer":0,"byteLength":24}],
+                     "bufferViews":[{"buffer":0,"byteLength":24,"byteStride":12}],
                      "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
                                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"$semantic":1}]}]}]}

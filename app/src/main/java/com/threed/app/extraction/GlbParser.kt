@@ -445,6 +445,8 @@ object GlbParser {
             }
             val byteLength = view.longOrNull("byteLength") ?: return false
             val bufferLength = bufferLengths[bufferIndex]
+            val byteStride = view.longOrNull("byteStride")
+            if (byteStride != null && byteStride > byteLength) return false
             if (byteOffset < 0L || byteLength <= 0L || byteOffset > bufferLength ||
                 byteLength > bufferLength - byteOffset
             ) {
@@ -454,10 +456,134 @@ object GlbParser {
         }
 
         return accessorRangesFit(root, viewObjects, readBinRange) &&
+            bufferViewUsageFits(root, viewObjects) &&
             meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
             animationReferencesFit(root, viewObjects, readBinRange) &&
             sceneGraphReferencesFit(root, viewObjects) &&
             textureReferencesFit(root, viewObjects)
+    }
+
+    /** Enforces glTF's single-data-kind rules for buffer views. */
+    private fun bufferViewUsageFits(root: JsonObject, views: List<JsonObject>): Boolean {
+        val accessors = optionalArray(root, "accessors") ?: return false
+        val usageByAccessor = Array(accessors.size) { mutableSetOf<String>() }
+        val usageByView = Array(views.size) { mutableSetOf<String>() }
+        val vertexAttributeUseCount = IntArray(views.size)
+
+        fun markAccessor(index: Int, usage: String): Boolean {
+            val accessor = accessors.getOrNull(index) as? JsonObject ?: return false
+            usageByAccessor[index].add(usage)
+            if ("bufferView" in accessor) {
+                val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+                    ?: return false
+                usageByView[viewIndex].add(usage)
+                if (usage == "vertex-attribute") vertexAttributeUseCount[viewIndex]++
+            }
+            return true
+        }
+
+        fun markAccessorReference(reference: JsonElement, usage: String): Boolean {
+            val accessorIndex = accessorReferenceIndex(reference, accessors.size) ?: return false
+            return markAccessor(accessorIndex, usage)
+        }
+
+        fun markViewReference(reference: JsonElement, usage: String): Boolean {
+            val viewIndex = referenceIndex(reference, views.size) ?: return false
+            usageByView[viewIndex].add(usage)
+            return true
+        }
+
+        val meshes = optionalArray(root, "meshes") ?: return false
+        for (meshElement in meshes) {
+            val mesh = meshElement as? JsonObject ?: return false
+            val primitives = when (val value = mesh["primitives"]) {
+                null -> continue
+                is JsonArray -> value
+                else -> return false
+            }
+            for (primitiveElement in primitives) {
+                val primitive = primitiveElement as? JsonObject ?: return false
+                val attributes = primitive["attributes"] as? JsonObject ?: return false
+                for (reference in attributes.values) {
+                    if (!markAccessorReference(reference, "vertex-attribute")) return false
+                }
+                primitive["indices"]?.let { reference ->
+                    if (!markAccessorReference(reference, "vertex-index")) return false
+                }
+                when (val targets = primitive["targets"]) {
+                    null -> Unit
+                    is JsonArray -> for (targetElement in targets) {
+                        val target = targetElement as? JsonObject ?: return false
+                        for (reference in target.values) {
+                            if (!markAccessorReference(reference, "vertex-attribute")) return false
+                        }
+                    }
+                    else -> return false
+                }
+            }
+        }
+
+        val skins = optionalArray(root, "skins") ?: return false
+        for (skinElement in skins) {
+            val skin = skinElement as? JsonObject ?: return false
+            skin["inverseBindMatrices"]?.let { reference ->
+                if (!markAccessorReference(reference, "inverse-bind-matrix")) return false
+            }
+        }
+
+        val animations = optionalArray(root, "animations") ?: return false
+        for (animationElement in animations) {
+            val animation = animationElement as? JsonObject ?: return false
+            val samplers = animation["samplers"] as? JsonArray ?: continue
+            for (samplerElement in samplers) {
+                val sampler = samplerElement as? JsonObject ?: return false
+                for (key in listOf("input", "output")) {
+                    val reference = sampler[key] ?: continue
+                    val accessorIndex = accessorReferenceIndex(reference, accessors.size) ?: continue
+                    if (!markAccessor(accessorIndex, "other-accessor")) return false
+                }
+            }
+        }
+
+        val images = optionalArray(root, "images") ?: return false
+        for (imageElement in images) {
+            val image = imageElement as? JsonObject ?: return false
+            image["bufferView"]?.let { reference ->
+                if (!markViewReference(reference, "image")) return false
+            }
+        }
+
+        for (index in accessors.indices) {
+            val accessor = accessors[index] as? JsonObject ?: return false
+            if (usageByAccessor[index].isEmpty() && !markAccessor(index, "other-accessor")) return false
+            val sparse = accessor["sparse"] ?: continue
+            val sparseObject = sparse as? JsonObject ?: return false
+            val indices = sparseObject["indices"] as? JsonObject ?: return false
+            val values = sparseObject["values"] as? JsonObject ?: return false
+            if (!markViewReference(indices["bufferView"] ?: return false, "sparse-index") ||
+                !markViewReference(values["bufferView"] ?: return false, "sparse-value")
+            ) {
+                return false
+            }
+        }
+
+        for (index in views.indices) {
+            val view = views[index]
+            val usages = usageByView[index]
+            if (usages.size > 1) return false
+            if ("target" in view && usages.isNotEmpty()) {
+                val target = view.longOrNull("target") ?: return false
+                val expectedTarget = when (usages.single()) {
+                    "vertex-attribute" -> 34962L
+                    "vertex-index" -> 34963L
+                    else -> return false
+                }
+                if (target != expectedTarget) return false
+            }
+            if (vertexAttributeUseCount[index] > 1 && "byteStride" !in view) return false
+            if ("byteStride" in view && usages != setOf("vertex-attribute")) return false
+        }
+        return true
     }
 
     /** Checks every accessor index used by mesh attributes, indices, and morph targets. */
