@@ -482,6 +482,13 @@ class GlbParserFileTest {
             """.trimIndent(),
             binSize = 128
         )
+        val binStart = 20 + ByteBuffer.wrap(extraMatrices).order(ByteOrder.LITTLE_ENDIAN).getInt(12) + 8
+        val extraMatrixData = ByteBuffer.wrap(extraMatrices).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(2) { index ->
+            extraMatrixData.position(binStart + index * 64)
+            FloatArray(16).also { it[0] = 1f; it[5] = 1f; it[10] = 1f; it[15] = 1f }
+                .forEach { extraMatrixData.putFloat(it) }
+        }
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(extraMatrices).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extraMatrices)).parseStatus)
 
