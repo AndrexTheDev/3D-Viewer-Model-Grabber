@@ -830,6 +830,24 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `animation objects require non-empty channels and samplers`() {
+        val invalidAnimations = listOf(
+            """{"samplers":[{}]}""",
+            """{"channels":[{}]}""",
+            """{"channels":[],"samplers":[{}]}""",
+            """{"channels":[{}],"samplers":[]}"""
+        )
+        invalidAnimations.forEach { animation ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"animations":[$animation]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `animation channels must resolve sampler and accessor references`() {
         val invalidAnimations = listOf(
             """{"channels":[{"target":{"node":0,"path":"rotation"},"sampler":1}],"samplers":[{"input":0,"output":1}]}""",

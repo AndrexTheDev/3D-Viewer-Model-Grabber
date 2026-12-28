@@ -15466,3 +15466,27 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 3 neue `@Test` in `GlbParserFileTest`; insgesamt 1073 Kotlin-Tests, JS
 236/236.
+
+## 183. Animations benoetigen Kanaele und Sampler
+
+### Befund
+
+Die Khronos-Schemas verlangen fuer jedes Animation-Objekt sowohl `channels`
+als auch `samplers`; beide Arrays muessen mindestens einen Eintrag enthalten.
+Der Parser uebersprang bisher Animationen ohne `channels` und akzeptierte
+leere Arrays. Damit konnten formal ungueltige Animationen als analysiert
+erscheinen.
+
+### Fix und Regressionstest
+
+Animationen ohne eines der Pflichtfelder sowie leere `channels`- oder
+`samplers`-Arrays werden abgelehnt. Regressionen pruefen fehlende und leere
+Arrays ueber beide Parser-Einstiege. Das bestehende Parser-Testfixture wurde
+auf einen strukturell gueltigen Ein-Kanal-Sampler umgestellt.
+
+Quelle: KhronosGroup/glTF 2.0, Animation-Schema (`channels` und `samplers`
+sind erforderlich und haben `minItems: 1`):
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/animation.schema.json
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1074 Kotlin-Tests, JS
+236/236.

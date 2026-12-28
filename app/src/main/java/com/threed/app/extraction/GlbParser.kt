@@ -1132,13 +1132,9 @@ object GlbParser {
 
         animations.forEach { animationElement ->
             val animation = animationElement as? JsonObject ?: return false
-            val channelsElement = animation["channels"] ?: return@forEach
-            val channels = channelsElement as? JsonArray ?: return false
-            val samplers = when (val samplersElement = animation["samplers"]) {
-                null -> emptyList()
-                is JsonArray -> samplersElement
-                else -> return false
-            }
+            val channels = animation["channels"] as? JsonArray ?: return false
+            val samplers = animation["samplers"] as? JsonArray ?: return false
+            if (channels.isEmpty() || samplers.isEmpty()) return false
             val targetedProperties = mutableSetOf<Pair<Int, String>>()
             channels.forEach { channelElement ->
                 val channel = channelElement as? JsonObject ?: return false
