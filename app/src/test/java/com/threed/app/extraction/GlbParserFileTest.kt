@@ -867,6 +867,66 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `texture info coordinate and scalar parameters follow glTF constraints`() {
+        val invalidTextureInfos = listOf(
+            """{"normalTexture":{"index":0,"texCoord":-1}}""",
+            """{"normalTexture":{"index":0,"texCoord":1.5}}""",
+            """{"normalTexture":{"index":0,"scale":"1"}}""",
+            """{"normalTexture":{"index":0,"scale":1e10000}}""",
+            """{"occlusionTexture":{"index":0,"strength":-0.01}}""",
+            """{"occlusionTexture":{"index":0,"strength":1.01}}""",
+            """{"occlusionTexture":{"index":0,"strength":"0.5"}}"""
+        )
+        invalidTextureInfos.forEach { textureInfo ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"textures":[{}],"materials":[$textureInfo]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"textures":[{}],"materials":[
+               {"normalTexture":{"index":0,"scale":-2},
+                "occlusionTexture":{"index":0,"strength":1}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
+    fun `material textures require their selected TEXCOORD attributes`() {
+        fun meshGlb(attributes: String, texCoord: String = "1"): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "textures":[{}],
+                 "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":$texCoord}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+
+        val missingTexCoord = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingTexCoord).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(missingTexCoord)).parseStatus)
+
+        val hasTexCoord1 = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(hasTexCoord1).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(hasTexCoord1)).parseStatus)
+
+        val defaultTexCoord0 = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", texCoord = "0")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(defaultTexCoord0).parseStatus)
+    }
+
+    @Test
     fun `buffer views cannot mix data kinds and byte stride is vertex-only`() {
         val interleavedAttributes = glbBytes(
             """{"asset":{"version":"2.0"},"buffers":[{"byteLength":72}],

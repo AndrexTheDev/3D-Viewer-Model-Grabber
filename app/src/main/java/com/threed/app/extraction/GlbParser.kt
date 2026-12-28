@@ -627,10 +627,13 @@ object GlbParser {
                         return false
                     }
                 }
-                if ("material" in primitive &&
-                    referenceIndex(primitive["material"] ?: return false, materials.size) == null
-                ) {
-                    return false
+                val materialIndex = primitive["material"]?.let {
+                    referenceIndex(it, materials.size) ?: return false
+                }
+                if (materialIndex != null) {
+                    val material = materials[materialIndex] as? JsonObject ?: return false
+                    val requiredTexCoords = materialTextureCoordinateSets(material) ?: return false
+                    if (requiredTexCoords.any { "TEXCOORD_$it" !in attributes }) return false
                 }
                 val indices = primitive["indices"]
                 var primitiveVertexCount = vertexCount
@@ -1443,7 +1446,55 @@ object GlbParser {
         val element = owner[key] ?: return true
         val textureInfo = element as? JsonObject ?: return false
         val index = textureInfo["index"] ?: return false
-        return referenceIndex(index, textureCount) != null
+        if (referenceIndex(index, textureCount) == null) return false
+        if ("texCoord" in textureInfo &&
+            (textureInfo.longOrNull("texCoord") ?: return false) < 0L
+        ) {
+            return false
+        }
+        if (key == "normalTexture" && "scale" in textureInfo &&
+            finiteNumber(textureInfo["scale"]) == null
+        ) {
+            return false
+        }
+        if (key == "occlusionTexture" && "strength" in textureInfo) {
+            val strength = finiteNumber(textureInfo["strength"]) ?: return false
+            if (strength !in 0.0..1.0) return false
+        }
+        return true
+    }
+
+    private fun finiteNumber(element: JsonElement?): Double? {
+        val primitive = element as? JsonPrimitive ?: return null
+        if (primitive.isString) return null
+        return primitive.content.toDoubleOrNull()?.takeIf { it.isFinite() }
+    }
+
+    /** Resolves the core material UV sets each mesh primitive must provide. */
+    private fun materialTextureCoordinateSets(material: JsonObject): Set<Long>? {
+        val coordinates = mutableSetOf<Long>()
+        fun collect(owner: JsonObject, key: String): Boolean {
+            val element = owner[key] ?: return true
+            val info = element as? JsonObject ?: return false
+            val texCoord = if ("texCoord" in info) {
+                info.longOrNull("texCoord")?.takeIf { it >= 0L } ?: return false
+            } else {
+                0L
+            }
+            coordinates += texCoord
+            return true
+        }
+
+        for (key in listOf("normalTexture", "occlusionTexture", "emissiveTexture")) {
+            if (!collect(material, key)) return null
+        }
+        val pbr = material["pbrMetallicRoughness"]?.let { it as? JsonObject ?: return null }
+        if (pbr != null &&
+            (!collect(pbr, "baseColorTexture") || !collect(pbr, "metallicRoughnessTexture"))
+        ) {
+            return null
+        }
+        return coordinates
     }
 
     /** Uses Kahn's algorithm so a maliciously deep node chain cannot overflow the call stack. */

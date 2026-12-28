@@ -15588,3 +15588,25 @@ Quelle: KhronosGroup/glTF 2.0, Abschnitt „Skins“:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
 
 2 neue `@Test`; insgesamt 1078 Kotlin-Tests, JS 236/236.
+
+## Texture-Infos: UV-Sets muessen zum Material passen
+
+Die Spezifikation verlangt, dass jede von einem Material verwendete
+Texture-Info auf ein gueltiges nicht-negatives `texCoord` verweist (Standard
+ist `0`), und dass jedes Primitive mit diesem Material das passende
+`TEXCOORD_n`-Attribut bereitstellt. Zusaetzlich muss `occlusionTexture.strength`
+zwischen 0 und 1 liegen; `normalTexture.scale` muss eine endliche Zahl sein.
+
+Der Parser prueft jetzt diese Werte und loest die von Core-Materialtexturen
+benoetigten UV-Sets gegen die Attribute jedes Primitive auf. Regressionen
+pruefen fehlende und vorhandene UV-Sets, den Default `TEXCOORD_0`, negative
+oder nicht-ganzzahlige Indizes, nicht-endliche Normal-Scale-Werte und
+Occlusion-Staerken ausserhalb des erlaubten Bereichs. ByteArray- und Dateipfad
+werden in den Tests abgedeckt.
+
+Quelle: KhronosGroup/glTF 2.0, Material Texture Info und Schema-Dateien
+`material.textureInfo.schema.json`, `material.normalTextureInfo.schema.json`
+und `material.occlusionTextureInfo.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
+
+2 neue `@Test`; insgesamt 1080 Kotlin-Tests, JS 236/236.
