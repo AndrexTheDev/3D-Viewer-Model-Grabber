@@ -15569,3 +15569,22 @@ Quelle: KhronosGroup/glTF 2.0, Abschnitte „Buffer Views“ und
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#buffer-views-overview
 
 1 neuer `@Test`; insgesamt 1076 Kotlin-Tests, JS 236/236.
+
+## Achtundfünfzigste Prüfrunde: inverse Bind-Matrizen und Skin-Skeleton
+
+Die GLTF-2.0-Spezifikation verlangt für inverse Bind-Matrizen endliche Werte
+und die letzte Zeile `[0, 0, 0, 1]`. Außerdem muss ein explizites `skeleton`
+Vorfahr (oder identisch) jedes in `joints` referenzierten Nodes sein.
+
+Der Parser prüft die effektiven BIN-basierten MAT4-Werte einschließlich
+sparsamer Überschreibungen sowie die Ancestor-Beziehung anhand der validierten
+Node-Hierarchie. Regressionstests decken gültige Matrizen und Hierarchien,
+NaN/Infinity, eine falsche letzte Zeile sowie nicht verwandte bzw. zu tiefe
+Skeleton-Nodes ab; ByteArray- und Dateipfad-Parsing werden jeweils geprüft.
+Bei extern referenzierten Buffer-Inhalten kann der GLB-Parser die Werte ohne
+die externe Datei nicht auslesen.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Skins“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
+2 neue `@Test`; insgesamt 1078 Kotlin-Tests, JS 236/236.

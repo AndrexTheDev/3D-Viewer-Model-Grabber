@@ -385,6 +385,72 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `inverse bind matrices require finite values and affine final row`() {
+        fun matrixGlb(values: FloatArray): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":64}],
+                     "bufferViews":[{"buffer":0,"byteLength":64}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"MAT4"}],
+                     "skins":[{"joints":[0],"inverseBindMatrices":0}]}
+                """.trimIndent(),
+                binSize = 64
+            )
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(20 + jsonLength + 8)
+                values.forEach { putFloat(it) }
+            }
+            return bytes
+        }
+
+        val identity = FloatArray(16).also { it[0] = 1f; it[5] = 1f; it[10] = 1f; it[15] = 1f }
+        val invalidMatrices = listOf(
+            identity.copyOf().also { it[0] = Float.NaN },
+            identity.copyOf().also { it[3] = 0.01f },
+            identity.copyOf().also { it[7] = Float.POSITIVE_INFINITY },
+            identity.copyOf().also { it[15] = 0f }
+        )
+        val valid = matrixGlb(identity)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        invalidMatrices.forEach { values ->
+            val bytes = matrixGlb(values)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        fun sparseMatrixGlb(values: FloatArray): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":68}],
+                     "bufferViews":[{"buffer":0,"byteLength":1},
+                                    {"buffer":0,"byteOffset":4,"byteLength":64}],
+                     "accessors":[{"componentType":5126,"count":1,"type":"MAT4",
+                       "sparse":{"count":1,"indices":{"bufferView":0,"componentType":5121},
+                                 "values":{"bufferView":1}}}],
+                     "skins":[{"joints":[0],"inverseBindMatrices":0}]}
+                """.trimIndent(),
+                binSize = 68
+            )
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(20 + jsonLength + 8)
+                put(0)
+                position(20 + jsonLength + 8 + 4)
+                values.forEach { putFloat(it) }
+            }
+            return bytes
+        }
+        val sparseValid = sparseMatrixGlb(identity)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(sparseValid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(sparseValid)).parseStatus)
+        val sparseInvalid = sparseMatrixGlb(identity.copyOf().also { it[15] = 0f })
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(sparseInvalid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(sparseInvalid)).parseStatus)
+    }
+
+    @Test
     fun `inverse bind matrix views cannot define stride or GPU target`() {
         val invalidProperties = listOf(
             "\"byteStride\":64",
@@ -850,6 +916,32 @@ class GlbParserFileTest {
             """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[1]}],"nodes":[{"children":[1]},{}]}"""
         )
         invalidGraphs.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `skin skeleton must be an ancestor of every joint`() {
+        val validHierarchies = listOf(
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[1,2]},{},{}],
+               "skins":[{"joints":[1,2],"skeleton":0}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"children":[2]},{}],
+               "skins":[{"joints":[0,2],"skeleton":0}]}"""
+        )
+        validHierarchies.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidHierarchies = listOf(
+            """{"asset":{"version":"2.0"},"nodes":[{},{}],"skins":[{"joints":[1],"skeleton":0}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[1,2]},{},{}],
+               "skins":[{"joints":[1,2],"skeleton":1}]}"""
+        )
+        invalidHierarchies.forEach { json ->
             val bytes = glbBytes(json, binSize = 0)
             assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
             assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)

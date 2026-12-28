@@ -459,7 +459,7 @@ object GlbParser {
             bufferViewUsageFits(root, viewObjects) &&
             meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
             animationReferencesFit(root, viewObjects, readBinRange) &&
-            sceneGraphReferencesFit(root, viewObjects) &&
+            sceneGraphReferencesFit(root, viewObjects, readBinRange) &&
             textureReferencesFit(root, viewObjects)
     }
 
@@ -1114,7 +1114,11 @@ object GlbParser {
     }
 
     /** Checks scene, node, mesh, camera, skin, and inverse-bind-matrix references. */
-    private fun sceneGraphReferencesFit(root: JsonObject, views: List<JsonObject>): Boolean {
+    private fun sceneGraphReferencesFit(
+        root: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
         val nodes = optionalArray(root, "nodes") ?: return false
         val meshes = optionalArray(root, "meshes") ?: return false
         val skins = optionalArray(root, "skins") ?: return false
@@ -1137,6 +1141,7 @@ object GlbParser {
 
         val childrenByNode = Array(nodes.size) { mutableListOf<Int>() }
         val parentCounts = IntArray(nodes.size)
+        val parentByNode = IntArray(nodes.size) { -1 }
         nodes.forEachIndexed { nodeIndex, nodeElement ->
             val node = nodeElement as? JsonObject ?: return false
             if (!nodeTransformFits(node)) return false
@@ -1154,6 +1159,7 @@ object GlbParser {
                 val childIndex = referenceIndex(childReference, nodes.size) ?: return false
                 parentCounts[childIndex]++
                 if (parentCounts[childIndex] > 1) return false
+                parentByNode[childIndex] = nodeIndex
                 childrenByNode[nodeIndex] += childIndex
             }
         }
@@ -1170,15 +1176,27 @@ object GlbParser {
         }
         if (!nodeHierarchyIsAcyclic(childrenByNode, parentCounts)) return false
 
+        fun isAncestorOrSelf(ancestor: Int, node: Int): Boolean {
+            var current = node
+            while (current >= 0) {
+                if (current == ancestor) return true
+                current = parentByNode[current]
+            }
+            return false
+        }
+
         skins.forEach { skinElement ->
             val skin = skinElement as? JsonObject ?: return false
             val joints = skin["joints"] as? JsonArray ?: return false
             if (joints.isEmpty()) return false
             val jointIndices = joints.map { referenceIndex(it, nodes.size) ?: return false }
             if (jointIndices.toSet().size != jointIndices.size) return false
-            if ("skeleton" in skin &&
-                referenceIndex(skin["skeleton"] ?: return false, nodes.size) == null
-            ) {
+            val skeletonIndex = if ("skeleton" in skin) {
+                referenceIndex(skin["skeleton"] ?: return false, nodes.size) ?: return false
+            } else {
+                null
+            }
+            if (skeletonIndex != null && jointIndices.any { !isAncestorOrSelf(skeletonIndex, it) }) {
                 return false
             }
             val inverseBindMatrices = skin["inverseBindMatrices"] ?: return@forEach
@@ -1196,8 +1214,127 @@ object GlbParser {
                 val view = views[viewIndex]
                 if ("byteStride" in view || "target" in view) return false
             }
+            if (!inverseBindMatricesFit(accessor, views, readBinRange)) return false
         }
         return true
+    }
+
+    /** Validates the effective BIN-backed inverse-bind matrices, including sparse overrides. */
+    private fun inverseBindMatricesFit(
+        accessor: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val count = accessor.longOrNull("count") ?: return false
+        val baseView = if ("bufferView" in accessor) {
+            val index = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
+            views[index]
+        } else {
+            null
+        }
+        if (baseView != null && baseView.longOrNull("buffer") != 0L) return true
+        val baseOffset = if (baseView != null) {
+            try {
+                Math.addExact(baseView.longOrNull("byteOffset") ?: 0L, accessor.longOrNull("byteOffset") ?: 0L)
+            } catch (_: ArithmeticException) {
+                return false
+            }
+        } else {
+            0L
+        }
+
+        val sparse = accessor["sparse"]?.let { it as? JsonObject ?: return false }
+        val sparseCount = sparse?.longOrNull("count") ?: 0L
+        val sparseIndices = sparse?.get("indices") as? JsonObject
+        val sparseValues = sparse?.get("values") as? JsonObject
+        val sparseIndexView = sparseIndices?.let {
+            val index = referencedViewIndex(it.longOrNull("bufferView"), views.size) ?: return false
+            views[index]
+        }
+        val sparseValueView = sparseValues?.let {
+            val index = referencedViewIndex(it.longOrNull("bufferView"), views.size) ?: return false
+            views[index]
+        }
+        if ((sparseIndexView != null && sparseIndexView.longOrNull("buffer") != 0L) ||
+            (sparseValueView != null && sparseValueView.longOrNull("buffer") != 0L)
+        ) return true
+
+        fun offset(view: JsonObject, element: JsonObject): Long? = try {
+            Math.addExact(view.longOrNull("byteOffset") ?: 0L, element.longOrNull("byteOffset") ?: 0L)
+        } catch (_: ArithmeticException) {
+            null
+        }
+
+        val indicesOffset = if (sparseIndices != null && sparseIndexView != null) {
+            offset(sparseIndexView, sparseIndices) ?: return false
+        } else 0L
+        val valuesOffset = if (sparseValues != null && sparseValueView != null) {
+            offset(sparseValueView, sparseValues) ?: return false
+        } else 0L
+        val indexSize = when (sparseIndices?.longOrNull("componentType")) {
+            5121L -> 1
+            5123L -> 2
+            null -> 0
+            else -> return false
+        }
+        var sparsePosition = 0L
+        var nextSparseIndex = if (sparseCount > 0L) {
+            val encoded = readBinRange(indicesOffset, indexSize) ?: return false
+            val buffer = ByteBuffer.wrap(encoded).order(ByteOrder.LITTLE_ENDIAN)
+            when (indexSize) {
+                1 -> buffer.get().toLong() and 0xffL
+                2 -> buffer.short.toLong() and 0xffffL
+                else -> return false
+            }
+        } else null
+
+        fun matrixIsValid(offset: Long): Boolean {
+            val bytes = readBinRange(offset, 64) ?: return false
+            if (bytes.size != 64) return false
+            val matrix = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val components = FloatArray(16) { matrix.float }
+            return components.all { it.isFinite() } &&
+                components[3] == 0f && components[7] == 0f &&
+                components[11] == 0f && components[15] == 1f
+        }
+
+        for (matrixIndex in 0 until count) {
+            val useSparse = nextSparseIndex == matrixIndex
+            if (useSparse) {
+                val matrixOffset = try {
+                    Math.addExact(valuesOffset, Math.multiplyExact(sparsePosition, 64L))
+                } catch (_: ArithmeticException) {
+                    return false
+                }
+                if (!matrixIsValid(matrixOffset)) return false
+                sparsePosition++
+                if (sparsePosition < sparseCount) {
+                    val indexOffset = try {
+                        Math.addExact(indicesOffset, Math.multiplyExact(sparsePosition, indexSize.toLong()))
+                    } catch (_: ArithmeticException) {
+                        return false
+                    }
+                    val encoded = readBinRange(indexOffset, indexSize) ?: return false
+                    val buffer = ByteBuffer.wrap(encoded).order(ByteOrder.LITTLE_ENDIAN)
+                    nextSparseIndex = when (indexSize) {
+                        1 -> buffer.get().toLong() and 0xffL
+                        2 -> buffer.short.toLong() and 0xffffL
+                        else -> return false
+                    }
+                } else {
+                    nextSparseIndex = null
+                }
+            } else if (baseView != null) {
+                val matrixOffset = try {
+                    Math.addExact(baseOffset, Math.multiplyExact(matrixIndex, 64L))
+                } catch (_: ArithmeticException) {
+                    return false
+                }
+                if (!matrixIsValid(matrixOffset)) return false
+            }
+            if (nextSparseIndex != null && nextSparseIndex!! < matrixIndex + 1L) return false
+        }
+        return sparsePosition == sparseCount
     }
 
     /** Enforces mutually exclusive node transforms and finite, correctly shaped TRS values. */
