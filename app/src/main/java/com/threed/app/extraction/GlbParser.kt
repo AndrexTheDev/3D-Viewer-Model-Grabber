@@ -904,7 +904,8 @@ object GlbParser {
             val scene = sceneElement as? JsonObject ?: return false
             val sceneNodes = scene["nodes"] ?: return@forEach
             val references = sceneNodes as? JsonArray ?: return false
-            if (references.any { referenceIndex(it, nodes.size) == null }) return false
+            val rootIndices = references.map { referenceIndex(it, nodes.size) ?: return false }
+            if (rootIndices.toSet().size != rootIndices.size) return false
         }
 
         val childrenByNode = Array(nodes.size) { mutableListOf<Int>() }

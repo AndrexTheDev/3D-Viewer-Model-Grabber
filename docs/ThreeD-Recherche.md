@@ -15376,3 +15376,26 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1068 Kotlin-Tests, JS
 236/236.
+
+## 180. Root-Nodes innerhalb einer Scene muessen eindeutig sein
+
+### Befund
+
+Die Scene-Validierung stellte sicher, dass jeder Eintrag in `scene.nodes` auf
+einen gueltigen Node ohne Parent verweist. Doppelte Eintraege innerhalb
+desselben Scenes-Arrays blieben aber erlaubt. Die Khronos-Spezifikation
+verlangt, dass alle Nodes eines Scenes eindeutig sind. Derselbe Root-Node darf
+hingegen in mehreren unterschiedlichen Scenes vorkommen.
+
+### Fix und Regressionstest
+
+Der Parser vergleicht jetzt die Node-Indizes innerhalb jeder einzelnen Scene
+auf Duplikate. Ein Test prueft sowohl den abgelehnten Duplikatfall als auch die
+weiterhin erlaubte Wiederverwendung desselben Roots ueber mehrere Scenes; beide
+Parser-Einstiege werden ausgefuehrt.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Scenes“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#scenes
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1069 Kotlin-Tests, JS
+236/236.
