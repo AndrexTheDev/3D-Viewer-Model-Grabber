@@ -235,6 +235,7 @@ object GlbParser {
                     }
                 }
                 if (!assetVersionFits(root) ||
+                    !extensionDeclarationsFit(root) ||
                     !buffersAndViewsFit(root, trailing.binLength, readBinRange)
                 ) return Stats()
                 extractStats(root)
@@ -287,6 +288,7 @@ object GlbParser {
                 }
             }
             if (!assetVersionFits(root) ||
+                !extensionDeclarationsFit(root) ||
                 !buffersAndViewsFit(root, trailing.binLength, readBinRange)
             ) return Stats()
             extractStats(root)
@@ -366,6 +368,25 @@ object GlbParser {
 
     /** glTF version string syntax: two decimal components without leading zeroes. */
     private val assetVersionPattern = Regex("(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})")
+
+    /** Validates extension declaration arrays and the required-subset-used constraint. */
+    private fun extensionDeclarationsFit(root: JsonObject): Boolean {
+        fun names(key: String): Set<String>? {
+            if (key !in root) return emptySet()
+            val array = root[key] as? JsonArray ?: return null
+            if (array.isEmpty()) return null
+            val result = mutableSetOf<String>()
+            for (element in array) {
+                val primitive = element as? JsonPrimitive ?: return null
+                if (!primitive.isString || !result.add(primitive.content)) return null
+            }
+            return result
+        }
+
+        val used = names("extensionsUsed") ?: return false
+        val required = names("extensionsRequired") ?: return false
+        return used.containsAll(required)
+    }
 
     /** Validates the required glTF asset/version fields and the minVersion ordering. */
     private fun assetVersionFits(root: JsonObject): Boolean {

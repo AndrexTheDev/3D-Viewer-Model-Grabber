@@ -15717,3 +15717,26 @@ Quelle: KhronosGroup/glTF `KHR_texture_basisu` README und Schema
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_basisu
 
 1 neuer `@Test`; insgesamt 1086 Kotlin-Tests.
+
+## Root-Erweiterungsdeklarationen
+
+Der Khronos-Root-Schema-Abgleich fuer `extensionsUsed` und
+`extensionsRequired` bestaetigt: beide optionalen Felder sind Arrays aus
+Strings, muessen — falls vorhanden — mindestens einen Eintrag enthalten und
+duerfen keine Duplikate enthalten. Die Spezifikation verlangt ausserdem, dass
+jede erforderliche Erweiterung auch in `extensionsUsed` aufgefuehrt ist.
+
+Der Parser prueft diese Feldtypen, Mindestlaenge, Eindeutigkeit und die
+Teilmenge-Beziehung jetzt vor der weiteren GLB-Validierung. Unbekannte
+Erweiterungsnamen bleiben erlaubt; es wird nicht versucht, ihren Inhalt zu
+interpretieren. Regressionen umfassen kaputte Feldtypen, leere Arrays,
+Nicht-String-Elemente, Duplikate, fehlende Deklarationen erforderlicher
+Erweiterungen sowie gueltige optionale und required/used-Kombinationen.
+
+Quellen: KhronosGroup `glTF.schema.json` (`extensionsUsed` und
+`extensionsRequired`, inklusive `uniqueItems`/`minItems`) und glTF 2.0
+Specification (required extensions muessen auch als used deklariert sein):
+https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
+1 neuer `@Test`; insgesamt 1087 Kotlin-Tests.

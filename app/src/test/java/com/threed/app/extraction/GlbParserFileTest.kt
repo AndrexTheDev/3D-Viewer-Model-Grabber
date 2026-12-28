@@ -904,6 +904,42 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `extension declarations follow schema and required subset rules`() {
+        fun bytes(declarations: String? = null): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"}${declarations?.let { ",$it" }.orEmpty()}}""",
+            binSize = 0
+        )
+
+        val invalidDeclarations = listOf(
+            "\"extensionsUsed\":7",
+            "\"extensionsUsed\":[]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\",7]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\",\"KHR_mesh_quantization\"]",
+            "\"extensionsRequired\":\"KHR_mesh_quantization\"",
+            "\"extensionsRequired\":[]",
+            "\"extensionsRequired\":[\"KHR_mesh_quantization\"]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"EXT_missing\"]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"KHR_mesh_quantization\",\"KHR_mesh_quantization\"]"
+        )
+        invalidDeclarations.forEach { declarations ->
+            val invalid = bytes(declarations)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            null,
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\"]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\",\"EXT_custom\"]," +
+                "\"extensionsRequired\":[\"KHR_mesh_quantization\"]"
+        ).forEach { declarations ->
+            val valid = bytes(declarations)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",
