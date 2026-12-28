@@ -624,6 +624,7 @@ class GlbParserFileTest {
         val validSkinAttributes = makeGlb(
             "\"JOINTS_0\":1,\"WEIGHTS_0\":2",
             "{\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\"}",
+            byteStride = 12,
             additionalAccessors = ",{\"bufferView\":1,\"componentType\":5123,\"count\":1,\"type\":\"VEC4\",\"normalized\":true}"
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validSkinAttributes).parseStatus)
@@ -650,6 +651,7 @@ class GlbParserFileTest {
         val contiguousTexcoords = makeGlb(
             "\"TEXCOORD_0\":1,\"TEXCOORD_1\":2",
             "{\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\"}",
+            byteStride = 12,
             additionalAccessors = ",{\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\"}"
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(contiguousTexcoords).parseStatus)

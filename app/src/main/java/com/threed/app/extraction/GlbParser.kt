@@ -468,7 +468,7 @@ object GlbParser {
         val accessors = optionalArray(root, "accessors") ?: return false
         val usageByAccessor = Array(accessors.size) { mutableSetOf<String>() }
         val usageByView = Array(views.size) { mutableSetOf<String>() }
-        val vertexAttributeUseCount = IntArray(views.size)
+        val vertexAttributeAccessorsByView = Array(views.size) { mutableSetOf<Int>() }
 
         fun markAccessor(index: Int, usage: String): Boolean {
             val accessor = accessors.getOrNull(index) as? JsonObject ?: return false
@@ -477,7 +477,7 @@ object GlbParser {
                 val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
                     ?: return false
                 usageByView[viewIndex].add(usage)
-                if (usage == "vertex-attribute") vertexAttributeUseCount[viewIndex]++
+                if (usage == "vertex-attribute") vertexAttributeAccessorsByView[viewIndex].add(index)
             }
             return true
         }
@@ -580,7 +580,7 @@ object GlbParser {
                 }
                 if (target != expectedTarget) return false
             }
-            if (vertexAttributeUseCount[index] > 1 && "byteStride" !in view) return false
+            if (vertexAttributeAccessorsByView[index].size > 1 && "byteStride" !in view) return false
             if ("byteStride" in view && usages != setOf("vertex-attribute")) return false
         }
         return true
