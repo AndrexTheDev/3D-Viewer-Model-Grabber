@@ -15428,3 +15428,34 @@ https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.a
 
 1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1070 Kotlin-Tests, JS
 236/236.
+
+## 182. Animationssampler muessen zum animierten Knotenpfad passen
+
+### Befund
+
+Der Parser loeste Sampler und Accessor-Referenzen auf, pruefte aber nicht,
+ob Interpolation und Output-Accessor zum Animationsziel passten. Dadurch
+konnten etwa ein `VEC4`-Output fuer `translation`, die falsche Zahl von
+Keyframes oder ein unbekannter Interpolationsmodus akzeptiert werden. Auch
+`CUBICSPLINE` benoetigt drei Output-Elemente pro Keyframe und mindestens zwei
+Zeitstempel; TRS-Eigenschaften eines Matrix-Nodes sind nicht animierbar.
+
+### Fix und Regressionstest
+
+Sampler-Interpolation ist jetzt auf `STEP`, `LINEAR` und `CUBICSPLINE`
+begrenzt; bei fehlendem Feld gilt `LINEAR`. Output-Typ und Komponentenkodierung
+werden fuer Translation, Rotation, Skalierung und Gewichte gegen glTF-Regeln
+geprueft, ebenso die exakte Output-Elementzahl unter Beruecksichtigung von
+Keyframe-Anzahl, Morph-Target-Anzahl und CUBICSPLINE. Matrix-Nodes duerfen
+keine TRS-Kanaele erhalten; doppelte Node-/Pfad-Ziele innerhalb derselben
+Animation werden abgelehnt. Regressionen pruefen gueltige Float- und
+normalisierte Quaternion-Outputs, falsche Formen/Kodierungen, Elementzahlen,
+Interpolationsmodi, ein zu kurzes CUBICSPLINE sowie Matrix-Ziele ueber beide
+Parser-Einstiege.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Animation Samplers“ und „Animation
+Channels“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#312-animations
+
+2 neue `@Test` in `GlbParserFileTest`; insgesamt 1072 Kotlin-Tests, JS
+236/236.

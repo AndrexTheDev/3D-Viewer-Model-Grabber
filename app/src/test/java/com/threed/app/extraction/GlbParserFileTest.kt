@@ -852,6 +852,99 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `animation channels enforce output accessor and interpolation rules`() {
+        fun animationGlb(
+            path: String,
+            outputAccessor: String,
+            interpolation: String? = null,
+            node: String = "{}",
+            inputCount: Int = 2
+        ): ByteArray {
+            val interpolationJson = interpolation?.let { ",\"interpolation\":\"$it\"" } ?: ""
+            val inputMaximum = if (inputCount == 1) 0 else 1
+            val json = """
+                {"asset":{"version":"2.0"},"nodes":[$node],"buffers":[{"byteLength":96}],
+                 "bufferViews":[{"buffer":0,"byteLength":8},
+                                {"buffer":0,"byteOffset":8,"byteLength":88}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":$inputCount,"type":"SCALAR","min":[0],"max":[$inputMaximum]},
+                              {"bufferView":1,$outputAccessor}],
+                 "animations":[{"samplers":[{"input":0,"output":1$interpolationJson}],
+                   "channels":[{"sampler":0,"target":{"node":0,"path":"$path"}}]}]}
+            """.trimIndent()
+            val bytes = glbBytes(json, binSize = 96)
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(20 + jsonLength + 8)
+                putFloat(0f)
+                if (inputCount > 1) putFloat(1f)
+            }
+            return bytes
+        }
+
+        val validCases = listOf(
+            animationGlb("translation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC3\""),
+            animationGlb("rotation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC4\"", "STEP"),
+            animationGlb("rotation", "\"componentType\":5121,\"normalized\":true,\"count\":2,\"type\":\"VEC4\""),
+            animationGlb("scale", "\"componentType\":5126,\"count\":6,\"type\":\"VEC3\"", "CUBICSPLINE")
+        )
+        validCases.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidCases = listOf(
+            animationGlb("translation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC4\""),
+            animationGlb("translation", "\"componentType\":5126,\"count\":1,\"type\":\"VEC3\""),
+            animationGlb("translation", "\"componentType\":5121,\"normalized\":true,\"count\":2,\"type\":\"VEC3\""),
+            animationGlb("rotation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC3\""),
+            animationGlb("rotation", "\"componentType\":5121,\"count\":2,\"type\":\"VEC4\""),
+            animationGlb("translation", "\"componentType\":5126,\"count\":6,\"type\":\"VEC3\"", "CUBIC"),
+            animationGlb("translation", "\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"", "CUBICSPLINE", inputCount = 1),
+            animationGlb("translation", "\"componentType\":5126,\"count\":2,\"type\":\"VEC3\"", "CUBICSPLINE", "{\"matrix\":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}")
+        )
+        invalidCases.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `weight animation output count matches mesh morph targets`() {
+        fun weightsAnimationGlb(outputCount: Int): ByteArray {
+            val json = """
+                {"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"buffers":[{"byteLength":40}],
+                 "bufferViews":[{"buffer":0,"byteLength":8},
+                                {"buffer":0,"byteOffset":8,"byteLength":8},
+                                {"buffer":0,"byteOffset":16,"byteLength":12},
+                                {"buffer":0,"byteOffset":28,"byteLength":12}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+                              {"bufferView":1,"componentType":5126,"count":$outputCount,"type":"SCALAR"},
+                              {"bufferView":2,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                              {"bufferView":3,"componentType":5126,"count":1,"type":"VEC3"}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":2},"targets":[{"POSITION":3}]}]}],
+                 "animations":[{"samplers":[{"input":0,"output":1}],
+                   "channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}]}]}
+            """.trimIndent()
+            val bytes = glbBytes(json, binSize = 40)
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(20 + jsonLength + 8)
+                putFloat(0f)
+                putFloat(1f)
+            }
+            return bytes
+        }
+
+        val valid = weightsAnimationGlb(outputCount = 2)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        val invalid = weightsAnimationGlb(outputCount = 1)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+    }
+
+    @Test
     fun `animation sampler inputs enforce glTF accessor rules`() {
         fun animationGlb(
             inputAccessor: String,

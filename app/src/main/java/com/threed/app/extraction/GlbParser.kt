@@ -1118,7 +1118,7 @@ object GlbParser {
     private fun referenceIndex(reference: kotlinx.serialization.json.JsonElement, count: Int): Int? =
         accessorReferenceIndex(reference, count)
 
-    /** Ensures animation channels resolve to real samplers, accessors, and node targets. */
+    /** Ensures animation channels resolve to compatible samplers, accessors, and targets. */
     private fun animationReferencesFit(
         root: JsonObject,
         views: List<JsonObject>,
@@ -1127,6 +1127,7 @@ object GlbParser {
         val animationsElement = root["animations"] ?: return true
         val animations = animationsElement as? JsonArray ?: return false
         val nodes = root["nodes"] as? JsonArray ?: JsonArray(emptyList())
+        val meshes = root["meshes"] as? JsonArray ?: JsonArray(emptyList())
         val accessors = root["accessors"] as? JsonArray ?: JsonArray(emptyList())
 
         animations.forEach { animationElement ->
@@ -1138,17 +1139,32 @@ object GlbParser {
                 is JsonArray -> samplersElement
                 else -> return false
             }
+            val targetedProperties = mutableSetOf<Pair<Int, String>>()
             channels.forEach { channelElement ->
                 val channel = channelElement as? JsonObject ?: return false
                 val target = channel["target"] as? JsonObject ?: return false
-                if ("node" in target &&
-                    accessorReferenceIndex(target["node"] ?: return false, nodes.size) == null
+                val targetNodeIndex = if ("node" in target) {
+                    accessorReferenceIndex(target["node"] ?: return false, nodes.size) ?: return false
+                } else {
+                    null
+                }
+                val path = target.stringOrNull("path") ?: return false
+                if (targetNodeIndex != null &&
+                    (path !in setOf("translation", "rotation", "scale", "weights") ||
+                        !targetedProperties.add(targetNodeIndex to path))
                 ) {
                     return false
                 }
                 val samplerIndex = accessorReferenceIndex(channel["sampler"] ?: return false, samplers.size)
                     ?: return false
                 val sampler = samplers[samplerIndex] as? JsonObject ?: return false
+                val interpolation = if ("interpolation" in sampler) {
+                    sampler.stringOrNull("interpolation") ?: return false
+                } else {
+                    "LINEAR"
+                }
+                if (interpolation !in setOf("STEP", "LINEAR", "CUBICSPLINE")) return false
+
                 val inputIndex = accessorReferenceIndex(
                     sampler["input"] ?: return false,
                     accessors.size
@@ -1164,9 +1180,85 @@ object GlbParser {
                 ) {
                     return false
                 }
+                val inputCount = inputAccessor.longOrNull("count") ?: return false
+                if (interpolation == "CUBICSPLINE" && inputCount < 2L) return false
+
+                if (targetNodeIndex != null) {
+                    val node = nodes[targetNodeIndex] as? JsonObject ?: return false
+                    val weightCount = if (path == "weights") {
+                        animationMorphTargetCount(node, meshes) ?: return false
+                    } else {
+                        1L
+                    }
+                    if (path in setOf("translation", "rotation", "scale") && "matrix" in node) {
+                        return false
+                    }
+                    if (!animationOutputAccessorFits(
+                            outputAccessor,
+                            path,
+                            interpolation,
+                            inputCount,
+                            weightCount
+                        )
+                    ) {
+                        return false
+                    }
+                }
             }
         }
         return true
+    }
+
+    private fun animationOutputAccessorFits(
+        accessor: JsonObject,
+        path: String,
+        interpolation: String,
+        inputCount: Long,
+        weightCount: Long
+    ): Boolean {
+        val type = accessor.stringOrNull("type") ?: return false
+        val componentType = accessor.longOrNull("componentType") ?: return false
+        val normalized = normalizedFlag(accessor) ?: return false
+        val shapeAndEncodingFit = when (path) {
+            "translation", "scale" -> type == "VEC3" && componentType == 5126L && !normalized
+            "rotation" -> type == "VEC4" &&
+                ((componentType == 5126L && !normalized) ||
+                    (componentType in setOf(5120L, 5121L, 5122L, 5123L) && normalized))
+            "weights" -> type == "SCALAR" &&
+                ((componentType == 5126L && !normalized) ||
+                    (componentType in setOf(5120L, 5121L, 5122L, 5123L) && normalized))
+            else -> false
+        }
+        if (!shapeAndEncodingFit) return false
+        val interpolationFactor = if (interpolation == "CUBICSPLINE") 3L else 1L
+        val expectedCount = try {
+            Math.multiplyExact(Math.multiplyExact(inputCount, interpolationFactor), weightCount)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        return accessor.longOrNull("count") == expectedCount
+    }
+
+    private fun animationMorphTargetCount(node: JsonObject, meshes: JsonArray): Long? {
+        val meshIndex = accessorReferenceIndex(node["mesh"] ?: return null, meshes.size) ?: return null
+        val mesh = meshes[meshIndex] as? JsonObject ?: return null
+        val primitives = mesh["primitives"] as? JsonArray ?: return null
+        if (primitives.isEmpty()) return null
+        var targetCount: Int? = null
+        primitives.forEach { primitiveElement ->
+            val primitive = primitiveElement as? JsonObject ?: return null
+            val targetsElement = primitive["targets"] ?: return@forEach
+            val targets = targetsElement as? JsonArray ?: return null
+            if (targets.isEmpty()) return null
+            if (targetCount != null && targetCount != targets.size) return null
+            targetCount = targets.size
+        }
+        val count = targetCount ?: return null
+        if ("weights" in mesh) {
+            val weights = mesh["weights"] as? JsonArray ?: return null
+            if (weights.size != count) return null
+        }
+        return count.toLong()
     }
 
     private fun accessorReferenceIndex(
