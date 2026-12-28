@@ -100,17 +100,25 @@ class AcceptanceTest {
     private fun scanGlb(
         jsonText: String,
         binSize: Int = 0,
-        animationTimestamps: Pair<Float, Float>? = null
+        animationTimestamps: Pair<Float, Float>? = null,
+        animationRotationW: Float? = null
     ): GlbParser.Stats {
         val bytes = com.threed.app.extraction.GlbBuilder.packGlb(
             json.parseToJsonElement(jsonText).jsonObject,
             ByteArray(binSize)
         )
+        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val jsonLength = buffer.getInt(12)
+        val binStart = 20 + jsonLength + 8
         animationTimestamps?.let { (first, second) ->
-            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val jsonLength = buffer.getInt(12)
-            buffer.position(20 + jsonLength + 8)
+            buffer.position(binStart)
             buffer.putFloat(first).putFloat(second)
+        }
+        animationRotationW?.let { w ->
+            buffer.position(binStart + 20)
+            buffer.putFloat(w)
+            buffer.position(binStart + 36)
+            buffer.putFloat(w)
         }
         return GlbParser.parse(bytes)
     }
@@ -333,7 +341,8 @@ class AcceptanceTest {
             }
             """.trimIndent(),
             binSize = 168,
-            animationTimestamps = 0f to 1.5f
+            animationTimestamps = 0f to 1.5f,
+            animationRotationW = 1f
         )
         assertEquals(AnimationStatus.Kind.ANIMATED_RIG, stats.animationStatus.kind)
         assertEquals(2, stats.animation.jointCount)
