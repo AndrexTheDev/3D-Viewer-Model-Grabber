@@ -15513,3 +15513,30 @@ Quelle: KhronosGroup/glTF 2.0, Abschnitt „Topology and Connectivity“:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#meshes-topology
 
 Keine neuen Testmethoden; insgesamt 1074 Kotlin-Tests, JS 236/236.
+
+## 185. Sparse Primitive-Indizes muessen als effektiver Accessor geprueft werden
+
+### Befund
+
+Ein Sparse-Accessor ersetzt einzelne Werte des Basis-Accessors. Bei
+Primitive-Indizes pruefte der Parser bislang trotzdem jeden BIN-Wert der
+Basisreihe, auch wenn ein ungueltiger Index an genau dieser Stelle durch
+Sparse-Daten ersetzt wurde. Eine Datei mit effektiv gueltiger Geometrie wurde
+so faelschlich abgelehnt.
+
+### Fix und Regressionstest
+
+Die Basis-Indizes werden jetzt in begrenzten Bereichen geprueft, wobei
+Sparse-Positionen ausgelassen werden. Die Ersatzwerte bleiben weiterhin auf
+gueltige Vertex-Indizes und den verbotenen Maximalwert des Komponententyps
+geprueft. Regressionen belegen einen gueltigen Ersatz ueber einem ungueltigen
+Basiswert und lehnen sowohl ungueltige, nicht ersetzte Basiswerte als auch
+ungueltige Ersatzwerte ab — ueber beide Parser-Einstiege. Sind Sparse-Index-Views
+extern, kann die Zuordnung der Ersetzungen nicht aufgeloest werden; diese
+Wertpruefung bleibt innerhalb der dokumentierten externen-Buffer-Grenze.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Sparse Accessor Usage“ und
+„Topology and Connectivity“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#sparse-accessors
+
+1 neuer `@Test`; insgesamt 1075 Kotlin-Tests, JS 236/236.

@@ -581,7 +581,7 @@ object GlbParser {
         return "target" !in view || view.longOrNull("target") == expectedTarget
     }
 
-    /** Checks available BIN-backed index streams without loading an unbounded buffer at once. */
+    /** Validates effective BIN-backed primitive indices, respecting sparse replacements. */
     private fun indexAccessorValuesFit(
         accessor: JsonObject,
         views: List<JsonObject>,
@@ -596,25 +596,20 @@ object GlbParser {
             else -> return false
         }
         val count = accessor.longOrNull("count") ?: return false
-        if ("bufferView" in accessor) {
-            val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
-                ?: return false
-            val view = views[viewIndex]
-            if (view.longOrNull("buffer") == 0L) {
-                val viewOffset = view.longOrNull("byteOffset") ?: 0L
-                val accessorOffset = accessor.longOrNull("byteOffset") ?: 0L
-                val offset = try {
-                    Math.addExact(viewOffset, accessorOffset)
-                } catch (_: ArithmeticException) {
-                    return false
-                }
-                if (!unsignedIndexValuesFit(offset, count, componentSize, vertexCount, readBinRange)) {
-                    return false
-                }
-            }
+        val sparseElement = accessor["sparse"]
+        if (sparseElement == null) {
+            return indexAccessorBaseRangeFits(
+                accessor, views, 0L, count, componentSize, vertexCount, readBinRange
+            )
+        }
+        val sparse = sparseElement as? JsonObject ?: return false
+        if (!indexAccessorSparseBaseValuesFit(
+                accessor, sparse, views, count, componentSize, vertexCount, readBinRange
+            )
+        ) {
+            return false
         }
 
-        val sparse = accessor["sparse"] as? JsonObject ?: return "sparse" !in accessor
         val sparseCount = sparse.longOrNull("count") ?: return false
         val values = sparse["values"] as? JsonObject ?: return false
         val valuesViewIndex = referencedViewIndex(values.longOrNull("bufferView"), views.size)
@@ -633,6 +628,108 @@ object GlbParser {
             }
         }
         return true
+    }
+
+    /** Skips invalid dense values that a sparse index accessor replaces. */
+    private fun indexAccessorSparseBaseValuesFit(
+        accessor: JsonObject,
+        sparse: JsonObject,
+        views: List<JsonObject>,
+        accessorCount: Long,
+        componentSize: Long,
+        vertexCount: Long,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val indices = sparse["indices"] as? JsonObject ?: return false
+        val indicesViewIndex = referencedViewIndex(indices.longOrNull("bufferView"), views.size)
+            ?: return false
+        val indicesView = views[indicesViewIndex]
+        // External sparse indices cannot identify which dense BIN entries survive.
+        if (indicesView.longOrNull("buffer") != 0L || "bufferView" !in accessor) return true
+        val baseViewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+            ?: return false
+        val baseView = views[baseViewIndex]
+        if (baseView.longOrNull("buffer") != 0L) return true
+
+        val indexSize = when (indices.longOrNull("componentType")) {
+            5121L -> 1L
+            5123L -> 2L
+            5125L -> 4L
+            else -> return false
+        }
+        val sparseCount = sparse.longOrNull("count") ?: return false
+        val indexOffset = try {
+            Math.addExact(
+                indicesView.longOrNull("byteOffset") ?: 0L,
+                indices.longOrNull("byteOffset") ?: 0L
+            )
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        val entriesPerChunk = (64 * 1024L / indexSize).coerceAtLeast(1L)
+        var processed = 0L
+        var previous = -1L
+        var baseCursor = 0L
+        while (processed < sparseCount) {
+            val entries = minOf(entriesPerChunk, sparseCount - processed)
+            val byteCount = (entries * indexSize).toInt()
+            val byteOffset = try {
+                Math.addExact(indexOffset, Math.multiplyExact(processed, indexSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val bytes = readBinRange(byteOffset, byteCount) ?: return false
+            if (bytes.size != byteCount) return false
+            val encodedIndices = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(entries.toInt()) {
+                val index = when (indexSize) {
+                    1L -> encodedIndices.get().toLong() and 0xffL
+                    2L -> encodedIndices.short.toLong() and 0xffffL
+                    else -> encodedIndices.int.toLong() and 0xffff_ffffL
+                }
+                if (index <= previous || index >= accessorCount) return false
+                if (!indexAccessorBaseRangeFits(
+                        accessor, views, baseCursor, index, componentSize, vertexCount, readBinRange
+                    )
+                ) {
+                    return false
+                }
+                previous = index
+                baseCursor = index + 1L
+            }
+            processed += entries
+        }
+        return indexAccessorBaseRangeFits(
+            accessor, views, baseCursor, accessorCount, componentSize, vertexCount, readBinRange
+        )
+    }
+
+    private fun indexAccessorBaseRangeFits(
+        accessor: JsonObject,
+        views: List<JsonObject>,
+        rangeStart: Long,
+        rangeEnd: Long,
+        componentSize: Long,
+        vertexCount: Long,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        if (rangeStart >= rangeEnd || "bufferView" !in accessor) return true
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
+        val view = views[viewIndex]
+        if (view.longOrNull("buffer") != 0L) return true
+        val offset = try {
+            val viewOffset = view.longOrNull("byteOffset") ?: 0L
+            val accessorOffset = accessor.longOrNull("byteOffset") ?: 0L
+            Math.addExact(
+                Math.addExact(viewOffset, accessorOffset),
+                Math.multiplyExact(rangeStart, componentSize)
+            )
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        return unsignedIndexValuesFit(
+            offset, rangeEnd - rangeStart, componentSize, vertexCount, readBinRange
+        )
     }
 
     private fun unsignedIndexValuesFit(

@@ -169,6 +169,33 @@ class GlbParserFileTest {
         return bytes
     }
 
+    private fun sparsePrimitiveIndexGlb(
+        baseIndices: ByteArray,
+        sparseIndex: Int,
+        replacementValue: Int
+    ): ByteArray {
+        require(baseIndices.size == 3)
+        val json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+             "bufferViews":[{"buffer":0,"byteLength":36,"target":34962},
+                            {"buffer":0,"byteOffset":36,"byteLength":3,"target":34963},
+                            {"buffer":0,"byteOffset":40,"byteLength":1},
+                            {"buffer":0,"byteOffset":44,"byteLength":1}],
+             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                          {"bufferView":1,"componentType":5121,"count":3,"type":"SCALAR",
+                           "sparse":{"count":1,"indices":{"bufferView":2,"componentType":5121},
+                                     "values":{"bufferView":3}}}],
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}
+        """.trimIndent()
+        val bytes = glbBytes(json, binSize = 48)
+        val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        val binOffset = 20 + jsonLength + 8
+        baseIndices.copyInto(bytes, binOffset + 36)
+        bytes[binOffset + 40] = sparseIndex.toByte()
+        bytes[binOffset + 44] = replacementValue.toByte()
+        return bytes
+    }
+
     private fun indexedPrimitiveGlb(
         indexBytes: ByteArray,
         componentType: Int = 5121,
@@ -1371,6 +1398,23 @@ class GlbParserFileTest {
             binSize = 16
         )
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(outOfRangeValues).parseStatus)
+    }
+
+    @Test
+    fun `sparse primitive indices validate effective values after replacements`() {
+        val validOverride = sparsePrimitiveIndexGlb(byteArrayOf(-1, 1, 2), sparseIndex = 0, replacementValue = 0)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validOverride).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validOverride)).parseStatus)
+
+        val invalidCases = listOf(
+            sparsePrimitiveIndexGlb(byteArrayOf(0, -1, 2), sparseIndex = 0, replacementValue = 0),
+            sparsePrimitiveIndexGlb(byteArrayOf(0, 1, 2), sparseIndex = 0, replacementValue = 3),
+            sparsePrimitiveIndexGlb(byteArrayOf(0, 1, 2), sparseIndex = 0, replacementValue = 255)
+        )
+        invalidCases.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test
