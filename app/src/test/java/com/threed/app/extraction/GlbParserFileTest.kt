@@ -782,6 +782,23 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `scene roots are unique within each scene but reusable across scenes`() {
+        val duplicateRoots = glbBytes(
+            """{"asset":{"version":"2.0"},"nodes":[{}],"scenes":[{"nodes":[0,0]}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(duplicateRoots).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(duplicateRoots)).parseStatus)
+
+        val reusedRoot = glbBytes(
+            """{"asset":{"version":"2.0"},"nodes":[{}],"scenes":[{"nodes":[0]},{"nodes":[0]}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(reusedRoot).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(reusedRoot)).parseStatus)
+    }
+
+    @Test
     fun `animation channels must resolve sampler and accessor references`() {
         val invalidAnimations = listOf(
             """{"channels":[{"target":{"node":0,"path":"rotation"},"sampler":1}],"samplers":[{"input":0,"output":1}]}""",
