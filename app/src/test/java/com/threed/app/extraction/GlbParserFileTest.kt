@@ -940,6 +940,50 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `emissive strength and IOR extension values follow Khronos rules`() {
+        fun bytes(extensions: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[{"extensions":$extensions}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensions = listOf(
+            "[]",
+            """{"KHR_materials_emissive_strength":true}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":"2"}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":-0.01}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":1e10000}}""",
+            """{"KHR_materials_ior":false}""",
+            """{"KHR_materials_ior":{"ior":"1.5"}}""",
+            """{"KHR_materials_ior":{"ior":0.5}}""",
+            """{"KHR_materials_ior":{"ior":-1}}""",
+            """{"KHR_materials_ior":{"ior":1e10000}}""",
+            """{"KHR_materials_ior":{"ior":1.5},"KHR_materials_unlit":{}}""",
+            """{"KHR_materials_ior":{},"KHR_materials_pbrSpecularGlossiness":{}}""",
+            """{"KHR_materials_emissive_strength":{},"KHR_materials_unlit":{}}"""
+        )
+        invalidExtensions.forEach { extensions ->
+            val invalid = bytes(extensions)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            """{"KHR_materials_emissive_strength":{}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":0}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":1e100}}""",
+            """{"KHR_materials_ior":{"ior":0}}""",
+            """{"KHR_materials_ior":{"ior":1}}""",
+            """{"KHR_materials_ior":{"ior":2.42}}""",
+            """{"KHR_materials_ior":{"ior":1e100}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":5},"KHR_materials_ior":{"ior":1.5}}"""
+        ).forEach { extensions ->
+            val valid = bytes(extensions)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

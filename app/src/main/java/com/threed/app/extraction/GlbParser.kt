@@ -1471,7 +1471,7 @@ object GlbParser {
 
         materials.forEach { materialElement ->
             val material = materialElement as? JsonObject ?: return false
-            if (!materialCoreValuesFit(material)) return false
+            if (!materialCoreValuesFit(material) || !materialExtensionsFit(material)) return false
             if (!textureInfoFits(material, "normalTexture", textures.size) ||
                 !textureInfoFits(material, "occlusionTexture", textures.size) ||
                 !textureInfoFits(material, "emissiveTexture", textures.size)
@@ -1482,6 +1482,39 @@ object GlbParser {
             val pbr = pbrElement as? JsonObject ?: return false
             if (!textureInfoFits(pbr, "baseColorTexture", textures.size) ||
                 !textureInfoFits(pbr, "metallicRoughnessTexture", textures.size)
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /** Validates scalar fields and schema constraints for audited material extensions. */
+    private fun materialExtensionsFit(material: JsonObject): Boolean {
+        val extensions = if ("extensions" in material) {
+            material["extensions"] as? JsonObject ?: return false
+        } else {
+            return true
+        }
+
+        if ("KHR_materials_emissive_strength" in extensions) {
+            val emissiveStrength = extensions["KHR_materials_emissive_strength"] as? JsonObject
+                ?: return false
+            if ("emissiveStrength" in emissiveStrength) {
+                val strength = finiteNumber(emissiveStrength["emissiveStrength"]) ?: return false
+                if (strength < 0.0) return false
+            }
+            if ("KHR_materials_unlit" in extensions) return false
+        }
+
+        if ("KHR_materials_ior" in extensions) {
+            val iorExtension = extensions["KHR_materials_ior"] as? JsonObject ?: return false
+            if ("ior" in iorExtension) {
+                val ior = finiteNumber(iorExtension["ior"]) ?: return false
+                if (ior != 0.0 && ior < 1.0) return false
+            }
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
             ) {
                 return false
             }

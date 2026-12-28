@@ -15740,3 +15740,27 @@ https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
 
 1 neuer `@Test`; insgesamt 1087 Kotlin-Tests.
+
+## Material-Extensions: emissive strength und IOR
+
+Der Schema- und Spezifikationsabgleich fuer `KHR_materials_emissive_strength`
+ergibt einen optionalen Zahlenwert `emissiveStrength` mit Minimum 0 und ohne
+Obergrenze. `KHR_materials_ior.ior` ist ebenfalls optional; erlaubt sind exakt
+0 (der Spec-Gloss-Compatibilitaetsmodus) oder Werte ab 1, ohne obere Grenze.
+Beide Extensions muessen als Objekte angegeben sein. Die Spezifikation schliesst
+`KHR_materials_emissive_strength` zusammen mit `KHR_materials_unlit` aus;
+`KHR_materials_ior` ist sowohl mit `KHR_materials_unlit` als auch mit
+`KHR_materials_pbrSpecularGlossiness` inkompatibel.
+
+Der Parser validiert jetzt Objektformen, endliche Zahlen, die erlaubten
+Wertebereiche und die genannten Extension-Konflikte. Er fuegt keine
+physikalischen Obergrenzen fuer IOR oder Emissionsstaerke hinzu. Tests decken
+negative bzw. zwischen 0 und 1 liegende Werte, falsche JSON-Typen, nicht-endliche
+Zahlen, Konflikte und gueltige Werte 0, 1 und >2 ab.
+
+Quellen: KhronosGroup `KHR_materials_emissive_strength` und
+`KHR_materials_ior` READMEs sowie jeweilige Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_emissive_strength
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior
+
+1 neuer `@Test`; insgesamt 1088 Kotlin-Tests.
