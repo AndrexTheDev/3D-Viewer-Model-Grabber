@@ -1082,8 +1082,8 @@ class GlbParserFileTest {
         )
         invalidExtensions.forEach { extension ->
             val invalid = simpleGlb(extension)
-            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
-            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+            assertEquals("Invalid clearcoat case: $extension", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid clearcoat file case: $extension", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
         }
 
         val valid = simpleGlb(
