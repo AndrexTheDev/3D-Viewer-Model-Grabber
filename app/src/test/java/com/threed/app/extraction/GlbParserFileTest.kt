@@ -1076,14 +1076,22 @@ class GlbParserFileTest {
             """{"clearcoatRoughnessTexture":{"index":1}}""",
             """{"clearcoatNormalTexture":{"index":1}}""",
             """{"clearcoatNormalTexture":{"index":0,"scale":"1"}}""",
-            """{"clearcoatNormalTexture":{"index":0,"scale":1e10000}}""",
-            """{"clearcoatFactor":0.5,"KHR_materials_unlit":{}}""",
-            """{"clearcoatRoughnessFactor":0.5,"KHR_materials_pbrSpecularGlossiness":{}}"""
+            """{"clearcoatNormalTexture":{"index":0,"scale":1e10000}}"""
         )
         invalidExtensions.forEach { extension ->
             val invalid = simpleGlb(extension)
             assertEquals("Invalid clearcoat case: $extension", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
             assertEquals("Invalid clearcoat file case: $extension", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf("KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness").forEach { incompatible ->
+            val invalid = glbBytes(
+                """{"asset":{"version":"2.0"},"materials":[{"extensions":{
+                   "KHR_materials_clearcoat":{},"$incompatible":{}}}]}""",
+                binSize = 0
+            )
+            assertEquals("Clearcoat incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Clearcoat file incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
         }
 
         val valid = simpleGlb(
