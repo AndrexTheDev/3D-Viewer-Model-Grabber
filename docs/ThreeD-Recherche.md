@@ -15879,3 +15879,41 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materi
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_iridescence
 
 1 neuer `@Test`; insgesamt 1092 Kotlin-Tests.
+
+## Material-Extensions: diffuse transmission und dispersion
+
+`KHR_materials_diffuse_transmission` legt `diffuseTransmissionFactor` und
+alle drei Komponenten von `diffuseTransmissionColorFactor` auf [0,1] fest.
+`diffuseTransmissionTexture` sowie `diffuseTransmissionColorTexture` sind
+optionale Core-Texture-Infos. Beide Referenzen und deren effektive UV-Sets
+werden geprueft. Die Extension ist laut Khronos inkompatibel mit
+`KHR_materials_unlit` und `KHR_materials_pbrSpecularGlossiness`; sie kann
+hingegen zusammen mit Transmission und Volume verwendet werden.
+
+`KHR_materials_dispersion.dispersion` hat im Schema nur ein Minimum von 0,
+keine Obergrenze. Khronos beschreibt Werte [0,1] als realistisch, laesst aber
+auch groessere endliche Werte ausdruecklich zu (z. B. 2.04 fuer Rutile). Die
+Extension baut auf `KHR_materials_volume` auf; sie ist inkompatibel mit Unlit
+und SpecularGlossiness. Der Parser erzwingt daher Volume am selben Material,
+lehnt negative/nicht-endliche Dispersion ab und akzeptiert grosse endliche
+Werte. Keine Textur- oder UV-Regel existiert fuer Dispersion selbst.
+
+`KHR_materials_retroreflection` ist eine neue, inzwischen ratifizierte
+Khronos-Erweiterung. `retroreflectionFactor` liegt in [0,1],
+`retroreflectionTexture` ist eine optionale Core-Texture-Info mit roten
+Kanalwerten. Der Parser prueft Faktor, Referenz und UV-Set; unlit und
+SpecularGlossiness sind laut Schema inkompatibel. Fuer die Textur werden keine
+zusaetzlichen Kanal- oder Wertebereichsgrenzen auf die Texturinfo erfunden.
+
+Regressionen decken Typen, Unter-/Obergrenzen, Texturreferenzen,
+Inkompatibilitaeten, das Volume-Erfordernis, gueltige Dispersionen groesser 1,
+Retroreflection-Faktor und UV-Pflichten fuer die Texturen ab.
+
+Quellen: KhronosGroup `KHR_materials_diffuse_transmission`,
+`KHR_materials_dispersion` und `KHR_materials_retroreflection` READMEs und
+Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_diffuse_transmission
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_dispersion
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_retroreflection
+
+1 neuer `@Test`; insgesamt 1093 Kotlin-Tests.

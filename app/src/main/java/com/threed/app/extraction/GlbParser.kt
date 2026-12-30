@@ -1521,6 +1521,64 @@ object GlbParser {
             }
         }
 
+        if ("KHR_materials_diffuse_transmission" in extensions) {
+            val diffuseTransmission = extensions["KHR_materials_diffuse_transmission"] as? JsonObject
+                ?: return false
+            if ("diffuseTransmissionFactor" in diffuseTransmission) {
+                val factor = finiteNumber(diffuseTransmission["diffuseTransmissionFactor"]) ?: return false
+                if (factor !in 0.0..1.0) return false
+            }
+            if ("diffuseTransmissionColorFactor" in diffuseTransmission &&
+                !numberArrayInRange(
+                    diffuseTransmission["diffuseTransmissionColorFactor"],
+                    expectedSize = 3,
+                    minimum = 0.0,
+                    maximum = 1.0
+                )
+            ) {
+                return false
+            }
+            if (!textureInfoFits(diffuseTransmission, "diffuseTransmissionTexture", textureCount) ||
+                !textureInfoFits(diffuseTransmission, "diffuseTransmissionColorTexture", textureCount)
+            ) {
+                return false
+            }
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
+        if ("KHR_materials_retroreflection" in extensions) {
+            val retroreflection = extensions["KHR_materials_retroreflection"] as? JsonObject ?: return false
+            if ("retroreflectionFactor" in retroreflection) {
+                val factor = finiteNumber(retroreflection["retroreflectionFactor"]) ?: return false
+                if (factor !in 0.0..1.0) return false
+            }
+            if (!textureInfoFits(retroreflection, "retroreflectionTexture", textureCount)) return false
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
+        if ("KHR_materials_dispersion" in extensions) {
+            val dispersion = extensions["KHR_materials_dispersion"] as? JsonObject ?: return false
+            if ("dispersion" in dispersion) {
+                val value = finiteNumber(dispersion["dispersion"]) ?: return false
+                if (value < 0.0) return false
+            }
+            // Dispersion is defined as an enhancement to the volumetric transmission model.
+            if ("KHR_materials_volume" !in extensions ||
+                "KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
         if ("KHR_materials_transmission" in extensions) {
             val transmission = extensions["KHR_materials_transmission"] as? JsonObject ?: return false
             if ("transmissionFactor" in transmission) {
@@ -1822,6 +1880,9 @@ object GlbParser {
         }
         val extensions = material["extensions"]?.let { it as? JsonObject ?: return null }
         for ((extensionName, textureKey) in listOf(
+            "KHR_materials_diffuse_transmission" to "diffuseTransmissionTexture",
+            "KHR_materials_diffuse_transmission" to "diffuseTransmissionColorTexture",
+            "KHR_materials_retroreflection" to "retroreflectionTexture",
             "KHR_materials_transmission" to "transmissionTexture",
             "KHR_materials_volume" to "thicknessTexture",
             "KHR_materials_clearcoat" to "clearcoatTexture",
