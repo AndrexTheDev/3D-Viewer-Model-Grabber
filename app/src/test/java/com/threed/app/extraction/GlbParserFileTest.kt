@@ -1223,6 +1223,90 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `specular and iridescence extensions follow Khronos schemas`() {
+        fun materialGlb(extensionName: String, extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"film.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"$extensionName":$extensionObject}}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensionObjects = listOf(
+            "KHR_materials_specular" to "[]",
+            "KHR_materials_specular" to """{"specularFactor":"0.5"}""",
+            "KHR_materials_specular" to """{"specularFactor":-0.1}""",
+            "KHR_materials_specular" to """{"specularFactor":1.1}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,1]}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,-0.1,1]}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,"x",1]}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,1,1e10000]}""",
+            "KHR_materials_specular" to """{"specularTexture":{"index":1}}""",
+            "KHR_materials_specular" to """{"specularColorTexture":[]}""",
+            "KHR_materials_iridescence" to "true",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":"0.5"}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":-0.1}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":1.1}""",
+            "KHR_materials_iridescence" to """{"iridescenceIor":0.99}""",
+            "KHR_materials_iridescence" to """{"iridescenceIor":"1.3"}""",
+            "KHR_materials_iridescence" to """{"iridescenceThicknessMinimum":-0.1}""",
+            "KHR_materials_iridescence" to """{"iridescenceThicknessMaximum":1e10000}""",
+            "KHR_materials_iridescence" to """{"iridescenceTexture":{"index":1}}""",
+            "KHR_materials_iridescence" to """{"iridescenceThicknessTexture":false}"""
+        )
+        invalidExtensionObjects.forEach { (name, value) ->
+            val invalid = materialGlb(name, value)
+            assertEquals("Invalid $name payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid $name file payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            "KHR_materials_specular" to """{"specularFactor":0,"specularColorFactor":[0,100,1]}""",
+            "KHR_materials_specular" to """{"specularFactor":1,"specularColorFactor":[2,3,4],"specularTexture":{"index":0},"specularColorTexture":{"index":0}}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":1,"iridescenceIor":1,"iridescenceThicknessMinimum":500,"iridescenceThicknessMaximum":100,"iridescenceTexture":{"index":0},"iridescenceThicknessTexture":{"index":0}}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":0,"iridescenceIor":100,"iridescenceThicknessMinimum":0,"iridescenceThicknessMaximum":1e100}"""
+        ).forEach { (name, value) ->
+            val valid = materialGlb(name, value)
+            assertEquals("Valid $name payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid $name file payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        listOf("KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness").forEach { incompatible ->
+            for (extensionName in listOf("KHR_materials_specular", "KHR_materials_iridescence")) {
+                val invalid = glbBytes(
+                    """{"asset":{"version":"2.0"},"materials":[{"extensions":{"$extensionName":{},"$incompatible":{}}}]}""",
+                    binSize = 0
+                )
+                assertEquals("$extensionName incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            }
+        }
+
+        fun meshGlb(attributes: String): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_materials_specular","KHR_materials_iridescence"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"film.png"}],"textures":[{"source":0},{"source":0}],
+                 "materials":[{"extensions":{
+                   "KHR_materials_specular":{"specularTexture":{"index":0}},
+                   "KHR_materials_iridescence":{"iridescenceThicknessTexture":{"index":1,"texCoord":1}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        val presentUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(presentUv)).parseStatus)
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

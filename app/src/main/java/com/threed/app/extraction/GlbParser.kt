@@ -1598,6 +1598,57 @@ object GlbParser {
             }
         }
 
+        if ("KHR_materials_specular" in extensions) {
+            val specular = extensions["KHR_materials_specular"] as? JsonObject ?: return false
+            if ("specularFactor" in specular) {
+                val factor = finiteNumber(specular["specularFactor"]) ?: return false
+                if (factor !in 0.0..1.0) return false
+            }
+            if ("specularColorFactor" in specular &&
+                !numberArrayInRange(specular["specularColorFactor"], expectedSize = 3, minimum = 0.0, maximum = Double.MAX_VALUE)
+            ) {
+                return false
+            }
+            if (!textureInfoFits(specular, "specularTexture", textureCount) ||
+                !textureInfoFits(specular, "specularColorTexture", textureCount)
+            ) {
+                return false
+            }
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
+        if ("KHR_materials_iridescence" in extensions) {
+            val iridescence = extensions["KHR_materials_iridescence"] as? JsonObject ?: return false
+            if ("iridescenceFactor" in iridescence) {
+                val factor = finiteNumber(iridescence["iridescenceFactor"]) ?: return false
+                if (factor !in 0.0..1.0) return false
+            }
+            if ("iridescenceIor" in iridescence) {
+                val ior = finiteNumber(iridescence["iridescenceIor"]) ?: return false
+                if (ior < 1.0) return false
+            }
+            for (key in listOf("iridescenceThicknessMinimum", "iridescenceThicknessMaximum")) {
+                if (key in iridescence) {
+                    val thickness = finiteNumber(iridescence[key]) ?: return false
+                    if (thickness < 0.0) return false
+                }
+            }
+            if (!textureInfoFits(iridescence, "iridescenceTexture", textureCount) ||
+                !textureInfoFits(iridescence, "iridescenceThicknessTexture", textureCount)
+            ) {
+                return false
+            }
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
         if ("KHR_materials_volume" in extensions) {
             val volume = extensions["KHR_materials_volume"] as? JsonObject ?: return false
             if ("thicknessFactor" in volume) {
@@ -1778,7 +1829,11 @@ object GlbParser {
             "KHR_materials_clearcoat" to "clearcoatNormalTexture",
             "KHR_materials_sheen" to "sheenColorTexture",
             "KHR_materials_sheen" to "sheenRoughnessTexture",
-            "KHR_materials_anisotropy" to "anisotropyTexture"
+            "KHR_materials_anisotropy" to "anisotropyTexture",
+            "KHR_materials_specular" to "specularTexture",
+            "KHR_materials_specular" to "specularColorTexture",
+            "KHR_materials_iridescence" to "iridescenceTexture",
+            "KHR_materials_iridescence" to "iridescenceThicknessTexture"
         )) {
             val extension = extensions?.get(extensionName)?.let { it as? JsonObject ?: return null }
             if (extension != null && !collect(extension, textureKey)) return null

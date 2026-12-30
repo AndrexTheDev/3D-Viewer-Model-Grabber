@@ -15848,3 +15848,34 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materi
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy
 
 1 neuer `@Test`; insgesamt 1091 Kotlin-Tests.
+
+## Material-Extensions: specular und iridescence
+
+`KHR_materials_specular.specularFactor` liegt in [0,1].
+`specularColorFactor` ist ein dreiteiliges, nicht-negatives RGB-Array — anders
+als viele andere Material-Farbwerte setzt das Schema hier keine Obergrenze 1.
+Die zugehoerigen `specularTexture`- und `specularColorTexture`-Werte sind
+optionale Texture-Infos.
+
+`KHR_materials_iridescence` definiert `iridescenceFactor` in [0,1],
+`iridescenceIor` mit Minimum 1 sowie nicht-negative
+`iridescenceThicknessMinimum` und `iridescenceThicknessMaximum`. Die
+Spezifikation erlaubt explizit, dass die Minimum-Dicke groesser als die
+Maximum-Dicke ist; der Parser erzwingt daher keine Reihenfolge. Beide
+Iridescence-Texturen und beide Specular-Texturen werden referenziell geprueft
+und ihre UV-Sets muessen am Primitive vorhanden sein.
+
+Beide Erweiterungen sind mit `KHR_materials_unlit` und
+`KHR_materials_pbrSpecularGlossiness` inkompatibel. Sie koennen untereinander
+kombiniert werden; auch Specular-Farbwerte groesser 1 und umgekehrte
+Iridescence-Dickenbereiche bleiben nach Schema zulaessig.
+
+Regressionen decken Typen, Grenzen, endliche Zahlen, Texturreferenzen,
+Inkompatibilitaeten und erforderliche UV-Sets ab.
+
+Quellen: KhronosGroup `KHR_materials_specular` und
+`KHR_materials_iridescence` READMEs und jeweilige Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_specular
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_iridescence
+
+1 neuer `@Test`; insgesamt 1092 Kotlin-Tests.
