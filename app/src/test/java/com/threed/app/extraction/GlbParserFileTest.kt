@@ -1054,6 +1054,86 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `clearcoat material extension validates factors maps and tangent space`() {
+        fun simpleGlb(extension: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"coat.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"KHR_materials_clearcoat":$extension}}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensions = listOf(
+            "[]",
+            "true",
+            """{"clearcoatFactor":"0.5"}""",
+            """{"clearcoatFactor":-0.01}""",
+            """{"clearcoatFactor":1.01}""",
+            """{"clearcoatFactor":1e10000}""",
+            """{"clearcoatRoughnessFactor":"0.5"}""",
+            """{"clearcoatRoughnessFactor":-1}""",
+            """{"clearcoatRoughnessFactor":1.1}""",
+            """{"clearcoatTexture":[]}""",
+            """{"clearcoatTexture":{"index":1}}""",
+            """{"clearcoatRoughnessTexture":{"index":1}}""",
+            """{"clearcoatNormalTexture":{"index":1}}""",
+            """{"clearcoatNormalTexture":{"index":0,"scale":"1"}}""",
+            """{"clearcoatNormalTexture":{"index":0,"scale":1e10000}}""",
+            """{"clearcoatNormalTexture":{"index":0,"scale":-100}}""",
+            """{"clearcoatFactor":0.5,"KHR_materials_unlit":{}}""",
+            """{"clearcoatRoughnessFactor":0.5,"KHR_materials_pbrSpecularGlossiness":{}}"""
+        )
+        invalidExtensions.forEach { extension ->
+            val invalid = simpleGlb(extension)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        val valid = simpleGlb(
+            """{"clearcoatFactor":1,"clearcoatRoughnessFactor":0,
+               "clearcoatTexture":{"index":0},"clearcoatRoughnessTexture":{"index":0},
+               "clearcoatNormalTexture":{"index":0,"scale":-100}}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        fun meshGlb(attributes: String, baseNormalTexture: Boolean, texCoord: Int = 0): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_clearcoat"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"coat.png"}],"textures":[{"source":0}],
+                 "materials":[{${if (baseNormalTexture) "\"normalTexture\":{\"index\":0}," else ""}
+                   "extensions":{"KHR_materials_clearcoat":{"clearcoatNormalTexture":{"index":0,"texCoord":$texCoord}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+
+        val missingTangentSpace = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", false)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingTangentSpace).parseStatus)
+        val baseNormalMapProvidesSpace = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", true)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(baseNormalMapProvidesSpace).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(baseNormalMapProvidesSpace)).parseStatus)
+        val missingClearcoatUv = meshGlb(
+            """{"POSITION":0,"TEXCOORD_0":1}""",
+            baseNormalTexture = true,
+            texCoord = 1
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingClearcoatUv).parseStatus)
+        val presentClearcoatUv = meshGlb(
+            """{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""",
+            baseNormalTexture = true,
+            texCoord = 1
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentClearcoatUv).parseStatus)
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

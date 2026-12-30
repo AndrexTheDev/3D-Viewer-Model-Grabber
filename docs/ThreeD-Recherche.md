@@ -15791,3 +15791,32 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materi
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_volume
 
 1 neuer `@Test`; insgesamt 1089 Kotlin-Tests.
+
+## KHR_materials_clearcoat
+
+Das Khronos-Schema definiert `clearcoatFactor` und
+`clearcoatRoughnessFactor` als Zahlen in [0,1]. `clearcoatTexture`,
+`clearcoatRoughnessTexture` und `clearcoatNormalTexture` sind optionale
+Texture-Info-Objekte; beim Normal-Map-Objekt ist zusaetzlich das optionale
+`scale`-Feld eine Zahl ohne Wertebereichsgrenze. Die Extension darf nicht mit
+`KHR_materials_unlit` oder `KHR_materials_pbrSpecularGlossiness` kombiniert
+werden.
+
+Alle drei Texture-Infos werden jetzt auf Form und Texturreferenz geprueft und
+ihre effektiven UV-Sets werden fuer die Mesh-Pruefung beruecksichtigt. Eine
+Clearcoat-Normalmap verlangt ausserdem Tangentialraum: laut Extension genuegen
+`NORMAL` und `TANGENT` am Primitive oder eine Core-`normalTexture` am Material.
+Diese harte Regel ist implementiert; die Empfehlung, bei vorhandenen beiden
+Normalmaps dieselben UV-Sets zu waehlen, bleibt ein SHOULD und wird nicht als
+Fehler erzwungen.
+
+Regressionen decken Wertebereiche, JSON-Typen, kaputte Texturreferenzen,
+Normal-Scale, inkompatible Extensions, UV-Pflicht und fehlenden Tangentialraum
+ab. Negative `scale`-Werte bleiben erlaubt, weil das Schema keine Untergrenze
+festlegt.
+
+Quelle: KhronosGroup `KHR_materials_clearcoat` README und
+`material.KHR_materials_clearcoat.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_clearcoat
+
+1 neuer `@Test`; insgesamt 1090 Kotlin-Tests.

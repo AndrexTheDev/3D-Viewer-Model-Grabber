@@ -657,6 +657,7 @@ object GlbParser {
                     val material = materials[materialIndex] as? JsonObject ?: return false
                     val requiredTexCoords = materialTextureCoordinateSets(material) ?: return false
                     if (requiredTexCoords.any { "TEXCOORD_$it" !in attributes }) return false
+                    if (!clearcoatNormalTangentSpaceFits(material, attributes)) return false
                 }
                 val indices = primitive["indices"]
                 var primitiveVertexCount = vertexCount
@@ -1534,6 +1535,27 @@ object GlbParser {
             }
         }
 
+        if ("KHR_materials_clearcoat" in extensions) {
+            val clearcoat = extensions["KHR_materials_clearcoat"] as? JsonObject ?: return false
+            for (key in listOf("clearcoatFactor", "clearcoatRoughnessFactor")) {
+                if (key in clearcoat) {
+                    val factor = finiteNumber(clearcoat[key]) ?: return false
+                    if (factor !in 0.0..1.0) return false
+                }
+            }
+            if (!textureInfoFits(clearcoat, "clearcoatTexture", textureCount) ||
+                !textureInfoFits(clearcoat, "clearcoatRoughnessTexture", textureCount) ||
+                !textureInfoFits(clearcoat, "clearcoatNormalTexture", textureCount)
+            ) {
+                return false
+            }
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
         if ("KHR_materials_volume" in extensions) {
             val volume = extensions["KHR_materials_volume"] as? JsonObject ?: return false
             if ("thicknessFactor" in volume) {
@@ -1623,7 +1645,7 @@ object GlbParser {
         val index = textureInfo["index"] ?: return false
         if (referenceIndex(index, textureCount) == null) return false
         if (textureInfoTexCoord(textureInfo) == null) return false
-        if (key == "normalTexture" && "scale" in textureInfo &&
+        if (key in setOf("normalTexture", "clearcoatNormalTexture") && "scale" in textureInfo &&
             finiteNumber(textureInfo["scale"]) == null
         ) {
             return false
@@ -1675,6 +1697,14 @@ object GlbParser {
         return primitive.content.toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 
+    /** KHR_materials_clearcoat needs tangent space from attributes or a base normal map. */
+    private fun clearcoatNormalTangentSpaceFits(material: JsonObject, attributes: JsonObject): Boolean {
+        val extensions = material["extensions"] as? JsonObject ?: return true
+        val clearcoat = extensions["KHR_materials_clearcoat"] as? JsonObject ?: return true
+        if ("clearcoatNormalTexture" !in clearcoat || "normalTexture" in material) return true
+        return "NORMAL" in attributes && "TANGENT" in attributes
+    }
+
     /** Resolves the core material UV sets each mesh primitive must provide. */
     private fun materialTextureCoordinateSets(material: JsonObject): Set<Long>? {
         val coordinates = mutableSetOf<Long>()
@@ -1698,7 +1728,10 @@ object GlbParser {
         val extensions = material["extensions"]?.let { it as? JsonObject ?: return null }
         for ((extensionName, textureKey) in listOf(
             "KHR_materials_transmission" to "transmissionTexture",
-            "KHR_materials_volume" to "thicknessTexture"
+            "KHR_materials_volume" to "thicknessTexture",
+            "KHR_materials_clearcoat" to "clearcoatTexture",
+            "KHR_materials_clearcoat" to "clearcoatRoughnessTexture",
+            "KHR_materials_clearcoat" to "clearcoatNormalTexture"
         )) {
             val extension = extensions?.get(extensionName)?.let { it as? JsonObject ?: return null }
             if (extension != null && !collect(extension, textureKey)) return null
