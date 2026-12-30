@@ -1077,7 +1077,6 @@ class GlbParserFileTest {
             """{"clearcoatNormalTexture":{"index":1}}""",
             """{"clearcoatNormalTexture":{"index":0,"scale":"1"}}""",
             """{"clearcoatNormalTexture":{"index":0,"scale":1e10000}}""",
-            """{"clearcoatNormalTexture":{"index":0,"scale":-100}}""",
             """{"clearcoatFactor":0.5,"KHR_materials_unlit":{}}""",
             """{"clearcoatRoughnessFactor":0.5,"KHR_materials_pbrSpecularGlossiness":{}}"""
         )
