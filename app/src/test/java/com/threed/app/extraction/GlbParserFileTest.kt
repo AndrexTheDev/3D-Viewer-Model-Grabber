@@ -1141,6 +1141,88 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `sheen and anisotropy extensions validate schema textures UVs and tangent space`() {
+        fun materialGlb(extensionName: String, extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"surface.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"$extensionName":$extensionObject}}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensionObjects = listOf(
+            "KHR_materials_sheen" to "[]",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0]}""",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0,"x"]}""",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0,1.01]}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessFactor":"0.5"}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessFactor":-0.1}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessFactor":1.1}""",
+            "KHR_materials_sheen" to """{"sheenColorTexture":{"index":1}}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessTexture":[]}""",
+            "KHR_materials_anisotropy" to "true",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":"0.5"}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":-0.1}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":1.1}""",
+            "KHR_materials_anisotropy" to """{"anisotropyRotation":"0"}""",
+            "KHR_materials_anisotropy" to """{"anisotropyRotation":1e10000}""",
+            "KHR_materials_anisotropy" to """{"anisotropyTexture":{"index":1}}"""
+        )
+        invalidExtensionObjects.forEach { (name, value) ->
+            val invalid = materialGlb(name, value)
+            assertEquals("Invalid $name payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid $name file payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0.5,1],"sheenRoughnessFactor":1,"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}""",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0,0],"sheenRoughnessFactor":0}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":1,"anisotropyRotation":-1000,"anisotropyTexture":{"index":0}}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":0,"anisotropyRotation":1e100}"""
+        ).forEach { (name, value) ->
+            val valid = materialGlb(name, value)
+            assertEquals("Valid $name payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid $name file payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        listOf("KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness").forEach { incompatible ->
+            for (extensionName in listOf("KHR_materials_sheen", "KHR_materials_anisotropy")) {
+                val invalid = glbBytes(
+                    """{"asset":{"version":"2.0"},"materials":[{"extensions":{"$extensionName":{},"$incompatible":{}}}]}""",
+                    binSize = 0
+                )
+                assertEquals("$extensionName incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            }
+        }
+
+        fun meshGlb(attributes: String, hasBaseNormalTexture: Boolean): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_materials_sheen","KHR_materials_anisotropy"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"surface.png"}],"textures":[{"source":0},{"source":0}],
+                 "materials":[{${if (hasBaseNormalTexture) "\"normalTexture\":{\"index\":0}," else ""}
+                   "extensions":{"KHR_materials_sheen":{"sheenColorTexture":{"index":1,"texCoord":1}},
+                                 "KHR_materials_anisotropy":{"anisotropyTexture":{"index":0}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", true)
+        val validUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""", true)
+        val missingAnisotropySpace = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""", false)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validUv)).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingAnisotropySpace).parseStatus)
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

@@ -657,7 +657,7 @@ object GlbParser {
                     val material = materials[materialIndex] as? JsonObject ?: return false
                     val requiredTexCoords = materialTextureCoordinateSets(material) ?: return false
                     if (requiredTexCoords.any { "TEXCOORD_$it" !in attributes }) return false
-                    if (!clearcoatNormalTangentSpaceFits(material, attributes)) return false
+                    if (!materialTangentSpaceFits(material, attributes)) return false
                 }
                 val indices = primitive["indices"]
                 var primitiveVertexCount = vertexCount
@@ -1556,6 +1556,48 @@ object GlbParser {
             }
         }
 
+        if ("KHR_materials_sheen" in extensions) {
+            val sheen = extensions["KHR_materials_sheen"] as? JsonObject ?: return false
+            if ("sheenColorFactor" in sheen &&
+                !numberArrayInRange(sheen["sheenColorFactor"], expectedSize = 3, minimum = 0.0, maximum = 1.0)
+            ) {
+                return false
+            }
+            if ("sheenRoughnessFactor" in sheen) {
+                val roughness = finiteNumber(sheen["sheenRoughnessFactor"]) ?: return false
+                if (roughness !in 0.0..1.0) return false
+            }
+            if (!textureInfoFits(sheen, "sheenColorTexture", textureCount) ||
+                !textureInfoFits(sheen, "sheenRoughnessTexture", textureCount)
+            ) {
+                return false
+            }
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
+        if ("KHR_materials_anisotropy" in extensions) {
+            val anisotropy = extensions["KHR_materials_anisotropy"] as? JsonObject ?: return false
+            if ("anisotropyStrength" in anisotropy) {
+                val strength = finiteNumber(anisotropy["anisotropyStrength"]) ?: return false
+                if (strength !in 0.0..1.0) return false
+            }
+            if ("anisotropyRotation" in anisotropy &&
+                finiteNumber(anisotropy["anisotropyRotation"]) == null
+            ) {
+                return false
+            }
+            if (!textureInfoFits(anisotropy, "anisotropyTexture", textureCount)) return false
+            if ("KHR_materials_unlit" in extensions ||
+                "KHR_materials_pbrSpecularGlossiness" in extensions
+            ) {
+                return false
+            }
+        }
+
         if ("KHR_materials_volume" in extensions) {
             val volume = extensions["KHR_materials_volume"] as? JsonObject ?: return false
             if ("thicknessFactor" in volume) {
@@ -1697,11 +1739,13 @@ object GlbParser {
         return primitive.content.toDoubleOrNull()?.takeIf { it.isFinite() }
     }
 
-    /** KHR_materials_clearcoat needs tangent space from attributes or a base normal map. */
-    private fun clearcoatNormalTangentSpaceFits(material: JsonObject, attributes: JsonObject): Boolean {
+    /** Clearcoat normal maps and anisotropy require tangent space or a base normal map. */
+    private fun materialTangentSpaceFits(material: JsonObject, attributes: JsonObject): Boolean {
         val extensions = material["extensions"] as? JsonObject ?: return true
-        val clearcoat = extensions["KHR_materials_clearcoat"] as? JsonObject ?: return true
-        if ("clearcoatNormalTexture" !in clearcoat || "normalTexture" in material) return true
+        val clearcoat = extensions["KHR_materials_clearcoat"] as? JsonObject
+        val requiresTangentSpace = clearcoat?.containsKey("clearcoatNormalTexture") == true ||
+            "KHR_materials_anisotropy" in extensions
+        if (!requiresTangentSpace || "normalTexture" in material) return true
         return "NORMAL" in attributes && "TANGENT" in attributes
     }
 
@@ -1731,7 +1775,10 @@ object GlbParser {
             "KHR_materials_volume" to "thicknessTexture",
             "KHR_materials_clearcoat" to "clearcoatTexture",
             "KHR_materials_clearcoat" to "clearcoatRoughnessTexture",
-            "KHR_materials_clearcoat" to "clearcoatNormalTexture"
+            "KHR_materials_clearcoat" to "clearcoatNormalTexture",
+            "KHR_materials_sheen" to "sheenColorTexture",
+            "KHR_materials_sheen" to "sheenRoughnessTexture",
+            "KHR_materials_anisotropy" to "anisotropyTexture"
         )) {
             val extension = extensions?.get(extensionName)?.let { it as? JsonObject ?: return null }
             if (extension != null && !collect(extension, textureKey)) return null

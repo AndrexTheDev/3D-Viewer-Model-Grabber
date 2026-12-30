@@ -15820,3 +15820,31 @@ Quelle: KhronosGroup `KHR_materials_clearcoat` README und
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_clearcoat
 
 1 neuer `@Test`; insgesamt 1090 Kotlin-Tests.
+
+## Material-Extensions: sheen und anisotropy
+
+`KHR_materials_sheen` definiert `sheenColorFactor` als drei Werte in [0,1],
+`sheenRoughnessFactor` in [0,1] und zwei optionale Texture-Info-Objekte fuer
+Farbe und Rauheit. `KHR_materials_anisotropy` definiert `anisotropyStrength`
+in [0,1], eine endliche `anisotropyRotation` ohne Schema-Wertebereich sowie
+eine optionale anisotropy-Textur. Beide Erweiterungen sind laut Khronos mit
+`KHR_materials_unlit` und `KHR_materials_pbrSpecularGlossiness` inkompatibel.
+
+Der Parser prueft die numerischen Felder, Objektformen und Texturreferenzen.
+UV-Sets der Sheen- und Anisotropy-Texturen muessen vom Primitive geliefert
+werden. Anisotropy verlangt, wie Clearcoat-Normalmapping, Tangentialraum via
+`NORMAL` + `TANGENT` oder eine Core-`normalTexture`. Fuer Rotation werden keine
+Schein-Grenzen etwa auf [0, 2*pi] erzwungen; negative und grosse endliche Werte
+bleiben zulaessig.
+
+Regressionen pruefen Faktorgrenzen und Typen, nicht-endliche Werte, fehlende
+Texturreferenzen, die verbotenen Kombinationen, UV-Pflicht und die
+Tangentialraum-Anforderung. Sheen und Clearcoat koennen laut Sheen-Spezifikation
+zusammen verwendet werden; diese Kombination bleibt gueltig.
+
+Quellen: KhronosGroup `KHR_materials_sheen` und `KHR_materials_anisotropy`
+READMEs sowie jeweilige Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_sheen
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy
+
+1 neuer `@Test`; insgesamt 1091 Kotlin-Tests.
