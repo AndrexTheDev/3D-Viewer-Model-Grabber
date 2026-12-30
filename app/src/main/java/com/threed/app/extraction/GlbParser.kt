@@ -1557,6 +1557,40 @@ object GlbParser {
             return false
         }
 
+        if ("KHR_materials_pbrSpecularGlossiness" in extensions) {
+            val specularGlossiness = extensions["KHR_materials_pbrSpecularGlossiness"] as? JsonObject
+                ?: return false
+            if ("diffuseFactor" in specularGlossiness &&
+                !numberArrayInRange(
+                    specularGlossiness["diffuseFactor"],
+                    expectedSize = 4,
+                    minimum = 0.0,
+                    maximum = 1.0
+                )
+            ) {
+                return false
+            }
+            if ("specularFactor" in specularGlossiness &&
+                !numberArrayInRange(
+                    specularGlossiness["specularFactor"],
+                    expectedSize = 3,
+                    minimum = 0.0,
+                    maximum = 1.0
+                )
+            ) {
+                return false
+            }
+            if ("glossinessFactor" in specularGlossiness) {
+                val glossiness = finiteNumber(specularGlossiness["glossinessFactor"]) ?: return false
+                if (glossiness !in 0.0..1.0) return false
+            }
+            if (!textureInfoFits(specularGlossiness, "diffuseTexture", textureCount) ||
+                !textureInfoFits(specularGlossiness, "specularGlossinessTexture", textureCount)
+            ) {
+                return false
+            }
+        }
+
         if ("KHR_materials_emissive_strength" in extensions) {
             val emissiveStrength = extensions["KHR_materials_emissive_strength"] as? JsonObject
                 ?: return false
@@ -1941,6 +1975,8 @@ object GlbParser {
         for ((extensionName, textureKey) in listOf(
             "KHR_materials_diffuse_transmission" to "diffuseTransmissionTexture",
             "KHR_materials_diffuse_transmission" to "diffuseTransmissionColorTexture",
+            "KHR_materials_pbrSpecularGlossiness" to "diffuseTexture",
+            "KHR_materials_pbrSpecularGlossiness" to "specularGlossinessTexture",
             "KHR_materials_retroreflection" to "retroreflectionTexture",
             "KHR_materials_transmission" to "transmissionTexture",
             "KHR_materials_volume" to "thicknessTexture",

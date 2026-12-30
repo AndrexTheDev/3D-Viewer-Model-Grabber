@@ -1474,6 +1474,72 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `archived specular glossiness material extension follows Khronos schema`() {
+        fun materialGlb(extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"legacy.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":$extensionObject}}]}""",
+            binSize = 0
+        )
+
+        listOf(
+            "[]",
+            """{"diffuseFactor":[0,0,1]}""",
+            """{"diffuseFactor":[0,0,"x",1]}""",
+            """{"diffuseFactor":[0,0,1,1.1]}""",
+            """{"diffuseFactor":[0,0,1,1e10000]}""",
+            """{"specularFactor":[0,1]}""",
+            """{"specularFactor":[0,-0.1,1]}""",
+            """{"specularFactor":[0,1.1,1]}""",
+            """{"specularFactor":[0,"1",1]}""",
+            """{"glossinessFactor":"0.5"}""",
+            """{"glossinessFactor":-0.1}""",
+            """{"glossinessFactor":1.1}""",
+            """{"glossinessFactor":1e10000}""",
+            """{"diffuseTexture":{"index":1}}""",
+            """{"specularGlossinessTexture":false}"""
+        ).forEach { extensionObject ->
+            val invalid = materialGlb(extensionObject)
+            assertEquals("Invalid specular-glossiness payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid specular-glossiness file payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            "{}",
+            """{"diffuseFactor":[0,0.5,1,1],"specularFactor":[0,0.5,1],"glossinessFactor":0,"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":0}}""",
+            """{"diffuseFactor":[1,1,1,0],"specularFactor":[1,1,1],"glossinessFactor":1}"""
+        ).forEach { extensionObject ->
+            val valid = materialGlb(extensionObject)
+            assertEquals("Valid specular-glossiness payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid specular-glossiness file payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        fun meshGlb(attributes: String): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_materials_pbrSpecularGlossiness"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"legacy.png"}],"textures":[{"source":0},{"source":0}],
+                 "materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":
+                   {"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1,"texCoord":1}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        val presentUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(presentUv)).parseStatus)
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

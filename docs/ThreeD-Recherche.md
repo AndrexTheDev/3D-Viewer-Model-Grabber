@@ -15947,3 +15947,29 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materi
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_unlit
 
 1 neuer `@Test`; insgesamt 1094 Kotlin-Tests.
+
+## Archiviertes Specular-Glossiness-Materialmodell
+
+`KHR_materials_pbrSpecularGlossiness` ist im Khronos-Repository als ratifiziert,
+aber archiviert und durch `KHR_materials_specular` abgeloest markiert. Fuer
+Kompatibilitaet mit Altdateien validiert der Parser trotzdem das Schema:
+`diffuseFactor` ist RGBA mit vier Komponenten in [0,1], `specularFactor` RGB
+mit drei Komponenten in [0,1], `glossinessFactor` liegt in [0,1].
+`diffuseTexture` und `specularGlossinessTexture` sind optionale Texture-Infos;
+Referenzen und effektive UV-Sets werden geprueft.
+
+Wichtig ist die Abgrenzung zur neuen `KHR_materials_specular`: deren
+`specularColorFactor` erlaubt Werte groesser als 1, waehrend das archivierte
+Workflow-Schema fuer `specularFactor` explizit [0,1] vorgibt. Die jeweiligen
+Regeln bleiben getrennt implementiert.
+
+Regressionen decken falsche Objekt-/Arrayformen, Komponentenanzahlen,
+Nichtzahlen, Werte ausserhalb der Grenzen, Texturreferenzen und fehlende UVs
+ab; Minimalobjekt und Grenzwerte bleiben gueltig.
+
+Quellen: KhronosGroup archiviertes `KHR_materials_pbrSpecularGlossiness`
+README und Schema:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness/schema/glTF.KHR_materials_pbrSpecularGlossiness.schema.json
+
+1 neuer `@Test`; insgesamt 1095 Kotlin-Tests.
