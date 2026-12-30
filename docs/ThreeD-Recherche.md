@@ -15917,3 +15917,33 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materi
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_retroreflection
 
 1 neuer `@Test`; insgesamt 1093 Kotlin-Tests.
+
+## Material-Varianten und unlit
+
+`KHR_materials_variants` ist eine Root-/Mesh-Primitive-Erweiterung. Das Root-
+Objekt verlangt ein nicht-leeres `variants`-Array mit Objekten und String-
+`name`; leere Namen sind gemaess JSON-Schema zulaessig. Primitive-Mappings
+verlangen mindestens einen Eintrag, eine vorhandene Materialreferenz und
+nicht-leere Variant-IDs. Variant-IDs muessen gueltig und innerhalb eines
+Mappings eindeutig sein; zusaetzlich schreibt die README vor, dass jede
+Variant-ID ueber das gesamte Mapping-Array der Primitive hoechstens einmal
+verwendet wird. Diese Cross-Referenzen und Einmaligkeitsregeln sind nun
+validiert.
+
+`KHR_materials_unlit` fuegt keine Properties hinzu und ist effektiv ein
+Objekt-Flag. Das Schema erlaubt zwar zusaetzliche Eintraege, daher werden sie
+nicht als Fehler verworfen; der Extension-Wert selbst muss jedoch ein Objekt
+sein. Die Unlit-/PBR-Konflikte anderer Material-Extensions bleiben separat
+validiert.
+
+Regressionen pruefen fehlerhafte Root- und Primitive-Objekte, Pflichtfelder,
+leere Listen, Material-/Variant-Referenzen, doppelte Variant-IDs innerhalb
+und zwischen Mappings, die Root-Abhaengigkeit sowie erlaubte leere Namen und
+Unlit-Objektzusatzdaten.
+
+Quellen: KhronosGroup `KHR_materials_variants` und `KHR_materials_unlit`
+READMEs und Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_variants
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_unlit
+
+1 neuer `@Test`; insgesamt 1094 Kotlin-Tests.

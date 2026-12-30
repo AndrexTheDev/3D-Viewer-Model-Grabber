@@ -388,6 +388,58 @@ object GlbParser {
         return used.containsAll(required)
     }
 
+    /** Validates root variants and every primitive mapping against the Khronos schema and cross-references. */
+    private fun materialVariantsFit(root: JsonObject): Boolean {
+        val rootExtensions = root["extensions"]?.let { it as? JsonObject ?: return false }
+        val variantsExtension = rootExtensions?.get("KHR_materials_variants")?.let {
+            it as? JsonObject ?: return false
+        }
+        val variants = if (variantsExtension != null) {
+            val array = variantsExtension["variants"] as? JsonArray ?: return false
+            if (array.isEmpty()) return false
+            array.forEach { item ->
+                val variant = item as? JsonObject ?: return false
+                val name = variant["name"] as? JsonPrimitive ?: return false
+                if (!name.isString) return false
+            }
+            array
+        } else {
+            null
+        }
+        val materials = optionalArray(root, "materials") ?: return false
+        val meshes = optionalArray(root, "meshes") ?: return false
+        for (meshElement in meshes) {
+            val mesh = meshElement as? JsonObject ?: return false
+            val primitives = mesh["primitives"]?.let { it as? JsonArray ?: return false }
+                ?: continue
+            for (primitiveElement in primitives) {
+                val primitive = primitiveElement as? JsonObject ?: return false
+                val extensions = primitive["extensions"]?.let { it as? JsonObject ?: return false }
+                    ?: continue
+                val extension = extensions["KHR_materials_variants"]?.let {
+                    it as? JsonObject ?: return false
+                } ?: continue
+                val availableVariants = variants ?: return false
+                val mappings = extension["mappings"] as? JsonArray ?: return false
+                if (mappings.isEmpty()) return false
+                val mappedVariantIndices = mutableSetOf<Int>()
+                for (mappingElement in mappings) {
+                    val mapping = mappingElement as? JsonObject ?: return false
+                    val material = mapping["material"] ?: return false
+                    if (referenceIndex(material, materials.size) == null) return false
+                    val variantIndices = mapping["variants"] as? JsonArray ?: return false
+                    if (variantIndices.isEmpty()) return false
+                    val indicesInMapping = mutableSetOf<Int>()
+                    for (variantElement in variantIndices) {
+                        val index = referenceIndex(variantElement, availableVariants.size) ?: return false
+                        if (!indicesInMapping.add(index) || !mappedVariantIndices.add(index)) return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     /** Validates the required glTF asset/version fields and the minVersion ordering. */
     private fun assetVersionFits(root: JsonObject): Boolean {
         val asset = root["asset"] as? JsonObject ?: return false
@@ -483,7 +535,8 @@ object GlbParser {
             meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
             animationReferencesFit(root, viewObjects, readBinRange) &&
             sceneGraphReferencesFit(root, viewObjects, readBinRange) &&
-            textureReferencesFit(root, viewObjects)
+            textureReferencesFit(root, viewObjects) &&
+            materialVariantsFit(root)
     }
 
     /** Enforces glTF's single-data-kind rules for buffer views. */
@@ -1496,6 +1549,12 @@ object GlbParser {
             material["extensions"] as? JsonObject ?: return false
         } else {
             return true
+        }
+
+        if ("KHR_materials_unlit" in extensions &&
+            extensions["KHR_materials_unlit"] !is JsonObject
+        ) {
+            return false
         }
 
         if ("KHR_materials_emissive_strength" in extensions) {

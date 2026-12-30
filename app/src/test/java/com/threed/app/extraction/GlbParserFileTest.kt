@@ -1397,6 +1397,83 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `KHR material variants and unlit extensions follow Khronos schemas`() {
+        fun variantsRootGlb(extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"extensions":{"KHR_materials_variants":$extensionObject}}""",
+            binSize = 0
+        )
+
+        listOf(
+            "true",
+            "{}",
+            """{"variants":[]}""",
+            """{"variants":"Red"}""",
+            """{"variants":[null]}""",
+            """{"variants":[{}]}""",
+            """{"variants":[{"name":1}]}"""
+        ).forEach { extensionObject ->
+            val invalid = variantsRootGlb(extensionObject)
+            assertEquals("Invalid variants root payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid variants root file payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+        val validRoot = variantsRootGlb("""{"variants":[{"name":""},{"name":"Blue"}]}""")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validRoot).parseStatus)
+
+        fun primitiveVariantsGlb(primitiveExtension: String, includeRootVariants: Boolean = true): ByteArray {
+            val rootExtension = if (includeRootVariants) {
+                "\"extensions\":{\"KHR_materials_variants\":{\"variants\":[{\"name\":\"Red\"},{\"name\":\"Blue\"}]}} ,"
+            } else {
+                ""
+            }
+            return glbBytes(
+                """
+                    {"asset":{"version":"2.0"},$rootExtension
+                     "buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],
+                     "materials":[{},{}],"meshes":[{"primitives":[
+                       {"attributes":{"POSITION":0},"mode":0,
+                        "extensions":{"KHR_materials_variants":$primitiveExtension}}]}]}
+                """.trimIndent(),
+                binSize = 12
+            )
+        }
+
+        listOf(
+            "[]",
+            "{}",
+            """{"mappings":[]}""",
+            """{"mappings":[{}]}""",
+            """{"mappings":[{"material":0,"variants":[]}] }""",
+            """{"mappings":[{"material":2,"variants":[0]}]}""",
+            """{"mappings":[{"material":0,"variants":[2]}]}""",
+            """{"mappings":[{"material":0,"variants":[0,0]}]}""",
+            """{"mappings":[{"material":0,"variants":[0]},{"material":1,"variants":[0]}]}"""
+        ).forEach { primitiveExtension ->
+            val invalid = primitiveVariantsGlb(primitiveExtension)
+            assertEquals("Invalid variant mappings $primitiveExtension", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid variant mapping file $primitiveExtension", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+        val missingRootVariants = primitiveVariantsGlb("""{"mappings":[{"material":0,"variants":[0]}]}""", includeRootVariants = false)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingRootVariants).parseStatus)
+        val validMappings = primitiveVariantsGlb(
+            """{"mappings":[{"material":0,"variants":[0]},{"material":1,"variants":[1]}]}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validMappings).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validMappings)).parseStatus)
+
+        val invalidUnlit = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[{"extensions":{"KHR_materials_unlit":true}}]}""",
+            binSize = 0
+        )
+        val validUnlit = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[{"extensions":{"KHR_materials_unlit":{"vendorHint":"ignored by schema"}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalidUnlit).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validUnlit).parseStatus)
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",
