@@ -2315,8 +2315,8 @@ object GlbParser {
             "/materials/*/extensions/ADOBE_materials_clearcoat_tint/clearcoatTintFactor"
         )
         val shape = when {
-            scalarPointers.any(pointer::matchesGlTFPointer) -> AnimationPointerShape("SCALAR")
-            vectorPointers.any(pointer::matchesGlTFPointer) -> when (tokens.lastOrNull()) {
+            scalarPointers.any { pointer.matchesGlTFPointer(it) } -> AnimationPointerShape("SCALAR")
+            vectorPointers.any { pointer.matchesGlTFPointer(it) } -> when (tokens.lastOrNull()) {
                 "emissiveFactor", "scale", "translation", "color", "attenuationColor", "sheenColorFactor", "specularColorFactor", "clearcoatTintFactor" ->
                     AnimationPointerShape("VEC3", arrayValue = true)
                 "rotation" -> AnimationPointerShape(
