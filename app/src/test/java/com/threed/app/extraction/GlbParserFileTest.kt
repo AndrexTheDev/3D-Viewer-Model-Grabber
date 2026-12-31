@@ -2115,6 +2115,8 @@ class GlbParserFileTest {
             outputCount: Int = 2,
             outputComponentType: Int = 5126,
             interpolation: String? = null,
+            materialIor: String = "\"ior\":1.5",
+            visibleProperty: String = "\"visible\":true",
             duplicateChannel: Boolean = false
         ): ByteArray {
             val secondChannel = if (duplicateChannel) {
@@ -2124,9 +2126,9 @@ class GlbParserFileTest {
             }
             val interpolationJson = interpolation?.let { ",\"interpolation\":\"$it\"" } ?: ""
             val json = """
-                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_animation_pointer","KHR_node_visibility"],
-                 "nodes":[{"extensions":{"KHR_node_visibility":{"visible":true}}}],
-                 "materials":[{"emissiveFactor":[0,0,0],"extras":{"animatedValues":[0,0]}}],"buffers":[{"byteLength":32}],
+                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_animation_pointer","KHR_node_visibility","KHR_materials_ior"],
+                 "nodes":[{"extensions":{"KHR_node_visibility":{$visibleProperty}}}],
+                 "materials":[{"emissiveFactor":[0,0,0],"extensions":{"KHR_materials_ior":{$materialIor}},"extras":{"animatedValues":[0,0]}}],"buffers":[{"byteLength":32}],
                  "bufferViews":[{"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
                               {"bufferView":1,"componentType":$outputComponentType,"count":$outputCount,"type":"$outputType"}],
@@ -2144,11 +2146,30 @@ class GlbParserFileTest {
         }
         val validCases = listOf(
             pointerGlb(),
+            pointerGlb(outputComponentType = 5123),
+            pointerGlb(
+                pointer = "/nodes/0/translation",
+                outputType = "VEC3"
+            ),
+            pointerGlb(
+                pointer = "/materials/0/pbrMetallicRoughness/metallicFactor",
+                outputType = "SCALAR"
+            ),
+            pointerGlb(
+                pointer = "/materials/0/extensions/KHR_materials_ior/ior",
+                outputType = "SCALAR"
+            ),
+            pointerGlb(
+                pointer = "/materials/0/extensions/KHR_materials_ior/ior",
+                outputType = "SCALAR",
+                materialIor = ""
+            ),
             pointerGlb(
                 pointer = "/nodes/0/extensions/KHR_node_visibility/visible",
                 outputType = "SCALAR",
                 outputComponentType = 5121,
-                interpolation = "STEP"
+                interpolation = "STEP",
+                visibleProperty = ""
             ),
             pointerGlb(
                 pointer = "/materials/0/extras/animatedValues",
@@ -2165,10 +2186,11 @@ class GlbParserFileTest {
             pointerGlb(pointer = "materials/0/emissiveFactor"),
             pointerGlb(pointer = "/materials/1/emissiveFactor"),
             pointerGlb(pointer = "/materials/0/name"),
+            pointerGlb(pointer = "/materials/0/emissiveFactor/0", outputType = "SCALAR"),
             pointerGlb(path = "translation"),
             pointerGlb(nodeField = "\"node\":0,"),
             pointerGlb(outputType = "VEC4"),
-            pointerGlb(outputComponentType = 5123),
+            pointerGlb(outputCount = 1),
             pointerGlb(duplicateChannel = true)
         )
         invalid.forEach { bytes ->

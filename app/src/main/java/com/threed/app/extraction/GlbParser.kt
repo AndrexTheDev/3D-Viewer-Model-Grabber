@@ -2260,50 +2260,256 @@ object GlbParser {
     private data class AnimationPointerShape(
         val accessorType: String,
         val valuesPerKeyframe: Long = 1L,
-        val boolean: Boolean = false
+        val boolean: Boolean = false,
+        val unitQuaternion: Boolean = false,
+        val arrayValue: Boolean = false
     )
 
-    /** Resolves a JSON Pointer and returns the corresponding animation output shape. */
+    /** Resolves only mutable glTF Asset Object Model pointers (plus app-specific extras). */
     private fun jsonPointerTargetShape(root: JsonObject, tokens: List<String>): AnimationPointerShape? {
+        val pointer = tokens.joinToString(separator = "/", prefix = "/")
+        val scalarPointers = listOf(
+            "/cameras/*/orthographic/xmag", "/cameras/*/orthographic/ymag",
+            "/cameras/*/orthographic/zfar", "/cameras/*/orthographic/znear",
+            "/cameras/*/perspective/aspectRatio", "/cameras/*/perspective/yfov",
+            "/cameras/*/perspective/zfar", "/cameras/*/perspective/znear",
+            "/materials/*/alphaCutoff", "/materials/*/normalTexture/scale",
+            "/materials/*/occlusionTexture/strength",
+            "/materials/*/pbrMetallicRoughness/metallicFactor",
+            "/materials/*/pbrMetallicRoughness/roughnessFactor",
+            "/materials/*/extensions/KHR_materials_anisotropy/anisotropyRotation",
+            "/materials/*/extensions/KHR_materials_anisotropy/anisotropyStrength",
+            "/materials/*/extensions/KHR_materials_clearcoat/clearcoatFactor",
+            "/materials/*/extensions/KHR_materials_clearcoat/clearcoatRoughnessFactor",
+            "/materials/*/extensions/KHR_materials_clearcoat/clearcoatNormalTexture/scale",
+            "/materials/*/extensions/KHR_materials_dispersion/dispersion",
+            "/materials/*/extensions/KHR_materials_emissive_strength/emissiveStrength",
+            "/materials/*/extensions/KHR_materials_ior/ior",
+            "/materials/*/extensions/KHR_materials_iridescence/iridescenceFactor",
+            "/materials/*/extensions/KHR_materials_iridescence/iridescenceIor",
+            "/materials/*/extensions/KHR_materials_iridescence/iridescenceThicknessMaximum",
+            "/materials/*/extensions/KHR_materials_iridescence/iridescenceThicknessMinimum",
+            "/materials/*/extensions/KHR_materials_sheen/sheenRoughnessFactor",
+            "/materials/*/extensions/KHR_materials_specular/specularFactor",
+            "/materials/*/extensions/KHR_materials_transmission/transmissionFactor",
+            "/materials/*/extensions/KHR_materials_volume/attenuationDistance",
+            "/materials/*/extensions/KHR_materials_volume/thicknessFactor",
+            "/materials/*/extensions/ADOBE_materials_clearcoat_specular/clearcoatIor",
+            "/materials/*/extensions/ADOBE_materials_clearcoat_specular/clearcoatSpecularFactor",
+            "/extensions/KHR_lights_punctual/lights/*/intensity",
+            "/extensions/KHR_lights_punctual/lights/*/range",
+            "/extensions/KHR_lights_punctual/lights/*/spot/innerConeAngle",
+            "/extensions/KHR_lights_punctual/lights/*/spot/outerConeAngle",
+            "/nodes/*/extensions/EXT_lights_ies/multiplier",
+            "/extensions/EXT_lights_image_based/lights/*/intensity"
+        )
+        val vectorPointers = listOf(
+            "/materials/*/emissiveFactor", "/materials/*/pbrMetallicRoughness/baseColorFactor",
+            "/nodes/*/rotation", "/nodes/*/scale", "/nodes/*/translation",
+            "/materials/*/extensions/KHR_materials_sheen/sheenColorFactor",
+            "/materials/*/extensions/KHR_materials_specular/specularColorFactor",
+            "/materials/*/extensions/KHR_materials_volume/attenuationColor",
+            "/nodes/*/extensions/EXT_lights_ies/color",
+            "/extensions/KHR_lights_punctual/lights/*/color",
+            "/extensions/EXT_lights_image_based/lights/*/rotation",
+            "/materials/*/extensions/ADOBE_materials_clearcoat_tint/clearcoatTintFactor"
+        )
+        val shape = when {
+            scalarPointers.any(pointer::matchesGlTFPointer) -> AnimationPointerShape("SCALAR")
+            vectorPointers.any(pointer::matchesGlTFPointer) -> when (tokens.lastOrNull()) {
+                "emissiveFactor", "scale", "translation", "color", "attenuationColor", "sheenColorFactor", "specularColorFactor", "clearcoatTintFactor" ->
+                    AnimationPointerShape("VEC3", arrayValue = true)
+                "rotation" -> AnimationPointerShape(
+                    "VEC4",
+                    unitQuaternion = pointer.matchesGlTFPointer("/nodes/*/rotation") ||
+                        pointer.matchesGlTFPointer("/extensions/EXT_lights_image_based/lights/*/rotation"),
+                    arrayValue = true
+                )
+                "baseColorFactor" -> AnimationPointerShape("VEC4", arrayValue = true)
+                else -> null
+            }
+            pointer.matchesGlTFPointer("/nodes/*/extensions/KHR_node_visibility/visible") ||
+                pointer.matchesGlTFPointer("/nodes/*/extensions/KHR_node_hoverability/hoverable") ||
+                pointer.matchesGlTFPointer("/nodes/*/extensions/KHR_node_selectability/selectable") ->
+                AnimationPointerShape("SCALAR", boolean = true)
+            pointer.matchesGlTFPointer("/nodes/*/weights") -> {
+                val nodeIndex = tokens.getOrNull(1)?.toIntOrNull() ?: return null
+                val nodes = root["nodes"] as? JsonArray ?: return null
+                val node = nodes.getOrNull(nodeIndex) as? JsonObject ?: return null
+                val meshes = root["meshes"] as? JsonArray ?: JsonArray(emptyList())
+                val morphTargetCount = animationMorphTargetCount(node, meshes) ?: return null
+                AnimationPointerShape("SCALAR", morphTargetCount, arrayValue = true)
+            }
+            pointer.matchesGlTFPointer("/nodes/*/weights/*") -> {
+                val nodeIndex = tokens.getOrNull(1)?.toIntOrNull() ?: return null
+                val weightIndex = tokens.getOrNull(3)?.toIntOrNull() ?: return null
+                val nodes = root["nodes"] as? JsonArray ?: return null
+                val node = nodes.getOrNull(nodeIndex) as? JsonObject ?: return null
+                val meshes = root["meshes"] as? JsonArray ?: JsonArray(emptyList())
+                val morphTargetCount = animationMorphTargetCount(node, meshes) ?: return null
+                if (weightIndex >= morphTargetCount) return null
+                AnimationPointerShape("SCALAR")
+            }
+            pointer.textureTransformPointer(root) -> when (tokens.lastOrNull()) {
+                "offset", "scale" -> AnimationPointerShape("VEC2", arrayValue = true)
+                "rotation" -> AnimationPointerShape("SCALAR")
+                else -> null
+            }
+            else -> null
+        }
+        val targetValue = jsonPointerValueAt(root, tokens)
+        if (shape != null) {
+            if (targetValue == null && !pointerTargetHasDefault(root, tokens, pointer)) return null
+            if (targetValue != null && !pointerValueMatchesShape(targetValue, shape)) return null
+            return shape
+        }
+        if ("extras" !in tokens || targetValue == null) return null
+        return jsonExtrasAnimationShape(targetValue)
+    }
+
+    private fun String.matchesGlTFPointer(template: String): Boolean {
+        val actualTokens = split('/').drop(1)
+        val templateTokens = template.split('/').drop(1)
+        return actualTokens.size == templateTokens.size &&
+            actualTokens.indices.all { index ->
+                if (templateTokens[index] == "*") {
+                    actualTokens[index].toIntOrNull()?.let { it >= 0 && it.toString() == actualTokens[index] } == true
+                } else {
+                    templateTokens[index] == actualTokens[index]
+                }
+            }
+    }
+
+    private fun String.textureTransformPointer(root: JsonObject): Boolean {
+        val tokens = split('/').drop(1)
+        val extensionIndex = tokens.indexOf("KHR_texture_transform")
+        if (extensionIndex < 3 || extensionIndex != tokens.lastIndex - 1 ||
+            tokens[0] != "materials" || tokens[1].toIntOrNull()?.let { it.toString() == tokens[1] } != true ||
+            tokens[extensionIndex - 1] != "extensions" || tokens.last() !in setOf("offset", "rotation", "scale")
+        ) {
+            return false
+        }
+        val textureInfo = jsonPointerValueAt(root, tokens.take(extensionIndex - 1)) as? JsonObject ?: return false
+        return "index" in textureInfo
+    }
+
+    private fun jsonPointerValueAt(root: JsonObject, tokens: List<String>): JsonElement? {
         var current: JsonElement = root
         tokens.forEach { token ->
             current = when (val container = current) {
                 is JsonObject -> container[token] ?: return null
                 is JsonArray -> {
                     if (token.isEmpty() || token.length > 1 && token.startsWith('0')) return null
-                    val arrayIndex = token.toIntOrNull() ?: return null
-                    if (arrayIndex < 0 || arrayIndex >= container.size) return null
-                    container[arrayIndex]
+                    val index = token.toIntOrNull() ?: return null
+                    if (index < 0 || index >= container.size) return null
+                    container[index]
                 }
                 else -> return null
             }
         }
+        return current
+    }
+
+    private fun pointerTargetHasDefault(root: JsonObject, tokens: List<String>, pointer: String): Boolean {
+        if (pointer.matchesGlTFPointer("/materials/*/pbrMetallicRoughness/baseColorFactor") ||
+            pointer.matchesGlTFPointer("/materials/*/pbrMetallicRoughness/metallicFactor") ||
+            pointer.matchesGlTFPointer("/materials/*/pbrMetallicRoughness/roughnessFactor")
+        ) {
+            val materials = root["materials"] as? JsonArray ?: return false
+            val materialIndex = tokens.getOrNull(1)?.toIntOrNull() ?: return false
+            return materials.getOrNull(materialIndex) is JsonObject
+        }
+        if (pointer.matchesGlTFPointer("/nodes/*/translation") ||
+            pointer.matchesGlTFPointer("/nodes/*/rotation") ||
+            pointer.matchesGlTFPointer("/nodes/*/scale")
+        ) {
+            val nodes = root["nodes"] as? JsonArray ?: return false
+            val nodeIndex = tokens.getOrNull(1)?.toIntOrNull() ?: return false
+            val node = nodes.getOrNull(nodeIndex) as? JsonObject ?: return false
+            return "matrix" !in node || pointer.matchesGlTFPointer("/nodes/*/translation")
+        }
+        if (pointer.matchesGlTFPointer("/nodes/*/weights") || pointer.matchesGlTFPointer("/nodes/*/weights/*")) {
+            val nodeIndex = tokens.getOrNull(1)?.toIntOrNull() ?: return false
+            val nodes = root["nodes"] as? JsonArray ?: return false
+            val node = nodes.getOrNull(nodeIndex) as? JsonObject ?: return false
+            val meshes = root["meshes"] as? JsonArray ?: JsonArray(emptyList())
+            val count = animationMorphTargetCount(node, meshes) ?: return false
+            val weightIndex = tokens.getOrNull(3)?.toIntOrNull()
+            return weightIndex == null || weightIndex < count
+        }
+        if (pointer.matchesGlTFPointer("/nodes/*/extensions/KHR_node_visibility/visible") ||
+            pointer.matchesGlTFPointer("/nodes/*/extensions/KHR_node_hoverability/hoverable") ||
+            pointer.matchesGlTFPointer("/nodes/*/extensions/KHR_node_selectability/selectable")
+        ) {
+            return jsonPointerValueAt(root, tokens.dropLast(1)) is JsonObject
+        }
+        if (pointer.textureTransformPointer(root)) {
+            val extensionIndex = tokens.indexOf("KHR_texture_transform")
+            return jsonPointerValueAt(root, tokens.take(extensionIndex + 1)) is JsonObject
+        }
+        if (tokens.firstOrNull() == "materials" && tokens.getOrNull(2) == "extensions") {
+            return jsonPointerValueAt(root, tokens.take(4)) is JsonObject
+        }
+        if (tokens.firstOrNull() == "materials" &&
+            (tokens.lastOrNull() == "scale" || tokens.lastOrNull() == "strength")
+        ) {
+            return jsonPointerValueAt(root, tokens.dropLast(1)) is JsonObject
+        }
+        if (pointer.matchesGlTFPointer("/extensions/KHR_lights_punctual/lights/*/color") ||
+            pointer.matchesGlTFPointer("/extensions/KHR_lights_punctual/lights/*/intensity") ||
+            pointer.matchesGlTFPointer("/extensions/KHR_lights_punctual/lights/*/spot/innerConeAngle") ||
+            pointer.matchesGlTFPointer("/extensions/KHR_lights_punctual/lights/*/spot/outerConeAngle")
+        ) {
+            return jsonPointerValueAt(root, tokens.dropLast(1)) is JsonObject
+        }
+        if (pointer.matchesGlTFPointer("/nodes/*/extensions/EXT_lights_ies/color") ||
+            pointer.matchesGlTFPointer("/nodes/*/extensions/EXT_lights_ies/multiplier")
+        ) {
+            return jsonPointerValueAt(root, tokens.dropLast(1)) is JsonObject
+        }
+        if (pointer.matchesGlTFPointer("/extensions/EXT_lights_image_based/lights/*/intensity") ||
+            pointer.matchesGlTFPointer("/extensions/EXT_lights_image_based/lights/*/rotation")
+        ) {
+            return jsonPointerValueAt(root, tokens.dropLast(1)) is JsonObject
+        }
+        return false
+    }
+
+    private fun pointerValueMatchesShape(value: JsonElement, shape: AnimationPointerShape): Boolean {
         fun isNumber(element: JsonElement): Boolean {
             val primitive = element as? JsonPrimitive ?: return false
             return !primitive.isString && primitive.booleanOrNull == null &&
                 primitive.content.toDoubleOrNull()?.isFinite() == true
         }
-        if (isNumber(current)) return AnimationPointerShape("SCALAR")
-        val primitive = current as? JsonPrimitive
+        if (shape.boolean) return (value as? JsonPrimitive)?.booleanOrNull != null
+        if (!shape.arrayValue) return shape.accessorType == "SCALAR" && isNumber(value)
+        val componentCount = when (shape.accessorType) {
+            "VEC2" -> 2
+            "VEC3" -> 3
+            "VEC4" -> 4
+            else -> shape.valuesPerKeyframe.toInt()
+        }
+        val values = value as? JsonArray ?: return false
+        return values.size == componentCount && values.all(::isNumber)
+    }
+
+    private fun jsonExtrasAnimationShape(target: JsonElement): AnimationPointerShape? {
+        fun isNumber(element: JsonElement): Boolean {
+            val primitive = element as? JsonPrimitive ?: return false
+            return !primitive.isString && primitive.booleanOrNull == null &&
+                primitive.content.toDoubleOrNull()?.isFinite() == true
+        }
+        if (isNumber(target)) return AnimationPointerShape("SCALAR")
+        val primitive = target as? JsonPrimitive
         if (primitive?.booleanOrNull != null) return AnimationPointerShape("SCALAR", boolean = true)
-        val values = current as? JsonArray ?: return null
+        val values = target as? JsonArray ?: return null
         if (values.isEmpty() || values.any { !isNumber(it) }) return null
-        val propertyName = tokens.lastOrNull()
-        val vectorType = when (propertyName) {
-            "translation", "emissiveFactor", "color", "attenuationColor" -> "VEC3"
-            "rotation", "baseColorFactor" -> "VEC4"
-            "offset" -> "VEC2"
-            "scale" -> if (tokens.takeLast(2).firstOrNull() == "KHR_texture_transform") "VEC2" else "VEC3"
-            else -> null
+        return when (values.size) {
+            2 -> AnimationPointerShape("VEC2", arrayValue = true)
+            3 -> AnimationPointerShape("VEC3", arrayValue = true)
+            4 -> AnimationPointerShape("VEC4", arrayValue = true)
+            else -> AnimationPointerShape("SCALAR", values.size.toLong(), arrayValue = true)
         }
-        if (vectorType != null &&
-            ((vectorType == "VEC2" && values.size == 2) ||
-                (vectorType == "VEC3" && values.size == 3) ||
-                (vectorType == "VEC4" && values.size == 4))
-        ) {
-            return AnimationPointerShape(vectorType)
-        }
-        return AnimationPointerShape("SCALAR", values.size.toLong())
     }
 
     /** Validates the float output stream against the shape of a pointer target. */
@@ -2320,7 +2526,7 @@ object GlbParser {
         if (accessor.stringOrNull("type") != targetShape.accessorType) return false
         if (targetShape.boolean) {
             if (componentType != 5121L || normalized || interpolation != "STEP") return false
-        } else if (componentType != 5126L || normalized) {
+        } else if (componentType !in setOf(5120L, 5121L, 5122L, 5123L, 5125L, 5126L)) {
             return false
         }
         val interpolationFactor = if (interpolation == "CUBICSPLINE") 3L else 1L
@@ -2332,8 +2538,11 @@ object GlbParser {
         } catch (_: ArithmeticException) {
             return false
         }
+        val checkQuaternion = targetShape.unitQuaternion &&
+            (componentType == 5126L || normalized)
+        val outputPath = if (checkQuaternion) "rotation" else "pointer"
         return accessor.longOrNull("count") == expectedCount &&
-            animationOutputValuesFit(accessor, "pointer", interpolation, views, readBinRange)
+            animationOutputValuesFit(accessor, outputPath, interpolation, views, readBinRange)
     }
 
     /** A target array and an individual element of that array are overlapping targets. */
@@ -2359,8 +2568,14 @@ object GlbParser {
             }
             return current
         }
+        fun isArrayTarget(path: List<String>): Boolean {
+            if (valueAt(path) is JsonArray) return true
+            val pointer = path.joinToString(separator = "/", prefix = "/")
+            if (!pointer.matchesGlTFPointer("/nodes/*/weights")) return false
+            return jsonPointerTargetShape(root, path) != null
+        }
         fun containsArrayTarget(parent: List<String>, child: List<String>): Boolean =
-            parent.size < child.size && child.take(parent.size) == parent && valueAt(parent) is JsonArray
+            parent.size < child.size && child.take(parent.size) == parent && isArrayTarget(parent)
         return containsArrayTarget(first, second) || containsArrayTarget(second, first)
     }
 
@@ -2409,7 +2624,7 @@ object GlbParser {
         val componentSize = when (componentType) {
             5120L, 5121L -> 1L
             5122L, 5123L -> 2L
-            5126L -> 4L
+            5125L, 5126L -> 4L
             else -> return false
         }
         val componentCount = when (accessor.stringOrNull("type")) {
@@ -2635,7 +2850,9 @@ object GlbParser {
                 5120L -> (values.get().toInt() / 127.0).coerceAtLeast(-1.0)
                 5121L -> (values.get().toInt() and 0xff) / 255.0
                 5122L -> (values.short.toInt() / 32767.0).coerceAtLeast(-1.0)
-                else -> (values.short.toInt() and 0xffff) / 65535.0
+                5123L -> (values.short.toInt() and 0xffff) / 65535.0
+                5125L -> (values.int.toLong() and 0xffffffffL).toDouble()
+                else -> Double.NaN
             }
         }
         if (componentType == 5126L && components.any { !it.isFinite() }) return false

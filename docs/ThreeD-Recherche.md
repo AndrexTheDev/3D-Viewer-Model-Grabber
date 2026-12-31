@@ -16036,32 +16036,36 @@ Die ratifizierte Erweiterung erlaubt Animationsziele fuer mutierbare glTF-
 Eigenschaften. Das Channel-Target muss `path: "pointer"` enthalten, die
 Extension `KHR_animation_pointer` ein Objekt mit einem nicht-leeren JSON Pointer
 im RFC 6901-Format; `node` darf bei diesem Target nicht gesetzt sein. Der
-Pointer muss auf eine im JSON-Asset vorhandene Eigenschaft zeigen. Der Parser
-loest Pointer-Tokens inklusive `~0`/`~1` auf und prueft die Existenz sowie
-numerische bzw. boolesche Ausgabedaten und die dazu passende Accessorform.
-Float- und Vektorwerte werden als FLOAT-Accessor, boolesche Werte als
-SCALAR/UNSIGNED_BYTE mit STEP-Interpolation validiert. Arrays numerischer Werte
-werden gegen SCALAR-Ausgaben mit der passenden Anzahl Werte je Keyframe
-geprueft. Doppelte Ziele einschliesslich der gleichzeitigen Adressierung eines
-Arrays und seiner Elemente werden abgelehnt.
+Pointer muss auf eine im Asset definierte mutable Eigenschaft zeigen. Der
+Parser loest RFC-6901-Tokens inklusive `~0`/`~1` auf und begrenzt bekannte
+Targets auf mutable Pfade aus dem Khronos Asset Object Model (Core-TRS,
+Materialfaktoren, morph weights, Licht- und Material-Extensions). Vector- und
+Scalar-Typen werden aus diesen Pfadtemplates abgeleitet statt aus der zufaelligen
+JSON-Arraylaenge. Float-Properties duerfen FLOAT- und laut Extension erlaubte
+Integer-Accessor-Komponenten verwenden; boolesche Ziele verlangen
+SCALAR/UNSIGNED_BYTE mit STEP-Interpolation. `float[]`-Targets wie Node-Weights
+verwenden SCALAR-Ausgaben mit der passenden Wertezahl pro Keyframe. Bekannte
+Schema-Defaults (u. a. PBR-Faktoren, Node-TRS, Morph-Weights und Node-Behavior)
+werden beruecksichtigt. Doppelte Ziele einschliesslich der gleichzeitigen
+Adressierung eines Arrays und seiner Elemente werden abgelehnt.
 
-Die Parserpruefung ist statische GLB-Validierung, keine vollstaendige
-Implementierung des glTF Asset Object Model: sie prueft derzeit explizit
-vorhandene Pointer-Ziele und den unterstuetzten Zahlen-/Bool-Typbereich, wertet
-nicht alle Schema-Defaults fuer fehlende Eigenschaften aus und kann die
-Mutierbarkeit anwendungsspezifischer `extras` nicht abschliessend beurteilen.
-Aus dem JSON-Zahlenliteral allein laesst sich ausserdem nicht in allen Faellen
-der Asset-Object-Model-Typ `int` gegen `float` unterscheiden; die speziellen
-Integer-/STEP-Regeln der Erweiterung sind daher noch nicht vollstaendig
-abgedeckt.
+Die Pruefung bleibt statische GLB-Validierung, keine vollstaendige
+Implementierung des Asset Object Model: nicht jeder optionale Default aller
+Kamera- und Extension-Pfade wird aufgeloest; Animation-Outputwerte werden nicht
+fuer jede Property gegen alle semantischen Wertebereiche validiert. Werte in
+`extras` bleiben anwendungsspezifisch und werden nur anhand ihrer vorhandenen
+JSON-Form klassifiziert. Read-only `int`- und `ref`-Pfade des Object Models sind
+keine unterstuetzten Animationsziele.
 
-Regressionen decken gueltige Materialfaktoren und boolesche Node-Properties,
-Pointer-Format und -Aufloesung, fehlende Ziele, unpassende Outputtypen,
-verbotene Kombination mit `target.node` sowie doppelte Ziele ab.
+Regressionen decken Materialfaktoren einschliesslich PBR- und IOR-Defaults,
+boolesche Node-Properties, einen Integer-Accessor fuer Float-Daten, app-
+spezifische numerische Arrays, Pointer-Format/-Aufloesung, ungueltige bzw.
+immutable Ziele, unpassende Outputtypen, `target.node` und doppelte Ziele ab.
 
-Quellen: KhronosGroup `KHR_animation_pointer` README und Target-Extension-
-Schema:
+Quellen: KhronosGroup `KHR_animation_pointer` README, Target-Extension-Schema
+und glTF Asset Object Model:
 https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_animation_pointer
 https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_animation_pointer/schema/animation.channel.target.KHR_animation_pointer.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/ObjectModel.adoc
 
 1 neuer `@Test`; insgesamt 1098 Kotlin-Tests.
