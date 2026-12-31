@@ -1540,6 +1540,76 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `KHR lights punctual follows schemas and validates node references`() {
+        fun lightGlb(rootExtension: String? = null, nodeExtension: String? = null): ByteArray {
+            val rootExtensionJson = rootExtension?.let {
+                ",\"extensions\":{\"KHR_lights_punctual\":$it}"
+            }.orEmpty()
+            val nodeExtensionJson = nodeExtension?.let {
+                ",\"nodes\":[{\"extensions\":{\"KHR_lights_punctual\":$it}}]"
+            }.orEmpty()
+            return glbBytes(
+                """{"asset":{"version":"2.0"}$rootExtensionJson$nodeExtensionJson}""",
+                binSize = 0
+            )
+        }
+
+        listOf(
+            "true",
+            "{}",
+            """{"lights":[]}""",
+            """{"lights":[{}]}""",
+            """{"lights":[{"type":1}]}""",
+            """{"lights":[{"type":"point","color":[1,1]}]}""",
+            """{"lights":[{"type":"point","color":[-0.1,0,1]}]}""",
+            """{"lights":[{"type":"point","color":[0,1.1,1]}]}""",
+            """{"lights":[{"type":"point","color":[0,0,1e10000]}]}""",
+            """{"lights":[{"type":"point","intensity":-0.1}]}""",
+            """{"lights":[{"type":"point","intensity":"1"}]}""",
+            """{"lights":[{"type":"point","range":0}]}""",
+            """{"lights":[{"type":"directional","range":10}]}""",
+            """{"lights":[{"type":"spot"}]}""",
+            """{"lights":[{"type":"spot","spot":true}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":-0.1}}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":1.5707963267948966}}]}""",
+            """{"lights":[{"type":"spot","spot":{"outerConeAngle":0}}]}""",
+            """{"lights":[{"type":"spot","spot":{"outerConeAngle":1.570796326794897}}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":0.8,"outerConeAngle":0.7}}]}"""
+        ).forEach { extensionObject ->
+            val invalid = lightGlb(rootExtension = extensionObject)
+            assertEquals("Invalid punctual-light payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid punctual-light file payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            """{"lights":[{"type":"directional","color":[0,0.5,1]}]}""",
+            """{"lights":[{"type":"point","intensity":1e100,"range":0.001}]}""",
+            """{"lights":[{"type":"spot","spot":{}}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":0.5,"outerConeAngle":1.5707963267948966}}]}""",
+            """{"lights":[{"type":"future-light"}]}"""
+        ).forEach { extensionObject ->
+            val valid = lightGlb(rootExtension = extensionObject)
+            assertEquals("Valid punctual-light payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid punctual-light file payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        val validNode = lightGlb(
+            rootExtension = """{"lights":[{"type":"point"}]}""",
+            nodeExtension = """{"light":0}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validNode).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validNode)).parseStatus)
+        listOf(
+            lightGlb(rootExtension = """{"lights":[{"type":"point"}]}""", nodeExtension = "{}"),
+            lightGlb(rootExtension = """{"lights":[{"type":"point"}]}""", nodeExtension = """{"light":"0"}"""),
+            lightGlb(rootExtension = """{"lights":[{"type":"point"}]}""", nodeExtension = """{"light":1}"""),
+            lightGlb(nodeExtension = """{"light":0}""")
+        ).forEach { invalid ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+        }
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

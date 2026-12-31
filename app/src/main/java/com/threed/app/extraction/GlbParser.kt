@@ -535,6 +535,7 @@ object GlbParser {
             meshAccessorReferencesFit(root, viewObjects, readBinRange) &&
             animationReferencesFit(root, viewObjects, readBinRange) &&
             sceneGraphReferencesFit(root, viewObjects, readBinRange) &&
+            punctualLightsFit(root) &&
             textureReferencesFit(root, viewObjects) &&
             materialVariantsFit(root)
     }
@@ -1295,6 +1296,64 @@ object GlbParser {
                 if ("byteStride" in view || "target" in view) return false
             }
             if (!inverseBindMatricesFit(accessor, views, readBinRange)) return false
+        }
+        return true
+    }
+
+    /** Validates KHR_lights_punctual definitions and node-to-light references. */
+    private fun punctualLightsFit(root: JsonObject): Boolean {
+        val rootExtensions = root["extensions"]?.let { it as? JsonObject ?: return false }
+        val punctualExtension = rootExtensions?.get("KHR_lights_punctual")?.let {
+            it as? JsonObject ?: return false
+        }
+        val lights = if (punctualExtension != null) {
+            val array = punctualExtension["lights"] as? JsonArray ?: return false
+            if (array.isEmpty()) return false
+            array.forEach { lightElement ->
+                val light = lightElement as? JsonObject ?: return false
+                val type = light.stringOrNull("type") ?: return false
+                if ("color" in light &&
+                    !numberArrayInRange(light["color"], expectedSize = 3, minimum = 0.0, maximum = 1.0)
+                ) {
+                    return false
+                }
+                if ("intensity" in light) {
+                    val intensity = finiteNumber(light["intensity"]) ?: return false
+                    if (intensity < 0.0) return false
+                }
+                if ("range" in light) {
+                    val range = finiteNumber(light["range"]) ?: return false
+                    if (range <= 0.0 || type !in setOf("point", "spot")) return false
+                }
+                val spot = light["spot"]?.let { it as? JsonObject ?: return false }
+                if (type == "spot" && spot == null) return false
+                if (spot != null) {
+                    val inner = spot["innerConeAngle"]?.let { finiteNumber(it) ?: return false } ?: 0.0
+                    val outer = spot["outerConeAngle"]?.let { finiteNumber(it) ?: return false }
+                        ?: (Math.PI / 4.0)
+                    if (inner < 0.0 || inner >= Math.PI / 2.0 ||
+                        outer <= 0.0 || outer > Math.PI / 2.0 || inner >= outer
+                    ) {
+                        return false
+                    }
+                }
+            }
+            array
+        } else {
+            null
+        }
+
+        val nodes = optionalArray(root, "nodes") ?: return false
+        for (nodeElement in nodes) {
+            val node = nodeElement as? JsonObject ?: return false
+            val extensions = node["extensions"]?.let { it as? JsonObject ?: return false }
+                ?: continue
+            val lightExtension = extensions["KHR_lights_punctual"]?.let {
+                it as? JsonObject ?: return false
+            } ?: continue
+            val availableLights = lights ?: return false
+            val light = lightExtension["light"] ?: return false
+            if (referenceIndex(light, availableLights.size) == null) return false
         }
         return true
     }

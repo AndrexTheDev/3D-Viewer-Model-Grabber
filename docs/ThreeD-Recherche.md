@@ -15973,3 +15973,34 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Archived/KHR_mater
 https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness/schema/glTF.KHR_materials_pbrSpecularGlossiness.schema.json
 
 1 neuer `@Test`; insgesamt 1095 Kotlin-Tests.
+
+## KHR_lights_punctual
+
+Root-Erweiterung `KHR_lights_punctual` verlangt ein nicht-leeres
+`lights`-Array. Jede Lichtdefinition braucht ein `type`-Stringfeld; im
+Khronos-JSON-Schema gibt es neben den bekannten Werten auch einen generischen
+String-Zweig, deshalb wird kein geschlossener Enum erzwungen. `color` ist ein
+RGB-Vektor in [0,1], `intensity` eine endliche Zahl >= 0 ohne Obergrenze.
+`range` muss positiv sein und ist laut Erweiterung nur fuer Punkt- und
+Spot-Lichter zulaessig.
+
+Spot-Lichter muessen ein `spot`-Objekt haben. `innerConeAngle` ist >= 0 und
+kleiner als PI/2; `outerConeAngle` ist > 0 und <= PI/2; ausserdem muss der
+innere Winkel kleiner als der aeussere sein. Nicht vorhandene Winkel behalten
+die Schema-Defaults 0 und PI/4. Die Node-Erweiterung verlangt ein `light`-
+Indexfeld, dessen Referenz auf eine Root-Lichtdefinition geprueft wird.
+
+Regressionen decken Schemaobjekte, Farb- und Intensitaetsgrenzen, fehlende
+Spotdaten, Winkelgrenzen, Range-Beschraenkungen und gueltige bzw. ungueltige
+Node-Referenzen ab. Ein unbekannter, aber schema-konformer Typstring bleibt
+erlaubt, sofern keine type-abhaengige Range gesetzt wird.
+
+Quellen: KhronosGroup `KHR_lights_punctual` README sowie Root-, Light-, Spot-
+und Node-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_lights_punctual
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/glTF.KHR_lights_punctual.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/light.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/light.spot.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/node.KHR_lights_punctual.schema.json
+
+1 neuer `@Test`; insgesamt 1096 Kotlin-Tests.
