@@ -2123,7 +2123,7 @@ object GlbParser {
             val channels = animation["channels"] as? JsonArray ?: return false
             val samplers = animation["samplers"] as? JsonArray ?: return false
             if (channels.isEmpty() || samplers.isEmpty()) return false
-            val targetedProperties = mutableSetOf<Pair<Int, String>>()
+            val targetedPaths = mutableListOf<List<String>>()
             channels.forEach { channelElement ->
                 val channel = channelElement as? JsonObject ?: return false
                 val target = channel["target"] as? JsonObject ?: return false
@@ -2133,12 +2133,36 @@ object GlbParser {
                     null
                 }
                 val path = target.stringOrNull("path") ?: return false
-                if (targetNodeIndex != null &&
-                    (path !in setOf("translation", "rotation", "scale", "weights") ||
-                        !targetedProperties.add(targetNodeIndex to path))
-                ) {
+                val targetExtensions = target["extensions"]?.let { it as? JsonObject ?: return false }
+                val pointerExtension = targetExtensions?.get("KHR_animation_pointer")?.let {
+                    it as? JsonObject ?: return false
+                }
+                val pointerTokens = if (pointerExtension != null) {
+                    if (path != "pointer" || targetNodeIndex != null) return false
+                    val pointer = pointerExtension.stringOrNull("pointer") ?: return false
+                    val tokens = jsonPointerTokens(pointer) ?: return false
+                    if (tokens.isEmpty()) return false
+                    tokens
+                } else {
+                    null
+                }
+                val pointerTargetAccessorType = pointerTokens?.let {
+                    jsonPointerTargetShape(root, it) ?: return false
+                }
+                val canonicalPath = if (pointerTokens != null) {
+                    pointerTokens
+                } else {
+                    if (path == "pointer" || targetNodeIndex == null ||
+                        path !in setOf("translation", "rotation", "scale", "weights")
+                    ) {
+                        return false
+                    }
+                    listOf("nodes", targetNodeIndex.toString(), path)
+                }
+                if (targetedPaths.any { existing -> pointerTargetsOverlap(root, existing, canonicalPath) }) {
                     return false
                 }
+                targetedPaths += canonicalPath
                 val samplerIndex = accessorReferenceIndex(channel["sampler"] ?: return false, samplers.size)
                     ?: return false
                 val sampler = samplers[samplerIndex] as? JsonObject ?: return false
@@ -2189,10 +2213,155 @@ object GlbParser {
                     ) {
                         return false
                     }
+                } else {
+                    if (pointerTargetAccessorType == null ||
+                        !animationPointerOutputAccessorFits(
+                            outputAccessor,
+                            pointerTargetAccessorType,
+                            interpolation,
+                            inputCount,
+                            views,
+                            readBinRange
+                        )
+                    ) {
+                        return false
+                    }
                 }
             }
         }
         return true
+    }
+
+    private fun jsonPointerTokens(pointer: String): List<String>? {
+        if (!pointer.startsWith("/")) return null
+        val rawTokens = pointer.substring(1).split("/")
+        val decoded = mutableListOf<String>()
+        rawTokens.forEach { token ->
+            val result = StringBuilder()
+            var index = 0
+            while (index < token.length) {
+                if (token[index] != '~') {
+                    result.append(token[index++])
+                } else {
+                    if (index + 1 >= token.length) return null
+                    when (token[index + 1]) {
+                        '0' -> result.append('~')
+                        '1' -> result.append('/')
+                        else -> return null
+                    }
+                    index += 2
+                }
+            }
+            decoded += result.toString()
+        }
+        return decoded
+    }
+
+    private data class AnimationPointerShape(
+        val accessorType: String,
+        val valuesPerKeyframe: Long = 1L,
+        val boolean: Boolean = false
+    )
+
+    /** Resolves a JSON Pointer and returns the corresponding animation output shape. */
+    private fun jsonPointerTargetShape(root: JsonObject, tokens: List<String>): AnimationPointerShape? {
+        var current: JsonElement = root
+        tokens.forEach { token ->
+            current = when (val container = current) {
+                is JsonObject -> container[token] ?: return null
+                is JsonArray -> {
+                    if (token.isEmpty() || token.length > 1 && token.startsWith('0')) return null
+                    val arrayIndex = token.toIntOrNull() ?: return null
+                    if (arrayIndex < 0 || arrayIndex >= container.size) return null
+                    container[arrayIndex]
+                }
+                else -> return null
+            }
+        }
+        fun isNumber(element: JsonElement): Boolean {
+            val primitive = element as? JsonPrimitive ?: return false
+            return !primitive.isString && primitive.booleanOrNull == null &&
+                primitive.content.toDoubleOrNull()?.isFinite() == true
+        }
+        if (isNumber(current)) return AnimationPointerShape("SCALAR")
+        val primitive = current as? JsonPrimitive
+        if (primitive?.booleanOrNull != null) return AnimationPointerShape("SCALAR", boolean = true)
+        val values = current as? JsonArray ?: return null
+        if (values.isEmpty() || values.any { !isNumber(it) }) return null
+        val propertyName = tokens.lastOrNull()
+        val vectorType = when (propertyName) {
+            "translation", "emissiveFactor", "color", "attenuationColor" -> "VEC3"
+            "rotation", "baseColorFactor" -> "VEC4"
+            "offset" -> "VEC2"
+            "scale" -> if (tokens.takeLast(2).firstOrNull() == "KHR_texture_transform") "VEC2" else "VEC3"
+            else -> null
+        }
+        if (vectorType != null &&
+            ((vectorType == "VEC2" && values.size == 2) ||
+                (vectorType == "VEC3" && values.size == 3) ||
+                (vectorType == "VEC4" && values.size == 4))
+        ) {
+            return AnimationPointerShape(vectorType)
+        }
+        return AnimationPointerShape("SCALAR", values.size.toLong())
+    }
+
+    /** Validates the float output stream against the shape of a pointer target. */
+    private fun animationPointerOutputAccessorFits(
+        accessor: JsonObject,
+        targetShape: AnimationPointerShape,
+        interpolation: String,
+        inputCount: Long,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        val componentType = accessor.longOrNull("componentType") ?: return false
+        val normalized = normalizedFlag(accessor) ?: return false
+        if (accessor.stringOrNull("type") != targetShape.accessorType) return false
+        if (targetShape.boolean) {
+            if (componentType != 5121L || normalized || interpolation != "STEP") return false
+        } else if (componentType != 5126L || normalized) {
+            return false
+        }
+        val interpolationFactor = if (interpolation == "CUBICSPLINE") 3L else 1L
+        val expectedCount = try {
+            Math.multiplyExact(
+                Math.multiplyExact(inputCount, interpolationFactor),
+                targetShape.valuesPerKeyframe
+            )
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        return accessor.longOrNull("count") == expectedCount &&
+            animationOutputValuesFit(accessor, "pointer", interpolation, views, readBinRange)
+    }
+
+    /** A target array and an individual element of that array are overlapping targets. */
+    private fun pointerTargetsOverlap(
+        root: JsonObject,
+        first: List<String>,
+        second: List<String>
+    ): Boolean {
+        if (first == second) return true
+        fun valueAt(tokens: List<String>): JsonElement? {
+            var current: JsonElement = root
+            tokens.forEach { token ->
+                current = when (val container = current) {
+                    is JsonObject -> container[token] ?: return null
+                    is JsonArray -> {
+                        if (token.isEmpty() || token.length > 1 && token.startsWith('0')) return null
+                        val index = token.toIntOrNull() ?: return null
+                        if (index < 0 || index >= container.size) return null
+                        container[index]
+                    }
+                    else -> return null
+                }
+            }
+            return current
+        }
+        fun containsArrayTarget(parent: List<String>, child: List<String>): Boolean =
+            parent.size < child.size && child.take(parent.size) == parent && valueAt(parent) is JsonArray
+        return containsArrayTarget(first, second) || containsArrayTarget(second, first)
     }
 
     private fun animationOutputAccessorFits(

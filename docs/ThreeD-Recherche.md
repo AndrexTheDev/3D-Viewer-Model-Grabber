@@ -16029,3 +16029,35 @@ https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_node_s
 https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_node_selectability/schema/node.KHR_node_selectability.schema.json
 
 1 neuer `@Test`; insgesamt 1097 Kotlin-Tests.
+
+## KHR_animation_pointer
+
+Die ratifizierte Erweiterung erlaubt Animationsziele fuer mutierbare glTF-
+Eigenschaften. Das Channel-Target muss `path: "pointer"` enthalten, die
+Extension `KHR_animation_pointer` ein Objekt mit einem nicht-leeren JSON Pointer
+im RFC 6901-Format; `node` darf bei diesem Target nicht gesetzt sein. Der
+Pointer muss auf eine im JSON-Asset vorhandene Eigenschaft zeigen. Der Parser
+loest Pointer-Tokens inklusive `~0`/`~1` auf und prueft die Existenz sowie
+numerische bzw. boolesche Ausgabedaten und die dazu passende Accessorform.
+Float- und Vektorwerte werden als FLOAT-Accessor, boolesche Werte als
+SCALAR/UNSIGNED_BYTE mit STEP-Interpolation validiert. Arrays numerischer Werte
+werden gegen SCALAR-Ausgaben mit der passenden Anzahl Werte je Keyframe
+geprueft. Doppelte Ziele einschliesslich der gleichzeitigen Adressierung eines
+Arrays und seiner Elemente werden abgelehnt.
+
+Die Parserpruefung ist statische GLB-Validierung, keine vollstaendige
+Implementierung des glTF Asset Object Model: sie prueft derzeit explizit
+vorhandene Pointer-Ziele und den unterstuetzten Zahlen-/Bool-Typbereich, wertet
+nicht alle Schema-Defaults fuer fehlende Eigenschaften aus und kann die
+Mutierbarkeit anwendungsspezifischer `extras` nicht abschliessend beurteilen.
+
+Regressionen decken gueltige Materialfaktoren und boolesche Node-Properties,
+Pointer-Format und -Aufloesung, fehlende Ziele, unpassende Outputtypen,
+verbotene Kombination mit `target.node` sowie doppelte Ziele ab.
+
+Quellen: KhronosGroup `KHR_animation_pointer` README und Target-Extension-
+Schema:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_animation_pointer
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_animation_pointer/schema/animation.channel.target.KHR_animation_pointer.schema.json
+
+1 neuer `@Test`; insgesamt 1098 Kotlin-Tests.

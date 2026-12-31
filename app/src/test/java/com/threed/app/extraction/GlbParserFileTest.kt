@@ -2106,6 +2106,78 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `KHR animation pointer validates targets shapes and duplicate properties`() {
+        fun pointerGlb(
+            pointer: String = "/materials/0/emissiveFactor",
+            path: String = "pointer",
+            nodeField: String = "",
+            outputType: String = "VEC3",
+            outputCount: Int = 2,
+            outputComponentType: Int = 5126,
+            interpolation: String? = null,
+            duplicateChannel: Boolean = false
+        ): ByteArray {
+            val secondChannel = if (duplicateChannel) {
+                ", {\"sampler\":0,\"target\":{\"path\":\"$path\",\"extensions\":{\"KHR_animation_pointer\":{\"pointer\":\"$pointer\"}}}}"
+            } else {
+                ""
+            }
+            val interpolationJson = interpolation?.let { ",\"interpolation\":\"$it\"" } ?: ""
+            val json = """
+                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_animation_pointer","KHR_node_visibility"],
+                 "nodes":[{"extensions":{"KHR_node_visibility":{"visible":true}}}],
+                 "materials":[{"emissiveFactor":[0,0,0],"extras":{"animatedValues":[0,0]}}],"buffers":[{"byteLength":32}],
+                 "bufferViews":[{"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+                              {"bufferView":1,"componentType":$outputComponentType,"count":$outputCount,"type":"$outputType"}],
+                 "animations":[{"samplers":[{"input":0,"output":1$interpolationJson}],
+                   "channels":[{"sampler":0,"target":{$nodeField"path":"$path","extensions":{"KHR_animation_pointer":{"pointer":"$pointer"}}}}$secondChannel]}]}
+            """.trimIndent()
+            val bytes = glbBytes(json, binSize = 32)
+            val binStart = 20 + ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12) + 8
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(binStart)
+                putFloat(0f); putFloat(1f)
+                repeat(6) { putFloat(0f) }
+            }
+            return bytes
+        }
+        val validCases = listOf(
+            pointerGlb(),
+            pointerGlb(
+                pointer = "/nodes/0/extensions/KHR_node_visibility/visible",
+                outputType = "SCALAR",
+                outputComponentType = 5121,
+                interpolation = "STEP"
+            ),
+            pointerGlb(
+                pointer = "/materials/0/extras/animatedValues",
+                outputType = "SCALAR",
+                outputCount = 4
+            )
+        )
+        validCases.forEach { valid ->
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        val invalid = listOf(
+            pointerGlb(pointer = "materials/0/emissiveFactor"),
+            pointerGlb(pointer = "/materials/1/emissiveFactor"),
+            pointerGlb(pointer = "/materials/0/name"),
+            pointerGlb(path = "translation"),
+            pointerGlb(nodeField = "\"node\":0,"),
+            pointerGlb(outputType = "VEC4"),
+            pointerGlb(outputComponentType = 5123),
+            pointerGlb(duplicateChannel = true)
+        )
+        invalid.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `weight animation output count matches mesh morph targets`() {
         fun weightsAnimationGlb(outputCount: Int): ByteArray {
             val json = """
