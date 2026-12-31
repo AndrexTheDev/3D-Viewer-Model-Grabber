@@ -2173,8 +2173,8 @@ class GlbParserFileTest {
             ),
             pointerGlb(
                 pointer = "/materials/0/extras/animatedValues",
-                outputType = "SCALAR",
-                outputCount = 4
+                outputType = "VEC2",
+                outputCount = 2
             )
         )
         validCases.forEach { valid ->
