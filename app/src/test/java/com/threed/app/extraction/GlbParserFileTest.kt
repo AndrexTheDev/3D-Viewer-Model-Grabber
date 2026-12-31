@@ -1610,6 +1610,40 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `KHR node visibility hoverability and selectability use booleans`() {
+        fun nodeExtensionGlb(extensionName: String, payload: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"nodes":[{"extensions":{"$extensionName":$payload}}]}""",
+            binSize = 0
+        )
+
+        for ((extensionName, propertyName) in listOf(
+            "KHR_node_visibility" to "visible",
+            "KHR_node_hoverability" to "hoverable",
+            "KHR_node_selectability" to "selectable"
+        )) {
+            listOf(
+                "true",
+                "{\"$propertyName\":\"false\"}",
+                "{\"$propertyName\":1}",
+                "{\"$propertyName\":null}"
+            ).forEach { payload ->
+                val invalid = nodeExtensionGlb(extensionName, payload)
+                assertEquals("Invalid $extensionName payload $payload", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+                assertEquals("Invalid $extensionName file payload $payload", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+            }
+            listOf(
+                "{}",
+                "{\"$propertyName\":true}",
+                "{\"$propertyName\":false,\"authoringHint\":\"allowed extra\"}"
+            ).forEach { payload ->
+                val valid = nodeExtensionGlb(extensionName, payload)
+                assertEquals("Valid $extensionName payload $payload", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+                assertEquals("Valid $extensionName file payload $payload", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+            }
+        }
+    }
+
+    @Test
     fun `KHR texture transform fields follow its extension schema`() {
         val invalidTextureInfos = listOf(
             """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",

@@ -16004,3 +16004,28 @@ https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights
 https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/node.KHR_lights_punctual.schema.json
 
 1 neuer `@Test`; insgesamt 1096 Kotlin-Tests.
+
+## KHR_node_visibility, hoverability und selectability
+
+Die drei ratifizierten Node-Erweiterungen verwenden jeweils ein optionales
+Boolean: `visible`, `hoverable` bzw. `selectable` (alle Standardwert `true`).
+Die Schemata erlauben weitere Properties, deshalb werden diese nicht als
+Fehler abgelehnt. Der Parser prueft, dass Extension-Werte Objekte und die
+benannten Eigenschaften, sofern vorhanden, echte JSON-Booleans sind.
+
+Die jeweilige hierarchische Vererbung wird nicht als statische Schema-
+Bedingung behandelt: die Spezifikation macht die Eigenschaften durch
+`KHR_animation_pointer` veraenderbar und beschreibt ihre Wirkung zur Laufzeit.
+
+Regressionen pruefen alle drei Extensions auf falsche Typen, fehlende
+optionale Werte, beide Booleschen Werte und erlaubte Zusatzfelder.
+
+Quellen: KhronosGroup READMEs und Node-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_node_visibility
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_node_visibility/schema/node.KHR_node_visibility.schema.json
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_node_hoverability
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_node_hoverability/schema/node.KHR_node_hoverability.schema.json
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_node_selectability
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_node_selectability/schema/node.KHR_node_selectability.schema.json
+
+1 neuer `@Test`; insgesamt 1097 Kotlin-Tests.

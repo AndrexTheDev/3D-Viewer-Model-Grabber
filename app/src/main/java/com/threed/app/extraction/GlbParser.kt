@@ -1225,7 +1225,7 @@ object GlbParser {
         val parentByNode = IntArray(nodes.size) { -1 }
         nodes.forEachIndexed { nodeIndex, nodeElement ->
             val node = nodeElement as? JsonObject ?: return false
-            if (!nodeTransformFits(node)) return false
+            if (!nodeTransformFits(node) || !nodeBehaviorExtensionsFit(node)) return false
             for ((key, count) in listOf(
                 "mesh" to meshes.size,
                 "skin" to skins.size,
@@ -1474,6 +1474,24 @@ object GlbParser {
             if (nextSparseIndex != null && nextSparseIndex!! < matrixIndex + 1L) return false
         }
         return sparsePosition == sparseCount
+    }
+
+    /** Validates the boolean payload fields on Khronos node behavior extensions. */
+    private fun nodeBehaviorExtensionsFit(node: JsonObject): Boolean {
+        val extensions = node["extensions"]?.let { it as? JsonObject ?: return false } ?: return true
+        for ((extensionName, propertyName) in listOf(
+            "KHR_node_visibility" to "visible",
+            "KHR_node_hoverability" to "hoverable",
+            "KHR_node_selectability" to "selectable"
+        )) {
+            if (extensionName !in extensions) continue
+            val extension = extensions[extensionName] as? JsonObject ?: return false
+            if (propertyName in extension) {
+                val value = extension[propertyName] as? JsonPrimitive ?: return false
+                if (value.isString || value.booleanOrNull == null) return false
+            }
+        }
+        return true
     }
 
     /** Enforces mutually exclusive node transforms and finite, correctly shaped TRS values. */
