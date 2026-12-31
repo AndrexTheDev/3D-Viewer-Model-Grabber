@@ -16050,6 +16050,10 @@ Implementierung des glTF Asset Object Model: sie prueft derzeit explizit
 vorhandene Pointer-Ziele und den unterstuetzten Zahlen-/Bool-Typbereich, wertet
 nicht alle Schema-Defaults fuer fehlende Eigenschaften aus und kann die
 Mutierbarkeit anwendungsspezifischer `extras` nicht abschliessend beurteilen.
+Aus dem JSON-Zahlenliteral allein laesst sich ausserdem nicht in allen Faellen
+der Asset-Object-Model-Typ `int` gegen `float` unterscheiden; die speziellen
+Integer-/STEP-Regeln der Erweiterung sind daher noch nicht vollstaendig
+abgedeckt.
 
 Regressionen decken gueltige Materialfaktoren und boolesche Node-Properties,
 Pointer-Format und -Aufloesung, fehlende Ziele, unpassende Outputtypen,
