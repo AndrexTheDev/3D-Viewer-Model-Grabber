@@ -778,8 +778,14 @@ class GlbParserFileTest {
             "\"JOINTS_0\":1,\"WEIGHTS_0\":2",
             "{\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\"}",
             byteStride = 12,
-            additionalAccessors = ",{\"bufferView\":1,\"componentType\":5123,\"count\":1,\"type\":\"VEC4\",\"normalized\":true}"
+            additionalAccessors = ",{\"bufferView\":1,\"byteOffset\":4,\"componentType\":5123,\"count\":1,\"type\":\"VEC4\",\"normalized\":true}"
         )
+        val skinAttributeData = ByteBuffer.wrap(validSkinAttributes).order(ByteOrder.LITTLE_ENDIAN)
+        val skinJsonLength = skinAttributeData.getInt(12)
+        skinAttributeData.position(20 + skinJsonLength + 8 + 12)
+        byteArrayOf(0, 1, 2, 3).forEach { skinAttributeData.put(it) }
+        skinAttributeData.position(20 + skinJsonLength + 8 + 16)
+        listOf(16384, 16384, 16384, 16383).forEach { skinAttributeData.putShort(it.toShort()) }
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validSkinAttributes).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validSkinAttributes)).parseStatus)
 
@@ -2571,6 +2577,8 @@ class GlbParserFileTest {
             )
             val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
             val bin = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            bin.position(20 + jsonLength + 8 + 12)
+            byteArrayOf(0, 1, 2, 3).forEach { bin.put(it) }
             bin.position(20 + jsonLength + 8 + 16)
             weights.forEach { bin.putFloat(it) }
             return bytes
@@ -2966,11 +2974,11 @@ class GlbParserFileTest {
         fun denseBaseFixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(
                 """
-                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":32}],
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":56}],
                      "bufferViews":[{"buffer":0,"byteLength":12,"byteStride":4,"target":34962},
                                     {"buffer":0,"byteOffset":12,"byteLength":1},
                                     {"buffer":0,"byteOffset":16,"byteLength":1},
-                                    {"buffer":0,"byteOffset":20,"byteLength":12,"target":34962}],
+                                    {"buffer":0,"byteOffset":20,"byteLength":36,"target":34962}],
                      "accessors":[{"bufferView":0,"componentType":5121,"count":3,"type":"SCALAR",
                        "min":[$minimum],"max":[$maximum],
                        "sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},
@@ -2979,7 +2987,7 @@ class GlbParserFileTest {
                        "min":[0,0,0],"max":[0,0,0]}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":1,"_CUSTOM":0},"mode":0}]}]}
                 """.trimIndent(),
-                binSize = 32
+                binSize = 56
             )
             val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
             val bin = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -3171,12 +3179,13 @@ class GlbParserFileTest {
     @Test
     fun `morph targets require valid core or quantization extension attributes`() {
         listOf("POSITION", "NORMAL", "TANGENT").forEach { semantic ->
+            val targetBounds = if (semantic == "POSITION") ",\"min\":[0,0,0],\"max\":[0,0,0]" else ""
             val bytes = glbBytes(
                 """
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
                      "bufferViews":[{"buffer":0,"byteLength":24,"byteStride":12}],
                      "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
-                                  {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+                                  {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"$targetBounds}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"$semantic":1}]}]}]}
                 """.trimIndent(),
                 binSize = 24
@@ -3508,6 +3517,7 @@ class GlbParserFileTest {
                 {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
                  "bufferViews":[{"buffer":0,"byteLength":4},{"buffer":0,"byteOffset":4,"byteLength":12}],
                  "accessors":[{"$accessorByteOffset"componentType":5126,"count":3,"type":"VEC3",
+                   "min":[0,0,0],"max":[0,0,0],
                    "sparse":{"count":1,"indices":{"bufferView":0,"componentType":5121},
                              "values":{"bufferView":1}}}]}
             """.trimIndent(),
