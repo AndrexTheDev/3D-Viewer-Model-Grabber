@@ -2821,14 +2821,10 @@ class GlbParserFileTest {
         fun fixture(minimum: List<Int>, maximum: List<Int>): ByteArray {
             val bytes = glbBytes(
                 """
-                    {"asset":{"version":"2.0"},
-                     "extensionsUsed":["KHR_mesh_quantization"],
-                     "extensionsRequired":["KHR_mesh_quantization"],
-                     "buffers":[{"byteLength":4}],
-                     "bufferViews":[{"buffer":0,"byteLength":4,"target":34962,"byteStride":4}],
-                     "accessors":[{"bufferView":0,"componentType":5120,"count":1,"type":"VEC3","normalized":true,
-                                   "min":$minimum,"max":$maximum}],
-                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],
+                     "bufferViews":[{"buffer":0,"byteLength":4}],
+                     "accessors":[{"bufferView":0,"componentType":5120,"count":1,"type":"VEC3",
+                                   "min":$minimum,"max":$maximum}]}
                 """.trimIndent(),
                 binSize = 4
             )
@@ -3014,9 +3010,9 @@ class GlbParserFileTest {
         val chunkBoundaryFixture = glbBytes(
             """
                 {"asset":{"version":"2.0"},"buffers":[{"byteLength":784}],
-                 "bufferViews":[{"buffer":0,"byteLength":520,"byteStride":4},
-                                {"buffer":0,"byteOffset":520,"byteLength":129},
-                                {"buffer":0,"byteOffset":652,"byteLength":129}],
+                 "bufferViews":[{"buffer":0,"byteLength":130},
+                                {"buffer":0,"byteOffset":132,"byteLength":129},
+                                {"buffer":0,"byteOffset":264,"byteLength":129}],
                  "accessors":[{"bufferView":0,"componentType":5121,"count":130,"type":"SCALAR",
                    "min":[2],"max":[6],
                    "sparse":{"count":129,"indices":{"bufferView":1,"componentType":5121},
@@ -3034,13 +3030,13 @@ class GlbParserFileTest {
                 129 -> 3
                 else -> 2
             }
-            chunkBin.position(chunkBinStart + index * 4)
+            chunkBin.position(chunkBinStart + index)
             chunkBin.put(value.toByte())
         }
         repeat(129) { index ->
-            chunkBin.position(chunkBinStart + 520 + index)
+            chunkBin.position(chunkBinStart + 132 + index)
             chunkBin.put(index.toByte())
-            chunkBin.position(chunkBinStart + 652 + index)
+            chunkBin.position(chunkBinStart + 264 + index)
             chunkBin.put(if (index == 128) 6.toByte() else 5.toByte())
         }
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(chunkBoundaryFixture).parseStatus)
@@ -3183,15 +3179,16 @@ class GlbParserFileTest {
             val bytes = glbBytes(
                 """
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
-                     "bufferViews":[{"buffer":0,"byteLength":24,"byteStride":12}],
+                     "bufferViews":[{"buffer":0,"byteLength":12},
+                                    {"buffer":0,"byteOffset":12,"byteLength":12}],
                      "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
-                                  {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"$targetBounds}],
+                                  {"bufferView":1,"componentType":5126,"count":1,"type":"VEC3"$targetBounds}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"$semantic":1}]}]}]}
                 """.trimIndent(),
                 binSize = 24
             )
-            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
-            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+            assertEquals("core morph target $semantic", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals("core morph target file $semantic", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
         }
 
         val quantizedTexcoordTarget = glbBytes(
