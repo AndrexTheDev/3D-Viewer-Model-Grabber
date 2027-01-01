@@ -2296,6 +2296,13 @@ object GlbParser {
             ) {
                 return false
             }
+            if ("bufferView" in accessor) {
+                val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
+                    ?: return false
+                val view = views[viewIndex]
+                if ("byteStride" in view || "target" in view) return false
+            }
+            if (!inverseBindMatricesFit(accessor, views, readBinRange)) return false
         }
         return true
     }
