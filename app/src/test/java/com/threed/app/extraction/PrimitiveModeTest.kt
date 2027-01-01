@@ -45,7 +45,7 @@ class PrimitiveModeTest {
         {
           "asset": {"version": "2.0"},
           "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": $count, "type": "VEC3"},
+            {"bufferView": 0, "componentType": 5126, "count": $count, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0]},
             {"bufferView": 1, "componentType": 5125, "count": $count, "type": "SCALAR"}
           ],
           "bufferViews": [

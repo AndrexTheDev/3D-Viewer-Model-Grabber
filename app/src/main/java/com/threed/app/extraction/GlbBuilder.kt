@@ -315,7 +315,11 @@ object GlbBuilder {
         // wie die Dreiecke; ein zweites Primitiv mit mode 1 teilt die
         // Attribute.
         val lineView = geometry.lines?.let { append(intsToBytes(it)) }
-        val imageView = geometry.imageBytes?.let { append(it) }
+        val imageView = if (uvView != null && geometry.imageMimeType != null) {
+            geometry.imageBytes?.let { append(it) }
+        } else {
+            null
+        }
 
         val binBytes = bin.toByteArray()
 

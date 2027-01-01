@@ -64,22 +64,30 @@ class GlbParserTest {
               "targets": [{ "POSITION": 0 }]
             }]
           }],
-          "buffers": [{ "byteLength": 360 }],
+          "buffers": [{ "byteLength": 380 }],
           "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": 288 },
-            { "buffer": 0, "byteOffset": 288, "byteLength": 72 }
+            { "buffer": 0, "byteOffset": 0, "byteLength": 288, "byteStride": 12 },
+            { "buffer": 0, "byteOffset": 288, "byteLength": 72 },
+            { "buffer": 0, "byteOffset": 360, "byteLength": 4 },
+            { "buffer": 0, "byteOffset": 364, "byteLength": 12 },
+            { "buffer": 0, "byteOffset": 376, "byteLength": 4 }
           ],
           "accessors": [
-            { "bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3" },
-            { "bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR" }
+            { "bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] },
+            { "bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR" },
+            { "bufferView": 2, "componentType": 5126, "count": 1, "type": "SCALAR", "min": [0], "max": [0] },
+            { "bufferView": 3, "componentType": 5126, "count": 1, "type": "VEC3" }
           ],
           "materials": [{ "name": "mat" }],
           "textures": [{ "source": 0 }],
-          "images": [{ "bufferView": 0, "mimeType": "image/png" }],
+          "images": [{ "bufferView": 4, "mimeType": "image/png" }],
           "samplers": [{}],
-          "animations": [{ "channels": [], "samplers": [] }],
+          "animations": [{
+            "channels": [{ "sampler": 0, "target": { "node": 0, "path": "translation" } }],
+            "samplers": [{ "input": 2, "output": 3 }]
+          }],
           "skins": [{ "joints": [0] }],
-          "cameras": [{ "type": "perspective" }]
+          "cameras": [{ "type": "perspective", "perspective": { "yfov": 1.0, "znear": 0.1 } }]
         }
     """.trimIndent()
 
@@ -123,8 +131,7 @@ class GlbParserTest {
         val json = """
             { "asset": { "version": "2.0" },
               "extensionsUsed": ["KHR_draco_mesh_compression"],
-              "extensionsRequired": ["KHR_draco_mesh_compression"],
-              "meshes": [] }
+              "extensionsRequired": ["KHR_draco_mesh_compression"] }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
         assertEquals("draco", stats.compression)
@@ -193,7 +200,8 @@ class GlbParserTest {
         // dessen einzige Metadaten an der Szene stehen, galt als "ohne".
         val json = """
             { "asset": { "version": "2.0" },
-              "scenes": [{ "nodes": [], "extras": { "copyright": "(c) Beispiel" } }] }
+              "nodes": [{}],
+              "scenes": [{ "nodes": [0], "extras": { "copyright": "(c) Beispiel" } }] }
         """.trimIndent()
         assertTrue(
             "Szenen-extras sind Metadaten",
@@ -230,7 +238,7 @@ class GlbParserTest {
               "buffers": [{ "byteLength": 360 }],
               "bufferViews": [{ "buffer": 0, "byteLength": 360 }],
               "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 } }] }],
-              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 30, "type": "VEC3" }] }
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 30, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] }] }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
         assertEquals(30L, stats.vertexCount)
@@ -268,7 +276,7 @@ class GlbParserTest {
                 "attributes": { "POSITION": 0 },
                 "mode": 0
               }] }],
-              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 1000, "type": "VEC3" }]
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 1000, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] }]
             }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
@@ -289,7 +297,7 @@ class GlbParserTest {
                 "attributes": { "POSITION": 0 },
                 "mode": 1
               }] }],
-              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 10, "type": "VEC3" }]
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 10, "type": "VEC3", "min": [0, 0, 0], "max": [0, 0, 0] }]
             }
         """.trimIndent()
         val stats = GlbParser.parse(glb(json))
@@ -339,7 +347,11 @@ class GlbParserTest {
 
     @Test
     fun `GLB ohne BIN-Chunk wird geparst`() {
-        val noBufferJson = """{"asset":{"version":"2.0"},"meshes":[{}]}"""
+        val noBufferJson = """
+            {"asset":{"version":"2.0"},
+             "accessors":[{"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}
+        """.trimIndent()
         val stats = GlbParser.parse(glb(noBufferJson, withBin = false))
         assertEquals(1, stats.meshCount)
     }

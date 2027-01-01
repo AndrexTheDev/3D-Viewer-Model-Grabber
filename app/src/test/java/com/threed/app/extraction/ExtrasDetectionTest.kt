@@ -52,7 +52,8 @@ class ExtrasDetectionTest {
     fun `extras on a mesh are found`() {
         val stats = GlbParser.parse(glb("""
             { "asset": {"version":"2.0"},
-              "meshes": [ {"extras": {"teil":"1"}} ] }
+              "accessors": [{"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],
+              "meshes": [{"extras":{"teil":"1"},"primitives":[{"attributes":{"POSITION":0},"mode":0}]}] }
         """.trimIndent()))
         assertTrue(stats.hasExtras)
     }
