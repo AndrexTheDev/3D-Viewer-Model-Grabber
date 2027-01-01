@@ -3202,14 +3202,16 @@ class GlbParserFileTest {
                 {"asset":{"version":"2.0"},
                  "extensionsUsed":["KHR_mesh_quantization"],
                  "extensionsRequired":["KHR_mesh_quantization"],
-                 "buffers":[{"byteLength":16}],
+                 "buffers":[{"byteLength":24}],
                  "bufferViews":[{"buffer":0,"byteLength":12},
-                                {"buffer":0,"byteOffset":12,"byteLength":4,"byteStride":4}],
+                                {"buffer":0,"byteOffset":12,"byteLength":4,"byteStride":4},
+                                {"buffer":0,"byteOffset":16,"byteLength":8}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
-                              {"bufferView":1,"componentType":5122,"count":1,"type":"VEC2"}],
-                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"TEXCOORD_0":1}]}]}]}
+                              {"bufferView":1,"componentType":5122,"count":1,"type":"VEC2"},
+                              {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":2},"targets":[{"TEXCOORD_0":1}]}]}]}
             """.trimIndent(),
-            binSize = 16
+            binSize = 24
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(quantizedTexcoordTarget).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(quantizedTexcoordTarget)).parseStatus)
@@ -3219,14 +3221,16 @@ class GlbParserFileTest {
                 {"asset":{"version":"2.0"},
                  "extensionsUsed":["KHR_mesh_quantization"],
                  "extensionsRequired":["KHR_mesh_quantization"],
-                 "buffers":[{"byteLength":16}],
+                 "buffers":[{"byteLength":32}],
                  "bufferViews":[{"buffer":0,"byteLength":12},
-                                {"buffer":0,"byteOffset":12,"byteLength":4,"byteStride":4}],
+                                {"buffer":0,"byteOffset":12,"byteLength":8,"byteStride":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":12}],
                  "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
-                              {"bufferView":1,"componentType":5120,"count":1,"type":"VEC3","normalized":true}],
-                 "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"NORMAL":1}]}]}]}
+                              {"bufferView":1,"componentType":5120,"count":1,"type":"VEC3","normalized":true},
+                              {"bufferView":2,"componentType":5126,"count":1,"type":"VEC3"}],
+                 "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":2},"targets":[{"NORMAL":1}]}]}]}
             """.trimIndent(),
-            binSize = 16
+            binSize = 32
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(quantizedNormalTarget).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(quantizedNormalTarget)).parseStatus)
