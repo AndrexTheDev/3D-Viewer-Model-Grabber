@@ -307,6 +307,13 @@ class GlbParserFileTest {
 
     @Test
     fun `embedded buffer length must fit the padded BIN chunk`() {
+        val emptyBuffer = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":0}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(emptyBuffer).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(emptyBuffer)).parseStatus)
+
         val json = """{"asset":{"version":"2.0"},"buffers":[{"byteLength":68}]}"""
         val malformed = glbBytes(json, binSize = 64)
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(malformed).parseStatus)
@@ -333,7 +340,14 @@ class GlbParserFileTest {
     }
 
     @Test
-    fun `non first GLB buffers must declare an external URI`() {
+    fun `non first GLB buffers must declare a valid external URI`() {
+        val malformedUri = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4},{"uri":"bad uri","byteLength":4}]}""",
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(malformedUri).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(malformedUri)).parseStatus)
+
         val missingUri = glbBytes(
             """
                 {"asset":{"version":"2.0"},

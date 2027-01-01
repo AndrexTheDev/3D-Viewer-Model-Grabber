@@ -481,7 +481,7 @@ object GlbParser {
         buffers.forEachIndexed { index, element ->
             val buffer = element as? JsonObject ?: return false
             val declaredLength = buffer.longOrNull("byteLength") ?: return false
-            if (declaredLength < 0L) return false
+            if (declaredLength <= 0L) return false
             if (index == 0) {
                 if ("uri" in buffer) return false
                 if (binLength == null) {
@@ -489,8 +489,9 @@ object GlbParser {
                 } else if (binLength < declaredLength || binLength - declaredLength > 3L) {
                     return false
                 }
-            } else if (buffer.stringOrNull("uri") == null) {
-                return false
+            } else {
+                val uri = buffer.stringOrNull("uri") ?: return false
+                if (!iriReferenceFits(uri)) return false
             }
             bufferLengths += declaredLength
         }

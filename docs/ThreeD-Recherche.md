@@ -16069,3 +16069,27 @@ https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_animat
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/ObjectModel.adoc
 
 1 neuer `@Test`; insgesamt 1098 Kotlin-Tests.
+
+## 187. Buffer-Laengen und externe Buffer-IRIs muessen schema-konform sein
+
+### Befund
+
+Das Khronos-Buffer-Schema verlangt fuer `byteLength` eine positive ganze
+Zahl. Die Parserpruefung akzeptierte bisher `0`; fuer Buffer ab Index 1 wurde
+zwar ein URI-String verlangt, dessen `iri-reference`-Syntax aber nicht
+validiert. Damit konnten ein leer deklarierter Buffer und malformed relative
+URIs als gueltig durchgehen.
+
+### Fix und Regressionen
+
+`byteLength` muss jetzt mindestens 1 sein. Externe Buffer-URIs werden mit dem
+vorhandenen IRI-Referenz-Parser geprueft; relative Pfade wie `external.bin`
+bleiben zulaessig. Die bestehenden Buffer-Regressionen decken nun auch
+`byteLength: 0` und einen URI mit Leerzeichen ueber ByteArray- und Datei-
+Parser ab.
+
+Quelle: KhronosGroup glTF 2.0 `buffer.schema.json` (Minimum 1 und Format
+`iri-reference`):
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/buffer.schema.json
+
+Keine neue `@Test`-Methode; insgesamt 1098 Kotlin-Tests.
