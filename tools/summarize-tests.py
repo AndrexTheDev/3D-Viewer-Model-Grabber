@@ -40,8 +40,8 @@ def main() -> int:
             for case in tree.iter("testcase"):
                 for bad in list(case.iter("failure")) + list(case.iter("error")):
                     stack = bad.text or ""
-                    source = re.search(r"at (com\.threed\.[\w.$]+)\(([^():]+\.kt:\d+)\)", stack)
-                    location = f" [{source.group(2)}]" if source else ""
+                    source = re.search(r"\(([^():]+\.kt:\d+)\)", stack)
+                    location = f" [{source.group(1)}]" if source else ""
                     details.append(
                         "{}.{}{}: {}".format(
                             case.get("classname", "?"),
