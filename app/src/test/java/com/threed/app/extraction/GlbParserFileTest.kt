@@ -2823,7 +2823,7 @@ class GlbParserFileTest {
                 """
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],
                      "bufferViews":[{"buffer":0,"byteLength":4}],
-                     "accessors":[{"bufferView":0,"componentType":5121,"count":1,"type":"VEC3",
+                     "accessors":[{"bufferView":0,"componentType":5121,"count":3,"type":"SCALAR",
                                    "min":$minimum,"max":$maximum}]}
                 """.trimIndent(),
                 binSize = 4
@@ -2839,9 +2839,9 @@ class GlbParserFileTest {
             assertEquals(expected, GlbParser.parse(write(bytes)).parseStatus)
         }
 
-        assertBoth(fixture(listOf(4, 3, 7), listOf(4, 3, 7)), GlbParser.ParseStatus.ANALYZED)
-        assertBoth(fixture(listOf(3, 3, 7), listOf(3, 3, 7)), GlbParser.ParseStatus.INVALID)
-        assertBoth(fixture(listOf(4, 3, 7), listOf(4, 3, 8)), GlbParser.ParseStatus.INVALID)
+        assertBoth(fixture(listOf(3), listOf(7)), GlbParser.ParseStatus.ANALYZED)
+        assertBoth(fixture(listOf(2), listOf(7)), GlbParser.ParseStatus.INVALID)
+        assertBoth(fixture(listOf(3), listOf(8)), GlbParser.ParseStatus.INVALID)
 
         fun scalarFixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(
@@ -3014,7 +3014,7 @@ class GlbParserFileTest {
                                 {"buffer":0,"byteOffset":132,"byteLength":129},
                                 {"buffer":0,"byteOffset":264,"byteLength":129}],
                  "accessors":[{"bufferView":0,"componentType":5121,"count":130,"type":"SCALAR",
-                   "min":[0],"max":[6],
+                   "min":[3],"max":[6],
                    "sparse":{"count":129,"indices":{"bufferView":1,"componentType":5121},
                              "values":{"bufferView":2}}}]}
             """.trimIndent(),
