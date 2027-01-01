@@ -2835,7 +2835,15 @@ class GlbParserFileTest {
             assertEquals(expected, GlbParser.parse(write(bytes)).parseStatus)
         }
 
-        assertBoth(fixture(listOf(0), listOf(0)), GlbParser.ParseStatus.ANALYZED)
+        val noDeclaredBounds = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],
+               "bufferViews":[{"buffer":0,"byteLength":4}],
+               "accessors":[{"bufferView":0,"componentType":5121,"count":3,"type":"SCALAR"}]}""",
+            binSize = 4
+        )
+        val baselineStatus = GlbParser.parse(noDeclaredBounds).parseStatus
+        val boundedStatus = GlbParser.parse(fixture(listOf(0), listOf(0))).parseStatus
+        assertEquals("baseline=$baselineStatus, bounded=$boundedStatus", GlbParser.ParseStatus.ANALYZED, boundedStatus)
         assertBoth(fixture(listOf(1), listOf(1)), GlbParser.ParseStatus.INVALID)
         assertBoth(fixture(listOf(0), listOf(1)), GlbParser.ParseStatus.INVALID)
 
