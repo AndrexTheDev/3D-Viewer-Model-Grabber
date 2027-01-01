@@ -2830,9 +2830,9 @@ class GlbParserFileTest {
             )
             return bytes
         }
-        fun assertBoth(bytes: ByteArray, expected: GlbParser.ParseStatus) {
-            assertEquals(expected, GlbParser.parse(bytes).parseStatus)
-            assertEquals(expected, GlbParser.parse(write(bytes)).parseStatus)
+        fun assertBoth(label: String, bytes: ByteArray, expected: GlbParser.ParseStatus) {
+            assertEquals("$label in-memory", expected, GlbParser.parse(bytes).parseStatus)
+            assertEquals("$label file", expected, GlbParser.parse(write(bytes)).parseStatus)
         }
 
         val noDeclaredBounds = glbBytes(
@@ -2844,8 +2844,8 @@ class GlbParserFileTest {
         val baselineStatus = GlbParser.parse(noDeclaredBounds).parseStatus
         val boundedStatus = GlbParser.parse(fixture(listOf(0), listOf(0))).parseStatus
         assertEquals("baseline=$baselineStatus, bounded=$boundedStatus", GlbParser.ParseStatus.ANALYZED, boundedStatus)
-        assertBoth(fixture(listOf(1), listOf(1)), GlbParser.ParseStatus.INVALID)
-        assertBoth(fixture(listOf(0), listOf(1)), GlbParser.ParseStatus.INVALID)
+        assertBoth("byte exact mismatch", fixture(listOf(1), listOf(1)), GlbParser.ParseStatus.INVALID)
+        assertBoth("mixed declared bounds", fixture(listOf(0), listOf(1)), GlbParser.ParseStatus.INVALID)
 
         fun scalarFixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(
@@ -2866,8 +2866,8 @@ class GlbParserFileTest {
             bin.putShort(3.toShort())
             return bytes
         }
-        assertBoth(scalarFixture(1, 3), GlbParser.ParseStatus.ANALYZED)
-        assertBoth(scalarFixture(0, 3), GlbParser.ParseStatus.INVALID)
+        assertBoth("ushort scalar exact bounds", scalarFixture(1, 3), GlbParser.ParseStatus.ANALYZED)
+        assertBoth("ushort scalar low mismatch", scalarFixture(0, 3), GlbParser.ParseStatus.INVALID)
 
         fun paddedMatrixFixture(minimum: List<Int>, maximum: List<Int>): ByteArray {
             val bytes = glbBytes(
@@ -2886,8 +2886,8 @@ class GlbParserFileTest {
             byteArrayOf(2, 9, 0x7f, 0x7f, 4, 7, 0x7f, 0x7f).forEach { value -> bin.put(value) }
             return bytes
         }
-        assertBoth(paddedMatrixFixture(listOf(2, 9, 4, 7), listOf(2, 9, 4, 7)), GlbParser.ParseStatus.ANALYZED)
-        assertBoth(paddedMatrixFixture(listOf(2, 9, 4, 6), listOf(2, 9, 4, 7)), GlbParser.ParseStatus.INVALID)
+        assertBoth("padded matrix exact bounds", paddedMatrixFixture(listOf(2, 9, 4, 7), listOf(2, 9, 4, 7)), GlbParser.ParseStatus.ANALYZED)
+        assertBoth("padded matrix mismatch", paddedMatrixFixture(listOf(2, 9, 4, 6), listOf(2, 9, 4, 7)), GlbParser.ParseStatus.INVALID)
 
         fun unsignedIntFixture(minimum: Long, maximum: Long): ByteArray {
             val bytes = glbBytes(
@@ -2905,8 +2905,8 @@ class GlbParserFileTest {
             bin.putInt(-1)
             return bytes
         }
-        assertBoth(unsignedIntFixture(4294967295L, 4294967295L), GlbParser.ParseStatus.ANALYZED)
-        assertBoth(unsignedIntFixture(0, 4294967295L), GlbParser.ParseStatus.INVALID)
+        assertBoth("uint exact max", unsignedIntFixture(4294967295L, 4294967295L), GlbParser.ParseStatus.ANALYZED)
+        assertBoth("uint low mismatch", unsignedIntFixture(0, 4294967295L), GlbParser.ParseStatus.INVALID)
     }
 
     @Test
