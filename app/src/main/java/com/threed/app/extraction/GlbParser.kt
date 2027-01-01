@@ -2268,7 +2268,7 @@ object GlbParser {
             if (skeletonIndex != null && jointIndices.any { !isAncestorOrSelf(skeletonIndex, it) }) {
                 return false
             }
-            val inverseBindMatrices = skin["inverseBindMatrices"] ?: return@forEach
+            val inverseBindMatrices = skin["inverseBindMatrices"] ?: return@forEachIndexed
             val accessorIndex = referenceIndex(inverseBindMatrices, accessors.size) ?: return false
             val accessor = accessors[accessorIndex] as? JsonObject ?: return false
             if (accessor.stringOrNull("type") != "MAT4" ||
@@ -2296,13 +2296,6 @@ object GlbParser {
             ) {
                 return false
             }
-            if ("bufferView" in accessor) {
-                val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size)
-                    ?: return false
-                val view = views[viewIndex]
-                if ("byteStride" in view || "target" in view) return false
-            }
-            if (!inverseBindMatricesFit(accessor, views, readBinRange)) return false
         }
         return true
     }
