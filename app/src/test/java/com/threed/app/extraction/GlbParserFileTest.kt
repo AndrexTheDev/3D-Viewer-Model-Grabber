@@ -2895,7 +2895,7 @@ class GlbParserFileTest {
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],
                      "bufferViews":[{"buffer":0,"byteLength":4}],
                      "accessors":[{"bufferView":0,"componentType":5125,"count":1,"type":"SCALAR",
-                                   "min":[$minimum],"max":[$maximum}]}
+                                   "min":[$minimum],"max":[$maximum]}]}
                 """.trimIndent(),
                 binSize = 4
             )
