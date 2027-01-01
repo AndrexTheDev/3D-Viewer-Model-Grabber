@@ -15450,15 +15450,673 @@ Keyframe-Anzahl, Morph-Target-Anzahl und CUBICSPLINE. Matrix-Nodes duerfen
 keine TRS-Kanaele erhalten; doppelte Node-/Pfad-Ziele innerhalb derselben
 Animation werden abgelehnt. Dichte Output-Werte aus dem GLB-BIN werden
 blockweise auf endliche Floatwerte und Rotationsquaternionen auf Einheitslaenge
-geprueft. Externe Buffer und Sparse-Outputdaten werden strukturell geprueft,
-aber nicht dekodiert. Regressionen pruefen gueltige Float- und normalisierte
-Quaternion-Outputs, NaN, nicht-einheitliche Quaternionen, falsche
-Formen/Kodierungen, Elementzahlen, Interpolationsmodi, ein zu kurzes
+geprueft. Bei Sparse-Accessors werden die in BIN liegenden Indizes und
+Ersatzwerte zusammen mit den nicht ersetzten Basiswerten ausgewertet; dadurch
+werden ueberschriebene ungueltige Basiswerte nicht faelschlich abgelehnt.
+Externe Buffer sowie Sparse-Streams mit externen Index- oder Werte-Views
+bleiben strukturell geprueft, aber wertweise ungeprueft. Regressionen pruefen
+gueltige Float- und normalisierte Quaternion-Outputs, NaN, nicht-einheitliche
+Quaternionen, Sparse-Overrides ueber ungueltige Basisdaten, implizite Nullwerte,
+falsche Formen/Kodierungen, Elementzahlen, Interpolationsmodi, ein zu kurzes
 CUBICSPLINE sowie Matrix-Ziele ueber beide Parser-Einstiege.
 
 Quelle: KhronosGroup/glTF 2.0, Abschnitte „Animation Samplers“ und „Animation
 Channels“:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#312-animations
 
-2 neue `@Test` in `GlbParserFileTest`; insgesamt 1072 Kotlin-Tests, JS
+3 neue `@Test` in `GlbParserFileTest`; insgesamt 1073 Kotlin-Tests, JS
 236/236.
+
+## 183. Animations benoetigen Kanaele und Sampler
+
+### Befund
+
+Die Khronos-Schemas verlangen fuer jedes Animation-Objekt sowohl `channels`
+als auch `samplers`; beide Arrays muessen mindestens einen Eintrag enthalten.
+Der Parser uebersprang bisher Animationen ohne `channels` und akzeptierte
+leere Arrays. Damit konnten formal ungueltige Animationen als analysiert
+erscheinen.
+
+### Fix und Regressionstest
+
+Animationen ohne eines der Pflichtfelder sowie leere `channels`- oder
+`samplers`-Arrays werden abgelehnt. Regressionen pruefen fehlende und leere
+Arrays ueber beide Parser-Einstiege. Das bestehende Parser-Testfixture wurde
+auf einen strukturell gueltigen Ein-Kanal-Sampler umgestellt.
+
+Quelle: KhronosGroup/glTF 2.0, Animation-Schema (`channels` und `samplers`
+sind erforderlich und haben `minItems: 1`):
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/animation.schema.json
+
+1 neuer `@Test` in `GlbParserFileTest`; insgesamt 1074 Kotlin-Tests, JS
+236/236.
+
+## 184. Topologie-Modi muessen ihre richtigen Gruppierungsregeln verwenden
+
+### Befund
+
+Die Primitive-Modi in glTF sind `0 POINTS`, `1 LINES`, `2 LINE_LOOP`, `3
+LINE_STRIP`, `4 TRIANGLES`, `5 TRIANGLE_STRIP` und `6 TRIANGLE_FAN`. Die
+Pruefung hatte die Mindestzahl und gerade Anzahl fuer `LINES` irrtuemlich auf
+Modus 3 (`LINE_STRIP`) gelegt. Dadurch wurden ungerade Line-Strips abgelehnt
+und ungerade Indexzahlen fuer Linienpaare durchgelassen.
+
+### Fix und Regressionstest
+
+Modus 1 verlangt jetzt mindestens zwei Vertices und eine gerade Anzahl;
+`LINE_LOOP` und `LINE_STRIP` verlangen mindestens zwei Vertices ohne
+Paritaetsbedingung. Die Topologie-Regression prueft zusaetzlich ungerade
+Gueltigzaehler fuer Loop/Strip, gerade Gueltigzaehler fuer `LINES` und eine
+ungerade ungueltige `LINES`-Anzahl, jeweils mit und ohne Index-Accessor.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Topology and Connectivity“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#meshes-topology
+
+Keine neuen Testmethoden; insgesamt 1074 Kotlin-Tests, JS 236/236.
+
+## 185. Sparse Primitive-Indizes muessen als effektiver Accessor geprueft werden
+
+### Befund
+
+Ein Sparse-Accessor ersetzt einzelne Werte des Basis-Accessors. Bei
+Primitive-Indizes pruefte der Parser bislang trotzdem jeden BIN-Wert der
+Basisreihe, auch wenn ein ungueltiger Index an genau dieser Stelle durch
+Sparse-Daten ersetzt wurde. Eine Datei mit effektiv gueltiger Geometrie wurde
+so faelschlich abgelehnt.
+
+### Fix und Regressionstest
+
+Die Basis-Indizes werden jetzt in begrenzten Bereichen geprueft, wobei
+Sparse-Positionen ausgelassen werden. Die Ersatzwerte bleiben weiterhin auf
+gueltige Vertex-Indizes und den verbotenen Maximalwert des Komponententyps
+geprueft. Regressionen belegen einen gueltigen Ersatz ueber einem ungueltigen
+Basiswert und lehnen sowohl ungueltige, nicht ersetzte Basiswerte als auch
+ungueltige Ersatzwerte ab — ueber beide Parser-Einstiege. Sind Sparse-Index-Views
+extern, kann die Zuordnung der Ersetzungen nicht aufgeloest werden; diese
+Wertpruefung bleibt innerhalb der dokumentierten externen-Buffer-Grenze.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Sparse Accessor Usage“ und
+„Topology and Connectivity“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#sparse-accessors
+
+1 neuer `@Test`; insgesamt 1075 Kotlin-Tests, JS 236/236.
+
+## 186. Buffer-Views duerfen keine verschiedenen Datentypen vermischen
+
+### Befund
+
+Die glTF-Spezifikation untersagt, eine Buffer-View fuer mehrere Datenarten zu
+verwenden. Insbesondere duerfen Views fuer Vertex-Indizes, Vertex-Attribute
+und inverse Bind-Matrizen nicht mit einer anderen Art geteilt werden; eine
+Bild-View darf nicht zugleich von einem Accessor referenziert werden. Der
+Parser pruefte bisher einzelne `target`- und `byteStride`-Werte, aber nicht
+solche Konflikte zwischen Verwendungen. Ausserdem fehlte die Vorgabe, dass
+mehrere Vertex-Attribute in derselben View einen `byteStride` benoetigen und
+dass dieser die View-Laenge nicht ueberschreiten darf.
+
+### Fix und Regressionstest
+
+Der Parser ordnet Accessor- und Bildverwendungen einer Buffer-View zu und
+lehnt gemischte Arten ab. `byteStride` ist nur fuer reine Vertex-Attribut-Views
+zulaessig; mehrfach verwendete Attribut-Views muessen ihn setzen, und sein Wert
+darf die View-Laenge nicht ueberschreiten. Tests decken ein erlaubtes
+interleaved Layout sowie Index/Attribut-Mischung, Accessor/Bild-Sharing,
+`target`/`byteStride` auf Bildern, fehlenden Stride bei mehreren Attributen und
+einen Stride groesser als die View ab.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitte „Buffer Views“ und
+„Accessing Data from Buffer Views“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#buffer-views-overview
+
+1 neuer `@Test`; insgesamt 1076 Kotlin-Tests, JS 236/236.
+
+## Achtundfünfzigste Prüfrunde: inverse Bind-Matrizen und Skin-Skeleton
+
+Die GLTF-2.0-Spezifikation verlangt für inverse Bind-Matrizen endliche Werte
+und die letzte Zeile `[0, 0, 0, 1]`. Außerdem muss ein explizites `skeleton`
+Vorfahr (oder identisch) jedes in `joints` referenzierten Nodes sein.
+
+Der Parser prüft die effektiven BIN-basierten MAT4-Werte einschließlich
+sparsamer Überschreibungen sowie die Ancestor-Beziehung anhand der validierten
+Node-Hierarchie. Regressionstests decken gültige Matrizen und Hierarchien,
+NaN/Infinity, eine falsche letzte Zeile sowie nicht verwandte bzw. zu tiefe
+Skeleton-Nodes ab; ByteArray- und Dateipfad-Parsing werden jeweils geprüft.
+Bei extern referenzierten Buffer-Inhalten kann der GLB-Parser die Werte ohne
+die externe Datei nicht auslesen.
+
+Quelle: KhronosGroup/glTF 2.0, Abschnitt „Skins“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
+2 neue `@Test`; insgesamt 1078 Kotlin-Tests, JS 236/236.
+
+## Texture-Infos: UV-Sets muessen zum Material passen
+
+Die Spezifikation verlangt, dass jede von einem Material verwendete
+Texture-Info auf ein gueltiges nicht-negatives `texCoord` verweist (Standard
+ist `0`), und dass jedes Primitive mit diesem Material das passende
+`TEXCOORD_n`-Attribut bereitstellt. Zusaetzlich muss `occlusionTexture.strength`
+zwischen 0 und 1 liegen; `normalTexture.scale` muss eine endliche Zahl sein.
+
+Der Parser prueft jetzt diese Werte und loest die von Core-Materialtexturen
+benoetigten UV-Sets gegen die Attribute jedes Primitive auf. Der interne
+`GlbBuilder` bindet ein eingebettetes Bild nur dann als Materialtextur ein,
+wenn auch UV-Daten vorliegen; andernfalls liess er zuvor eine ungültige
+Materialreferenz entstehen. Regressionen
+pruefen fehlende und vorhandene UV-Sets, den Default `TEXCOORD_0`, negative
+oder nicht-ganzzahlige Indizes, nicht-endliche Normal-Scale-Werte und
+Occlusion-Staerken ausserhalb des erlaubten Bereichs. ByteArray- und Dateipfad
+werden in den Tests abgedeckt.
+
+Quelle: KhronosGroup/glTF 2.0, Material Texture Info und Schema-Dateien
+`material.textureInfo.schema.json`, `material.normalTextureInfo.schema.json`
+und `material.occlusionTextureInfo.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
+
+3 neue `@Test`; insgesamt 1081 Kotlin-Tests, JS 236/236.
+
+## Sampler-Felder muessen Integerwerte sein
+
+Der Parser kontrollierte bisher, ob ein Texture-Sampler auf einen vorhandenen
+Sampler verweist, validierte aber die Felder `magFilter`, `minFilter`, `wrapS`
+und `wrapT` nicht. Die glTF-Schemas definieren diese Werte als Integer; ihre
+`anyOf`-Definition erlaubt auch benutzerdefinierte Integerwerte. Daher werden
+jetzt Typ und Ganzzahligkeit geprueft, ohne die Felder auf die bekannten
+OpenGL-Konstanten zu beschraenken.
+
+Regressionen lehnen Strings, Dezimalzahlen und Boolesche Werte ab, akzeptieren
+Standardwerte und einen benutzerdefinierten Integer. Beide GLB-Parser-Einstiege
+sind abgedeckt.
+
+Quelle: KhronosGroup/glTF 2.0, `sampler.schema.json`:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/sampler.schema.json
+
+1 neuer `@Test`; insgesamt 1082 Kotlin-Tests, JS 236/236.
+
+## Material-Faktoren und Core-Feldtypen
+
+Die Material-Referenzpruefung deckte bislang nur Texturen ab. Der Abgleich mit
+`material.schema.json` und `material.pbrMetallicRoughness.schema.json` ergab
+weitere Muss-Regeln: `emissiveFactor` ist ein dreiteiliges Array im Bereich
+[0,1], `baseColorFactor` hat vier Werte in [0,1], Metallic- und Roughness-
+Faktoren liegen ebenfalls in [0,1]. `alphaCutoff` muss endlich und nicht
+negativ sein; `doubleSided` muss boolean sein. `alphaMode` wird als String
+gelesen und bleibt offen fuer benutzerdefinierte Werte, wie es das Schema
+zulaesst.
+
+Der Parser validiert nun diese Formen, Typen und Wertebereiche. Die Tests
+decken falsche Arraylaengen, negative bzw. zu grosse Faktoren, nicht-endliche
+Werte und falsche Feldtypen ab. Gueltige Randwerte, ein `alphaCutoff` groesser
+als 1 und ein benutzerdefinierter Alpha-Modus bleiben erlaubt. ByteArray- und
+Dateipfad-Parsing werden jeweils geprueft.
+
+Quelle: KhronosGroup/glTF 2.0, `material.schema.json` und
+`material.pbrMetallicRoughness.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
+
+1 neuer `@Test`; insgesamt 1083 Kotlin-Tests, JS 236/236.
+
+## Image-URIs und optionale MIME-Typen
+
+Der Abgleich mit `image.schema.json` bestaetigt: `uri` und `bufferView` sind
+ausschliesslich alternative Bildquellen; bei `bufferView` ist `mimeType`
+erforderlich. Der Parser pruefte bereits diese Exklusivitaet und die MIME-
+Pflicht, aber behandelte eine URI nur als nicht-leeren String. Ausserdem wurde
+ein falsch typisiertes, optionales `mimeType` bei URI-Bildern ignoriert.
+
+Image-URIs werden jetzt syntaktisch als URI-Referenzen geprueft; relative
+Referenzen und `data:`-URIs bleiben zulaessig. Wenn `mimeType` angegeben ist,
+muss es ein nicht-leerer String sein. Tests decken ungueltige Zeichen und
+Prozent-Escapes, falsche Typen sowie gueltige relative und `data:`-Referenzen
+ab — ueber ByteArray- und Dateipfad-Parsing.
+
+Quelle: KhronosGroup/glTF 2.0, `image.schema.json`:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/image.schema.json
+
+1 neuer `@Test`; insgesamt 1084 Kotlin-Tests, JS 236/236.
+
+## KHR_texture_transform: Schema und UV-Override
+
+Die Erweiterungs-Spezifikation erlaubt `offset` und `scale` als VEC2-artige
+Zahlenfelder, `rotation` als Zahl und `texCoord` als nichtnegative Ganzzahl.
+Die Transformationswerte haben keine Wertebereichsbeschraenkung. Der optionale
+`texCoord`-Wert der Erweiterung ueberschreibt den Core-Wert der Texture-Info.
+
+Der Parser validiert jetzt die Erweiterungsobjekte, Vektorlaengen, endlichen
+Zahlenwerte und den Override-Index. Bei der Materialpruefung wird fuer das
+erforderliche `TEXCOORD_n` der Override verwendet; ohne ihn gilt der Core-Wert
+mit Default `0`. Unbekannte Texture-Info-Erweiterungen bleiben tolerant.
+Regressionen pruefen fehlerhafte und gueltige Erweiterungsfelder sowie den
+Fall, in dem der Override ein fehlendes Core-UV-Set ersetzt.
+
+Quelle: KhronosGroup, `KHR_texture_transform` (inkl. Schema):
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform
+
+1 neuer `@Test`; insgesamt 1085 Kotlin-Tests, JS 236/236.
+
+## KHR_texture_basisu-Quelle im Texture-Extension-Objekt
+
+Der Abgleich der Khronos-Erweiterung `KHR_texture_basisu` ergab eine Luecke in
+der Referenzpruefung: der Core-`texture.source` und `sampler` wurden bereits
+auf vorhandene Indizes geprueft, aber der alternative Bildindex unter
+`texture.extensions.KHR_texture_basisu.source` blieb unkontrolliert. Die
+Erweiterung erlaubt KTX-v2-Bilder und kann mit einem Core-Quellbild als
+Fallback oder ohne dieses Core-Fallback verwendet werden. Ohne Core-Fallback muss
+die Erweiterung laut Spezifikation sowohl in `extensionsUsed` als auch in
+`extensionsRequired` deklariert sein.
+
+Der Parser validiert jetzt, falls `KHR_texture_basisu` angegeben ist, dessen
+Objektform sowie den erforderlichen `source`-Index gegen die Image-Liste. Auch
+der allgemeine `texture.extensions`-Wert muss ein Objekt sein. Damit bleiben
+sowohl Extension-only-Texturen als auch Texturen mit PNG/JPEG-Fallback gueltig;
+fehlende, falsch typisierte und ausserhalb der Image-Liste liegende Quellen
+werden abgelehnt. Der Inhalt der KTX-Datei selbst (KTX-Header, DFD, KTX-Metadaten)
+wird nicht geparst und ist weiterhin ausserhalb dieser JSON-Referenzvalidierung.
+
+Quelle: KhronosGroup/glTF `KHR_texture_basisu` README und Schema
+`texture.KHR_texture_basisu.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_basisu
+
+1 neuer `@Test`; insgesamt 1086 Kotlin-Tests.
+
+## Root-Erweiterungsdeklarationen
+
+Der Khronos-Root-Schema-Abgleich fuer `extensionsUsed` und
+`extensionsRequired` bestaetigt: beide optionalen Felder sind Arrays aus
+Strings, muessen — falls vorhanden — mindestens einen Eintrag enthalten und
+duerfen keine Duplikate enthalten. Die Spezifikation verlangt ausserdem, dass
+jede erforderliche Erweiterung auch in `extensionsUsed` aufgefuehrt ist.
+
+Der Parser prueft diese Feldtypen, Mindestlaenge, Eindeutigkeit und die
+Teilmenge-Beziehung jetzt vor der weiteren GLB-Validierung. Unbekannte
+Erweiterungsnamen bleiben erlaubt; es wird nicht versucht, ihren Inhalt zu
+interpretieren. Regressionen umfassen kaputte Feldtypen, leere Arrays,
+Nicht-String-Elemente, Duplikate, fehlende Deklarationen erforderlicher
+Erweiterungen sowie gueltige optionale und required/used-Kombinationen.
+
+Quellen: KhronosGroup `glTF.schema.json` (`extensionsUsed` und
+`extensionsRequired`, inklusive `uniqueItems`/`minItems`) und glTF 2.0
+Specification (required extensions muessen auch als used deklariert sein):
+https://github.com/KhronosGroup/glTF/tree/main/specification/2.0/schema
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc
+
+1 neuer `@Test`; insgesamt 1087 Kotlin-Tests.
+
+## Material-Extensions: emissive strength und IOR
+
+Der Schema- und Spezifikationsabgleich fuer `KHR_materials_emissive_strength`
+ergibt einen optionalen Zahlenwert `emissiveStrength` mit Minimum 0 und ohne
+Obergrenze. `KHR_materials_ior.ior` ist ebenfalls optional; erlaubt sind exakt
+0 (der Spec-Gloss-Compatibilitaetsmodus) oder Werte ab 1, ohne obere Grenze.
+Beide Extensions muessen als Objekte angegeben sein. Die Spezifikation schliesst
+`KHR_materials_emissive_strength` zusammen mit `KHR_materials_unlit` aus;
+`KHR_materials_ior` ist sowohl mit `KHR_materials_unlit` als auch mit
+`KHR_materials_pbrSpecularGlossiness` inkompatibel.
+
+Der Parser validiert jetzt Objektformen, endliche Zahlen, die erlaubten
+Wertebereiche und die genannten Extension-Konflikte. Er fuegt keine
+physikalischen Obergrenzen fuer IOR oder Emissionsstaerke hinzu. Tests decken
+negative bzw. zwischen 0 und 1 liegende Werte, falsche JSON-Typen, nicht-endliche
+Zahlen, Konflikte und gueltige Werte 0, 1 und >2 ab.
+
+Quellen: KhronosGroup `KHR_materials_emissive_strength` und
+`KHR_materials_ior` READMEs sowie jeweilige Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_emissive_strength
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_ior
+
+1 neuer `@Test`; insgesamt 1088 Kotlin-Tests.
+
+## Material-Extensions: transmission und volume
+
+Der Khronos-Abgleich fuer `KHR_materials_transmission` bestaetigt
+`transmissionFactor` im geschlossenen Intervall [0,1]. `transmissionTexture`
+ist ein `textureInfo`-Objekt. `KHR_materials_volume` erlaubt ein nicht-negatives
+`thicknessFactor`, ein strikt positives `attenuationDistance`, ein dreiteiliges
+`attenuationColor` im Bereich [0,1] sowie `thicknessTexture` als `textureInfo`.
+Beide Erweiterungen schliessen `KHR_materials_unlit` und
+`KHR_materials_pbrSpecularGlossiness` aus. Die Volume-Erweiterung setzt in ihrer
+Beschreibung eine durchlaessige Oberflaeche voraus, schreibt aber nicht
+`KHR_materials_transmission` als einzig moegliche Abhaengigkeit vor; daher wird
+keine solche starre Abhaengigkeit erzwungen.
+
+Der Parser validiert die Zahlenfelder und Extension-Objekte, prueft beide
+Texture-Info-Referenzen gegen die Texturliste und nimmt deren UV-Set in die
+`TEXCOORD_n`-Pflicht jedes verwendenden Primitives auf. Tests decken falsche
+Typen, Werte ausserhalb der Grenzen, falsche Referenzen, Extension-Konflikte
+sowie fehlende/vorhandene UV-Attribute ab. Keine nicht spezifizierten
+Obergrenzen werden hinzugefuegt.
+
+Quellen: KhronosGroup `KHR_materials_transmission` und `KHR_materials_volume`
+READMEs und Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_transmission
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_volume
+
+1 neuer `@Test`; insgesamt 1089 Kotlin-Tests.
+
+## KHR_materials_clearcoat
+
+Das Khronos-Schema definiert `clearcoatFactor` und
+`clearcoatRoughnessFactor` als Zahlen in [0,1]. `clearcoatTexture`,
+`clearcoatRoughnessTexture` und `clearcoatNormalTexture` sind optionale
+Texture-Info-Objekte; beim Normal-Map-Objekt ist zusaetzlich das optionale
+`scale`-Feld eine Zahl ohne Wertebereichsgrenze. Die Extension darf nicht mit
+`KHR_materials_unlit` oder `KHR_materials_pbrSpecularGlossiness` kombiniert
+werden.
+
+Alle drei Texture-Infos werden jetzt auf Form und Texturreferenz geprueft und
+ihre effektiven UV-Sets werden fuer die Mesh-Pruefung beruecksichtigt. Eine
+Clearcoat-Normalmap verlangt ausserdem Tangentialraum: laut Extension genuegen
+`NORMAL` und `TANGENT` am Primitive oder eine Core-`normalTexture` am Material.
+Diese harte Regel ist implementiert; die Empfehlung, bei vorhandenen beiden
+Normalmaps dieselben UV-Sets zu waehlen, bleibt ein SHOULD und wird nicht als
+Fehler erzwungen.
+
+Regressionen decken Wertebereiche, JSON-Typen, kaputte Texturreferenzen,
+Normal-Scale, inkompatible Extensions, UV-Pflicht und fehlenden Tangentialraum
+ab. Negative `scale`-Werte bleiben erlaubt, weil das Schema keine Untergrenze
+festlegt.
+
+Quelle: KhronosGroup `KHR_materials_clearcoat` README und
+`material.KHR_materials_clearcoat.schema.json`:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_clearcoat
+
+1 neuer `@Test`; insgesamt 1090 Kotlin-Tests.
+
+## Material-Extensions: sheen und anisotropy
+
+`KHR_materials_sheen` definiert `sheenColorFactor` als drei Werte in [0,1],
+`sheenRoughnessFactor` in [0,1] und zwei optionale Texture-Info-Objekte fuer
+Farbe und Rauheit. `KHR_materials_anisotropy` definiert `anisotropyStrength`
+in [0,1], eine endliche `anisotropyRotation` ohne Schema-Wertebereich sowie
+eine optionale anisotropy-Textur. Beide Erweiterungen sind laut Khronos mit
+`KHR_materials_unlit` und `KHR_materials_pbrSpecularGlossiness` inkompatibel.
+
+Der Parser prueft die numerischen Felder, Objektformen und Texturreferenzen.
+UV-Sets der Sheen- und Anisotropy-Texturen muessen vom Primitive geliefert
+werden. Anisotropy verlangt, wie Clearcoat-Normalmapping, Tangentialraum via
+`NORMAL` + `TANGENT` oder eine Core-`normalTexture`. Fuer Rotation werden keine
+Schein-Grenzen etwa auf [0, 2*pi] erzwungen; negative und grosse endliche Werte
+bleiben zulaessig.
+
+Regressionen pruefen Faktorgrenzen und Typen, nicht-endliche Werte, fehlende
+Texturreferenzen, die verbotenen Kombinationen, UV-Pflicht und die
+Tangentialraum-Anforderung. Sheen und Clearcoat koennen laut Sheen-Spezifikation
+zusammen verwendet werden; diese Kombination bleibt gueltig.
+
+Quellen: KhronosGroup `KHR_materials_sheen` und `KHR_materials_anisotropy`
+READMEs sowie jeweilige Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_sheen
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_anisotropy
+
+1 neuer `@Test`; insgesamt 1091 Kotlin-Tests.
+
+## Material-Extensions: specular und iridescence
+
+`KHR_materials_specular.specularFactor` liegt in [0,1].
+`specularColorFactor` ist ein dreiteiliges, nicht-negatives RGB-Array — anders
+als viele andere Material-Farbwerte setzt das Schema hier keine Obergrenze 1.
+Die zugehoerigen `specularTexture`- und `specularColorTexture`-Werte sind
+optionale Texture-Infos.
+
+`KHR_materials_iridescence` definiert `iridescenceFactor` in [0,1],
+`iridescenceIor` mit Minimum 1 sowie nicht-negative
+`iridescenceThicknessMinimum` und `iridescenceThicknessMaximum`. Die
+Spezifikation erlaubt explizit, dass die Minimum-Dicke groesser als die
+Maximum-Dicke ist; der Parser erzwingt daher keine Reihenfolge. Beide
+Iridescence-Texturen und beide Specular-Texturen werden referenziell geprueft
+und ihre UV-Sets muessen am Primitive vorhanden sein.
+
+Beide Erweiterungen sind mit `KHR_materials_unlit` und
+`KHR_materials_pbrSpecularGlossiness` inkompatibel. Sie koennen untereinander
+kombiniert werden; auch Specular-Farbwerte groesser 1 und umgekehrte
+Iridescence-Dickenbereiche bleiben nach Schema zulaessig.
+
+Regressionen decken Typen, Grenzen, endliche Zahlen, Texturreferenzen,
+Inkompatibilitaeten und erforderliche UV-Sets ab.
+
+Quellen: KhronosGroup `KHR_materials_specular` und
+`KHR_materials_iridescence` READMEs und jeweilige Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_specular
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_iridescence
+
+1 neuer `@Test`; insgesamt 1092 Kotlin-Tests.
+
+## Material-Extensions: diffuse transmission und dispersion
+
+`KHR_materials_diffuse_transmission` legt `diffuseTransmissionFactor` und
+alle drei Komponenten von `diffuseTransmissionColorFactor` auf [0,1] fest.
+`diffuseTransmissionTexture` sowie `diffuseTransmissionColorTexture` sind
+optionale Core-Texture-Infos. Beide Referenzen und deren effektive UV-Sets
+werden geprueft. Die Extension ist laut Khronos inkompatibel mit
+`KHR_materials_unlit` und `KHR_materials_pbrSpecularGlossiness`; sie kann
+hingegen zusammen mit Transmission und Volume verwendet werden.
+
+`KHR_materials_dispersion.dispersion` hat im Schema nur ein Minimum von 0,
+keine Obergrenze. Khronos beschreibt Werte [0,1] als realistisch, laesst aber
+auch groessere endliche Werte ausdruecklich zu (z. B. 2.04 fuer Rutile). Die
+Extension baut auf `KHR_materials_volume` auf; sie ist inkompatibel mit Unlit
+und SpecularGlossiness. Der Parser erzwingt daher Volume am selben Material,
+lehnt negative/nicht-endliche Dispersion ab und akzeptiert grosse endliche
+Werte. Keine Textur- oder UV-Regel existiert fuer Dispersion selbst.
+
+`KHR_materials_retroreflection` ist eine neue, inzwischen ratifizierte
+Khronos-Erweiterung. `retroreflectionFactor` liegt in [0,1],
+`retroreflectionTexture` ist eine optionale Core-Texture-Info mit roten
+Kanalwerten. Der Parser prueft Faktor, Referenz und UV-Set; unlit und
+SpecularGlossiness sind laut Schema inkompatibel. Fuer die Textur werden keine
+zusaetzlichen Kanal- oder Wertebereichsgrenzen auf die Texturinfo erfunden.
+
+Regressionen decken Typen, Unter-/Obergrenzen, Texturreferenzen,
+Inkompatibilitaeten, das Volume-Erfordernis, gueltige Dispersionen groesser 1,
+Retroreflection-Faktor und UV-Pflichten fuer die Texturen ab.
+
+Quellen: KhronosGroup `KHR_materials_diffuse_transmission`,
+`KHR_materials_dispersion` und `KHR_materials_retroreflection` READMEs und
+Material-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_diffuse_transmission
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_dispersion
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_retroreflection
+
+1 neuer `@Test`; insgesamt 1093 Kotlin-Tests.
+
+## Material-Varianten und unlit
+
+`KHR_materials_variants` ist eine Root-/Mesh-Primitive-Erweiterung. Das Root-
+Objekt verlangt ein nicht-leeres `variants`-Array mit Objekten und String-
+`name`; leere Namen sind gemaess JSON-Schema zulaessig. Primitive-Mappings
+verlangen mindestens einen Eintrag, eine vorhandene Materialreferenz und
+nicht-leere Variant-IDs. Variant-IDs muessen gueltig und innerhalb eines
+Mappings eindeutig sein; zusaetzlich schreibt die README vor, dass jede
+Variant-ID ueber das gesamte Mapping-Array der Primitive hoechstens einmal
+verwendet wird. Diese Cross-Referenzen und Einmaligkeitsregeln sind nun
+validiert.
+
+`KHR_materials_unlit` fuegt keine Properties hinzu und ist effektiv ein
+Objekt-Flag. Das Schema erlaubt zwar zusaetzliche Eintraege, daher werden sie
+nicht als Fehler verworfen; der Extension-Wert selbst muss jedoch ein Objekt
+sein. Die Unlit-/PBR-Konflikte anderer Material-Extensions bleiben separat
+validiert.
+
+Regressionen pruefen fehlerhafte Root- und Primitive-Objekte, Pflichtfelder,
+leere Listen, Material-/Variant-Referenzen, doppelte Variant-IDs innerhalb
+und zwischen Mappings, die Root-Abhaengigkeit sowie erlaubte leere Namen und
+Unlit-Objektzusatzdaten.
+
+Quellen: KhronosGroup `KHR_materials_variants` und `KHR_materials_unlit`
+READMEs und Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_variants
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_unlit
+
+1 neuer `@Test`; insgesamt 1094 Kotlin-Tests.
+
+## Archiviertes Specular-Glossiness-Materialmodell
+
+`KHR_materials_pbrSpecularGlossiness` ist im Khronos-Repository als ratifiziert,
+aber archiviert und durch `KHR_materials_specular` abgeloest markiert. Fuer
+Kompatibilitaet mit Altdateien validiert der Parser trotzdem das Schema:
+`diffuseFactor` ist RGBA mit vier Komponenten in [0,1], `specularFactor` RGB
+mit drei Komponenten in [0,1], `glossinessFactor` liegt in [0,1].
+`diffuseTexture` und `specularGlossinessTexture` sind optionale Texture-Infos;
+Referenzen und effektive UV-Sets werden geprueft.
+
+Wichtig ist die Abgrenzung zur neuen `KHR_materials_specular`: deren
+`specularColorFactor` erlaubt Werte groesser als 1, waehrend das archivierte
+Workflow-Schema fuer `specularFactor` explizit [0,1] vorgibt. Die jeweiligen
+Regeln bleiben getrennt implementiert.
+
+Regressionen decken falsche Objekt-/Arrayformen, Komponentenanzahlen,
+Nichtzahlen, Werte ausserhalb der Grenzen, Texturreferenzen und fehlende UVs
+ab; Minimalobjekt und Grenzwerte bleiben gueltig.
+
+Quellen: KhronosGroup archiviertes `KHR_materials_pbrSpecularGlossiness`
+README und Schema:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Archived/KHR_materials_pbrSpecularGlossiness/schema/glTF.KHR_materials_pbrSpecularGlossiness.schema.json
+
+1 neuer `@Test`; insgesamt 1095 Kotlin-Tests.
+
+## KHR_lights_punctual
+
+Root-Erweiterung `KHR_lights_punctual` verlangt ein nicht-leeres
+`lights`-Array. Jede Lichtdefinition braucht ein `type`-Stringfeld; im
+Khronos-JSON-Schema gibt es neben den bekannten Werten auch einen generischen
+String-Zweig, deshalb wird kein geschlossener Enum erzwungen. `color` ist ein
+RGB-Vektor in [0,1], `intensity` eine endliche Zahl >= 0 ohne Obergrenze.
+`range` muss positiv sein und ist laut Erweiterung nur fuer Punkt- und
+Spot-Lichter zulaessig.
+
+Spot-Lichter muessen ein `spot`-Objekt haben. `innerConeAngle` ist >= 0 und
+kleiner als PI/2; `outerConeAngle` ist > 0 und <= PI/2; ausserdem muss der
+innere Winkel kleiner als der aeussere sein. Nicht vorhandene Winkel behalten
+die Schema-Defaults 0 und PI/4. Die Node-Erweiterung verlangt ein `light`-
+Indexfeld, dessen Referenz auf eine Root-Lichtdefinition geprueft wird.
+
+Regressionen decken Schemaobjekte, Farb- und Intensitaetsgrenzen, fehlende
+Spotdaten, Winkelgrenzen, Range-Beschraenkungen und gueltige bzw. ungueltige
+Node-Referenzen ab. Ein unbekannter, aber schema-konformer Typstring bleibt
+erlaubt, sofern keine type-abhaengige Range gesetzt wird.
+
+Quellen: KhronosGroup `KHR_lights_punctual` README sowie Root-, Light-, Spot-
+und Node-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_lights_punctual
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/glTF.KHR_lights_punctual.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/light.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/light.spot.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_lights_punctual/schema/node.KHR_lights_punctual.schema.json
+
+1 neuer `@Test`; insgesamt 1096 Kotlin-Tests.
+
+## KHR_node_visibility, hoverability und selectability
+
+Die drei ratifizierten Node-Erweiterungen verwenden jeweils ein optionales
+Boolean: `visible`, `hoverable` bzw. `selectable` (alle Standardwert `true`).
+Die Schemata erlauben weitere Properties, deshalb werden diese nicht als
+Fehler abgelehnt. Der Parser prueft, dass Extension-Werte Objekte und die
+benannten Eigenschaften, sofern vorhanden, echte JSON-Booleans sind.
+
+Die jeweilige hierarchische Vererbung wird nicht als statische Schema-
+Bedingung behandelt: die Spezifikation macht die Eigenschaften durch
+`KHR_animation_pointer` veraenderbar und beschreibt ihre Wirkung zur Laufzeit.
+
+Regressionen pruefen alle drei Extensions auf falsche Typen, fehlende
+optionale Werte, beide Booleschen Werte und erlaubte Zusatzfelder.
+
+Quellen: KhronosGroup READMEs und Node-Schemas:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_node_visibility
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_node_visibility/schema/node.KHR_node_visibility.schema.json
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_node_hoverability
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_node_hoverability/schema/node.KHR_node_hoverability.schema.json
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_node_selectability
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_node_selectability/schema/node.KHR_node_selectability.schema.json
+
+1 neuer `@Test`; insgesamt 1097 Kotlin-Tests.
+
+## KHR_animation_pointer
+
+Die ratifizierte Erweiterung erlaubt Animationsziele fuer mutierbare glTF-
+Eigenschaften. Das Channel-Target muss `path: "pointer"` enthalten, die
+Extension `KHR_animation_pointer` ein Objekt mit einem nicht-leeren JSON Pointer
+im RFC 6901-Format; `node` darf bei diesem Target nicht gesetzt sein. Der
+Pointer muss auf eine im Asset definierte mutable Eigenschaft zeigen. Der
+Parser loest RFC-6901-Tokens inklusive `~0`/`~1` auf und begrenzt bekannte
+Targets auf mutable Pfade aus dem Khronos Asset Object Model (Core-TRS,
+Materialfaktoren, morph weights, Licht- und Material-Extensions). Vector- und
+Scalar-Typen werden aus diesen Pfadtemplates abgeleitet statt aus der zufaelligen
+JSON-Arraylaenge. Float-Properties duerfen FLOAT- und laut Extension erlaubte
+Integer-Accessor-Komponenten verwenden; boolesche Ziele verlangen
+SCALAR/UNSIGNED_BYTE mit STEP-Interpolation. `float[]`-Targets wie Node-Weights
+verwenden SCALAR-Ausgaben mit der passenden Wertezahl pro Keyframe. Bekannte
+Schema-Defaults (u. a. PBR-Faktoren, Node-TRS, Morph-Weights und Node-Behavior)
+werden beruecksichtigt. Doppelte Ziele einschliesslich der gleichzeitigen
+Adressierung eines Arrays und seiner Elemente werden abgelehnt.
+
+Die Pruefung bleibt statische GLB-Validierung, keine vollstaendige
+Implementierung des Asset Object Model: nicht jeder optionale Default aller
+Kamera- und Extension-Pfade wird aufgeloest; Animation-Outputwerte werden nicht
+fuer jede Property gegen alle semantischen Wertebereiche validiert. Werte in
+`extras` bleiben anwendungsspezifisch und werden nur anhand ihrer vorhandenen
+JSON-Form klassifiziert. Read-only `int`- und `ref`-Pfade des Object Models sind
+keine unterstuetzten Animationsziele.
+
+Regressionen decken Materialfaktoren einschliesslich PBR- und IOR-Defaults,
+boolesche Node-Properties, einen Integer-Accessor fuer Float-Daten, app-
+spezifische numerische Arrays, Pointer-Format/-Aufloesung, ungueltige bzw.
+immutable Ziele, unpassende Outputtypen, `target.node` und doppelte Ziele ab.
+
+Quellen: KhronosGroup `KHR_animation_pointer` README, Target-Extension-Schema
+und glTF Asset Object Model:
+https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_animation_pointer
+https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_animation_pointer/schema/animation.channel.target.KHR_animation_pointer.schema.json
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/ObjectModel.adoc
+
+1 neuer `@Test`; insgesamt 1098 Kotlin-Tests.
+
+## 187. Buffer-Laengen und externe Buffer-IRIs muessen schema-konform sein
+
+### Befund
+
+Das Khronos-Buffer-Schema verlangt fuer `byteLength` eine positive ganze
+Zahl. Die Parserpruefung akzeptierte bisher `0`; fuer Buffer ab Index 1 wurde
+zwar ein URI-String verlangt, dessen `iri-reference`-Syntax aber nicht
+validiert. Damit konnten ein leer deklarierter Buffer und malformed relative
+URIs als gueltig durchgehen.
+
+### Fix und Regressionen
+
+`byteLength` muss jetzt mindestens 1 sein. Externe Buffer-URIs werden mit dem
+vorhandenen IRI-Referenz-Parser geprueft; relative Pfade wie `external.bin`
+bleiben zulaessig. Die bestehenden Buffer-Regressionen decken nun auch
+`byteLength: 0` und einen URI mit Leerzeichen ueber ByteArray- und Datei-
+Parser ab.
+
+Quelle: KhronosGroup glTF 2.0 `buffer.schema.json` (Minimum 1 und Format
+`iri-reference`):
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/buffer.schema.json
+
+Keine neue `@Test`-Methode; insgesamt 1098 Kotlin-Tests.
+
+## 188. Integer-Properties akzeptieren ganze Dezimal- und Exponentnotation
+
+### Befund
+
+glTF-Spezifikation 2.0 Abschnitt 2.7 erlaubt fuer Properties mit Integer-
+Schema-Typ auch JSON-Zahlen wie `100.0` und `1e2`, sofern der mathematische
+Wert ganzzahlig ist. Die gemeinsame Parser-Hilfe las Integer-Properties bisher
+nur mit einem ganzzahligen Textparser ein und lehnte diese zulaessigen Formen
+ab. Das betraf unter anderem Buffer-Laengen, Indizes, Accessor-Felder,
+Komponententypen, Counts und Offsets.
+
+### Fix und Regressionstest
+
+Die zentrale `longOrNull`-Konvertierung nutzt nun exakte Dezimalarithmetik:
+Dezimal- und Exponentnotation werden akzeptiert, wenn ihr Wert ohne
+Rundungsverlust in `Long` darstellbar ist. Nicht-ganzzahlige Werte und
+Ueberlaeufe bleiben ungueltig. Die neue Regression prueft Buffer-Laenge,
+Buffer-/View-/Accessor-Referenzen, Offset, Komponententyp und Count in
+Integer-aequivalenter Schreibweise sowie einen fractional Buffer-Wert; beide
+Parser-Einstiege werden verwendet.
+
+Quelle: KhronosGroup glTF 2.0, Abschnitt „JSON Encoding“, Regel zu Properties
+mit Integer-Typ:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#json-encoding
+
+1 neuer `@Test`; insgesamt 1099 Kotlin-Tests.

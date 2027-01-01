@@ -169,6 +169,33 @@ class GlbParserFileTest {
         return bytes
     }
 
+    private fun sparsePrimitiveIndexGlb(
+        baseIndices: ByteArray,
+        sparseIndex: Int,
+        replacementValue: Int
+    ): ByteArray {
+        require(baseIndices.size == 3)
+        val json = """
+            {"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+             "bufferViews":[{"buffer":0,"byteLength":36,"target":34962},
+                            {"buffer":0,"byteOffset":36,"byteLength":3,"target":34963},
+                            {"buffer":0,"byteOffset":40,"byteLength":1},
+                            {"buffer":0,"byteOffset":44,"byteLength":1}],
+             "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                          {"bufferView":1,"componentType":5121,"count":3,"type":"SCALAR",
+                           "sparse":{"count":1,"indices":{"bufferView":2,"componentType":5121},
+                                     "values":{"bufferView":3}}}],
+             "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}
+        """.trimIndent()
+        val bytes = glbBytes(json, binSize = 48)
+        val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+        val binOffset = 20 + jsonLength + 8
+        baseIndices.copyInto(bytes, binOffset + 36)
+        bytes[binOffset + 40] = sparseIndex.toByte()
+        bytes[binOffset + 44] = replacementValue.toByte()
+        return bytes
+    }
+
     private fun indexedPrimitiveGlb(
         indexBytes: ByteArray,
         componentType: Int = 5121,
@@ -280,6 +307,13 @@ class GlbParserFileTest {
 
     @Test
     fun `embedded buffer length must fit the padded BIN chunk`() {
+        val emptyBuffer = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":0}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(emptyBuffer).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(emptyBuffer)).parseStatus)
+
         val json = """{"asset":{"version":"2.0"},"buffers":[{"byteLength":68}]}"""
         val malformed = glbBytes(json, binSize = 64)
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(malformed).parseStatus)
@@ -306,7 +340,31 @@ class GlbParserFileTest {
     }
 
     @Test
-    fun `non first GLB buffers must declare an external URI`() {
+    fun `integer glTF fields accept integral decimal and exponent notation`() {
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4.0}],"bufferViews":[{"buffer":0e0,"byteOffset":0.0,"byteLength":4e0}],"accessors":[{"bufferView":0.0,"componentType":5126e0,"count":1.0,"type":"SCALAR","min":[0],"max":[0]}]}""",
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        val fractional = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4.5}]}""",
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(fractional).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(fractional)).parseStatus)
+    }
+
+    @Test
+    fun `non first GLB buffers must declare a valid external URI`() {
+        val malformedUri = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4},{"uri":"bad uri","byteLength":4}]}""",
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(malformedUri).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(malformedUri)).parseStatus)
+
         val missingUri = glbBytes(
             """
                 {"asset":{"version":"2.0"},
@@ -358,6 +416,72 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `inverse bind matrices require finite values and affine final row`() {
+        fun matrixGlb(values: FloatArray): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":64}],
+                     "bufferViews":[{"buffer":0,"byteLength":64}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"MAT4"}],
+                     "skins":[{"joints":[0],"inverseBindMatrices":0}]}
+                """.trimIndent(),
+                binSize = 64
+            )
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(20 + jsonLength + 8)
+                values.forEach { putFloat(it) }
+            }
+            return bytes
+        }
+
+        val identity = FloatArray(16).also { it[0] = 1f; it[5] = 1f; it[10] = 1f; it[15] = 1f }
+        val invalidMatrices = listOf(
+            identity.copyOf().also { it[0] = Float.NaN },
+            identity.copyOf().also { it[3] = 0.01f },
+            identity.copyOf().also { it[7] = Float.POSITIVE_INFINITY },
+            identity.copyOf().also { it[15] = 0f }
+        )
+        val valid = matrixGlb(identity)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        invalidMatrices.forEach { values ->
+            val bytes = matrixGlb(values)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        fun sparseMatrixGlb(values: FloatArray): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":68}],
+                     "bufferViews":[{"buffer":0,"byteLength":1},
+                                    {"buffer":0,"byteOffset":4,"byteLength":64}],
+                     "accessors":[{"componentType":5126,"count":1,"type":"MAT4",
+                       "sparse":{"count":1,"indices":{"bufferView":0,"componentType":5121},
+                                 "values":{"bufferView":1}}}],
+                     "skins":[{"joints":[0],"inverseBindMatrices":0}]}
+                """.trimIndent(),
+                binSize = 68
+            )
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(20 + jsonLength + 8)
+                put(0)
+                position(20 + jsonLength + 8 + 4)
+                values.forEach { putFloat(it) }
+            }
+            return bytes
+        }
+        val sparseValid = sparseMatrixGlb(identity)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(sparseValid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(sparseValid)).parseStatus)
+        val sparseInvalid = sparseMatrixGlb(identity.copyOf().also { it[15] = 0f })
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(sparseInvalid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(sparseInvalid)).parseStatus)
+    }
+
+    @Test
     fun `inverse bind matrix views cannot define stride or GPU target`() {
         val invalidProperties = listOf(
             "\"byteStride\":64",
@@ -389,6 +513,13 @@ class GlbParserFileTest {
             """.trimIndent(),
             binSize = 128
         )
+        val binStart = 20 + ByteBuffer.wrap(extraMatrices).order(ByteOrder.LITTLE_ENDIAN).getInt(12) + 8
+        val extraMatrixData = ByteBuffer.wrap(extraMatrices).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(2) { index ->
+            extraMatrixData.position(binStart + index * 64)
+            FloatArray(16).also { it[0] = 1f; it[5] = 1f; it[10] = 1f; it[15] = 1f }
+                .forEach { extraMatrixData.putFloat(it) }
+        }
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(extraMatrices).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extraMatrices)).parseStatus)
 
@@ -443,9 +574,9 @@ class GlbParserFileTest {
     fun `primitive topology enforces vertex minimums and group sizes`() {
         val validCounts = listOf(
             0 to listOf(1),
-            1 to listOf(2),
-            2 to listOf(2),
-            3 to listOf(2, 4),
+            1 to listOf(2, 4),
+            2 to listOf(2, 3),
+            3 to listOf(2, 3, 4),
             4 to listOf(3, 6),
             5 to listOf(3),
             6 to listOf(3)
@@ -463,9 +594,9 @@ class GlbParserFileTest {
         }
 
         val invalidCounts = listOf(
-            1 to listOf(1),
+            1 to listOf(1, 3),
             2 to listOf(1),
-            3 to listOf(1, 3),
+            3 to listOf(1),
             4 to listOf(1, 2, 4),
             5 to listOf(1, 2),
             6 to listOf(1, 2)
@@ -597,6 +728,7 @@ class GlbParserFileTest {
         val validSkinAttributes = makeGlb(
             "\"JOINTS_0\":1,\"WEIGHTS_0\":2",
             "{\"bufferView\":1,\"componentType\":5121,\"count\":1,\"type\":\"VEC4\"}",
+            byteStride = 12,
             additionalAccessors = ",{\"bufferView\":1,\"componentType\":5123,\"count\":1,\"type\":\"VEC4\",\"normalized\":true}"
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validSkinAttributes).parseStatus)
@@ -623,6 +755,7 @@ class GlbParserFileTest {
         val contiguousTexcoords = makeGlb(
             "\"TEXCOORD_0\":1,\"TEXCOORD_1\":2",
             "{\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\"}",
+            byteStride = 12,
             additionalAccessors = ",{\"bufferView\":1,\"componentType\":5126,\"count\":1,\"type\":\"VEC2\"}"
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(contiguousTexcoords).parseStatus)
@@ -765,6 +898,1030 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `material factors and modes follow the core schema`() {
+        val invalidMaterials = listOf(
+            """{"alphaMode":1}""",
+            """{"doubleSided":"true"}""",
+            """{"alphaCutoff":-0.1}""",
+            """{"alphaCutoff":1e10000}""",
+            """{"emissiveFactor":[0,0]}""",
+            """{"emissiveFactor":[0,-0.1,1]}""",
+            """{"emissiveFactor":[0,0,1.01]}""",
+            """{"pbrMetallicRoughness":{"baseColorFactor":[1,1,1]}}""",
+            """{"pbrMetallicRoughness":{"baseColorFactor":[1,-0.1,1,1]}}""",
+            """{"pbrMetallicRoughness":{"metallicFactor":1.01}}""",
+            """{"pbrMetallicRoughness":{"roughnessFactor":-0.1}}""",
+            """{"pbrMetallicRoughness":[]}"""
+        )
+        invalidMaterials.forEach { material ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"materials":[$material]}""",
+                binSize = 0
+            )
+            assertEquals("Expected invalid material: $material", GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals("Expected invalid material file: $material", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[
+               {"alphaMode":"CUSTOM","alphaCutoff":1.5,"doubleSided":true,
+                "emissiveFactor":[0,0.5,1],
+                "pbrMetallicRoughness":{"baseColorFactor":[0,0.5,1,1],
+                  "metallicFactor":0,"roughnessFactor":1}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
+    fun `extension declarations follow schema and required subset rules`() {
+        fun bytes(declarations: String? = null): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"}${declarations?.let { ",$it" }.orEmpty()}}""",
+            binSize = 0
+        )
+
+        val invalidDeclarations = listOf(
+            "\"extensionsUsed\":7",
+            "\"extensionsUsed\":[]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\",7]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\",\"KHR_mesh_quantization\"]",
+            "\"extensionsRequired\":\"KHR_mesh_quantization\"",
+            "\"extensionsRequired\":[]",
+            "\"extensionsRequired\":[\"KHR_mesh_quantization\"]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"EXT_missing\"]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\"],\"extensionsRequired\":[\"KHR_mesh_quantization\",\"KHR_mesh_quantization\"]"
+        )
+        invalidDeclarations.forEach { declarations ->
+            val invalid = bytes(declarations)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            null,
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\"]",
+            "\"extensionsUsed\":[\"KHR_mesh_quantization\",\"EXT_custom\"]," +
+                "\"extensionsRequired\":[\"KHR_mesh_quantization\"]"
+        ).forEach { declarations ->
+            val valid = bytes(declarations)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `emissive strength and IOR extension values follow Khronos rules`() {
+        fun bytes(extensions: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[{"extensions":$extensions}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensions = listOf(
+            "[]",
+            """{"KHR_materials_emissive_strength":true}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":"2"}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":-0.01}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":1e10000}}""",
+            """{"KHR_materials_ior":false}""",
+            """{"KHR_materials_ior":{"ior":"1.5"}}""",
+            """{"KHR_materials_ior":{"ior":0.5}}""",
+            """{"KHR_materials_ior":{"ior":-1}}""",
+            """{"KHR_materials_ior":{"ior":1e10000}}""",
+            """{"KHR_materials_ior":{"ior":1.5},"KHR_materials_unlit":{}}""",
+            """{"KHR_materials_ior":{},"KHR_materials_pbrSpecularGlossiness":{}}""",
+            """{"KHR_materials_emissive_strength":{},"KHR_materials_unlit":{}}"""
+        )
+        invalidExtensions.forEach { extensions ->
+            val invalid = bytes(extensions)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            """{"KHR_materials_emissive_strength":{}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":0}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":1e100}}""",
+            """{"KHR_materials_ior":{"ior":0}}""",
+            """{"KHR_materials_ior":{"ior":1}}""",
+            """{"KHR_materials_ior":{"ior":2.42}}""",
+            """{"KHR_materials_ior":{"ior":1e100}}""",
+            """{"KHR_materials_emissive_strength":{"emissiveStrength":5},"KHR_materials_ior":{"ior":1.5}}"""
+        ).forEach { extensions ->
+            val valid = bytes(extensions)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `transmission and volume extensions validate values and texture references`() {
+        fun materialGlb(extensions: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_transmission","KHR_materials_volume"],
+               "images":[{"uri":"texture.png"}],"textures":[{"source":0}],"materials":[{"extensions":$extensions}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensions = listOf(
+            """{"KHR_materials_transmission":true}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":"0.5"}}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":-0.01}}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":1.01}}""",
+            """{"KHR_materials_transmission":{"transmissionFactor":1e10000}}""",
+            """{"KHR_materials_transmission":{"transmissionTexture":[]}}""",
+            """{"KHR_materials_transmission":{"transmissionTexture":{"index":1}}}""",
+            """{"KHR_materials_volume":false}""",
+            """{"KHR_materials_volume":{"thicknessFactor":"1"}}""",
+            """{"KHR_materials_volume":{"thicknessFactor":-1}}""",
+            """{"KHR_materials_volume":{"thicknessFactor":1e10000}}""",
+            """{"KHR_materials_volume":{"attenuationDistance":0}}""",
+            """{"KHR_materials_volume":{"attenuationDistance":-1}}""",
+            """{"KHR_materials_volume":{"attenuationDistance":"2"}}""",
+            """{"KHR_materials_volume":{"attenuationColor":[1,1]}}""",
+            """{"KHR_materials_volume":{"attenuationColor":[0,1,1.01]}}""",
+            """{"KHR_materials_volume":{"attenuationColor":[0,"x",1]}}""",
+            """{"KHR_materials_volume":{"thicknessTexture":{"index":1}}}""",
+            """{"KHR_materials_volume":{},"KHR_materials_unlit":{}}""",
+            """{"KHR_materials_volume":{},"KHR_materials_pbrSpecularGlossiness":{}}""",
+            """{"KHR_materials_transmission":{},"KHR_materials_unlit":{}}""",
+            """{"KHR_materials_transmission":{},"KHR_materials_pbrSpecularGlossiness":{}}"""
+        )
+        invalidExtensions.forEach { extensions ->
+            val invalid = materialGlb(extensions)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        val valid = materialGlb(
+            """{"KHR_materials_transmission":{"transmissionFactor":1,"transmissionTexture":{"index":0}},
+               "KHR_materials_volume":{"thicknessFactor":1e100,"thicknessTexture":{"index":0},
+                 "attenuationDistance":0.0001,"attenuationColor":[0,0.5,1]}}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        fun meshGlb(attributes: String): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_transmission"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"texture.png"}],"textures":[{"source":0}],
+                 "materials":[{"extensions":{"KHR_materials_transmission":{"transmissionTexture":{"index":0,"texCoord":1}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        val presentUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(presentUv)).parseStatus)
+    }
+
+    @Test
+    fun `clearcoat material extension validates factors maps and tangent space`() {
+        fun simpleGlb(extension: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"coat.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"KHR_materials_clearcoat":$extension}}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensions = listOf(
+            "[]",
+            "true",
+            """{"clearcoatFactor":"0.5"}""",
+            """{"clearcoatFactor":-0.01}""",
+            """{"clearcoatFactor":1.01}""",
+            """{"clearcoatFactor":1e10000}""",
+            """{"clearcoatRoughnessFactor":"0.5"}""",
+            """{"clearcoatRoughnessFactor":-1}""",
+            """{"clearcoatRoughnessFactor":1.1}""",
+            """{"clearcoatTexture":[]}""",
+            """{"clearcoatTexture":{"index":1}}""",
+            """{"clearcoatRoughnessTexture":{"index":1}}""",
+            """{"clearcoatNormalTexture":{"index":1}}""",
+            """{"clearcoatNormalTexture":{"index":0,"scale":"1"}}""",
+            """{"clearcoatNormalTexture":{"index":0,"scale":1e10000}}"""
+        )
+        invalidExtensions.forEach { extension ->
+            val invalid = simpleGlb(extension)
+            assertEquals("Invalid clearcoat case: $extension", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid clearcoat file case: $extension", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf("KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness").forEach { incompatible ->
+            val invalid = glbBytes(
+                """{"asset":{"version":"2.0"},"materials":[{"extensions":{
+                   "KHR_materials_clearcoat":{},"$incompatible":{}}}]}""",
+                binSize = 0
+            )
+            assertEquals("Clearcoat incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Clearcoat file incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        val valid = simpleGlb(
+            """{"clearcoatFactor":1,"clearcoatRoughnessFactor":0,
+               "clearcoatTexture":{"index":0},"clearcoatRoughnessTexture":{"index":0},
+               "clearcoatNormalTexture":{"index":0,"scale":-100}}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        fun meshGlb(attributes: String, baseNormalTexture: Boolean, texCoord: Int = 0): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_clearcoat"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"coat.png"}],"textures":[{"source":0}],
+                 "materials":[{${if (baseNormalTexture) "\"normalTexture\":{\"index\":0}," else ""}
+                   "extensions":{"KHR_materials_clearcoat":{"clearcoatNormalTexture":{"index":0,"texCoord":$texCoord}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+
+        val missingTangentSpace = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", false)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingTangentSpace).parseStatus)
+        val baseNormalMapProvidesSpace = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", true)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(baseNormalMapProvidesSpace).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(baseNormalMapProvidesSpace)).parseStatus)
+        val missingClearcoatUv = meshGlb(
+            """{"POSITION":0,"TEXCOORD_0":1}""",
+            baseNormalTexture = true,
+            texCoord = 1
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingClearcoatUv).parseStatus)
+        val presentClearcoatUv = meshGlb(
+            """{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""",
+            baseNormalTexture = true,
+            texCoord = 1
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentClearcoatUv).parseStatus)
+    }
+
+    @Test
+    fun `sheen and anisotropy extensions validate schema textures UVs and tangent space`() {
+        fun materialGlb(extensionName: String, extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"surface.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"$extensionName":$extensionObject}}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensionObjects = listOf(
+            "KHR_materials_sheen" to "[]",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0]}""",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0,"x"]}""",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0,1.01]}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessFactor":"0.5"}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessFactor":-0.1}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessFactor":1.1}""",
+            "KHR_materials_sheen" to """{"sheenColorTexture":{"index":1}}""",
+            "KHR_materials_sheen" to """{"sheenRoughnessTexture":[]}""",
+            "KHR_materials_anisotropy" to "true",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":"0.5"}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":-0.1}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":1.1}""",
+            "KHR_materials_anisotropy" to """{"anisotropyRotation":"0"}""",
+            "KHR_materials_anisotropy" to """{"anisotropyRotation":1e10000}""",
+            "KHR_materials_anisotropy" to """{"anisotropyTexture":{"index":1}}"""
+        )
+        invalidExtensionObjects.forEach { (name, value) ->
+            val invalid = materialGlb(name, value)
+            assertEquals("Invalid $name payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid $name file payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0.5,1],"sheenRoughnessFactor":1,"sheenColorTexture":{"index":0},"sheenRoughnessTexture":{"index":0}}""",
+            "KHR_materials_sheen" to """{"sheenColorFactor":[0,0,0],"sheenRoughnessFactor":0}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":1,"anisotropyRotation":-1000,"anisotropyTexture":{"index":0}}""",
+            "KHR_materials_anisotropy" to """{"anisotropyStrength":0,"anisotropyRotation":1e100}"""
+        ).forEach { (name, value) ->
+            val valid = materialGlb(name, value)
+            assertEquals("Valid $name payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid $name file payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        listOf("KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness").forEach { incompatible ->
+            for (extensionName in listOf("KHR_materials_sheen", "KHR_materials_anisotropy")) {
+                val invalid = glbBytes(
+                    """{"asset":{"version":"2.0"},"materials":[{"extensions":{"$extensionName":{},"$incompatible":{}}}]}""",
+                    binSize = 0
+                )
+                assertEquals("$extensionName incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            }
+        }
+
+        fun meshGlb(attributes: String, hasBaseNormalTexture: Boolean): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_materials_sheen","KHR_materials_anisotropy"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"surface.png"}],"textures":[{"source":0},{"source":0}],
+                 "materials":[{${if (hasBaseNormalTexture) "\"normalTexture\":{\"index\":0}," else ""}
+                   "extensions":{"KHR_materials_sheen":{"sheenColorTexture":{"index":1,"texCoord":1}},
+                                 "KHR_materials_anisotropy":{"anisotropyTexture":{"index":0}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", true)
+        val validUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""", true)
+        val missingAnisotropySpace = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""", false)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validUv)).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingAnisotropySpace).parseStatus)
+    }
+
+    @Test
+    fun `specular and iridescence extensions follow Khronos schemas`() {
+        fun materialGlb(extensionName: String, extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"film.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"$extensionName":$extensionObject}}]}""",
+            binSize = 0
+        )
+
+        val invalidExtensionObjects = listOf(
+            "KHR_materials_specular" to "[]",
+            "KHR_materials_specular" to """{"specularFactor":"0.5"}""",
+            "KHR_materials_specular" to """{"specularFactor":-0.1}""",
+            "KHR_materials_specular" to """{"specularFactor":1.1}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,1]}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,-0.1,1]}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,"x",1]}""",
+            "KHR_materials_specular" to """{"specularColorFactor":[0,1,1e10000]}""",
+            "KHR_materials_specular" to """{"specularTexture":{"index":1}}""",
+            "KHR_materials_specular" to """{"specularColorTexture":[]}""",
+            "KHR_materials_iridescence" to "true",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":"0.5"}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":-0.1}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":1.1}""",
+            "KHR_materials_iridescence" to """{"iridescenceIor":0.99}""",
+            "KHR_materials_iridescence" to """{"iridescenceIor":"1.3"}""",
+            "KHR_materials_iridescence" to """{"iridescenceThicknessMinimum":-0.1}""",
+            "KHR_materials_iridescence" to """{"iridescenceThicknessMaximum":1e10000}""",
+            "KHR_materials_iridescence" to """{"iridescenceTexture":{"index":1}}""",
+            "KHR_materials_iridescence" to """{"iridescenceThicknessTexture":false}"""
+        )
+        invalidExtensionObjects.forEach { (name, value) ->
+            val invalid = materialGlb(name, value)
+            assertEquals("Invalid $name payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid $name file payload $value", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            "KHR_materials_specular" to """{"specularFactor":0,"specularColorFactor":[0,100,1]}""",
+            "KHR_materials_specular" to """{"specularFactor":1,"specularColorFactor":[2,3,4],"specularTexture":{"index":0},"specularColorTexture":{"index":0}}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":1,"iridescenceIor":1,"iridescenceThicknessMinimum":500,"iridescenceThicknessMaximum":100,"iridescenceTexture":{"index":0},"iridescenceThicknessTexture":{"index":0}}""",
+            "KHR_materials_iridescence" to """{"iridescenceFactor":0,"iridescenceIor":100,"iridescenceThicknessMinimum":0,"iridescenceThicknessMaximum":1e100}"""
+        ).forEach { (name, value) ->
+            val valid = materialGlb(name, value)
+            assertEquals("Valid $name payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid $name file payload $value", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        listOf("KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness").forEach { incompatible ->
+            for (extensionName in listOf("KHR_materials_specular", "KHR_materials_iridescence")) {
+                val invalid = glbBytes(
+                    """{"asset":{"version":"2.0"},"materials":[{"extensions":{"$extensionName":{},"$incompatible":{}}}]}""",
+                    binSize = 0
+                )
+                assertEquals("$extensionName incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            }
+        }
+
+        fun meshGlb(attributes: String): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_materials_specular","KHR_materials_iridescence"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"film.png"}],"textures":[{"source":0},{"source":0}],
+                 "materials":[{"extensions":{
+                   "KHR_materials_specular":{"specularTexture":{"index":0}},
+                   "KHR_materials_iridescence":{"iridescenceThicknessTexture":{"index":1,"texCoord":1}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        val presentUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(presentUv)).parseStatus)
+    }
+
+    @Test
+    fun `diffuse transmission dispersion and retroreflection extensions follow Khronos schemas`() {
+        fun materialGlb(materialExtensions: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"translucent.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":$materialExtensions}]}""",
+            binSize = 0
+        )
+
+        val invalidMaterialExtensions = listOf(
+            """{"KHR_materials_diffuse_transmission":[]}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":"0.5"}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":-0.1}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":1.1}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":1e10000}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionColorFactor":[0,1]}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionColorFactor":[0,-0.1,1]}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionColorFactor":[0,1,1.1]}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionTexture":{"index":1}}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionColorTexture":false}}""",
+            """{"KHR_materials_dispersion":[]}""",
+            """{"KHR_materials_dispersion":{"dispersion":"0.5"},"KHR_materials_volume":{}}""",
+            """{"KHR_materials_dispersion":{"dispersion":-0.01},"KHR_materials_volume":{}}""",
+            """{"KHR_materials_dispersion":{"dispersion":1e10000},"KHR_materials_volume":{}}""",
+            """{"KHR_materials_dispersion":{"dispersion":0.5}}""",
+            """{"KHR_materials_retroreflection":[]}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionFactor":"0.5"}}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionFactor":-0.1}}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionFactor":1.1}}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionFactor":1e10000}}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionTexture":{"index":1}}}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionTexture":false}}"""
+        )
+        invalidMaterialExtensions.forEach { extensions ->
+            val invalid = materialGlb(extensions)
+            assertEquals("Invalid material extensions $extensions", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid file material extensions $extensions", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0,"diffuseTransmissionColorFactor":[0,0,0],"diffuseTransmissionTexture":{"index":0},"diffuseTransmissionColorTexture":{"index":0}}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":1,"diffuseTransmissionColorFactor":[1,0.5,1]}}""",
+            """{"KHR_materials_dispersion":{"dispersion":0},"KHR_materials_volume":{}}""",
+            """{"KHR_materials_dispersion":{"dispersion":2.04},"KHR_materials_volume":{}}""",
+            """{"KHR_materials_dispersion":{"dispersion":1e100},"KHR_materials_volume":{}}""",
+            """{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.5},"KHR_materials_dispersion":{"dispersion":0.3},"KHR_materials_volume":{}}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionFactor":0,"retroreflectionTexture":{"index":0}}}""",
+            """{"KHR_materials_retroreflection":{"retroreflectionFactor":1}}"""
+        ).forEach { extensions ->
+            val valid = materialGlb(extensions)
+            assertEquals("Valid material extensions $extensions", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid file material extensions $extensions", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        listOf("KHR_materials_unlit", "KHR_materials_pbrSpecularGlossiness").forEach { incompatible ->
+            for (extensionName in listOf("KHR_materials_diffuse_transmission", "KHR_materials_dispersion", "KHR_materials_retroreflection")) {
+                val otherExtensions = if (extensionName == "KHR_materials_dispersion") ",\"KHR_materials_volume\":{}" else ""
+                val invalid = materialGlb(
+                    """{"$extensionName":{}$otherExtensions,"$incompatible":{}}"""
+                )
+                assertEquals("$extensionName incompatible with $incompatible", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            }
+        }
+
+        fun meshGlb(attributes: String): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_materials_diffuse_transmission","KHR_materials_retroreflection"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"translucent.png"}],"textures":[{"source":0}],
+                 "materials":[{"extensions":{
+                   "KHR_materials_diffuse_transmission":{"diffuseTransmissionColorTexture":{"index":0,"texCoord":1}},
+                   "KHR_materials_retroreflection":{"retroreflectionTexture":{"index":0,"texCoord":1}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        val presentUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(presentUv)).parseStatus)
+    }
+
+    @Test
+    fun `KHR material variants and unlit extensions follow Khronos schemas`() {
+        fun variantsRootGlb(extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"extensions":{"KHR_materials_variants":$extensionObject}}""",
+            binSize = 0
+        )
+
+        listOf(
+            "true",
+            "{}",
+            """{"variants":[]}""",
+            """{"variants":"Red"}""",
+            """{"variants":[null]}""",
+            """{"variants":[{}]}""",
+            """{"variants":[{"name":1}]}"""
+        ).forEach { extensionObject ->
+            val invalid = variantsRootGlb(extensionObject)
+            assertEquals("Invalid variants root payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid variants root file payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+        val validRoot = variantsRootGlb("""{"variants":[{"name":""},{"name":"Blue"}]}""")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validRoot).parseStatus)
+
+        fun primitiveVariantsGlb(primitiveExtension: String, includeRootVariants: Boolean = true): ByteArray {
+            val rootExtension = if (includeRootVariants) {
+                "\"extensions\":{\"KHR_materials_variants\":{\"variants\":[{\"name\":\"Red\"},{\"name\":\"Blue\"}]}} ,"
+            } else {
+                ""
+            }
+            return glbBytes(
+                """
+                    {"asset":{"version":"2.0"},$rootExtension
+                     "buffers":[{"byteLength":12}],"bufferViews":[{"buffer":0,"byteLength":12}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]}],
+                     "materials":[{},{}],"meshes":[{"primitives":[
+                       {"attributes":{"POSITION":0},"mode":0,
+                        "extensions":{"KHR_materials_variants":$primitiveExtension}}]}]}
+                """.trimIndent(),
+                binSize = 12
+            )
+        }
+
+        listOf(
+            "[]",
+            "{}",
+            """{"mappings":[]}""",
+            """{"mappings":[{}]}""",
+            """{"mappings":[{"material":0,"variants":[]}] }""",
+            """{"mappings":[{"material":2,"variants":[0]}]}""",
+            """{"mappings":[{"material":0,"variants":[2]}]}""",
+            """{"mappings":[{"material":0,"variants":[0,0]}]}""",
+            """{"mappings":[{"material":0,"variants":[0]},{"material":1,"variants":[0]}]}"""
+        ).forEach { primitiveExtension ->
+            val invalid = primitiveVariantsGlb(primitiveExtension)
+            assertEquals("Invalid variant mappings $primitiveExtension", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid variant mapping file $primitiveExtension", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+        val missingRootVariants = primitiveVariantsGlb("""{"mappings":[{"material":0,"variants":[0]}]}""", includeRootVariants = false)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingRootVariants).parseStatus)
+        val validMappings = primitiveVariantsGlb(
+            """{"mappings":[{"material":0,"variants":[0]},{"material":1,"variants":[1]}]}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validMappings).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validMappings)).parseStatus)
+
+        val invalidUnlit = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[{"extensions":{"KHR_materials_unlit":true}}]}""",
+            binSize = 0
+        )
+        val validUnlit = glbBytes(
+            """{"asset":{"version":"2.0"},"materials":[{"extensions":{"KHR_materials_unlit":{"vendorHint":"ignored by schema"}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalidUnlit).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validUnlit).parseStatus)
+    }
+
+    @Test
+    fun `archived specular glossiness material extension follows Khronos schema`() {
+        fun materialGlb(extensionObject: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[{"uri":"legacy.png"}],"textures":[{"source":0}],
+               "materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":$extensionObject}}]}""",
+            binSize = 0
+        )
+
+        listOf(
+            "[]",
+            """{"diffuseFactor":[0,0,1]}""",
+            """{"diffuseFactor":[0,0,"x",1]}""",
+            """{"diffuseFactor":[0,0,1,1.1]}""",
+            """{"diffuseFactor":[0,0,1,1e10000]}""",
+            """{"specularFactor":[0,1]}""",
+            """{"specularFactor":[0,-0.1,1]}""",
+            """{"specularFactor":[0,1.1,1]}""",
+            """{"specularFactor":[0,"1",1]}""",
+            """{"glossinessFactor":"0.5"}""",
+            """{"glossinessFactor":-0.1}""",
+            """{"glossinessFactor":1.1}""",
+            """{"glossinessFactor":1e10000}""",
+            """{"diffuseTexture":{"index":1}}""",
+            """{"specularGlossinessTexture":false}"""
+        ).forEach { extensionObject ->
+            val invalid = materialGlb(extensionObject)
+            assertEquals("Invalid specular-glossiness payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid specular-glossiness file payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            "{}",
+            """{"diffuseFactor":[0,0.5,1,1],"specularFactor":[0,0.5,1],"glossinessFactor":0,"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":0}}""",
+            """{"diffuseFactor":[1,1,1,0],"specularFactor":[1,1,1],"glossinessFactor":1}"""
+        ).forEach { extensionObject ->
+            val valid = materialGlb(extensionObject)
+            assertEquals("Valid specular-glossiness payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid specular-glossiness file payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        fun meshGlb(attributes: String): ByteArray = glbBytes(
+            """
+                {"asset":{"version":"2.0"},
+                 "extensionsUsed":["KHR_materials_pbrSpecularGlossiness"],
+                 "buffers":[{"byteLength":28}],
+                 "bufferViews":[{"buffer":0,"byteLength":12},
+                                {"buffer":0,"byteOffset":12,"byteLength":8},
+                                {"buffer":0,"byteOffset":20,"byteLength":8}],
+                 "accessors":[
+                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                 "images":[{"uri":"legacy.png"}],"textures":[{"source":0},{"source":0}],
+                 "materials":[{"extensions":{"KHR_materials_pbrSpecularGlossiness":
+                   {"diffuseTexture":{"index":0},"specularGlossinessTexture":{"index":1,"texCoord":1}}}}],
+                 "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+            """.trimIndent(),
+            binSize = 28
+        )
+        val missingUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        val presentUv = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(presentUv).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(presentUv)).parseStatus)
+    }
+
+    @Test
+    fun `KHR lights punctual follows schemas and validates node references`() {
+        fun lightGlb(rootExtension: String? = null, nodeExtension: String? = null): ByteArray {
+            val rootExtensionJson = rootExtension?.let {
+                ",\"extensions\":{\"KHR_lights_punctual\":$it}"
+            }.orEmpty()
+            val nodeExtensionJson = nodeExtension?.let {
+                ",\"nodes\":[{\"extensions\":{\"KHR_lights_punctual\":$it}}]"
+            }.orEmpty()
+            return glbBytes(
+                """{"asset":{"version":"2.0"}$rootExtensionJson$nodeExtensionJson}""",
+                binSize = 0
+            )
+        }
+
+        listOf(
+            "true",
+            "{}",
+            """{"lights":[]}""",
+            """{"lights":[{}]}""",
+            """{"lights":[{"type":1}]}""",
+            """{"lights":[{"type":"point","color":[1,1]}]}""",
+            """{"lights":[{"type":"point","color":[-0.1,0,1]}]}""",
+            """{"lights":[{"type":"point","color":[0,1.1,1]}]}""",
+            """{"lights":[{"type":"point","color":[0,0,1e10000]}]}""",
+            """{"lights":[{"type":"point","intensity":-0.1}]}""",
+            """{"lights":[{"type":"point","intensity":"1"}]}""",
+            """{"lights":[{"type":"point","range":0}]}""",
+            """{"lights":[{"type":"directional","range":10}]}""",
+            """{"lights":[{"type":"spot"}]}""",
+            """{"lights":[{"type":"spot","spot":true}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":-0.1}}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":1.5707963267948966}}]}""",
+            """{"lights":[{"type":"spot","spot":{"outerConeAngle":0}}]}""",
+            """{"lights":[{"type":"spot","spot":{"outerConeAngle":1.570796326794897}}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":0.8,"outerConeAngle":0.7}}]}"""
+        ).forEach { extensionObject ->
+            val invalid = lightGlb(rootExtension = extensionObject)
+            assertEquals("Invalid punctual-light payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+            assertEquals("Invalid punctual-light file payload $extensionObject", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+        }
+
+        listOf(
+            """{"lights":[{"type":"directional","color":[0,0.5,1]}]}""",
+            """{"lights":[{"type":"point","intensity":1e100,"range":0.001}]}""",
+            """{"lights":[{"type":"spot","spot":{}}]}""",
+            """{"lights":[{"type":"spot","spot":{"innerConeAngle":0.5,"outerConeAngle":1.5707963267948966}}]}""",
+            """{"lights":[{"type":"future-light"}]}"""
+        ).forEach { extensionObject ->
+            val valid = lightGlb(rootExtension = extensionObject)
+            assertEquals("Valid punctual-light payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals("Valid punctual-light file payload $extensionObject", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        val validNode = lightGlb(
+            rootExtension = """{"lights":[{"type":"point"}]}""",
+            nodeExtension = """{"light":0}"""
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validNode).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validNode)).parseStatus)
+        listOf(
+            lightGlb(rootExtension = """{"lights":[{"type":"point"}]}""", nodeExtension = "{}"),
+            lightGlb(rootExtension = """{"lights":[{"type":"point"}]}""", nodeExtension = """{"light":"0"}"""),
+            lightGlb(rootExtension = """{"lights":[{"type":"point"}]}""", nodeExtension = """{"light":1}"""),
+            lightGlb(nodeExtension = """{"light":0}""")
+        ).forEach { invalid ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+        }
+    }
+
+    @Test
+    fun `KHR node visibility hoverability and selectability use booleans`() {
+        fun nodeExtensionGlb(extensionName: String, payload: String): ByteArray = glbBytes(
+            """{"asset":{"version":"2.0"},"nodes":[{"extensions":{"$extensionName":$payload}}]}""",
+            binSize = 0
+        )
+
+        for ((extensionName, propertyName) in listOf(
+            "KHR_node_visibility" to "visible",
+            "KHR_node_hoverability" to "hoverable",
+            "KHR_node_selectability" to "selectable"
+        )) {
+            listOf(
+                "true",
+                "{\"$propertyName\":\"false\"}",
+                "{\"$propertyName\":1}",
+                "{\"$propertyName\":null}"
+            ).forEach { payload ->
+                val invalid = nodeExtensionGlb(extensionName, payload)
+                assertEquals("Invalid $extensionName payload $payload", GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
+                assertEquals("Invalid $extensionName file payload $payload", GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+            }
+            listOf(
+                "{}",
+                "{\"$propertyName\":true}",
+                "{\"$propertyName\":false,\"authoringHint\":\"allowed extra\"}"
+            ).forEach { payload ->
+                val valid = nodeExtensionGlb(extensionName, payload)
+                assertEquals("Valid $extensionName payload $payload", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+                assertEquals("Valid $extensionName file payload $payload", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+            }
+        }
+    }
+
+    @Test
+    fun `KHR texture transform fields follow its extension schema`() {
+        val invalidTextureInfos = listOf(
+            """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0]}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0,"x"]}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"scale":[1,1,1]}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"rotation":"0"}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"rotation":1e10000}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"texCoord":-1}}}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":{"texCoord":1.5}}}""",
+            """{"index":0,"extensions":[]}""",
+            """{"index":0,"extensions":{"KHR_texture_transform":[]}}"""
+        )
+        invalidTextureInfos.forEach { textureInfo ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"textures":[{}],"materials":[{"emissiveTexture":$textureInfo}]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"textures":[{}],"materials":[
+               {"emissiveTexture":{"index":0,"extensions":{"KHR_texture_transform":
+                 {"offset":[-3.5,10],"scale":[0,-2],"rotation":-100,"texCoord":9}}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
+    fun `KHR texture basisu source must reference an image`() {
+        val invalidTextures = listOf(
+            """{"extensions":{"KHR_texture_basisu":true}}""",
+            """{"extensions":{"KHR_texture_basisu":{}}}""",
+            """{"extensions":{"KHR_texture_basisu":{"source":"0"}}}""",
+            """{"extensions":{"KHR_texture_basisu":{"source":1}}}""",
+            """{"extensions":[]}"""
+        )
+        invalidTextures.forEach { texture ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"images":[{"uri":"texture.ktx2"}],"textures":[$texture]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val extensionOnly = glbBytes(
+            """{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],
+               "extensionsRequired":["KHR_texture_basisu"],"images":[{"uri":"texture.ktx2"}],"textures":[
+               {"extensions":{"KHR_texture_basisu":{"source":0}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(extensionOnly).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extensionOnly)).parseStatus)
+
+        val fallback = glbBytes(
+            """{"asset":{"version":"2.0"},"extensionsUsed":["KHR_texture_basisu"],
+               "images":[{"uri":"fallback.png"},{"uri":"texture.ktx2"}],"textures":[
+               {"source":0,"extensions":{"KHR_texture_basisu":{"source":1}}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(fallback).parseStatus)
+    }
+
+    @Test
+    fun `sampler filter and wrapping values must be JSON integers`() {
+        val invalidSamplers = listOf(
+            """{"magFilter":"9729"}""",
+            """{"magFilter":9729.5}""",
+            """{"minFilter":true}""",
+            """{"wrapS":"10497"}""",
+            """{"wrapT":10497.25}"""
+        )
+        invalidSamplers.forEach { sampler ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"samplers":[$sampler]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"samplers":[
+               {"magFilter":9729,"minFilter":9987,"wrapS":10497,"wrapT":33071},
+               {"wrapS":123456}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
+    fun `texture info coordinate and scalar parameters follow glTF constraints`() {
+        val invalidTextureInfos = listOf(
+            """{"normalTexture":{"index":0,"texCoord":-1}}""",
+            """{"normalTexture":{"index":0,"texCoord":1.5}}""",
+            """{"normalTexture":{"index":0,"scale":"1"}}""",
+            """{"normalTexture":{"index":0,"scale":1e10000}}""",
+            """{"occlusionTexture":{"index":0,"strength":-0.01}}""",
+            """{"occlusionTexture":{"index":0,"strength":1.01}}""",
+            """{"occlusionTexture":{"index":0,"strength":"0.5"}}"""
+        )
+        invalidTextureInfos.forEach { textureInfo ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"textures":[{}],"materials":[$textureInfo]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"textures":[{}],"materials":[
+               {"normalTexture":{"index":0,"scale":-2},
+                "occlusionTexture":{"index":0,"strength":1}}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
+    fun `material textures require their selected TEXCOORD attributes`() {
+        fun meshGlb(
+            attributes: String,
+            texCoord: String = "1",
+            transformTexCoord: String? = null
+        ): ByteArray {
+            val transform = transformTexCoord?.let {
+                ",\"extensions\":{\"KHR_texture_transform\":{\"texCoord\":$it}}"
+            }.orEmpty()
+            return glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":28}],
+                     "bufferViews":[{"buffer":0,"byteLength":12},
+                                    {"buffer":0,"byteOffset":12,"byteLength":8},
+                                    {"buffer":0,"byteOffset":20,"byteLength":8}],
+                     "accessors":[
+                       {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3","min":[0,0,0],"max":[0,0,0]},
+                       {"bufferView":1,"componentType":5126,"count":1,"type":"VEC2"},
+                       {"bufferView":2,"componentType":5126,"count":1,"type":"VEC2"}],
+                     "textures":[{}],
+                     "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0,"texCoord":$texCoord$transform}}}],
+                     "meshes":[{"primitives":[{"attributes":$attributes,"material":0,"mode":0}]}]}
+                """.trimIndent(),
+                binSize = 28
+            )
+        }
+
+        val missingTexCoord = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""")
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingTexCoord).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(missingTexCoord)).parseStatus)
+
+        val hasTexCoord1 = meshGlb("""{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}""")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(hasTexCoord1).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(hasTexCoord1)).parseStatus)
+
+        val defaultTexCoord0 = meshGlb("""{"POSITION":0,"TEXCOORD_0":1}""", texCoord = "0")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(defaultTexCoord0).parseStatus)
+
+        val extensionOverridesCore = meshGlb(
+            """{"POSITION":0,"TEXCOORD_0":1}""",
+            texCoord = "1",
+            transformTexCoord = "0"
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(extensionOverridesCore).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(extensionOverridesCore)).parseStatus)
+    }
+
+    @Test
+    fun `image URIs and optional MIME types must be well formed strings`() {
+        val invalidImages = listOf(
+            """{"uri":7}""",
+            """{"uri":"textures/image name.png"}""",
+            """{"uri":"textures/%GG.png"}""",
+            """{"uri":"textures/image.png","mimeType":false}""",
+            """{"uri":"textures/image.png","mimeType":" "}"""
+        )
+        invalidImages.forEach { image ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"images":[$image]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"images":[
+               {"uri":"../textures/base%20color.png"},
+               {"uri":"data:image/png;base64,AAAA","mimeType":"image/png"}]}""",
+            binSize = 0
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+    }
+
+    @Test
+    fun `buffer views cannot mix data kinds and byte stride is vertex-only`() {
+        val interleavedAttributes = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":72}],
+               "bufferViews":[{"buffer":0,"byteLength":72,"byteStride":24,"target":34962}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                            {"bufferView":0,"byteOffset":12,"componentType":5126,"count":3,"type":"VEC3"}],
+               "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1}}]}]}""",
+            binSize = 72
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(interleavedAttributes).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(interleavedAttributes)).parseStatus)
+
+        val invalidCases = listOf(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":36}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},
+                            {"bufferView":0,"componentType":5121,"count":3,"type":"SCALAR"}],
+               "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+               "images":[{"bufferView":0,"mimeType":"image/png"}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12,"target":34962}],
+               "images":[{"bufferView":0,"mimeType":"image/png"}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12,"byteStride":4}],
+               "images":[{"bufferView":0,"mimeType":"image/png"}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":24,"target":34962}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                            {"bufferView":0,"byteOffset":12,"componentType":5126,"count":1,"type":"VEC3"}],
+               "meshes":[{"primitives":[{"mode":0,"attributes":{"POSITION":0,"NORMAL":1}}]}]}""",
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":48}],
+               "bufferViews":[{"buffer":0,"byteLength":12,"byteStride":16}],
+               "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+               "meshes":[{"primitives":[{"mode":0,"attributes":{"POSITION":0}}]}]}"""
+        )
+        invalidCases.forEach { json ->
+            val bytes = glbBytes(json, binSize = 48)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `node scene and skin references must resolve`() {
         val invalidGraphs = listOf(
             """{"asset":{"version":"2.0"},"nodes":[{"mesh":1}],"meshes":[{}]}""",
@@ -775,6 +1932,32 @@ class GlbParserFileTest {
             """{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[1]}],"nodes":[{"children":[1]},{}]}"""
         )
         invalidGraphs.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
+    fun `skin skeleton must be an ancestor of every joint`() {
+        val validHierarchies = listOf(
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[1,2]},{},{}],
+               "skins":[{"joints":[1,2],"skeleton":0}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[1]},{"children":[2]},{}],
+               "skins":[{"joints":[0,2],"skeleton":0}]}"""
+        )
+        validHierarchies.forEach { json ->
+            val bytes = glbBytes(json, binSize = 0)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidHierarchies = listOf(
+            """{"asset":{"version":"2.0"},"nodes":[{},{}],"skins":[{"joints":[1],"skeleton":0}]}""",
+            """{"asset":{"version":"2.0"},"nodes":[{"children":[1,2]},{},{}],
+               "skins":[{"joints":[1,2],"skeleton":1}]}"""
+        )
+        invalidHierarchies.forEach { json ->
             val bytes = glbBytes(json, binSize = 0)
             assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
             assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
@@ -827,6 +2010,24 @@ class GlbParserFileTest {
         )
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(reusedRoot).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(reusedRoot)).parseStatus)
+    }
+
+    @Test
+    fun `animation objects require non-empty channels and samplers`() {
+        val invalidAnimations = listOf(
+            """{"samplers":[{}]}""",
+            """{"channels":[{}]}""",
+            """{"channels":[],"samplers":[{}]}""",
+            """{"channels":[{}],"samplers":[]}"""
+        )
+        invalidAnimations.forEach { animation ->
+            val bytes = glbBytes(
+                """{"asset":{"version":"2.0"},"animations":[$animation]}""",
+                binSize = 0
+            )
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test
@@ -936,6 +2137,100 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `KHR animation pointer validates targets shapes and duplicate properties`() {
+        fun pointerGlb(
+            pointer: String = "/materials/0/emissiveFactor",
+            path: String = "pointer",
+            nodeField: String = "",
+            outputType: String = "VEC3",
+            outputCount: Int = 2,
+            outputComponentType: Int = 5126,
+            interpolation: String? = null,
+            materialIor: String = "\"ior\":1.5",
+            visibleProperty: String = "\"visible\":true",
+            duplicateChannel: Boolean = false
+        ): ByteArray {
+            val secondChannel = if (duplicateChannel) {
+                ", {\"sampler\":0,\"target\":{\"path\":\"$path\",\"extensions\":{\"KHR_animation_pointer\":{\"pointer\":\"$pointer\"}}}}"
+            } else {
+                ""
+            }
+            val interpolationJson = interpolation?.let { ",\"interpolation\":\"$it\"" } ?: ""
+            val json = """
+                {"asset":{"version":"2.0"},"extensionsUsed":["KHR_animation_pointer","KHR_node_visibility","KHR_materials_ior"],
+                 "nodes":[{"extensions":{"KHR_node_visibility":{$visibleProperty}}}],
+                 "materials":[{"emissiveFactor":[0,0,0],"extensions":{"KHR_materials_ior":{$materialIor}},"extras":{"animatedValues":[0,0]}}],"buffers":[{"byteLength":32}],
+                 "bufferViews":[{"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+                              {"bufferView":1,"componentType":$outputComponentType,"count":$outputCount,"type":"$outputType"}],
+                 "animations":[{"samplers":[{"input":0,"output":1$interpolationJson}],
+                   "channels":[{"sampler":0,"target":{$nodeField"path":"$path","extensions":{"KHR_animation_pointer":{"pointer":"$pointer"}}}}$secondChannel]}]}
+            """.trimIndent()
+            val bytes = glbBytes(json, binSize = 32)
+            val binStart = 20 + ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12) + 8
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(binStart)
+                putFloat(0f); putFloat(1f)
+                repeat(6) { putFloat(0f) }
+            }
+            return bytes
+        }
+        val validCases = listOf(
+            pointerGlb(),
+            pointerGlb(outputComponentType = 5123),
+            pointerGlb(
+                pointer = "/nodes/0/translation",
+                outputType = "VEC3"
+            ),
+            pointerGlb(
+                pointer = "/materials/0/pbrMetallicRoughness/metallicFactor",
+                outputType = "SCALAR"
+            ),
+            pointerGlb(
+                pointer = "/materials/0/extensions/KHR_materials_ior/ior",
+                outputType = "SCALAR"
+            ),
+            pointerGlb(
+                pointer = "/materials/0/extensions/KHR_materials_ior/ior",
+                outputType = "SCALAR",
+                materialIor = ""
+            ),
+            pointerGlb(
+                pointer = "/nodes/0/extensions/KHR_node_visibility/visible",
+                outputType = "SCALAR",
+                outputComponentType = 5121,
+                interpolation = "STEP",
+                visibleProperty = ""
+            ),
+            pointerGlb(
+                pointer = "/materials/0/extras/animatedValues",
+                outputType = "VEC2",
+                outputCount = 2
+            )
+        )
+        validCases.forEach { valid ->
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+        }
+
+        val invalid = listOf(
+            pointerGlb(pointer = "materials/0/emissiveFactor"),
+            pointerGlb(pointer = "/materials/1/emissiveFactor"),
+            pointerGlb(pointer = "/materials/0/name"),
+            pointerGlb(pointer = "/materials/0/emissiveFactor/0", outputType = "SCALAR"),
+            pointerGlb(path = "translation"),
+            pointerGlb(nodeField = "\"node\":0,"),
+            pointerGlb(outputType = "VEC4"),
+            pointerGlb(outputCount = 1),
+            pointerGlb(duplicateChannel = true)
+        )
+        invalid.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
+    }
+
+    @Test
     fun `weight animation output count matches mesh morph targets`() {
         fun weightsAnimationGlb(outputCount: Int): ByteArray {
             val json = """
@@ -969,6 +2264,74 @@ class GlbParserFileTest {
         val invalid = weightsAnimationGlb(outputCount = 1)
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(invalid).parseStatus)
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(invalid)).parseStatus)
+    }
+
+    @Test
+    fun `sparse animation outputs validate effective values after replacements`() {
+        fun sparseRotationGlb(
+            indices: List<Int>,
+            quaternionW: List<Float>,
+            includeBase: Boolean
+        ): ByteArray {
+            require(indices.isNotEmpty() && indices.size == quaternionW.size)
+            val baseOffset = 8
+            val baseLength = if (includeBase) 32 else 0
+            val indicesOffset = baseOffset + baseLength
+            val valuesOffset = (indicesOffset + indices.size + 3) / 4 * 4
+            val valuesLength = quaternionW.size * 16
+            val binSize = valuesOffset + valuesLength
+            val indexViewIndex = if (includeBase) 2 else 1
+            val valuesViewIndex = indexViewIndex + 1
+            val baseView = if (includeBase) """,{"buffer":0,"byteOffset":$baseOffset,"byteLength":$baseLength}""" else ""
+            val baseAccessorField = if (includeBase) "\"bufferView\":1," else ""
+            val json = """
+                {"asset":{"version":"2.0"},"nodes":[{}],"buffers":[{"byteLength":$binSize}],
+                 "bufferViews":[{"buffer":0,"byteLength":8}$baseView,
+                                {"buffer":0,"byteOffset":$indicesOffset,"byteLength":${indices.size}},
+                                {"buffer":0,"byteOffset":$valuesOffset,"byteLength":$valuesLength}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+                              {$baseAccessorField"componentType":5126,"count":2,"type":"VEC4",
+                               "sparse":{"count":${indices.size},
+                                 "indices":{"bufferView":$indexViewIndex,"componentType":5121},
+                                 "values":{"bufferView":$valuesViewIndex}}}],
+                 "animations":[{"samplers":[{"input":0,"output":1}],
+                   "channels":[{"sampler":0,"target":{"node":0,"path":"rotation"}}]}]}
+            """.trimIndent()
+            val bytes = glbBytes(json, binSize)
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            val binStart = 20 + jsonLength + 8
+            ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).apply {
+                position(binStart)
+                putFloat(0f).putFloat(1f)
+                position(binStart + indicesOffset)
+                indices.forEach { put(it.toByte()) }
+                position(binStart + valuesOffset)
+                quaternionW.forEach { w -> putFloat(0f).putFloat(0f).putFloat(0f).putFloat(w) }
+            }
+            return bytes
+        }
+
+        val validReplacementOverInvalidBase = sparseRotationGlb(
+            indices = listOf(0, 1), quaternionW = listOf(1f, 1f), includeBase = true
+        )
+        val validReplacementOverImplicitZeros = sparseRotationGlb(
+            indices = listOf(0, 1), quaternionW = listOf(1f, 1f), includeBase = false
+        )
+        listOf(validReplacementOverInvalidBase, validReplacementOverImplicitZeros).forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val invalidOutputs = listOf(
+            sparseRotationGlb(indices = listOf(0), quaternionW = listOf(1f), includeBase = false),
+            sparseRotationGlb(indices = listOf(0, 1), quaternionW = listOf(0f, 1f), includeBase = false),
+            sparseRotationGlb(indices = listOf(0, 1), quaternionW = listOf(Float.NaN, 1f), includeBase = false),
+            sparseRotationGlb(indices = listOf(0), quaternionW = listOf(1f), includeBase = true)
+        )
+        invalidOutputs.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test
@@ -1046,7 +2409,7 @@ class GlbParserFileTest {
             val bytes = glbBytes(
                 """
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
-                     "bufferViews":[{"buffer":0,"byteLength":24}],
+                     "bufferViews":[{"buffer":0,"byteLength":24,"byteStride":12}],
                      "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
                                   {"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"$semantic":1}]}]}]}
@@ -1285,6 +2648,23 @@ class GlbParserFileTest {
             binSize = 16
         )
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(outOfRangeValues).parseStatus)
+    }
+
+    @Test
+    fun `sparse primitive indices validate effective values after replacements`() {
+        val validOverride = sparsePrimitiveIndexGlb(byteArrayOf(-1, 1, 2), sparseIndex = 0, replacementValue = 0)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validOverride).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validOverride)).parseStatus)
+
+        val invalidCases = listOf(
+            sparsePrimitiveIndexGlb(byteArrayOf(0, -1, 2), sparseIndex = 0, replacementValue = 0),
+            sparsePrimitiveIndexGlb(byteArrayOf(0, 1, 2), sparseIndex = 0, replacementValue = 3),
+            sparsePrimitiveIndexGlb(byteArrayOf(0, 1, 2), sparseIndex = 0, replacementValue = 255)
+        )
+        invalidCases.forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(bytes)).parseStatus)
+        }
     }
 
     @Test
