@@ -16093,3 +16093,30 @@ Quelle: KhronosGroup glTF 2.0 `buffer.schema.json` (Minimum 1 und Format
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/schema/buffer.schema.json
 
 Keine neue `@Test`-Methode; insgesamt 1098 Kotlin-Tests.
+
+## 188. Integer-Properties akzeptieren ganze Dezimal- und Exponentnotation
+
+### Befund
+
+glTF-Spezifikation 2.0 Abschnitt 2.7 erlaubt fuer Properties mit Integer-
+Schema-Typ auch JSON-Zahlen wie `100.0` und `1e2`, sofern der mathematische
+Wert ganzzahlig ist. Die gemeinsame Parser-Hilfe las Integer-Properties bisher
+nur mit einem ganzzahligen Textparser ein und lehnte diese zulaessigen Formen
+ab. Das betraf unter anderem Buffer-Laengen, Indizes, Accessor-Felder,
+Komponententypen, Counts und Offsets.
+
+### Fix und Regressionstest
+
+Die zentrale `longOrNull`-Konvertierung nutzt nun exakte Dezimalarithmetik:
+Dezimal- und Exponentnotation werden akzeptiert, wenn ihr Wert ohne
+Rundungsverlust in `Long` darstellbar ist. Nicht-ganzzahlige Werte und
+Ueberlaeufe bleiben ungueltig. Die neue Regression prueft Buffer-Laenge,
+Buffer-/View-/Accessor-Referenzen, Offset, Komponententyp und Count in
+Integer-aequivalenter Schreibweise sowie einen fractional Buffer-Wert; beide
+Parser-Einstiege werden verwendet.
+
+Quelle: KhronosGroup glTF 2.0, Abschnitt „JSON Encoding“, Regel zu Properties
+mit Integer-Typ:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#json-encoding
+
+1 neuer `@Test`; insgesamt 1099 Kotlin-Tests.

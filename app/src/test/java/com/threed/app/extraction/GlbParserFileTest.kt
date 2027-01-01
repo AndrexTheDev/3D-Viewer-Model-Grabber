@@ -340,6 +340,23 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `integer glTF fields accept integral decimal and exponent notation`() {
+        val valid = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4.0}],"bufferViews":[{"buffer":0e0,"byteOffset":0.0,"byteLength":4e0}],"accessors":[{"bufferView":0.0,"componentType":5126e0,"count":1.0,"type":"SCALAR","min":[0],"max":[0]}]}""",
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(valid).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(valid)).parseStatus)
+
+        val fractional = glbBytes(
+            """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4.5}]}""",
+            binSize = 4
+        )
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(fractional).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(fractional)).parseStatus)
+    }
+
+    @Test
     fun `non first GLB buffers must declare a valid external URI`() {
         val malformedUri = glbBytes(
             """{"asset":{"version":"2.0"},"buffers":[{"byteLength":4},{"uri":"bad uri","byteLength":4}]}""",

@@ -13,6 +13,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import java.io.File
+import java.math.BigDecimal
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -3139,9 +3140,12 @@ object GlbParser {
             null
         }
 
+    /** glTF integer fields may use decimal or exponent notation when the value is integral. */
     private fun JsonObject.longOrNull(key: String): Long? =
         try {
-            this[key]?.jsonPrimitive?.takeUnless { it.isString }?.long
+            this[key]?.jsonPrimitive?.let { primitive ->
+                if (primitive.isString) null else BigDecimal(primitive.content).longValueExact()
+            }
         } catch (_: Exception) {
             null
         }
