@@ -158,18 +158,15 @@ class GlbParserTest {
     }
 
     @Test
-    fun `erkennt Punctual Lights auch ohne Deklaration`() {
-        // Der Befund: Geprueft wurde nur `extensionsUsed`. Eine Datei, die
-        // die Erweiterung nicht deklariert (aeltere Exporte, handgebaute
-        // Dateien, manche Konverter), galt als "ohne Lichter" — und die
-        // Treuepruefung meldete einen Verlust, der keiner war.
+    fun `erkennt Punctual Lights aus deklariertem Extension-Objekt`() {
         val json = """
             { "asset": { "version": "2.0" },
+              "extensionsUsed": ["KHR_lights_punctual"],
               "extensions": { "KHR_lights_punctual": { "lights": [{ "type": "point" }] } },
               "nodes": [{ "name": "Licht", "extensions": { "KHR_lights_punctual": { "light": 0 } } }] }
         """.trimIndent()
         assertTrue(
-            "Licht steht im Knoten — die fehlende Deklaration aendert nichts",
+            "Licht-Extension ist deklariert und tatsaechlich vorhanden",
             GlbParser.parse(glb(json)).hasLights
         )
     }

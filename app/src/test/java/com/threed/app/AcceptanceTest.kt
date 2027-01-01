@@ -326,7 +326,7 @@ class AcceptanceTest {
             """
             {
               "asset": {"version": "2.0"},
-              "nodes": [{"name": "Huelle"}, {"name": "Rad"}],
+              "nodes": [{"name": "Huelle", "children": [1]}, {"name": "Rad"}],
               "buffers": [{"byteLength": 168}],
               "bufferViews": [
                 {"buffer": 0, "byteOffset": 0, "byteLength": 8},

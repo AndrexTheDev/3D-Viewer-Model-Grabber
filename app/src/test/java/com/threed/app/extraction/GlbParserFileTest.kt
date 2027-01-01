@@ -738,7 +738,8 @@ class GlbParserFileTest {
                 {"asset":{"version":"2.0"},$extensions"buffers":[{"byteLength":24}],
                  "bufferViews":[{"buffer":0,"byteLength":12},
                                 {"buffer":0,"byteOffset":12,"byteLength":12$stride}],
-                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3",
+                               "min":[0,0,0],"max":[0,0,0]},
                               $attributeAccessor$additionalAccessors],
                  "meshes":[{"primitives":[{"attributes":{"POSITION":0,$attributeEntries}}]}]}
             """.trimIndent()
@@ -893,7 +894,9 @@ class GlbParserFileTest {
             """.trimIndent(),
             binSize = 12
         )
-        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(missingView).parseStatus)
+        // With neither bufferView nor sparse overrides the base data is implicit zero.
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(missingView).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(missingView)).parseStatus)
     }
 
     @Test
@@ -2463,7 +2466,8 @@ class GlbParserFileTest {
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
                      "bufferViews":[{"buffer":0,"byteLength":12,"target":34962},
                                     {"buffer":0,"byteOffset":12,"byteLength":12,"target":34962}],
-                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3",
+                                   "min":[0,0,0],"max":[0,0,0]},
                                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC3"}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1},"mode":0}]}]}
                 """.trimIndent(),
@@ -2498,7 +2502,8 @@ class GlbParserFileTest {
                      "bufferViews":[{"buffer":0,"byteLength":12,"target":34962},
                                     {"buffer":0,"byteOffset":12,"byteLength":4},
                                     {"buffer":0,"byteOffset":16,"byteLength":12}],
-                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3",
+                                   "min":[0,0,0],"max":[0,0,0]},
                                   {"componentType":5126,"count":1,"type":"VEC3",
                                    "sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},
                                              "values":{"bufferView":2}}}],
@@ -2531,7 +2536,8 @@ class GlbParserFileTest {
                                 {"buffer":0,"byteOffset":12,"byteLength":12,"target":34962},
                                 {"buffer":0,"byteOffset":24,"byteLength":4},
                                 {"buffer":0,"byteOffset":28,"byteLength":12}],
-                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3",
+                               "min":[0,0,0],"max":[0,0,0]},
                               {"bufferView":1,"componentType":5126,"count":1,"type":"VEC3",
                                "sparse":{"count":1,"indices":{"bufferView":2,"componentType":5121},
                                          "values":{"bufferView":3}}}],
@@ -2555,7 +2561,8 @@ class GlbParserFileTest {
                      "bufferViews":[{"buffer":0,"byteLength":12,"target":34962},
                                     {"buffer":0,"byteOffset":12,"byteLength":4,"target":34962,"byteStride":4},
                                     {"buffer":0,"byteOffset":16,"byteLength":16,"target":34962}],
-                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3",
+                                   "min":[0,0,0],"max":[0,0,0]},
                                   {"bufferView":1,"componentType":5121,"count":1,"type":"VEC4"},
                                   {"bufferView":2,"componentType":5126,"count":1,"type":"VEC4"}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2},"mode":0}]}]}
@@ -2581,7 +2588,8 @@ class GlbParserFileTest {
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":28}],
                      "bufferViews":[{"buffer":0,"byteLength":12,"target":34962},
                                     {"buffer":0,"byteOffset":12,"byteLength":16,"target":34962}],
-                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3",
+                                   "min":[0,0,0],"max":[0,0,0]},
                                   {"bufferView":1,"componentType":5126,"count":1,"type":"VEC4"}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0,"TANGENT":1},"mode":0}]}]}
                 """.trimIndent(),
@@ -2810,7 +2818,7 @@ class GlbParserFileTest {
                      "extensionsRequired":["KHR_mesh_quantization"],
                      "buffers":[{"byteLength":4}],
                      "bufferViews":[{"buffer":0,"byteLength":4,"target":34962,"byteStride":4}],
-                     "accessors":[{"bufferView":0,"componentType":5120,"count":1,"type":"VEC3",
+                     "accessors":[{"bufferView":0,"componentType":5120,"count":1,"type":"VEC3","normalized":true,
                                    "min":$minimum,"max":$maximum}],
                      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}
                 """.trimIndent(),
@@ -2958,16 +2966,20 @@ class GlbParserFileTest {
         fun denseBaseFixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(
                 """
-                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":20}],
-                     "bufferViews":[{"buffer":0,"byteLength":12,"byteStride":4},
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":32}],
+                     "bufferViews":[{"buffer":0,"byteLength":12,"byteStride":4,"target":34962},
                                     {"buffer":0,"byteOffset":12,"byteLength":1},
-                                    {"buffer":0,"byteOffset":16,"byteLength":1}],
+                                    {"buffer":0,"byteOffset":16,"byteLength":1},
+                                    {"buffer":0,"byteOffset":20,"byteLength":12,"target":34962}],
                      "accessors":[{"bufferView":0,"componentType":5121,"count":3,"type":"SCALAR",
                        "min":[$minimum],"max":[$maximum],
                        "sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},
-                                 "values":{"bufferView":2}}}]}
+                                 "values":{"bufferView":2}}},
+                      {"bufferView":3,"componentType":5126,"count":3,"type":"VEC3",
+                       "min":[0,0,0],"max":[0,0,0]}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":1,"_CUSTOM":0},"mode":0}]}]}
                 """.trimIndent(),
-                binSize = 20
+                binSize = 32
             )
             val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
             val bin = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -3095,7 +3107,8 @@ class GlbParserFileTest {
             """
                 {"asset":{"version":"2.0"},"nodes":$nodes,"buffers":[{"byteLength":12}],
                  "bufferViews":[{"buffer":0,"byteLength":12,"target":34962}],
-                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}],
+                 "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3",
+                              "min":[0,0,0],"max":[0,0,0]}],
                  "meshes":$meshes}
             """.trimIndent(),
             binSize = 12
