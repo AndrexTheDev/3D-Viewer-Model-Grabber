@@ -9,6 +9,7 @@ Ausgabe:
 """
 import sys
 import os
+import re
 import xml.etree.ElementTree as ET
 
 
@@ -38,11 +39,15 @@ def main() -> int:
 
             for case in tree.iter("testcase"):
                 for bad in list(case.iter("failure")) + list(case.iter("error")):
+                    stack = bad.text or ""
+                    source = re.search(r"at (com\.threed\.[\w.$]+)\(([^():]+\.kt:\d+)\)", stack)
+                    location = f" [{source.group(2)}]" if source else ""
                     details.append(
-                        "{}.{}: {}".format(
+                        "{}.{}{}: {}".format(
                             case.get("classname", "?"),
                             case.get("name", "?"),
-                            escape(bad.get("message") or (bad.text or "")),
+                            location,
+                            escape(bad.get("message") or stack),
                         )
                     )
 
