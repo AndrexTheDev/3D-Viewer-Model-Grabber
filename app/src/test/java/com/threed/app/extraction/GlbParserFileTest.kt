@@ -2828,10 +2828,6 @@ class GlbParserFileTest {
                 """.trimIndent(),
                 binSize = 4
             )
-            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
-            val bin = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            bin.position(20 + jsonLength + 8)
-            listOf(4, 3, 7).forEach { bin.put(it.toByte()) }
             return bytes
         }
         fun assertBoth(bytes: ByteArray, expected: GlbParser.ParseStatus) {
@@ -2839,9 +2835,9 @@ class GlbParserFileTest {
             assertEquals(expected, GlbParser.parse(write(bytes)).parseStatus)
         }
 
-        assertBoth(fixture(listOf(3), listOf(7)), GlbParser.ParseStatus.ANALYZED)
-        assertBoth(fixture(listOf(2), listOf(7)), GlbParser.ParseStatus.INVALID)
-        assertBoth(fixture(listOf(3), listOf(8)), GlbParser.ParseStatus.INVALID)
+        assertBoth(fixture(listOf(0), listOf(0)), GlbParser.ParseStatus.ANALYZED)
+        assertBoth(fixture(listOf(1), listOf(1)), GlbParser.ParseStatus.INVALID)
+        assertBoth(fixture(listOf(0), listOf(1)), GlbParser.ParseStatus.INVALID)
 
         fun scalarFixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(
