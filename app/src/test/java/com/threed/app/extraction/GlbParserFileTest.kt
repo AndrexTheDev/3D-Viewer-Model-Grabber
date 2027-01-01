@@ -2823,7 +2823,7 @@ class GlbParserFileTest {
                 """
                     {"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],
                      "bufferViews":[{"buffer":0,"byteLength":4}],
-                     "accessors":[{"bufferView":0,"componentType":5120,"count":1,"type":"VEC3",
+                     "accessors":[{"bufferView":0,"componentType":5121,"count":1,"type":"VEC3",
                                    "min":$minimum,"max":$maximum}]}
                 """.trimIndent(),
                 binSize = 4
@@ -2831,7 +2831,7 @@ class GlbParserFileTest {
             val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
             val bin = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             bin.position(20 + jsonLength + 8)
-            listOf(-4, 3, 7).forEach { bin.put(it.toByte()) }
+            listOf(4, 3, 7).forEach { bin.put(it.toByte()) }
             return bytes
         }
         fun assertBoth(bytes: ByteArray, expected: GlbParser.ParseStatus) {
@@ -2839,9 +2839,9 @@ class GlbParserFileTest {
             assertEquals(expected, GlbParser.parse(write(bytes)).parseStatus)
         }
 
-        assertBoth(fixture(listOf(-4, 3, 7), listOf(-4, 3, 7)), GlbParser.ParseStatus.ANALYZED)
-        assertBoth(fixture(listOf(-3, 3, 7), listOf(-3, 3, 7)), GlbParser.ParseStatus.INVALID)
-        assertBoth(fixture(listOf(-4, 3, 7), listOf(-4, 3, 8)), GlbParser.ParseStatus.INVALID)
+        assertBoth(fixture(listOf(4, 3, 7), listOf(4, 3, 7)), GlbParser.ParseStatus.ANALYZED)
+        assertBoth(fixture(listOf(3, 3, 7), listOf(3, 3, 7)), GlbParser.ParseStatus.INVALID)
+        assertBoth(fixture(listOf(4, 3, 7), listOf(4, 3, 8)), GlbParser.ParseStatus.INVALID)
 
         fun scalarFixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(
@@ -3014,7 +3014,7 @@ class GlbParserFileTest {
                                 {"buffer":0,"byteOffset":132,"byteLength":129},
                                 {"buffer":0,"byteOffset":264,"byteLength":129}],
                  "accessors":[{"bufferView":0,"componentType":5121,"count":130,"type":"SCALAR",
-                   "min":[2],"max":[6],
+                   "min":[0],"max":[6],
                    "sparse":{"count":129,"indices":{"bufferView":1,"componentType":5121},
                              "values":{"bufferView":2}}}]}
             """.trimIndent(),
@@ -3178,15 +3178,21 @@ class GlbParserFileTest {
             val targetBounds = if (semantic == "POSITION") ",\"min\":[0,0,0],\"max\":[0,0,0]" else ""
             val bytes = glbBytes(
                 """
-                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":24}],
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":40}],
                      "bufferViews":[{"buffer":0,"byteLength":12},
-                                    {"buffer":0,"byteOffset":12,"byteLength":12}],
+                                    {"buffer":0,"byteOffset":12,"byteLength":12},
+                                    {"buffer":0,"byteOffset":24,"byteLength":16}],
                      "accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"},
-                                  {"bufferView":1,"componentType":5126,"count":1,"type":"VEC3"$targetBounds}],
-                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"$semantic":1}]}]}]}
+                                  {"bufferView":1,"componentType":5126,"count":1,"type":"VEC3"$targetBounds},
+                                  {"bufferView":2,"componentType":5126,"count":1,"type":"VEC4"}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":0,"TANGENT":2},"targets":[{"$semantic":1}]}]}]}
                 """.trimIndent(),
-                binSize = 24
+                binSize = 40
             )
+            val morphBytes = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val morphJsonLength = morphBytes.getInt(12)
+            morphBytes.position(20 + morphJsonLength + 8 + 36)
+            morphBytes.putFloat(1f)
             assertEquals("core morph target $semantic", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
             assertEquals("core morph target file $semantic", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
         }
@@ -3521,7 +3527,7 @@ class GlbParserFileTest {
             binSize = 16
         )
 
-        val validSparseAccessor = fixture("")
+        val validSparseAccessor = sparseAccessorGlb(5121, byteArrayOf(0))
         val invalidOffsetWithoutBase = fixture("\"byteOffset\":0,")
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(validSparseAccessor).parseStatus)
         assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(validSparseAccessor)).parseStatus)
