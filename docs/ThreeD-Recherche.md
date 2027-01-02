@@ -16548,3 +16548,34 @@ Quelle: KhronosGroup glTF 2.0, Abschnitt „Accessor Bounds“:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#accessor-bounds
 
 1 neuer `@Test`; insgesamt 1113 Kotlin-Tests.
+
+## 203. Dichte Float-Accessor-Bounds muessen nach float32-Rundung stimmen
+
+### Befund
+
+Die glTF-2.0-Spezifikation empfiehlt, dass deklarierte `min`- und `max`-Werte
+bei Gleitkomma-Accessoren exakt den gelesenen Grenzen entsprechen. Weichen sie
+als JSON-Zahlen ab, muessen sie nach Rundung auf den Komponententyp exakt
+uebereinstimmen. Der Parser pruefte bislang Struktur, Zahlenbereich und
+Reihenfolge der Bounds, verglich sie aber nicht mit dichten Float-Daten im
+GLB-BIN-Chunk.
+
+### Fix und Regressionen
+
+Dichte float32-Accessoren mit vorhandenen Bounds werden jetzt chunkweise aus
+BIN-Buffer 0 gelesen. Die tatsaechlichen komponentenweisen Extrema werden
+ermittelt und mit den JSON-Bounds verglichen, nachdem diese auf float32
+gerundet wurden. Nicht-endliche Payloadwerte werden dabei abgelehnt. Tests
+pruefen exakt passende Bounds, die zulaessige Rundung von `1.2` auf den
+gespeicherten float32-Wert sowie ein falsches Maximum; ByteArray- und
+Datei-Parser werden jeweils abgedeckt.
+
+Sparse und URI-basierte Float-Payloads werden in diesem Finding noch nicht auf
+Inhaltsgleichheit geprueft; bei externen Bufferdaten kann der Parser die Payload
+ohne Download nicht lesen. Implizite Null-Accessoren bleiben durch die bereits
+vorhandene Bounds-Validierung abgedeckt.
+
+Quelle: KhronosGroup glTF 2.0, Abschnitt „Accessor Bounds“:
+https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#accessor-bounds
+
+1 neuer `@Test`; insgesamt 1114 Kotlin-Tests.

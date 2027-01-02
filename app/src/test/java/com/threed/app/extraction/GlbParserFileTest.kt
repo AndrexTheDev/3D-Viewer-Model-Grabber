@@ -2910,6 +2910,60 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `dense float accessor bounds match BIN values after float rounding`() {
+        fun fixture(minimum: String, maximum: String, values: List<Float>): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":${values.size * 4}}],
+                     "bufferViews":[{"buffer":0,"byteLength":${values.size * 4}}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":${values.size},"type":"SCALAR",
+                                   "min":[$minimum],"max":[$maximum}]}
+                """.trimIndent(),
+                binSize = values.size * 4
+            )
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            val bin = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            bin.position(20 + jsonLength + 8)
+            values.forEach(bin::putFloat)
+            return bytes
+        }
+
+        val exactBounds = fixture("-2.5", "3.5", listOf(1.2f, -2.5f, 3.5f))
+        val roundedBounds = fixture("-2.5", "1.2", listOf(1.2f, -2.5f, 0.0f))
+        val wrongMaximum = fixture("-2.5", "3.4", listOf(1.2f, -2.5f, 3.5f))
+        listOf(exactBounds, roundedBounds).forEach { bytes ->
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
+            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
+        }
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(wrongMaximum).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(wrongMaximum)).parseStatus)
+
+        fun stridedPositionFixture(minimum: String): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":32}],
+                     "bufferViews":[{"buffer":0,"byteLength":32,"byteStride":16,"target":34962}],
+                     "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"VEC3",
+                                   "min":$minimum,"max":[7,4,5]}],
+                     "meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":0}]}]}
+                """.trimIndent(),
+                binSize = 32
+            )
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            val bin = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            bin.position(20 + jsonLength + 8)
+            listOf(1f, -3f, 2f, 99f, 7f, 4f, 5f, 99f).forEach(bin::putFloat)
+            return bytes
+        }
+        val stridedPosition = stridedPositionFixture("[1,-3,2]")
+        val wrongVectorMinimum = stridedPositionFixture("[1,-2,2]")
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(stridedPosition).parseStatus)
+        assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(stridedPosition)).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(wrongVectorMinimum).parseStatus)
+        assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(wrongVectorMinimum)).parseStatus)
+    }
+
+    @Test
     fun `sparse integer replacements determine accessor bounds`() {
         fun fixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(

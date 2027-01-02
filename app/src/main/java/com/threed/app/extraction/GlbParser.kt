@@ -919,6 +919,80 @@ object GlbParser {
         }
     }
 
+    /** Checks dense BIN-backed FLOAT accessor bounds after rounding JSON values to float32. */
+    private fun floatAccessorBoundsMatch(
+        accessor: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?
+    ): Boolean {
+        if (accessor.longOrNull("componentType") != 5126L || "min" !in accessor && "max" !in accessor) {
+            return true
+        }
+        // Sparse BIN payloads are not inspected here; implicit-zero bounds are handled by the schema check.
+        if ("sparse" in accessor || "bufferView" !in accessor) return true
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
+        val view = views[viewIndex]
+        if (view.longOrNull("buffer") != 0L) return true
+
+        val type = accessor.stringOrNull("type") ?: return false
+        val componentOffsets = integerAccessorComponentOffsets(type, 4L) ?: return false
+        val componentCount = componentOffsets.size
+        val elementSize = accessorElementSize(type, 4L) ?: return false
+        val count = accessor.longOrNull("count") ?: return false
+        val stride = view.longOrNull("byteStride") ?: elementSize
+        val baseOffset = try {
+            Math.addExact(view.longOrNull("byteOffset") ?: 0L, accessor.longOrNull("byteOffset") ?: 0L)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        val minimum = FloatArray(componentCount) { Float.POSITIVE_INFINITY }
+        val maximum = FloatArray(componentCount) { Float.NEGATIVE_INFINITY }
+
+        var first = 0L
+        while (first < count) {
+            val rows = minOf(128L, count - first).toInt()
+            val byteCount = try {
+                Math.toIntExact(Math.addExact(Math.multiplyExact(rows - 1L, stride), elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val offset = try {
+                Math.addExact(baseOffset, Math.multiplyExact(first, stride))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val bytes = readBinRange(offset, byteCount) ?: return false
+            if (bytes.size != byteCount) return false
+            val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(rows) { row ->
+                val rowOffset = Math.toIntExact(Math.multiplyExact(row.toLong(), stride))
+                componentOffsets.forEachIndexed { component, componentOffset ->
+                    data.position(rowOffset + Math.toIntExact(componentOffset))
+                    val value = data.float
+                    if (!value.isFinite()) return false
+                    minimum[component] = minOf(minimum[component], value)
+                    maximum[component] = maxOf(maximum[component], value)
+                }
+            }
+            first += rows.toLong()
+        }
+
+        val declaredMinimum = if ("min" in accessor) accessor["min"] as? JsonArray ?: return false else null
+        val declaredMaximum = if ("max" in accessor) accessor["max"] as? JsonArray ?: return false else null
+        if (declaredMinimum?.size?.let { it != componentCount } == true ||
+            declaredMaximum?.size?.let { it != componentCount } == true
+        ) return false
+        fun roundedBound(values: JsonArray?, component: Int): Float? {
+            val primitive = values?.getOrNull(component) as? JsonPrimitive ?: return null
+            if (primitive.isString) return null
+            return primitive.content.toFloatOrNull()?.takeIf { it.isFinite() }
+        }
+        return (0 until componentCount).all { component ->
+            (declaredMinimum == null || roundedBound(declaredMinimum, component) == minimum[component]) &&
+                (declaredMaximum == null || roundedBound(declaredMaximum, component) == maximum[component])
+        }
+    }
+
     /** Checks BIN-backed sparse values when the base is implicit zero or fully replaced. */
     private fun integerSparseBoundsMatch(
         accessor: JsonObject,
@@ -3975,7 +4049,9 @@ object GlbParser {
             val elementSize = accessorElementSize(type, componentSize) ?: return false
             val count = accessor.longOrNull("count") ?: return false
             if (count <= 0L) return false
-            if (!integerAccessorBoundsMatch(accessor, views, readBinRange)) return false
+            if (!integerAccessorBoundsMatch(accessor, views, readBinRange) ||
+                !floatAccessorBoundsMatch(accessor, views, readBinRange)
+            ) return false
             if ("byteOffset" in accessor && "bufferView" !in accessor) return false
 
             if ("bufferView" in accessor) {
