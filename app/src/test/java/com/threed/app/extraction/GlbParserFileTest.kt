@@ -2964,6 +2964,84 @@ class GlbParserFileTest {
     }
 
     @Test
+    fun `sparse float accessor bounds reflect effective values`() {
+        fun sparseFixture(
+            bufferLength: Int,
+            bufferViews: String,
+            accessor: String,
+            payload: (ByteBuffer, Int) -> Unit
+        ): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":$bufferLength}],
+                     "bufferViews":$bufferViews,"accessors":[$accessor]}
+                """.trimIndent(),
+                binSize = bufferLength
+            )
+            val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+            val binStart = 20 + jsonLength + 8
+            payload(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN), binStart)
+            return bytes
+        }
+        fun assertBoth(bytes: ByteArray, expected: GlbParser.ParseStatus) {
+            assertEquals(expected, GlbParser.parse(bytes).parseStatus)
+            assertEquals(expected, GlbParser.parse(write(bytes)).parseStatus)
+        }
+
+        val completeReplacement = sparseFixture(
+            bufferLength = 12,
+            bufferViews = """[{"buffer":0,"byteLength":2},{"buffer":0,"byteOffset":4,"byteLength":8}]""",
+            accessor = """{"componentType":5126,"count":2,"type":"SCALAR","min":[-2],"max":[4],"sparse":{"count":2,"indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":1}}}"""
+        ) { bin, start ->
+            bin.position(start)
+            bin.put(0).put(1)
+            bin.position(start + 4)
+            bin.putFloat(-2f).putFloat(4f)
+        }
+        assertBoth(completeReplacement, GlbParser.ParseStatus.ANALYZED)
+
+        val implicitZeroOverride = sparseFixture(
+            bufferLength = 8,
+            bufferViews = """[{"buffer":0,"byteLength":1},{"buffer":0,"byteOffset":4,"byteLength":4}]""",
+            accessor = """{"componentType":5126,"count":3,"type":"SCALAR","min":[0],"max":[2],"sparse":{"count":1,"indices":{"bufferView":0,"componentType":5121},"values":{"bufferView":1}}}"""
+        ) { bin, start ->
+            bin.position(start)
+            bin.put(1)
+            bin.position(start + 4)
+            bin.putFloat(2f)
+        }
+        assertBoth(implicitZeroOverride, GlbParser.ParseStatus.ANALYZED)
+
+        val denseBaseOverride = sparseFixture(
+            bufferLength = 20,
+            bufferViews = """[{"buffer":0,"byteLength":12},{"buffer":0,"byteOffset":12,"byteLength":1},{"buffer":0,"byteOffset":16,"byteLength":4}]""",
+            accessor = """{"bufferView":0,"componentType":5126,"count":3,"type":"SCALAR","min":[-4],"max":[5],"sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},"values":{"bufferView":2}}}"""
+        ) { bin, start ->
+            bin.position(start)
+            bin.putFloat(100f).putFloat(-4f).putFloat(5f)
+            bin.position(start + 12)
+            bin.put(0)
+            bin.position(start + 16)
+            bin.putFloat(-1f)
+        }
+        assertBoth(denseBaseOverride, GlbParser.ParseStatus.ANALYZED)
+
+        val staleReplacedBaseBound = sparseFixture(
+            bufferLength = 20,
+            bufferViews = """[{"buffer":0,"byteLength":12},{"buffer":0,"byteOffset":12,"byteLength":1},{"buffer":0,"byteOffset":16,"byteLength":4}]""",
+            accessor = """{"bufferView":0,"componentType":5126,"count":3,"type":"SCALAR","min":[-100],"max":[5],"sparse":{"count":1,"indices":{"bufferView":1,"componentType":5121},"values":{"bufferView":2}}}"""
+        ) { bin, start ->
+            bin.position(start)
+            bin.putFloat(100f).putFloat(-4f).putFloat(5f)
+            bin.position(start + 12)
+            bin.put(0)
+            bin.position(start + 16)
+            bin.putFloat(-1f)
+        }
+        assertBoth(staleReplacedBaseBound, GlbParser.ParseStatus.INVALID)
+    }
+
+    @Test
     fun `sparse integer replacements determine accessor bounds`() {
         fun fixture(minimum: Int, maximum: Int): ByteArray {
             val bytes = glbBytes(

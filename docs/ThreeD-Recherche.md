@@ -16570,12 +16570,17 @@ pruefen exakt passende Bounds, die zulaessige Rundung von `1.2` auf den
 gespeicherten float32-Wert sowie ein falsches Maximum; ByteArray- und
 Datei-Parser werden jeweils abgedeckt.
 
-Sparse und URI-basierte Float-Payloads werden in diesem Finding noch nicht auf
-Inhaltsgleichheit geprueft; bei externen Bufferdaten kann der Parser die Payload
-ohne Download nicht lesen. Implizite Null-Accessoren bleiben durch die bereits
-vorhandene Bounds-Validierung abgedeckt.
+Sparse-Float-Payloads aus BIN-Buffer 0 werden ebenfalls chunkweise geprueft:
+bei vollstaendigen Ersetzungen, bei partiellen Ersetzungen eines impliziten
+Null-Basis-Accessors und beim Zusammenfuehren mit einer dichten BIN-Basis.
+Ueberschriebene Basisextrema werden nicht mitgezaehlt. Externe URI-Payloads
+bleiben ausgenommen, weil der Parser sie ohne Download nicht lesen kann.
+
+Zusaetzliche Regressionen pruefen alle drei Sparse-Faelle sowie veraltete Bounds,
+die nur auf einem ueberschriebenen Extremwert beruhen. ByteArray- und Datei-
+Parser werden abgedeckt.
 
 Quelle: KhronosGroup glTF 2.0, Abschnitt „Accessor Bounds“:
 https://github.com/KhronosGroup/glTF/blob/main/specification/2.0/Specification.adoc#accessor-bounds
 
-1 neuer `@Test`; insgesamt 1114 Kotlin-Tests.
+2 neue Tests; insgesamt 1115 Kotlin-Tests.

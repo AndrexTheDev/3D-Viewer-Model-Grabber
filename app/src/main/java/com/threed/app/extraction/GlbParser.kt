@@ -919,7 +919,7 @@ object GlbParser {
         }
     }
 
-    /** Checks dense BIN-backed FLOAT accessor bounds after rounding JSON values to float32. */
+    /** Checks BIN-backed FLOAT accessor bounds after rounding JSON values to float32. */
     private fun floatAccessorBoundsMatch(
         accessor: JsonObject,
         views: List<JsonObject>,
@@ -928,26 +928,31 @@ object GlbParser {
         if (accessor.longOrNull("componentType") != 5126L || "min" !in accessor && "max" !in accessor) {
             return true
         }
-        // Sparse BIN payloads are not inspected here; implicit-zero bounds are handled by the schema check.
-        if ("sparse" in accessor || "bufferView" !in accessor) return true
-        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
-        val view = views[viewIndex]
-        if (view.longOrNull("buffer") != 0L) return true
-
         val type = accessor.stringOrNull("type") ?: return false
         val componentOffsets = integerAccessorComponentOffsets(type, 4L) ?: return false
         val componentCount = componentOffsets.size
         val elementSize = accessorElementSize(type, 4L) ?: return false
         val count = accessor.longOrNull("count") ?: return false
+        val minimum = FloatArray(componentCount) { Float.POSITIVE_INFINITY }
+        val maximum = FloatArray(componentCount) { Float.NEGATIVE_INFINITY }
+        val sparse = accessor["sparse"]?.let { it as? JsonObject ?: return false }
+
+        if (sparse != null) {
+            return floatSparseAccessorBoundsMatch(
+                accessor, sparse, views, readBinRange, componentOffsets, elementSize,
+                count, minimum, maximum
+            )
+        }
+        if ("bufferView" !in accessor) return true // Implicit-zero bounds are checked by accessorBoundsFieldsFit.
+        val viewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
+        val view = views[viewIndex]
+        if (view.longOrNull("buffer") != 0L) return true
         val stride = view.longOrNull("byteStride") ?: elementSize
         val baseOffset = try {
             Math.addExact(view.longOrNull("byteOffset") ?: 0L, accessor.longOrNull("byteOffset") ?: 0L)
         } catch (_: ArithmeticException) {
             return false
         }
-        val minimum = FloatArray(componentCount) { Float.POSITIVE_INFINITY }
-        val maximum = FloatArray(componentCount) { Float.NEGATIVE_INFINITY }
-
         var first = 0L
         while (first < count) {
             val rows = minOf(128L, count - first).toInt()
@@ -976,7 +981,244 @@ object GlbParser {
             }
             first += rows.toLong()
         }
+        return floatBoundsMatch(accessor, componentCount, minimum, maximum)
+    }
 
+    /** Computes effective bounds for BIN sparse data, preserving the base values not replaced. */
+    private fun floatSparseAccessorBoundsMatch(
+        accessor: JsonObject,
+        sparse: JsonObject,
+        views: List<JsonObject>,
+        readBinRange: (Long, Int) -> ByteArray?,
+        componentOffsets: LongArray,
+        elementSize: Long,
+        count: Long,
+        minimum: FloatArray,
+        maximum: FloatArray
+    ): Boolean {
+        val sparseCount = sparse.longOrNull("count") ?: return false
+        if (sparseCount <= 0L || sparseCount > count) return false
+        // Extension-provided or external base data cannot be inspected locally.
+        if ("extensions" in accessor) return true
+
+        val indices = sparse["indices"] as? JsonObject ?: return false
+        val indicesViewIndex = referencedViewIndex(indices.longOrNull("bufferView"), views.size) ?: return false
+        val indicesView = views[indicesViewIndex]
+        if (indicesView.longOrNull("buffer") != 0L) return true
+        val indicesComponentSize = when (indices.longOrNull("componentType")) {
+            5121L -> 1L
+            5123L -> 2L
+            5125L -> 4L
+            else -> return false
+        }
+        val indicesOffset = indices.longOrNull("byteOffset") ?: 0L
+        if (indicesOffset < 0L) return false
+        val indicesAbsoluteOffset = try {
+            Math.addExact(indicesView.longOrNull("byteOffset") ?: 0L, indicesOffset)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        if (!sparseIndexValuesFit(
+                indicesAbsoluteOffset, sparseCount, indicesComponentSize, count, readBinRange
+            )
+        ) return false
+
+        val values = sparse["values"] as? JsonObject ?: return false
+        val valuesViewIndex = referencedViewIndex(values.longOrNull("bufferView"), views.size) ?: return false
+        val valuesView = views[valuesViewIndex]
+        if (valuesView.longOrNull("buffer") != 0L) return true
+        if ("byteStride" in valuesView) return false
+        val valuesOffset = values.longOrNull("byteOffset") ?: 0L
+        if (valuesOffset < 0L) return false
+        val valuesAbsoluteOffset = try {
+            Math.addExact(valuesView.longOrNull("byteOffset") ?: 0L, valuesOffset)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+
+        if (sparseCount < count && "bufferView" in accessor) {
+            val baseViewIndex = referencedViewIndex(accessor.longOrNull("bufferView"), views.size) ?: return false
+            val baseView = views[baseViewIndex]
+            if (baseView.longOrNull("buffer") != 0L) return true
+            return floatSparseDenseBaseBoundsMatch(
+                accessor, baseView, readBinRange, componentOffsets, elementSize,
+                count, sparseCount, indicesComponentSize, indicesAbsoluteOffset,
+                valuesAbsoluteOffset, minimum, maximum
+            )
+        }
+
+        // An omitted base bufferView denotes all-zero values; untouched rows affect every bound.
+        if (sparseCount < count && "bufferView" !in accessor) {
+            for (component in minimum.indices) {
+                minimum[component] = 0f
+                maximum[component] = 0f
+            }
+        }
+        var first = 0L
+        while (first < sparseCount) {
+            val rows = minOf(128L, sparseCount - first).toInt()
+            val byteCount = try {
+                Math.toIntExact(Math.multiplyExact(rows.toLong(), elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val offset = try {
+                Math.addExact(valuesAbsoluteOffset, Math.multiplyExact(first, elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val bytes = readBinRange(offset, byteCount) ?: return false
+            if (bytes.size != byteCount) return false
+            val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(rows) { row ->
+                val rowOffset = Math.toIntExact(Math.multiplyExact(row.toLong(), elementSize))
+                componentOffsets.forEachIndexed { component, componentOffset ->
+                    data.position(rowOffset + Math.toIntExact(componentOffset))
+                    val value = data.float
+                    if (!value.isFinite()) return false
+                    minimum[component] = minOf(minimum[component], value)
+                    maximum[component] = maxOf(maximum[component], value)
+                }
+            }
+            first += rows.toLong()
+        }
+        return floatBoundsMatch(accessor, minimum.size, minimum, maximum)
+    }
+
+    /** Merges sparse replacements with their dense BIN base while keeping memory chunk-bounded. */
+    private fun floatSparseDenseBaseBoundsMatch(
+        accessor: JsonObject,
+        baseView: JsonObject,
+        readBinRange: (Long, Int) -> ByteArray?,
+        componentOffsets: LongArray,
+        elementSize: Long,
+        count: Long,
+        sparseCount: Long,
+        indicesComponentSize: Long,
+        indicesAbsoluteOffset: Long,
+        valuesAbsoluteOffset: Long,
+        minimum: FloatArray,
+        maximum: FloatArray
+    ): Boolean {
+        val stride = baseView.longOrNull("byteStride") ?: elementSize
+        val baseOffset = try {
+            Math.addExact(baseView.longOrNull("byteOffset") ?: 0L, accessor.longOrNull("byteOffset") ?: 0L)
+        } catch (_: ArithmeticException) {
+            return false
+        }
+        var sparseLoaded = 0L
+        var sparseBlockSize = 0
+        var sparseBlockPosition = 0
+        var sparseBlockIndices = LongArray(0)
+        var sparseBlockValues = ByteArray(0)
+        fun loadSparseBlock(): Boolean {
+            val entries = minOf(128L, sparseCount - sparseLoaded).toInt()
+            if (entries <= 0) return false
+            val indexByteCount = try {
+                Math.toIntExact(Math.multiplyExact(entries.toLong(), indicesComponentSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val indexOffset = try {
+                Math.addExact(indicesAbsoluteOffset, Math.multiplyExact(sparseLoaded, indicesComponentSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val indexBytes = readBinRange(indexOffset, indexByteCount) ?: return false
+            if (indexBytes.size != indexByteCount) return false
+            val indexData = ByteBuffer.wrap(indexBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val blockIndices = LongArray(entries)
+            repeat(entries) { index ->
+                blockIndices[index] = when (indicesComponentSize) {
+                    1L -> indexData.get().toLong() and 0xffL
+                    2L -> indexData.short.toLong() and 0xffffL
+                    4L -> indexData.int.toLong() and 0xffff_ffffL
+                    else -> return false
+                }
+            }
+            val valuesByteCount = try {
+                Math.toIntExact(Math.multiplyExact(entries.toLong(), elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val valuesOffset = try {
+                Math.addExact(valuesAbsoluteOffset, Math.multiplyExact(sparseLoaded, elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val valueBytes = readBinRange(valuesOffset, valuesByteCount) ?: return false
+            if (valueBytes.size != valuesByteCount) return false
+            sparseBlockIndices = blockIndices
+            sparseBlockValues = valueBytes
+            sparseBlockSize = entries
+            sparseBlockPosition = 0
+            sparseLoaded += entries.toLong()
+            return true
+        }
+
+        var first = 0L
+        while (first < count) {
+            val rows = minOf(128L, count - first).toInt()
+            val baseByteCount = try {
+                Math.toIntExact(Math.addExact(Math.multiplyExact(rows - 1L, stride), elementSize))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val baseChunkOffset = try {
+                Math.addExact(baseOffset, Math.multiplyExact(first, stride))
+            } catch (_: ArithmeticException) {
+                return false
+            }
+            val baseBytes = readBinRange(baseChunkOffset, baseByteCount) ?: return false
+            if (baseBytes.size != baseByteCount) return false
+            val baseData = ByteBuffer.wrap(baseBytes).order(ByteOrder.LITTLE_ENDIAN)
+            repeat(rows) { row ->
+                if (sparseBlockPosition >= sparseBlockSize && sparseLoaded < sparseCount) {
+                    if (!loadSparseBlock()) return false
+                }
+                val accessorIndex = first + row.toLong()
+                val hasReplacement = sparseBlockPosition < sparseBlockSize &&
+                    sparseBlockIndices[sparseBlockPosition] == accessorIndex
+                if (sparseBlockPosition < sparseBlockSize &&
+                    sparseBlockIndices[sparseBlockPosition] < accessorIndex
+                ) return false
+                val baseRowOffset = Math.toIntExact(Math.multiplyExact(row.toLong(), stride))
+                val replacementRowOffset = Math.toIntExact(
+                    Math.multiplyExact(sparseBlockPosition.toLong(), elementSize)
+                )
+                val replacementData = if (hasReplacement) {
+                    ByteBuffer.wrap(sparseBlockValues).order(ByteOrder.LITTLE_ENDIAN)
+                } else {
+                    null
+                }
+                componentOffsets.forEachIndexed { component, componentOffset ->
+                    val valueOffset = Math.toIntExact(componentOffset)
+                    val value = if (replacementData != null) {
+                        replacementData.position(replacementRowOffset + valueOffset)
+                        replacementData.float
+                    } else {
+                        baseData.position(baseRowOffset + valueOffset)
+                        baseData.float
+                    }
+                    if (!value.isFinite()) return false
+                    minimum[component] = minOf(minimum[component], value)
+                    maximum[component] = maxOf(maximum[component], value)
+                }
+                if (hasReplacement) sparseBlockPosition++
+            }
+            first += rows.toLong()
+        }
+        if (sparseLoaded != sparseCount || sparseBlockPosition != sparseBlockSize) return false
+        return floatBoundsMatch(accessor, minimum.size, minimum, maximum)
+    }
+
+    /** Accepts float bounds only when they match after conversion to their float32 storage type. */
+    private fun floatBoundsMatch(
+        accessor: JsonObject,
+        componentCount: Int,
+        minimum: FloatArray,
+        maximum: FloatArray
+    ): Boolean {
         val declaredMinimum = if ("min" in accessor) accessor["min"] as? JsonArray ?: return false else null
         val declaredMaximum = if ("max" in accessor) accessor["max"] as? JsonArray ?: return false else null
         if (declaredMinimum?.size?.let { it != componentCount } == true ||
