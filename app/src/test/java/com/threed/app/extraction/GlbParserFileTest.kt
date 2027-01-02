@@ -2931,10 +2931,10 @@ class GlbParserFileTest {
         val exactBounds = fixture("-2.5", "3.5", listOf(1.2f, -2.5f, 3.5f))
         val roundedBounds = fixture("-2.5", "1.2", listOf(1.2f, -2.5f, 0.0f))
         val wrongMaximum = fixture("-2.5", "3.4", listOf(1.2f, -2.5f, 3.5f))
-        listOf(exactBounds, roundedBounds).forEach { bytes ->
-            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
-            assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
-        }
+        assertEquals("exact bounds in-memory", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(exactBounds).parseStatus)
+        assertEquals("exact bounds file", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(exactBounds)).parseStatus)
+        assertEquals("rounded bounds in-memory", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(roundedBounds).parseStatus)
+        assertEquals("rounded bounds file", GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(roundedBounds)).parseStatus)
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(wrongMaximum).parseStatus)
         assertEquals(GlbParser.ParseStatus.INVALID, GlbParser.parse(write(wrongMaximum)).parseStatus)
 
@@ -3491,17 +3491,26 @@ class GlbParserFileTest {
 
     @Test
     fun `optional accessor bounds match the accessor shape and component type`() {
-        fun fixture(componentType: Int, type: String, bounds: String): ByteArray = glbBytes(
-            """
-                {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
-                 "bufferViews":[{"buffer":0,"byteLength":16}],
-                 "accessors":[{"bufferView":0,"componentType":$componentType,"count":1,"type":"$type"$bounds}]}
-            """.trimIndent(),
-            binSize = 16
-        )
+        fun fixture(componentType: Int, type: String, bounds: String, floatValue: Float = 0f): ByteArray {
+            val bytes = glbBytes(
+                """
+                    {"asset":{"version":"2.0"},"buffers":[{"byteLength":16}],
+                     "bufferViews":[{"buffer":0,"byteLength":16}],
+                     "accessors":[{"bufferView":0,"componentType":$componentType,"count":1,"type":"$type"$bounds}]}
+                """.trimIndent(),
+                binSize = 16
+            )
+            if (componentType == 5126) {
+                val jsonLength = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+                ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+                    .apply { position(20 + jsonLength + 8) }
+                    .putFloat(floatValue)
+            }
+            return bytes
+        }
 
         val validMinimumOnly = fixture(5126, "SCALAR", ",\"min\":[0]")
-        val validMaximumOnly = fixture(5126, "SCALAR", ",\"max\":[1.5]")
+        val validMaximumOnly = fixture(5126, "SCALAR", ",\"max\":[1.5]", floatValue = 1.5f)
         listOf(validMinimumOnly, validMaximumOnly).forEach { bytes ->
             assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(bytes).parseStatus)
             assertEquals(GlbParser.ParseStatus.ANALYZED, GlbParser.parse(write(bytes)).parseStatus)
